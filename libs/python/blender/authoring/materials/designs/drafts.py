@@ -298,8 +298,10 @@ def draw_draft(layout: bpy.types.UILayout, context: bpy.types.Context, slots: Ma
     grid = layout.split(factor=min(1.0, across / wide)).column(align=True)
     grid.use_property_split, grid.scale_y = False, min(1.0, wide / across)
 
+    raised = draft.raised.any()
+
     def square(row: bpy.types.UILayout, index: int | None, /) -> None:
-        if index is not None and draft.raised.any():
+        if index is not None and raised:
             row.prop(slots[f"{place}.squares[{index}]"], "is_raised", text="", toggle=True)
             return
         lacking = row.row(align=True)

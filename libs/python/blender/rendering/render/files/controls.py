@@ -33,7 +33,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.sampling.noise import rng
-from rasm.records.faults import accumulated, combined, Outcome, present
+from rasm.records.faults import accumulated, combined, keyed, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
@@ -44,7 +44,7 @@ from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.framing import add_overscan
 from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, PassFlags
-from rasm.render.view_layers.selection import colors, LAYER_TAG, LayerTag, rendered_layers, RenderedLayers, Role
+from rasm.render.view_layers.selection import LAYER_TAG, LayerTag, Palette, rendered_layers, RenderedLayers, Role
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -144,8 +144,8 @@ class FileOutputs(msgspec.Struct, frozen=True):
     @classmethod
     def reconcile(cls, addon: Addon, scene: bpy.types.Scene, path: Outcome[OutputPath], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Brings the files of every layer that renders to its settings, answering whether anything changed."""
-        files = accumulated(cls.chosen(addon, layer).map(lambda held, layer=layer: (layer.name, held)) for layer in rendered_layers(scene))
-        return files.bind(lambda rows: reconcile_passes(scene, dict(rows), path, addon.manifest.id, scope=scope))
+        files = keyed((layer.name, cls.chosen(addon, layer)) for layer in rendered_layers(scene))
+        return files.bind(lambda rows: reconcile_passes(scene, rows, path, addon.manifest.id, scope=scope))
 
     @classmethod
     def set_up(cls, addon: Addon, scene: bpy.types.Scene, path: OutputPath, /, *, scope: ExitStack | None = None) -> Outcome[None]:
@@ -253,7 +253,7 @@ def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
     def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
         match Recolor[call.properties.mode]:
             case Recolor.SPREAD:
-                return colors(len(held), saturation=1.0, value=1.0)
+                return Palette.SPECTRUM.colors(len(held), saturation=1.0, value=1.0)
             case Recolor.SHUFFLE:
                 shuffled = list(held)
                 rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)

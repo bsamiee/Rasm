@@ -1,7 +1,7 @@
 """Closures of Blender in the terms of OpenPBR, both ways, with films over part of them and metals of a measured index."""
 
 from collections.abc import Callable, Iterator, Mapping
-from functools import cache
+from functools import cache, partial, reduce
 from itertools import starmap
 from math import sqrt, tau
 from types import MappingProxyType
@@ -17,6 +17,7 @@ from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import NodeInput
+from rasm.records.iterables import grouped
 from rasm.textures.materials.mixtures import LIGHT, TERMS
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -315,10 +316,8 @@ def closures(shader: Input, /) -> dict[Expr, Input[float]]:
             case _:
                 return
 
-    found = dict[Expr, Input[float]]()
-    for closure, area in covering(shader, 1.0):
-        found[closure] = arithmetic("ADD", found[closure], area) if closure in found else area
-    return {closure: area for closure, area in found.items() if area != 0.0}
+    covered = grouped(covering(shader, 1.0))
+    return {closure: area for closure, shares in covered.items() if (area := reduce(lambda first, second: arithmetic("ADD", first, second), shares)) != 0.0}
 
 
 def closure_lanes(closure: Expr, uv_map: str, /) -> dict[str, tuple[Input[float], ...]]:
@@ -380,8 +379,7 @@ def mix_shader(factor: Input, uncovered: Expr, covered: Expr, /) -> Expr:
 
 def bsdf(terms: Mapping[str, Input], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled) -> Expr:
     """Builds a closure from OpenPBR terms, lengths in units of the scene and the film in micrometers."""
-    native = bsdf_inputs(kind, terms)
-    return _shader(kind, native) if kind is bpy.types.ShaderNodeBsdfOpenPBR else _under_film(kind, native, terms.get("thin_film_weight"))
+    return _shader(kind, bsdf_inputs(kind, terms), terms.get("thin_film_weight"))
 
 
 def conductor_bsdf(ior: Input, extinction: Input, terms: Mapping[str, Input], /) -> Expr:
@@ -389,19 +387,19 @@ def conductor_bsdf(ior: Input, extinction: Input, terms: Mapping[str, Input], /)
     shared = ("specular_roughness", "thin_film_", "geometry_normal", "geometry_tangent")
     lobe = bsdf_inputs(bpy.types.ShaderNodeBsdfPrincipled, {name: term for name, term in terms.items() if name.startswith(shared)})
     native = {"IOR": ior, "Extinction": extinction, **{"Anisotropy" if name == "Anisotropic" else name: term for name, term in lobe.items()}}
-    shader = _under_film(bpy.types.ShaderNodeBsdfMetallic, native, terms.get("thin_film_weight"), fresnel_type="PHYSICAL_CONDUCTOR")
+    shader = _shader(bpy.types.ShaderNodeBsdfMetallic, native, terms.get("thin_film_weight"), fresnel_type="PHYSICAL_CONDUCTOR")
     return mix_shader(terms.get("geometry_opacity", 1.0), Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
 
 
-def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Input], /, **members: Value) -> Expr:
-    return Expr(kind=kind, inputs=tuple(native.items()), members=members, socket="BSDF", socket_type=bpy.types.NodeSocketShader)
-
-
-def _under_film(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Input], weight: Input, /, **members: Value) -> Expr:
-    """Lays its film over a share of a closure that takes a thickness alone."""
+def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Input], weight: Input, /, **members: Value) -> Expr:
+    """Uses the native film weight or mixes a coated closure over the same one without its film."""
+    shader = partial(Expr.of, kind, socket="BSDF", socket_type=bpy.types.NodeSocketShader, members=members)
+    coated = shader(inputs=native)
+    if kind is bpy.types.ShaderNodeBsdfOpenPBR:
+        return coated
     share = 0.0 if weight is None or native.get("Thin Film Thickness") in {None, 0.0} else unit_factor(weight)
     bare = {name: term for name, term in native.items() if not name.startswith("Thin Film")}
-    return mix_shader(share, _shader(kind, bare, **members), _shader(kind, native, **members))
+    return mix_shader(share, shader(inputs=bare), coated)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

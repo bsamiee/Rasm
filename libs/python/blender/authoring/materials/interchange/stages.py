@@ -9,7 +9,7 @@ from posixpath import join
 from typing import Final, Literal, override, Protocol
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING, ValueElement
 import msgspec
@@ -19,7 +19,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.materials import image_file, install_material, material_document, material_plan, MaterialPlan, THICKNESS
+from rasm.materials.interchange.materials import DISPLACEMENT_METHOD, image_file, material_document, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
@@ -132,13 +132,13 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
         seq.iter(lambda path: report(str(path), outcomes[path]))(outcomes)
         return all(outcome.is_ok() for outcome in outcomes.values())
 
-    return _hook("materialx_export", "MaterialX Export", on_material_export=on_material_export, on_export=on_export)
+    return _hook("materialx_export", "MaterialX Export", staticmethod(on_material_export), staticmethod(on_export))
 
 
 def _hook(
-    name: str, label: str, /, **members: Callable[[HookContext], bool] | Callable[[HookContext, object], bool] | Callable[[HookContext, bpy.types.Material, object], bool]
+    name: str, label: str, /, *methods: "staticmethod[[HookContext], bool] | staticmethod[[HookContext, object], bool] | staticmethod[[HookContext, bpy.types.Material, object], bool]"
 ) -> type[bpy.types.USDHook]:
-    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{member: staticmethod(function) for member, function in members.items()}})
+    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{method.__name__: method for method in methods}})
 
 
 def author_document(prim: object, document: Document, /) -> None:
@@ -197,8 +197,8 @@ def author_document(prim: object, document: Document, /) -> None:
     for worn in document.getMaterialNodes():
         for port in worn.getInputs():
             wired(material.CreateOutput(f"{_CONTEXT}:{port.getName().removesuffix('shader')}", sdf.ValueTypeNames.Token), authored(port.getNodeName()), port)
-        if method := worn.getAttribute("blender_displacement_method"):
-            usd.Prim.SetCustomDataByKey(prim, _RECORD, {"blender_displacement_method": method})
+        if method := worn.getAttribute(DISPLACEMENT_METHOD):
+            usd.Prim.SetCustomDataByKey(prim, _RECORD, {DISPLACEMENT_METHOD: method})
     if (thickness := document.getOutput(THICKNESS)) is not None:
         port = material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float)
         if name := thickness.getNodeName():
@@ -230,19 +230,19 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
             (document, native), stage = stage_document(material), prim.GetStage()
             size = float(geom.GetStageMetersPerUnit(stage))
             scene = Scene(meters_per_unit=meters, scene_meters=size, white_luminance=1.0, receiver=worn(stage), lengths=size if native else None, load=loaded)
-            return material_plan(document, document.getMaterialNodes()[0], scene)
+            return MaterialPlan.read(document, document.getMaterialNodes()[0], scene)
 
-        return bpy_call(prim.GetPath(), read).bind(lambda plan: plan)
+        return bpy_call(prim.GetPath(), read).bind(identity)
 
     installed: dict[object, Outcome[tuple[Fault, ...]]] = {}
 
-    def poll(_context: HookContext, material: object, /) -> bool:
+    def material_import_poll(_context: HookContext, material: object, /) -> bool:
         return planned(material).is_ok()
 
-    def install(context: HookContext, material: bpy.types.Material, source: object, /) -> bool:
+    def on_material_import(context: HookContext, material: bpy.types.Material, source: object, /) -> bool:
         token = _TEXTURES.set(cache(context.import_texture))
         try:
-            result = planned(source).bind(lambda plan: install_material(material, plan, addon.manifest.id).map(lambda _: (*told(source), *plan.losses)))
+            result = planned(source).bind(lambda plan: plan.install(material, addon.manifest.id).map(lambda _: (*told(source), *plan.losses)))
         finally:
             _TEXTURES.reset(token)
         installed[shade.Material.GetPath(source)] = result
@@ -253,7 +253,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str | None, str | None], ...])
         return tuple(fault for name, subject, member, cause in rows if name in TextureReason.__members__ for fault in Fault.of(TextureReason[name], subject, cause, member=member))
 
-    def completed(context: HookContext, /) -> bool:
+    def on_import(context: HookContext, /) -> bool:
         stage = context.get_stage()
         created = {path: held for path, blocks in context.get_prim_map().items() if (held := tuple(block for block in blocks if isinstance(block, bpy.types.Material)))}
 
@@ -278,7 +278,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
         return True
 
-    return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", material_import_poll=poll, on_material_import=install, on_import=completed)
+    return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", staticmethod(material_import_poll), staticmethod(on_material_import), staticmethod(on_import))
 
 
 def stage_document(material: object, /) -> tuple[Document, bool]:
@@ -406,7 +406,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             output.setValue(float(usd.Attribute.Get(held)))
         else:
             output.setConnectedNode(placed(held))
-    worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
+    worn.setAttribute(DISPLACEMENT_METHOD, (prim.GetCustomDataByKey(_RECORD) or {}).get(DISPLACEMENT_METHOD, ""))
     return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
 
 

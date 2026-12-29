@@ -108,17 +108,11 @@ def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterabl
 # --- [MEMBERS]
 
 
-def restated(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> dict[str, Value]:
-    """Members a declaration writes: those it changes, and those it repeats and no one else has changed since."""
+def member_changes(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> tuple[dict[str, Value], tuple[str, ...]]:
+    """Returns members to write and paths to reset. An artist's edits stand until the declaration changes those values."""
     edited = differing(owner, before)
-    return {path: value for path, value in now.items() if path not in edited or before[path] != value}
-
-
-def withdrawn(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> tuple[str, ...]:
-    """Members an earlier declaration wrote and this one leaves open, those someone has changed since left out."""
-    dropped = {path: value for path, value in before.items() if path not in now}
-    edited = differing(owner, dropped)
-    return tuple(path for path in dropped if path not in edited)
+    stated = {path: value for path, value in now.items() if path not in edited or edited[path] != value}
+    return stated, tuple(path for path in before if path not in now and path not in edited)
 
 
 def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Value]:

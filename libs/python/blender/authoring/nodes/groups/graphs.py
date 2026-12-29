@@ -269,10 +269,10 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return keyed((key, built(node)) for key, node in self.nodes.items()).map(moved)
 
-    @property
-    def contents(self) -> dict[Identifier, NodeContent]:
+    @cached_property
+    def contents(self) -> Mapping[Identifier, NodeContent]:
         """Content each placed node holds, by key."""
-        return {key: node.content for key, node in self.nodes.items() if node.content is not None}
+        return MappingProxyType({key: node.content for key, node in self.nodes.items() if node.content is not None})
 
     @cached_property
     def steps(self) -> Mapping[Identifier, ContentHash]:

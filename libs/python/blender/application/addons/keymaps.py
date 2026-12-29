@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
 from enum import auto, Enum
 from functools import cache, partial
 import inspect
@@ -105,16 +106,16 @@ class Chord(_Modifiers, total=False):
 type Bindings = tuple[tuple[Chord, Command], ...]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
 class Keymap:
     """Shortcuts in one of Blender's keymaps, each calling an operator or opening a popup.
 
     `name` is the keymap as Blender's preferences list it, in every editor holding one of that name, or the name with one space and region.
     """
 
-    def __init__(self, name: str | Location, bindings: Bindings, /) -> None:
-        """Bind operators in a named keymap."""
-        self.name, self.bindings = name, bindings
-        self._items: dict[Addon, tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]] = {}
+    name: str | Location
+    bindings: Bindings
+    _items: dict[Addon, tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]] = field(default_factory=dict, init=False, repr=False)
 
     # --- [REGISTRATION]
 
@@ -240,8 +241,8 @@ def resolved(addon: Addon, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
                     kind, valued = named, None
                 case _:
                     raise TypeError(chord["type"])
-            fallback = getattr(params, "pie_value", "PRESS") if pie(call) else "PRESS"
-            event: _EventSpec = {**chord, "type": kind, "value": chord.get("value", valued or fallback)}
+            default = getattr(params, "pie_value", None) if pie(call) else None
+            event: _EventSpec = {**chord, "type": kind, "value": chord.get("value", valued or default or "PRESS")}
             target = call.resolved(addon)
             return target.idname, event, {"properties": list(target.pairs)}
 

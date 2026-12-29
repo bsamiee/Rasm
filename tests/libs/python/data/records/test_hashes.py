@@ -5,8 +5,10 @@ import hashlib
 
 import cbor2
 from hypothesis import given, strategies
+from hypothesis.extra.numpy import array_shapes, arrays
 import msgspec
 import numpy
+from numpy.typing import NDArray
 
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -69,32 +71,21 @@ def test_content_hash_distinguishes_scopes_providers_framing_and_naive_vs_aware_
     assert content_hash(_ScopeA, aware_utc) != content_hash(_ScopeA, aware_offset)
 
 
-@given(
-    rows=strategies.integers(min_value=2, max_value=6),
-    cols=strategies.integers(min_value=2, max_value=6),
-    values=strategies.lists(strategies.integers(min_value=-1000, max_value=1000), min_size=36, max_size=36),
-)
-def test_content_hash_is_invariant_across_c_order_f_order_sliced_views_and_endianness(rows: int, cols: int, values: list[int]) -> None:
+@given(base=arrays(numpy.int32, array_shapes(min_dims=2, max_dims=2, min_side=2, max_side=6), elements=strategies.integers(min_value=-1000, max_value=1000)))
+def test_content_hash_is_invariant_across_c_order_f_order_sliced_views_and_endianness(base: NDArray[numpy.int32]) -> None:
     """Arrays with identical logical values and shapes hash identically across C-order, Fortran-order, reversed/strided non-contiguous slices, and big/little endianness."""
-    base = numpy.array(values[: rows * cols], dtype=numpy.int32).reshape(rows, cols)
-    c_order = numpy.ascontiguousarray(base)
-    f_order = numpy.asfortranarray(base)
-    big_endian = base.astype(">i4")
-
-    padded = numpy.zeros((rows * 2, cols * 2), dtype=numpy.int32)
+    padded = numpy.empty(tuple(2 * length for length in base.shape), dtype=base.dtype)
     padded[::2, ::2] = base
     strided_view = padded[::2, ::2]
     assert not strided_view.flags.c_contiguous
     assert not strided_view.flags.f_contiguous
 
     reversed_view = base[::-1, ::-1]
-    reversed_copy = numpy.ascontiguousarray(reversed_view)
-
-    digest = content_hash(_ScopeA, arrays=(c_order,))
-    assert content_hash(_ScopeA, arrays=(f_order,)) == digest
+    digest = content_hash(_ScopeA, arrays=(numpy.ascontiguousarray(base),))
+    assert content_hash(_ScopeA, arrays=(numpy.asfortranarray(base),)) == digest
     assert content_hash(_ScopeA, arrays=(strided_view,)) == digest
-    assert content_hash(_ScopeA, arrays=(big_endian,)) == digest
-    assert content_hash(_ScopeA, arrays=(reversed_view,)) == content_hash(_ScopeA, arrays=(reversed_copy,))
+    assert content_hash(_ScopeA, arrays=(base.astype(">i4"),)) == digest
+    assert content_hash(_ScopeA, arrays=(reversed_view,)) == content_hash(_ScopeA, arrays=(numpy.ascontiguousarray(reversed_view),))
 
 
 def test_content_hash_distinguishes_array_shapes_zero_sizes_and_dtype_families() -> None:

@@ -17,7 +17,7 @@ from rasm.materials.baking.positions import SurfaceDomain
 from rasm.materials.baking.surfaces import BakeSettings, PlacedDesign
 from rasm.materials.designs.sources import Receiver
 from rasm.materials.designs.trees import DesignTree
-from rasm.materials.slots import assign_material
+from rasm.materials.slots import active_material, assign_material
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
@@ -76,8 +76,10 @@ class MaterialDesign(bpy.types.PropertyGroup):
     # --- [LOOKUP]
 
     @classmethod
-    def of(cls, material: bpy.types.Material, /) -> Outcome["MaterialDesign"]:
+    def of(cls, material: bpy.types.Material | bpy.types.Context, /) -> Outcome["MaterialDesign"]:
         """Reads the design settings of a material, or answers a fault where no enabled extension offers designs."""
+        if isinstance(material, bpy.types.Context):
+            return active_material(material).bind(cls.of)
         held = getattr(material, ATTRIBUTE, None)
         return Ok(held) if isinstance(held, MaterialDesign) else Error(Fault.of(Reason.ABSENT, material, "No enabled extension offers material designs", member=ATTRIBUTE))
 
@@ -88,11 +90,9 @@ class MaterialDesign(bpy.types.PropertyGroup):
         return found if found is not None and found.design_tree is not None else None
 
     @classmethod
-    def active(cls, context: bpy.types.Context, /) -> Outcome["MaterialDesign"]:
-        """Reads the design of the material an editor shows, or of the active object's material."""
-        shown = getattr(context, "material", None)
-        material = shown if isinstance(shown, bpy.types.Material) else context.active_object.active_material if context.active_object is not None else None
-        return present(context, "active material", material).bind(cls.of)
+    def tree_of(cls, source: bpy.types.Material | bpy.types.Context, /) -> Outcome[DesignTree]:
+        """Read the tree of a given material or the active one in an editor."""
+        return cls.of(source).bind(lambda held: held.required)
 
     @property
     def material(self) -> bpy.types.Material:
@@ -134,7 +134,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
             def worn(tree: DesignTree, /) -> Outcome[MaterialDesign]:
                 def held(material: bpy.types.Material, made: MaterialDesign, /) -> Outcome[MaterialDesign]:
                     made.tree = tree
-                    return assign_material(scope, receiver, material, slots=slots).bind(lambda _: cls.of(material))
+                    return assign_material(scope, receiver, material, slots=slots).map(lambda _: made)
 
                 made = bpy_call(tree, bpy.data.materials.new, name or tree.name) if like is None else copy_id(like)
                 return build_id(made, lambda material: cls.of(material).bind(partial(held, material)), scope)
@@ -143,7 +143,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
                 tree = Ok(design)
             else:
                 title = name or ("Material" if design.substance is None else design.substance.name)
-                tree = DesignTree.new(title, scope).bind(lambda made: made.place(design).map(lambda _: made))
+                tree = DesignTree.new(title, scope, design=design)
             return commit(tree.bind(worn), scope)
 
     def vary(self, receiver: bpy.types.Object, /) -> Outcome["MaterialDesign"]:

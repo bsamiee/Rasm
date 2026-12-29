@@ -126,7 +126,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-glass: Final = CompositorEffect(Glass, category="Creative", mix=Mix.RESULT, synonyms=("frosted glass", "glass blocks", "reeded glass", "refraction", "privacy glass", "window", "displace"))
+glass: Final = Glass.effect("frosted glass", "glass blocks", "reeded glass", "refraction", "privacy glass", "window", "displace", category="Creative")
 raindrops: Final = CompositorEffect(Raindrops, category="Camera & Lens", mix=Mix.RESULT, synonyms=("rain", "drops", "wet lens", "water drops", "droplets", "condensation"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from functools import reduce
 from math import log2, pi, radians
 from operator import mul
-from typing import Annotated, Final, override, TypeIs
+from typing import Annotated, Final, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -43,16 +43,16 @@ class CornerPin(msgspec.Struct, frozen=True, kw_only=True):
     """Corners of the picture pinned to four points, as onto a screen or a sign in another shot."""
 
     use: PanelToggle = False
-    top_left: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the top left corner in frame fractions")] = (0.0, 1.0)
-    top_right: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the top right corner in frame fractions")] = (1.0, 1.0)
-    bottom_right: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the bottom right corner in frame fractions")] = (1.0, 0.0)
-    bottom_left: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the bottom left corner in frame fractions")] = (0.0, 0.0)
+    top_left: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the top left corner in frame fractions")] = Quad().corners[0]
+    top_right: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the top right corner in frame fractions")] = Quad().corners[1]
+    bottom_right: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the bottom right corner in frame fractions")] = Quad().corners[2]
+    bottom_left: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place of the bottom left corner in frame fractions")] = Quad().corners[3]
 
     @property
     def quad(self) -> Option[Quad]:
         """The four stated points while the pin is on."""
-        match tuple(filter(stated_point, (self.top_left, self.top_right, self.bottom_right, self.bottom_left))):
-            case (top_left, top_right, bottom_right, bottom_left) if self.use is True:
+        match self.use, self.top_left, self.top_right, self.bottom_right, self.bottom_left:
+            case True, tuple(top_left), tuple(top_right), tuple(bottom_right), tuple(bottom_left):
                 return Some(Quad(corners=(top_left, top_right, bottom_right, bottom_left)))
             case _:
                 return NOTHING
@@ -159,11 +159,6 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def stated_point(corner: object, /) -> TypeIs[tuple[float, float]]:
-    """Whether a corner holds two numbers, as an entry's own value does, and no expression of a graph."""
-    return isinstance(corner, tuple)
 
 
 def pinned_rows(placed: PlacedEffect, /) -> Outcome[Mapping[Identifier, Value]]:

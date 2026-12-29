@@ -21,7 +21,6 @@ from rasm.compositing.panels.fields import FilePath
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, color_space
 from rasm.rasters.files.luts import LutFormat
@@ -85,14 +84,13 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Offers the look of the OCIO configuration, or its built-in form, beside the same compression under the limits set here."""
-        edges = (self.cyan, self.magenta, self.yellow)
-        cyan, magenta, yellow = (edge.limit for edge in edges)
-        cyan_threshold, magenta_threshold, yellow_threshold = (edge.threshold for edge in edges)
-        custom = transforms.gamut_compressed(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
+        custom = transforms.gamut_compressed(
+            inputs.color, limits=(self.cyan.limit, self.magenta.limit, self.yellow.limit), thresholds=(self.cyan.threshold, self.magenta.threshold, self.yellow.threshold), power=self.power
+        )
         return (
             reference(inputs.context.config, self.space)
             .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.context.config, transform, inputs.color))
-            .map(lambda expr: menu_switch(self.mode, {MenuItem.of(CompressionLimits.REFERENCE): expr, MenuItem.of(CompressionLimits.CUSTOM): custom}))
+            .map(lambda expr: menu_switch(self.mode, {CompressionLimits.REFERENCE: expr, CompressionLimits.CUSTOM: custom}))
         )
 
 

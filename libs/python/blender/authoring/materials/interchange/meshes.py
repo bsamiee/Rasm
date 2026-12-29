@@ -1,6 +1,6 @@
 """Read and author the UV charts and tangent frames of USD meshes bound to a material."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from functools import cache
 from importlib import import_module
 from itertools import accumulate, count, pairwise
@@ -68,8 +68,7 @@ class BoundMeshes(Receiver, frozen=True, kw_only=True):
     def unit_square(self, chart: str, /) -> Placement:
         """Maps the chart's range, widened to hold the unit square, onto the unit square."""
         primvars = (geom.PrimvarsAPI(usd.Stage.GetPrimAtPath(self.stage, path)).FindPrimvarWithInheritance(chart) for path in self.paths)
-        laid = (primvar.ComputeFlattened(time) for primvar in primvars for time in sample_times(primvar.GetTimeSamples(), include_default=True))
-        corners = numpy.concatenate((((0.0, 0.0), (1.0, 1.0)), *(numpy.asarray(uv, dtype=numpy.float64) for uv in laid if uv is not None and len(uv))))
+        corners = numpy.concatenate((((0.0, 0.0), (1.0, 1.0)), *(uv for primvar in primvars for _, uv in _samples(primvar) if uv.size)))
         low, extent = corners.min(axis=0), numpy.ptp(corners, axis=0)
         return Placement.of(chart, numpy.diag(1.0 / extent), -low / extent)
 
@@ -83,9 +82,8 @@ class BoundMeshes(Receiver, frozen=True, kw_only=True):
         for target in targets:
             original = target.FindPrimvarWithInheritance(placement.chart)
             placed = target.CreatePrimvar(name, original.GetTypeName(), original.GetInterpolation())
-            for time in sample_times(original.GetTimeSamples(), include_default=True):
-                if (uv := original.ComputeFlattened(time)) is not None:
-                    placed.Set(vt.Vec2fArray.FromNumpy((numpy.asarray(uv) @ placement.linear.T + placement.offset).astype(numpy.float32)), time)
+            for time, uv in _samples(original):
+                placed.Set(vt.Vec2fArray.FromNumpy((uv @ placement.linear.T + placement.offset).astype(numpy.float32)), time)
         return name
 
 
@@ -94,14 +92,19 @@ class BoundMeshes(Receiver, frozen=True, kw_only=True):
 # --- [CHARTS]
 
 
+def _samples(primvar: object, /) -> Iterable[tuple[object, NDArray[numpy.float64]]]:
+    times = sample_times(geom.Primvar.GetTimeSamples(primvar), include_default=True)
+    return ((time, numpy.asarray(uv, numpy.float64)) for time in times if (uv := geom.Primvar.ComputeFlattened(primvar, time)) is not None)
+
+
 def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:
     """Lists authored samples in order, keeping a default for static attributes and primvars."""
     authored = tuple(map(usd.TimeCode, sorted(set(times))))
     return (usd.TimeCode.Default(), *authored) if include_default or not authored else authored
 
 
-def _only[T](found: set[T], default: T, /) -> T:
-    """Reads what a set holds alone."""
+def _only[T, D](found: Collection[T], default: D, /) -> T | D:
+    """Reads the sole member of a collection, falling back when it has none or several."""
     return next(iter(found)) if len(found) == 1 else default
 
 
@@ -122,14 +125,14 @@ def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]
 
     def shared(prims: tuple[object, ...], /) -> BoundMeshes:
         """Keeps what all of some meshes share."""
-        meshes, paths = tuple(map(drawn, prims)), tuple(dict.fromkeys(map(usd.Prim.GetPath, prims)))
+        bound = dict.fromkeys(prims)
+        meshes, paths = tuple(map(drawn, bound)), tuple(map(usd.Prim.GetPath, bound))
 
         def tangents(chart: str, /) -> tuple[str, str]:
-            match tuple({authored(editable_mesh(stage, path), chart) for path in paths}):
-                case (names,):
-                    return names
-                case _:
-                    raise MaterialXError(chart, "no tangent primvars shared by every mesh")
+            names = _only({authored(editable_mesh(stage, path), chart) for path in paths}, None)
+            if names is None:
+                raise MaterialXError(chart, "no tangent primvars shared by every mesh")
+            return names
 
         return BoundMeshes(
             stage=stage,
@@ -184,9 +187,9 @@ def drawn_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed
         return "st" if renamed and chart in active else chart if chart in names else tf.MakeValidIdentifier(chart)
 
     charts = {uv.name: name for mesh in meshes for uv in mesh.uv_layers for name in (primvar(uv.name),) if name in names}
-    primary = {"st"} if renamed else {name for chart, name in charts.items() if chart in active} or (names if len(names) == 1 else {""})
+    primary = {"st"} if renamed else {charts[chart] for chart in active & charts.keys()} or names
     densities = {charts[chart]: density for mesh in meshes for chart, density in uv_densities(mesh).items() if chart in charts}
-    return Receiver(charts={name: name for name in names} | charts, primary=_only(set(primary), ""), densities=densities, bounds=_only(set(map(texture_box, meshes)), None))
+    return Receiver(charts={name: name for name in names} | charts, primary=_only(primary, ""), densities=densities, bounds=_only(set(map(texture_box, meshes)), None))
 
 
 # --- [TANGENTS]
@@ -210,7 +213,8 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
     uv = primvars.FindPrimvarWithInheritance(chart)
     if not uv or mesh.GetOrientationAttr().Get() != geom.Tokens.rightHanded:
         raise MaterialXError(path, chart, "unavailable UV tangent basis")
-    pairs = ((f"{chart}_tangent_{index}", f"{chart}_bitangent_{index}") for index in count())
+    fields = "tangent", "bitangent"
+    pairs = (tuple(f"{chart}_{field}_{index}" for field in fields) for index in count())
     names = next(pair for pair in pairs if not any(map(primvars.HasPrimvar, pair)))
     ports = tuple(primvars.CreatePrimvar(name, sdf.ValueTypeNames.Vector3fArray, geom.Tokens.faceVarying) for name in names)
     attributes = (mesh.GetFaceVertexIndicesAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetPointsAttr(), mesh.GetNormalsAttr())
@@ -228,14 +232,14 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
             if normals is not None and len(normals):
                 native.normals_split_custom_set(corner_values(normals, mesh.GetNormalsInterpolation(), corners, counts).tolist())
             native.calc_tangents(uvmap=layer.name)
-            for port, field in zip(ports, ("tangent", "bitangent"), strict=True):
+            for port, field in zip(ports, fields, strict=True):
                 vectors = numpy.empty((len(corners), 3), dtype=numpy.float32)
                 native.loops.foreach_get(field, vectors.ravel())
                 port.Set(vt.Vec3fArray.FromNumpy(vectors), time)
 
     for time in sample_times(time for attribute in (*attributes, uv) for time in attribute.GetTimeSamples()):
         author(time)
-    return names
+    return names[0], names[1]
 
 
 def corner_values(values: object, interpolation: str, corners: object, counts: object, /) -> NDArray[numpy.float32]:

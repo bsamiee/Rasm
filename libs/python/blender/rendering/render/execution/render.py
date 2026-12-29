@@ -177,23 +177,7 @@ def render(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespa
     Returns:
         Every file the scene's output and its File Output nodes wrote, or the faults of a render, a path or `finished`.
     """
-    return run_render_steps(render_steps(scene, call, namespace=namespace, finished=finished))
-
-
-def render_steps(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
-    """Renders as `render` does, asking for each run of Blender's own."""
-    part = call or RenderCall()
-    run = partial(_rendered, scene, part, namespace, finished)
-
-    def entered() -> RenderSteps[tuple[Written, ...]]:
-        with render_overrides(scene, part) as ready:
-            spans = ready.bind(lambda _: part.spans(scene))
-            groups = yield from continued(
-                spans, lambda held: within(partial(render_context, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run)))
-            )
-            return groups.map(lambda found: tuple(chain.from_iterable(found)))
-
-    return within(lambda: bpy.context.temp_override(scene=scene), entered())
+    return run_render_steps(NATIVE_RENDERER.steps(scene, call, namespace=namespace, finished=finished))
 
 
 def run_render_steps[T](steps: RenderSteps[T], /) -> Outcome[T]:
@@ -420,11 +404,7 @@ def framed_region(scope: ExitStack, settings: bpy.types.RenderSettings, region: 
 
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:
     """Answers whether a compositor node reads a scene render: a Render Layers node, or a Cryptomatte node sourcing the render."""
-    match node:
-        case bpy.types.CompositorNodeRLayers() | bpy.types.CompositorNodeCryptomatteV2(source="RENDER"):
-            return True
-        case _:
-            return False
+    return isinstance(node, bpy.types.CompositorNodeRLayers) or (isinstance(node, bpy.types.CompositorNodeCryptomatteV2) and node.source == "RENDER")
 
 
 def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
@@ -451,7 +431,19 @@ class NativeRenderer(Renderer):
 
     @override
     def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
-        return render_steps(scene, call, namespace=namespace, finished=finished)
+        """Render with native overrides, yielding each invocation of Blender's renderer."""
+        part = call or RenderCall()
+        run = partial(_rendered, scene, part, namespace, finished)
+
+        def entered() -> RenderSteps[tuple[Written, ...]]:
+            with render_overrides(scene, part) as ready:
+                spans = ready.bind(lambda _: part.spans(scene))
+                groups = yield from continued(
+                    spans, lambda held: within(partial(render_context, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run)))
+                )
+                return groups.map(lambda found: tuple(chain.from_iterable(found)))
+
+        return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
 NATIVE_RENDERER: Final = NativeRenderer()
@@ -459,6 +451,7 @@ NATIVE_RENDERER: Final = NativeRenderer()
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "NATIVE_RENDERER",
     "FrameFinished",
     "NativeRender",
     "RenderCall",
@@ -472,7 +465,6 @@ __all__ = [
     "render_job_steps",
     "render_overrides",
     "render_scope",
-    "render_steps",
     "rendered_scenes",
     "run_render_steps",
 ]

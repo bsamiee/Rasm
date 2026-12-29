@@ -56,7 +56,20 @@ _WIRED: Final = frozenset({
 _HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy", "haze_within", "haze_lean"})
 HIGHLIGHT: Final = _HAZE | {"slope_variance", "slope_covariance", "specular_roughness"}
 """What one highlight that stands for the core and the haze of a surface holds already."""
-_RELIEF: Final = frozenset({"height", "coat_height", "slope", "coat_slope", "slope_variance", "coat_slope_variance", "slope_covariance", "coat_slope_covariance", COVERAGE})
+_RELIEF: Final = frozenset({COVERAGE, *(f"{layer}{field}" for layer in ("", "coat_") for field in ("height", "slope", "slope_variance", "slope_covariance"))})
+_HIGHLIGHTS: Final = MappingProxyType({
+    "resolved_": ("specular_roughness", "anisotropy", ""),
+    "coat_resolved_": ("coat_roughness", "coat_anisotropy", "coat_"),
+    "haze_resolved_": ("haze_roughness", "haze_anisotropy", ""),
+    "joined_": ("specular_roughness", "anisotropy", ""),
+})
+SLOPES: Final = MappingProxyType({f"geometry_{layer}normal": f"{layer}slope" for layer in ("", "coat_")})
+STORED: Final = MappingProxyType({
+    "color": "base_color",
+    **SLOPES,
+    **{f"{lobe}roughness": width for lobe, (width, _, _) in _HIGHLIGHTS.items()},
+    **{f"{lobe.removesuffix('resolved_')}direction": moment for lobe, (_, moment, _) in _HIGHLIGHTS.items()},
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -74,6 +87,11 @@ class Window(msgspec.Struct, frozen=True):
         """Cuts a raster of `shape` rows and columns into windows of at most `side`, from the top row by row."""
         rows, columns = shape
         return tuple(cls(left, top, min(side[1], columns - left), min(side[0], rows - top)) for top in range(0, rows, side[0]) for left in range(0, columns, side[1]))
+
+    def fitted(self, texels: int | None, /) -> tuple[int, int]:
+        """Rows and columns at native size or with the longer side reduced to at most the given texels."""
+        scale = 1.0 if texels is None else min(1.0, texels / max(self.width, self.height))
+        return max(1, round(self.height * scale)), max(1, round(self.width * scale))
 
     def texels(self, step: int = 1, /) -> "tuple[slice[int, int, int], slice[int, int, int]]":
         """Rows and columns of a raster under this window, or the middle of each square of `step` texels."""
@@ -117,7 +135,8 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
         read = _WIRED | _HAZE | (_RELIEF - {"slope", "coat_slope"}) | {"thickness"}
         fed = {channel.exchange for channel in listing.properties if channel.inputs}
         parents = {parent for name, (parent, _) in listing.subchannels.items() if name in fed}
-        return tuple(name for name in listing.stored if name in read | fed | parents or name.startswith(("sheet_", "reverse_")))
+        required = read | fed | parents
+        return tuple(name for name in listing.stored if name in required or name.startswith(("sheet_", "reverse_")))
 
 
 class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
@@ -145,11 +164,12 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         """Rows and columns of the bake, including a completely uniform raster."""
         return self.shape or max((plane.shape[:2] for plane in self.values.values()), default=(1, 1))
 
-    def sampled(self, name: str, /) -> Plane | None:
-        """Finds a stated property, a lane of a packed one included, or `None` for one that `maps[name]` forms or takes from an untouched surface."""
-        match self.values.get(name), self.listing.subchannels.get(name):
-            case None, (parent, lanes) if parent in self.values:
-                return self.values[parent][..., lanes]
+    def sampled(self, name: str, /, *, source: Mapping[str, Plane] | None = None) -> Plane | None:
+        """Reads a property or its packed lanes from the given planes, by default the bake itself."""
+        planes = self.values if source is None else source
+        match planes.get(name), self.listing.subchannels.get(name):
+            case None, (parent, lanes) if parent in planes:
+                return planes[parent][..., lanes]
             case plane, _:
                 return plane
 
@@ -162,13 +182,8 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def reach(self, name: str, /) -> Plane:
         """Least and most of each lane of a property over the whole surface."""
-        match self.limits.get(name), self.listing.subchannels.get(name):
-            case None, (parent, lanes) if parent in self.limits:
-                return self.limits[parent][:, lanes]
-            case None, _:
-                return extremes(self[name])
-            case numpy.ndarray() as stated, _:
-                return stated
+        ends = self.sampled(name, source=self.limits)
+        return extremes(self[name]) if ends is None else ends
 
     @property
     def surveyed(self) -> Self:
@@ -276,16 +291,17 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         def joined(body: Plane, metal: Plane, /) -> Plane:
             return body if numpy.array_equal(body, metal) or not metalness.any() else body + metalness * (metal - body)
 
-        def highlight(lobe: str, /) -> tuple[Plane, Plane]:
-            width, moment = _HIGHLIGHTS[lobe](self)
+        up = numpy.array((1.0, -1.0), numpy.float32)
+
+        def axis(moment: Plane, /) -> Plane:
             if not moment.any():
-                return width, numpy.zeros((1, 1, 2), numpy.float32)
+                return numpy.zeros((1, 1, 2), numpy.float32)
             strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1, keepdims=True), 1.0 - 2.0**-12)
             narrowed = numpy.sqrt(1.0 - strength**2)
             stretch = 2.0 * strength / (1.0 + strength + narrowed)
-            return width, moment / numpy.maximum(strength, tiny) * stretch * numpy.array((1.0, -1.0), numpy.float32)
+            return numpy.asarray(moment / numpy.maximum(strength, tiny) * stretch * up, dtype=moment.dtype)
 
-        (specular, along), (coat, across), (wide, crossed) = map(highlight, ("resolved_", "coat_resolved_", "haze_resolved_"))
+        (specular, along), (coat, across), (wide, crossed) = (_highlight(lobe, self) for lobe in ("resolved_", "coat_resolved_", "haze_resolved_"))
         optical, densest = (-numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) for color in (self["transmission_color"], self.reach("transmission_color")[0]))
         clearing = 1.0 / max(1.0, float((self.reach("scattering")[1] * densest).max()), float(densest.max()) / -math.log(1e-5))
         span = numpy.where(given["transmission_depth"] > 0.0, numpy.float32(clearing), numpy.float32(1.0))
@@ -316,15 +332,14 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
         flashes = self.flashes
-        up = numpy.array((1.0, -1.0), numpy.float32)
         lean = self["fuzz_lean"] * up
         spread = beside(-self["spread_slope"] * up, one)
         carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | _HAZE
         return OpenPBR(
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
-            axes={"specular": along, "coat": across, "haze": crossed},
+            axes={"specular": axis(along), "coat": axis(across), "haze": axis(crossed)},
             haze=beside(share, wide) if share.any() or flashes else numpy.zeros((1, 1, 4), numpy.float32),
-            flash=_flash(self, lights) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
+            flash=_flash(self, wide, crossed, lights) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
             fluorescence=self["fluorescence"],
             fluorescence_band=self["fluorescence_band"] * 1e-6,
             metamerism=self["metamerism"],
@@ -337,7 +352,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def joined(self) -> Self:
         """The same surface with one highlight, which holds its haze and the relief a texel hides, for a reader that has no other place for them."""
-        width, moment = _joined(self)
+        width, moment = _highlight("joined_", self)
         hidden = {name: numpy.array([[self.listing.channels[name].unformed]], numpy.float32) for name in HIGHLIGHT}
         held = {**hidden, "base_color": beside(self.returned, numpy.ones((1, 1, 1), numpy.float32)), "specular_roughness": width, "anisotropy": moment}
         return msgspec.structs.replace(self, values={**self.values, **held}, limits={name: reach for name, reach in self.limits.items() if name not in held})
@@ -579,7 +594,7 @@ def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
     return (share - inside) / numpy.maximum(1.0 - inside, numpy.finfo(numpy.float32).tiny) if inside.any() else share
 
 
-def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, float] | None], ...], /) -> Plane:
+def _flash(maps: MaterialMaps, width: Plane, moment: Plane, lights: tuple[tuple[float, tuple[float, float, float] | None], ...], /) -> Plane:
     """States the light that fibers or layers inside the body send out through its face.
 
     The face turns back what meets it aslant, so a wide flash sends out less of itself than a narrow one. A rough face scatters
@@ -590,7 +605,6 @@ def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, fl
         Its color, its share of what the body returns, the way it faces and how much of it comes through a coat.
     """
     body, haze, index, coated = maps["base_color"], maps["haze"], maps["specular_ior"], maps["coat_color"][..., 3:]
-    width, moment = _HIGHLIGHTS["haze_resolved_"](maps)
     spread = 2.0 * index**3 * width**4
     leaving = 1.0 / numpy.sqrt((1.0 + spread) ** 2 - (numpy.linalg.norm(moment, axis=-1, keepdims=True) * spread) ** 2)
     bare, covered = (numpy.exp(-7.5 * maps["specular_roughness"] ** 2 * numpy.abs(index / outside - 1.0)) for outside in (1.0, maps["coat_ior"]))
@@ -618,7 +632,7 @@ def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, fl
     level = sum(power for power, _ in lights)
     lit = sum((power / level) * reached(direction) for power, direction in lights) if level > 0.0 else reached(None)
     share = haze[..., 3:] * maps["haze_within"] * leaving * total * lit
-    leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * index * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
+    leaned = maps["geometry_normal"] + beside(lean * index, numpy.zeros((1, 1, 1), numpy.float32))
     return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, unit_vectors(leaned), through / numpy.where(total > 0.0, total, 1.0))
 
 
@@ -640,34 +654,35 @@ def _normal(layer: str, maps: MaterialMaps, /) -> Plane:
     return unit_vectors(facing)
 
 
-def _highlight(roughness: str, moment: str, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
-    return _resolved(maps[roughness] ** 4, maps[moment], layer, maps)
-
-
-def _joined(maps: MaterialMaps, /) -> tuple[Plane, Plane]:
-    """One highlight that stands for the sharp core and the haze around it, for a reader that has one."""
-    share = _faced(maps["haze"][..., :3].mean(axis=-1, keepdims=True), maps)
-    own, other = (1.0 - share) * maps["specular_roughness"] ** 4, share * maps["haze_roughness"] ** 4
-    power = own + other
-    return _resolved(power, (own * maps["anisotropy"] + other * maps["haze_anisotropy"]) / numpy.where(power > 0.0, power, 1.0), "", maps)
-
-
-def _resolved(power: Plane, moment: Plane, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
-    """Roughness and moment of a highlight, stated as the fourth power of its own, widened by the relief a texel hides."""
-    whole, leaning = power + maps[f"{layer}slope_variance"], power * moment + maps[f"{layer}slope_covariance"]
+def _highlight(lobe: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
+    """Widens a highlight by unresolved relief, combining the core and haze by reflected power for a single-lobe reader."""
+    width, moment, layer = _HIGHLIGHTS[lobe]
+    power, weighted = maps[width] ** 4, maps[moment]
+    if lobe == "joined_":
+        share = _faced(maps["haze"][..., :3].mean(axis=-1, keepdims=True), maps)
+        own, haze = (1.0 - share) * power, share * maps["haze_roughness"] ** 4
+        power = own + haze
+        weighted = (own * weighted + haze * maps["haze_anisotropy"]) / numpy.where(power > 0.0, power, 1.0)
+    whole, leaning = power + maps[f"{layer}slope_variance"], power * weighted + maps[f"{layer}slope_covariance"]
     most = numpy.maximum(whole, numpy.linalg.norm(leaning, axis=-1, keepdims=True))
     return numpy.minimum(whole, 1.0) ** 0.25, leaning / numpy.where(most > 0.0, most, 1.0)
 
 
-def _direction(highlight: Callable[[MaterialMaps], tuple[Plane, Plane]], maps: MaterialMaps, /) -> Plane:
+def _direction(lobe: str, maps: MaterialMaps, /) -> Plane:
     """Strength of a stretched highlight and its angle in radians with y up."""
-    _, moment = highlight(maps)
+    _, moment = _highlight(lobe, maps)
     strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1), 1.0)
     turn = numpy.where(strength > 0.0, -0.5 * numpy.arctan2(moment[..., 1], moment[..., 0]), 0.0)
     return numpy.stack((1.0 - numpy.sqrt((1.0 - strength) / (1.0 + strength)), turn), axis=-1)
 
 
 # --- [PLANES]
+
+
+def averaged(plane: Plane | NDArray[numpy.bool], times: int, /) -> Plane:
+    """Averages each complete square of texels into one sample, leaving out partial squares."""
+    rows, columns, lanes = plane.shape[0] // times, plane.shape[1] // times, plane.shape[2]
+    return numpy.asarray(plane, numpy.float32) if times == 1 else plane[: rows * times, : columns * times].reshape(rows, times, columns, times, lanes).mean(axis=(1, 3), dtype=numpy.float32)
 
 
 def beside(*planes: Plane, shape: tuple[int, int] = (1, 1)) -> Plane:
@@ -711,18 +726,11 @@ def _limits_text(limits: Mapping[str, Plane], /) -> str:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_HIGHLIGHTS: Final[Mapping[str, Callable[[MaterialMaps], tuple[Plane, Plane]]]] = MappingProxyType({
-    "resolved_": partial(_highlight, "specular_roughness", "anisotropy", ""),
-    "coat_resolved_": partial(_highlight, "coat_roughness", "coat_anisotropy", "coat_"),
-    "haze_resolved_": partial(_highlight, "haze_roughness", "haze_anisotropy", ""),
-    "joined_": _joined,
-})
 _DERIVED: Final[Mapping[str, Callable[[MaterialMaps], Plane]]] = MappingProxyType({
     "color": _color,
-    "geometry_normal": partial(_normal, ""),
-    "geometry_coat_normal": partial(_normal, "coat_"),
-    **{f"{lobe}roughness": lambda maps, highlight=highlight: highlight(maps)[0] for lobe, highlight in _HIGHLIGHTS.items()},
-    **{f"{lobe.removesuffix('resolved_')}direction": partial(_direction, highlight) for lobe, highlight in _HIGHLIGHTS.items()},
+    **{name: partial(_normal, slope.removesuffix("slope")) for name, slope in SLOPES.items()},
+    **{f"{lobe}roughness": lambda maps, lobe=lobe: _highlight(lobe, maps)[0] for lobe in _HIGHLIGHTS},
+    **{f"{lobe.removesuffix('resolved_')}direction": partial(_direction, lobe) for lobe in _HIGHLIGHTS},
 })
 
 # --- [EXPORTS] --------------------------------------------------------------------------

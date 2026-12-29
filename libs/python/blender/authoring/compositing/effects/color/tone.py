@@ -25,7 +25,6 @@ from rasm.nodes.expressions.conditions import menu_switch, where
 from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational
@@ -172,7 +171,8 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     @property
     def whitening(self) -> Drago | Reinhard | Hable | None:
         """Chosen curve where it has a scene white."""
-        return next((held for curve, held in ((Curve.LOGARITHMIC, self.logarithmic), (Curve.REINHARD, self.reinhard), (Curve.HABLE, self.hable)) if curve == self.curve), None)
+        whites: Mapping[Curve, Drago | Reinhard | Hable] = {Curve.LOGARITHMIC: self.logarithmic, Curve.REINHARD: self.reinhard, Curve.HABLE: self.hable}
+        return whites.get(self.curve) if isinstance(self.curve, Curve) else None
 
     @property
     @override
@@ -196,18 +196,18 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         }
 
         def shaped(channels: Expr) -> Expr:
-            return menu_switch(self.curve, {MenuItem.of(choice): combine_xyz(*(response(channels[axis]) for axis in AXES)) for choice, response in responses.items()})
+            return menu_switch(self.curve, {choice: combine_xyz(*(response(channels[axis]) for axis in AXES)) for choice, response in responses.items()})
 
         return rendering_basis(inputs.context.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
         """Measures the chosen curve's scene white in the entering image, a black one leaving it as stated."""
-
-        def entered(stops: float | None) -> Option[Prepared]:
-            return NOTHING if stops is None else Some({item_key(self.curve, "white"): stops})
-
-        return pixels(stage.image).bind(partial(scene_white, stage.config)).map(entered) if self.has_preparation else Ok(NOTHING)
+        white = self.whitening
+        if self.measure_white is not True or white is None:
+            return Ok(NOTHING)
+        key = item_key(self.curve, type(white).white)
+        return pixels(stage.image).bind(partial(scene_white, stage.config)).map(lambda stops: NOTHING if stops is None else Some({key: stops}))
 
     def whitened(self, stops: float, /) -> Outcome[Self]:
         """Returns the record with the chosen curve's scene white in stops from 1.0, refusing a curve without one."""
@@ -377,7 +377,7 @@ tone_curve: Final = measuring(
         mix=Mix.STRAIGHT,
         pointwise=True,
         synonyms=("tone curve", "tonemap", "filmic", "sigmoid", "drago", "reinhard", "hable", "uncharted", "piecewise", "rolloff", "highlights", "shoulder", "toe"),
-        main=("sigmoid", "contrast"),
+        main=(ToneCurve.sigmoid, Sigmoid.contrast),
     ),
     measure_scene_white,
 )

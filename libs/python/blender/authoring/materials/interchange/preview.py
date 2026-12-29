@@ -13,7 +13,7 @@ from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
 from MaterialX.PyMaterialXGenShader import getUdimCoordinates
 from msgspec import Struct
-from msgspec.structs import astuple, replace
+from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -21,6 +21,7 @@ import PyOpenColorIO
 from scipy.ndimage import map_coordinates
 
 from rasm.materials.interchange.meshes import BoundMeshes, CANDELA, Placement
+from rasm.materials.interchange.trees import NODE_RECORD
 from rasm.materials.interchange.values import interchange_space
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES
@@ -360,7 +361,7 @@ class Reduction:
             for tile, path in self.pictures.tiles(image.file).items():
                 at = uv - _corner(tile)
                 inside = ((at >= 0.0) & (at < 1.0)).all(axis=-1) if tile else numpy.ones(uv.shape[:-1], bool)
-                held[inside] = _resampled(self.pictures.pixels(path, _space(image)), at, image)[inside]
+                held[inside] = _resampled(self.pictures.pixels(path, _space(image)), at[inside], image)
             return held
 
         def extent(image: SampledImage, lying: Placement | None, /) -> NDArray[numpy.float64]:
@@ -397,8 +398,7 @@ class Reduction:
 
 
 def _wrapped(modes: tuple[str, str], /) -> tuple[str, str]:
-    u, v = (ADDRESS_MODES[mode][1] for mode in modes)
-    return u, v
+    return ADDRESS_MODES[modes[0]][1], ADDRESS_MODES[modes[1]][1]
 
 
 def _corner(tile: str, /) -> Samples:
@@ -413,7 +413,7 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, told: 
     """Authors a Preview Surface under a material prim, images it needs beside the stage, `told` hearing what it leaves out or shows only nearly and why."""
     plain, scale, values = document.copy(), meshes.world_scale, dict[str, tuple[float, ...] | Sample]()
     plain.setDataLibrary(data_library())
-    plain.flattenSubgraphs("", lambda node: (held := node.getNodeDef()) is not None and held.hasAttribute("blender_node"))
+    plain.flattenSubgraphs("", lambda node: (held := node.getNodeDef()) is not None and held.hasAttribute(NODE_RECORD))
     worn, pictures = plain.getMaterialNodes()[0], pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
 
     def added(appearance: Callable[[Read], dict[str, Samples]], unlike: Iterable[tuple[TextureReason, str]], /) -> None:
@@ -479,14 +479,8 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
             shade.Shader(built).GetInput("file").GetAttr().SetColorSpace(image.space)
         return built
 
-    samples = {name: value for name, value in values.items() if isinstance(value, Sample)}
-    linked = {
-        name: read(held, output)
-        for alike in grouped((astuple(sample)[:5], (name, sample)) for name, sample in samples.items()).values()
-        for adjustments, links in _shared(dict(alike))
-        for held in (texture(alike[0][1], adjustments),)
-        for name, output in links.items()
-    }
+    samples = grouped(((sample.asset, sample.placement, sample.space, sample.wrap, sample.border), (name, sample)) for name, sample in values.items() if isinstance(sample, Sample))
+    linked = {name: read(held, output) for alike in samples.values() for adjustments, links in _shared(alike) for held in (texture(alike[0][1], adjustments),) for name, output in links.items()}
     constants = {name: value if len(value) == 3 else value[0] for name, value in values.items() if not isinstance(value, Sample) and value != tuple(_usual(name))}
     presence = {"opacityMode": "presence"} if "opacity" in constants.keys() | linked.keys() else {}
     surface = shade.Shader(shader(_PREVIEW, "surface", **constants, **linked, **presence))
@@ -502,7 +496,7 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
         material.CreateDisplacementOutput().ConnectToSource(read(surface, "displacement"))
 
 
-def _shared(samples: Mapping[str, Sample], /) -> tuple[tuple[dict[int, tuple[float, float]], dict[str, str]], ...]:
+def _shared(samples: Iterable[tuple[str, Sample]], /) -> tuple[tuple[dict[int, tuple[float, float]], dict[str, str]], ...]:
     """Shares a texture shader among inputs whose channels of one image agree on scale and shift, each by the output it reads."""
 
     def placed(nodes: tuple[tuple[dict[int, tuple[float, float]], dict[str, str]], ...], row: tuple[str, Sample], /) -> tuple[tuple[dict[int, tuple[float, float]], dict[str, str]], ...]:
@@ -513,7 +507,7 @@ def _shared(samples: Mapping[str, Sample], /) -> tuple[tuple[dict[int, tuple[flo
         ((held, links),) = nodes[index : index + 1] or (({}, {}),)
         return (*nodes[:index], ({**held, **used}, {**links, name: output}), *nodes[index + 1 :])
 
-    return reduce(placed, samples.items(), ())
+    return reduce(placed, samples, ())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -21,6 +21,7 @@ from rasm.addons.gizmos import Gizmo, GizmoGroup, TargetHandler
 from rasm.addons.layout.buttons import Button
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
@@ -35,7 +36,7 @@ from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.image_data.pixels import write_pixels
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.rasters.files.buffers import reduced
-from rasm.rasters.files.images import DisplayPart, read_display_part
+from rasm.rasters.files.images import DisplayPart
 from rasm.records.faults import combined, Outcome
 from rasm.records.progress import continued, threaded
 from rasm.records.transactions import commit
@@ -140,13 +141,6 @@ class MarkedPhotograph:
             self.extent, self.relative_focal_length, self.cropped = (0, 0), 0.0, False
 
 
-class Marking(msgspec.Struct, frozen=True, eq=False):
-    """The photograph shown to be marked, with what finds its settings, wherever an undo has put them."""
-
-    image: IdReference[bpy.types.Image]
-    find: Callable[[], Outcome[MarkedPhotograph]]
-
-
 class MarkChoice(bpy.types.PropertyGroup):
     """Photograph to mark, by its place among those of a material."""
 
@@ -154,13 +148,18 @@ class MarkChoice(bpy.types.PropertyGroup):
     use_whole: Annotated[bool, bpy.props.BoolProperty(name="Whole Photograph", description="Take the whole photograph again, with every color", options={"HIDDEN", "SKIP_SAVE"})]
 
 
+type Photograph = Callable[[Call[MarkChoice]], tuple[Outcome[Path], Callable[[], Outcome[MarkedPhotograph]]]]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [COMMANDS]
 
 
-def mark_photograph(addon: Addon, context: bpy.types.Context, file: Outcome[Path], find: Callable[[], Outcome[MarkedPhotograph]], /, *, whole: bool = False) -> Outcome[OperatorResult]:
-    """Shows a photograph upright in an Image Editor, with handles on what `find` holds of it, or takes its marks away. The image is of this session, and no file saves it."""
+def mark_photograph(source: Photograph, call: Call[MarkChoice], /) -> Outcome[OperatorResult]:
+    """Show the photograph in an Image Editor. Drag the corners around a rectangle on the surface and draw a line over a known length to correct perspective and scale."""
+    addon, context = call.addon, call.context
+    file, find = source(call)
 
     def pictured(codes: NDArray[numpy.uint8], name: str, scope: ExitStack, /) -> Outcome[bpy.types.Image]:
         rows, columns, _ = codes.shape
@@ -180,24 +179,26 @@ def mark_photograph(addon: Addon, context: bpy.types.Context, file: Outcome[Path
         open_one = editor.bind(EditorState(root=bpy.types.SpaceImageEditor, values={"image": image}).applied)
         return open_one.map(lambda _: image).or_else_with(lambda _: show_image(context, image))
 
-    def marked(path: Path, held: MarkedPhotograph, picture: tuple[DisplayPart, NDArray[numpy.uint8]], /) -> Outcome[OperatorResult]:
-        part, codes = picture
+    def marked(path: Path, held: MarkedPhotograph, part: DisplayPart, /) -> Outcome[OperatorResult]:
         with ExitStack() as scope:
-            shown = commit(pictured(codes, path.name, scope).bind(brought), scope)
+            shown = commit(pictured(part.codes, path.name, scope).bind(brought), scope)
         for image in shown.to_option().to_list():
-            before, MARKING[addon][:] = tuple(MARKING[addon]), (Marking(IdReference.of(image), find),)
-            seq.iter(bpy.data.images.remove)(old for marking in before for old in marking.image.resolve().to_option().to_list())
+            session = MARKING[addon]
+            seq.iter(bpy.data.images.remove)(IdReference.live(session).values())
+            session.clear()
+            session[IdReference.of(image)] = find
             held.extent, held.relative_focal_length = part.size, part.relative_focal_length or 0.0
             held.measure()
         return shown.map(lambda _: Finished())
 
-    if whole:
+    if call.properties.use_whole:
         return find().map(lambda held: held.unmark()).map(lambda _: Finished())
-    return file.bind(lambda path: combined(find(), read_display_part(path)).bind(partial(marked, path)))
+    return file.bind(lambda path: combined(find(), DisplayPart.read(path)).bind(partial(marked, path)))
 
 
-def read_photograph_colors(addon: Addon, file: Outcome[Path], find: Callable[[], Outcome[MarkedPhotograph]], /) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Lists the colors of what is marked, by falling share, all of them counted."""
+def read_photograph_colors(source: Photograph, call: Call[MarkChoice], /) -> Generator[float, None, Outcome[OperatorResult]]:
+    """List the surface colors by area so you can exclude objects such as cars or patches of sky."""
+    addon, (file, find) = call.addon, source(call)
 
     def measuring(library: MaterialLibrary, path: Path, part: SurfacePart, /) -> Generator[float, None, Outcome[Appearance]]:
         yield 0.0
@@ -222,9 +223,8 @@ def read_photograph_colors(addon: Addon, file: Outcome[Path], find: Callable[[],
 
 def _marked(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[MarkedPhotograph]]:
     """Finds the settings of the photograph an Image Editor shows, none for any other picture."""
-    shown = shown_image(context.space_data).map(IdReference.of)
-    found = next((marking for marking in MARKING[addon] if shown == Some(marking.image)), None)
-    return Ok(NOTHING) if found is None else found.find().map(Some)
+    find = shown_image(context.space_data).map(IdReference.of).map(MARKING[addon].get).to_optional()
+    return Ok(NOTHING) if find is None else find().map(Some)
 
 
 def _quad(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[QuadEdit]]:
@@ -290,7 +290,7 @@ def draw_marks(layout: bpy.types.UILayout, context: bpy.types.Context, addon: Ad
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-MARKING: Final = Resource[list[Marking]](made=lambda _: nullcontext([]), renewed=lambda _: [])
+MARKING: Final = Resource[dict[IdReference[bpy.types.Image], Callable[[], Outcome[MarkedPhotograph]]]](made=lambda _: nullcontext({}), renewed=lambda _: {})
 """The photograph shown to be marked in this session, none once another file opens."""
 
 MARKS: Final[Declarations] = (

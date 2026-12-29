@@ -17,7 +17,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import collection_name, IdName
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.records.faults import Outcome, present
-from rasm.records.files import read_bytes
+from rasm.records.files import read_with
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
 from rasm.records.structs import Case
@@ -51,7 +51,7 @@ class PackedBlock(Case, frozen=True, dict=True, forbid_unknown_fields=True):
             with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
                 path = Path(folder, "block.blend")
                 wrote = bpy_call(block, lambda: bpy.data.libraries.write(str(path), {held}, path_remap="ABSOLUTE", compress=True))
-                return wrote.bind(lambda _: read_bytes(path)).map(lambda data: cls(block=IdName.of(block), id_type=type(block).__name__, data=data, content=content.to_optional()))
+                return wrote.bind(lambda _: read_with(Path.read_bytes, path)).map(lambda data: cls(block=IdName.of(block), id_type=type(block).__name__, data=data, content=content.to_optional()))
 
         def packed(held: bpy.types.ID) -> Outcome[bpy.types.ID]:
             if isinstance(held, bpy.types.VectorFont) and held.packed_file is None and not held.is_property_readonly("filepath"):

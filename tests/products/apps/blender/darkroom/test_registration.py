@@ -3,14 +3,16 @@
 from collections.abc import Callable
 
 from rasm.addons.addon import Addon
+from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
+from rasm.compositing.effects.color.exposure import Exposure
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_disabled_extension_leaves_nothing_behind_and_returns_whole(extension: Extension, addon: Addon, run_script: Callable[[str], None]) -> None:
+def test_a_disabled_extension_leaves_nothing_behind_and_returns_whole(extension: Extension, addon: Addon, place_effect: EffectPlacement, run_script: Callable[[str], None]) -> None:
     """Its commands and application handlers go when it is disabled, and come back once each when it is enabled again, able to place an effect."""
-    exposure, adding = extension.module("rasm.compositing.effects.color.exposure").exposure, extension.module("catalog").effect_chain.commands.adding
+    exposure, adding = place_effect.effect(Exposure), place_effect.commands.adding
     run_script(f"""
 import bpy
 

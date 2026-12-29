@@ -40,6 +40,7 @@ class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
     kind: str = "number"
     offset: int = 0
     scalar: str = "float32"
+    stride: int = 0
 
     @property
     def color(self) -> bool:
@@ -166,7 +167,7 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
 
     def standard(self, preset: Preset | None = None, /) -> Mapping[str, ControlValue | None]:
         """Returns every control by path as one of its presets gives it, those of the entries it lists included, or as it starts without one. One that follows a field there is `None`."""
-        held = Preset() if preset is None else preset
+        held = preset or Preset()
         rows = ((f"{slot.path}[{index}]", slot.record, row) for slot in self.slots if slot.record is not None for index, row in enumerate(held.rows.get(slot.path, ())))
         return {
             **{
@@ -348,16 +349,10 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [DOCUMENTS]
 
 
-class _Parameter(Control, frozen=True, kw_only=True):
-    """A member of a record as the listing states it once, `count` entries `stride` bytes apart."""
-
-    stride: int = 0
-
-
 class _Record(Described, frozen=True, kw_only=True):
     """A record as the listing states it, one with a role among the stages."""
 
-    parameters: tuple[_Parameter, ...] = ()
+    parameters: tuple[Control, ...] = ()
     presets: tuple[Preset, ...] = ()
     subject: str = ""
     role: Role | None = None
@@ -377,7 +372,7 @@ class _Document(Shipped, frozen=True, kw_only=True):
 def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
     """Lays the members of every record out flat, each by its path and place, and joins the parts they are made of."""
 
-    def walked(record: _Record, path: str, base: int, subject: str, /) -> Iterator[_Parameter]:
+    def walked(record: _Record, path: str, base: int, subject: str, /) -> Iterator[Control]:
         for member in record.parameters:
             about = member.subject or record.subject or subject
             for index in range(1 if member.count is None else member.count):

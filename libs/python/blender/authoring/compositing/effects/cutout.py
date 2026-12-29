@@ -20,7 +20,7 @@ from rasm.compositing.operations.motion import rate
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, math, vector_math
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.settings.images import FileImage, image_texture
 from rasm.rasters.files.buffers import rgba
@@ -92,12 +92,8 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
 
     @property
     @override
-    def keeps(self) -> bool:
-        return self.half_life > 0.0
-
-    @override
-    def started(self, frame: Input[float], /) -> Input[float]:
-        return frame - (self.start - 1) if self.keeps else 1.0
+    def first_frame(self) -> int | None:
+        return self.start if self.half_life > 0.0 else None
 
     @property
     @override

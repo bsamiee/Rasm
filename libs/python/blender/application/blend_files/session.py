@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from contextlib import redirect_stdout
+import copy
 from io import StringIO
 from pathlib import Path
 import re
@@ -51,19 +52,16 @@ class BlendFile(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def new_blend(**options: OperatorValue) -> Outcome[BlendFile]:
-    """Replaces the session with a new file, under the options of `bpy.ops.wm.read_homefile`."""
-    return call_operator(bpy.ops.wm.read_homefile, options).map(lambda _: BlendFile.current())
-
-
-def open_blend(path: Path, /, **options: OperatorValue) -> Outcome[BlendFile]:
-    """Replaces the session with a file, under the options of `bpy.ops.wm.open_mainfile`.
+def open_blend(path: Path | None = None, /, **options: OperatorValue) -> Outcome[BlendFile]:
+    """Opens a file with `bpy.ops.wm.open_mainfile`, or starts a new one with `bpy.ops.wm.read_homefile` when no path is supplied.
 
     Returns:
         Ok(state of the file), or the operator's fault. A file opens without the libraries Blender cannot read, which `missing_data` names with all else it lacks.
     """
+    if path is None:
+        return call_operator(bpy.ops.wm.read_homefile, options).map(lambda _: BlendFile.current())
     answer, _, warnings = reported(lambda: loaded(lambda: call_operator(bpy.ops.wm.open_mainfile, {**options, "filepath": str(path)}), lambda: bpy.data.scenes))
-    return answer.map(lambda _: msgspec.structs.replace(BlendFile.current(), warnings=warnings))
+    return answer.map(lambda _: copy.replace(BlendFile.current(), warnings=warnings))
 
 
 def save_blend(path: Path | None = None, /, **options: OperatorValue) -> Outcome[Path]:
@@ -111,4 +109,4 @@ def reported[T](run: Callable[[], Outcome[T]], /) -> tuple[Outcome[T], str, tupl
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlendFile", "new_blend", "open_blend", "save_blend"]
+__all__ = ["BlendFile", "open_blend", "save_blend"]

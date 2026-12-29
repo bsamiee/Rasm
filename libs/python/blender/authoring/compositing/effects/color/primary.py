@@ -12,7 +12,7 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import AXES, color_balance, converted_color, logarithmic, matrixed, saturated
+from rasm.compositing.color.transforms import color_balance, converted_color, extreme, logarithmic, matrixed, saturated
 from rasm.compositing.color.working_space import Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Start
 from rasm.compositing.effects.entries import PlacedEffect
@@ -23,7 +23,6 @@ from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.definitions import node_group
-from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.colorimetry import WhitePoint
@@ -189,7 +188,7 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
             return combined(
                 converted_color("log_result", config, self.space, working, self.log(encoded, middle)),
                 converted_color("lift_gamma_gain_result", config, self.space, working, self.lift_gamma_gain(encoded)),
-            ).map(lambda log, video: menu_switch(self.style, {MenuItem.of(Style.LINEAR): self.linear(inputs.color), MenuItem.of(Style.LOG): log, MenuItem.of(Style.LIFT_GAMMA_GAIN): video}))
+            ).map(lambda log, video: menu_switch(self.style, {Style.LINEAR: self.linear(inputs.color), Style.LOG: log, Style.LIFT_GAMMA_GAIN: video}))
 
         return combined(converted_color("grading_space", config, working, self.space, inputs.color), gray).bind(graded)
 
@@ -228,8 +227,7 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Moves each color along its line to the gray of the same luminance."""
         color = inputs.color
-        red, green, blue = (color[axis] for axis in AXES)
-        muted = math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
+        muted = math("MAXIMUM", extreme("MINIMUM", color), 0.0) / extreme("MAXIMUM", color)
         vivid = 1.0 - muted
         weight = switch(math("GREATER_THAN", self.vibrance, 0.0), vivid * vivid * 0.5, muted * muted)
         factor = math("MULTIPLY_ADD", self.vibrance, weight, 1.0) * self.saturation
@@ -276,7 +274,7 @@ class TonalZones(CompositorRecord, frozen=True, kw_only=True):
         return (
             logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, inputs.color)
             .bind(returned)
-            .map(lambda linear: switch(math("GREATER_THAN", total, 0.0), linear, vector_math("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
+            .map(lambda linear: switch(math("GREATER_THAN", total, 0.0), linear, vector_math("MINIMUM", linear, (float(numpy.finfo(numpy.float16).max),) * 3)))
         )
 
 

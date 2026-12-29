@@ -8,7 +8,7 @@ import msgspec
 import psutil
 import pytest
 
-from rasm.blender_host.cycles_log import CyclesMetrics, parse_cycles_log
+from rasm.blender_host.cycles_log import CyclesMetrics
 from rasm.blender_host.plugin import METRICS
 from rasm.testing.bench import darwin_counters
 
@@ -58,13 +58,16 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     """Keep the timings Cycles logged in a case, those of its measured rounds where it holds any."""
     report = yield
-    logged = tuple(row for stream in ("stderr", "stdout") for row in parse_cycles_log("".join(content for name, content in report.sections if name == f"Captured {stream} call")))
-    if report.when == "call" and logged:
+    if report.when != "call":
+        return report
+    logged = tuple(row for stream in ("stderr", "stdout") for row in CyclesMetrics.read("".join(content for name, content in report.sections if name == f"Captured {stream} call")))
+    if logged:
         match item:
             case pytest.Function(funcargs={"benchmark": object(stats=object(iterations=int(iterations), stats=object(data=[_, *_] as rounds)))}) if iterations > 0:
-                item.config.stash[_RENDERS][item.nodeid] = logged[-len(rounds) * iterations :]
+                logged = logged[-len(rounds) * iterations :]
             case _:
-                item.config.stash[_RENDERS][item.nodeid] = logged
+                pass
+        item.config.stash[_RENDERS][item.nodeid] = logged
     return report
 
 

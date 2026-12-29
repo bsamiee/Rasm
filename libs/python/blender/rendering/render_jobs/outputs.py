@@ -18,9 +18,9 @@ from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-BRACES: Final = re.compile(r"[{}\x00]")
-SEPARATOR: Final = re.compile(r"[\W_]")
-VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
+_BRACES: Final = re.compile(r"[{}\x00]")
+_SEPARATOR: Final = re.compile(r"[\W_]")
+_VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,12 +56,6 @@ class Output(StrEnum):
     PREVIEW = auto()
 
 
-class Text(Case, frozen=True, kw_only=True):
-    """Literal text."""
-
-    text: str
-
-
 class TextField(Case, frozen=True, kw_only=True):
     """Text field."""
 
@@ -76,7 +70,7 @@ class NumberField(Case, frozen=True, kw_only=True):
 
 
 type Field = TextField | NumberField
-type Part = Text | Field
+type Part = str | Field
 
 
 class Fields(msgspec.Struct, frozen=True, kw_only=True):
@@ -96,9 +90,9 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Parses `{word}` and `{count:width}` fields, refusing braces in text, unknown fields, unseparated fields, and one count at two widths."""
 
         def parted(text: str, name: str | None, spec: str | None, conversion: str | None) -> Outcome[tuple[Part, ...]]:
-            literal: tuple[Part, ...] = (Text(text=text),) if text else ()
+            literal: tuple[Part, ...] = (text,) if text else ()
             match name, spec, conversion:
-                case _ if BRACES.search(text):
+                case _ if _BRACES.search(text):
                     return Error(Fault.of(Reason.OUTSIDE, template, text, member="literal text without braces or NUL"))
                 case None, _, _:
                     return Ok(literal)
@@ -118,7 +112,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return combined(
             accumulated(starmap(parted, pieces)),
             Ok(pieces[1:]).filter_with(
-                lambda later: all(name is None or SEPARATOR.search(text) for text, name, _, _ in later),
+                lambda later: all(name is None or _SEPARATOR.search(text) for text, name, _, _ in later),
                 functools.partial(Fault.of, Reason.OUTSIDE, template, member="fields separated by a non-word character or underscore"),
             ),
             Ok({(name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey}).filter_with(
@@ -129,7 +123,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def fields(self) -> frozenset[Field]:
         """Text and number fields in template."""
-        return frozenset(part for part in self.parts if not isinstance(part, Text))
+        return frozenset(part for part in self.parts if not isinstance(part, str))
 
     @functools.cached_property
     def keys(self) -> frozenset[TextKey | NumberKey]:
@@ -139,7 +133,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def _patterns(self) -> dict[Field, re.Pattern[str]]:
         """Value patterns keyed by field with template separators excluded."""
-        separators = (char for part in self.parts if isinstance(part, Text) for char in part.text if not char.isalnum())
+        separators = (char for part in self.parts if isinstance(part, str) for char in part if not char.isalnum())
         excluded = re.escape("".join(dict.fromkeys(chain(separators, "/\\"))))
 
         def pattern(part: Field) -> re.Pattern[str]:
@@ -162,7 +156,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def spelled(part: Part) -> Outcome[str]:
             raw: str | int | None
             match part:
-                case Text(text=literal):
+                case str(literal):
                     return Ok(literal)
                 case TextField() | NumberField() if isinstance(override := written(part), Some):
                     return Ok(override.value)
@@ -179,11 +173,11 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def _grammar(self) -> re.Pattern[str]:
         patterns = self._patterns
-        first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, Text)}
+        first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, str)}
 
         def named(index: int, part: Part) -> str:
             match part:
-                case Text(text=literal):
+                case str(literal):
                     return re.escape(literal)
                 case TextField() | NumberField():
                     return f"(?P<{part.key}>{patterns[part].pattern})" if first[part] == index else f"(?P={part.key})"
@@ -251,10 +245,10 @@ def stepped(text: str, offset: int) -> Option[str]:
     """Steps version tokens matching last version, keeping token widths."""
     return (
         option
-        .of_optional(next(reversed(VERSION.findall(text)), None))
+        .of_optional(next(reversed(_VERSION.findall(text)), None))
         .map(int)
         .filter(lambda last: last + offset >= 0)
-        .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + _padded(len(found[1]), last + offset) if int(found[1]) == last else found[0], text))
+        .map(lambda last: _VERSION.sub(lambda found: found[0].removesuffix(found[1]) + _padded(len(found[1]), last + offset) if int(found[1]) == last else found[0], text))
     )
 
 
@@ -264,4 +258,4 @@ def _padded(width: int, count: int) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "Text", "TextField", "TextKey", "stepped"]
+__all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "TextField", "TextKey", "stepped"]

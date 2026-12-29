@@ -30,7 +30,7 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
     everyone, tiers = frozenset(runs.starting), tuple(dict.fromkeys(runs.tiers.values()))
     spots = {name: held for held, name in glyphs.at.items()}
     meeting = Substitution(features=frozendict(), rules=frozendict({(glyphs.at[held],): (name,) for held, name in glyphs.meeting.items()}))
-    free = {vowels: runs.free(vowels=vowels, second=second) for vowels in (True, False)}
+    free = {vowels: runs.free.get((vowels, second), {}) for vowels in (True, False)}
     zones = tuple(
         (frozenset(owners), dict(zip(free, steps, strict=True)))
         for steps, owners in grouped((tuple(held.get(owner, frozenset[int]()) for held in free.values()), owner) for owner in sorted({*free[True], *free[False]})).items()
@@ -76,7 +76,7 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
                 if far > least
                 for steps in (_filled(far - least, _GRAIN),)
                 for name in names
-                if spots[name][1] not in glyphs.nudged
+                if not all(spots[name][1])
             )
             return (
                 Context[Applied](backtrack=(glyphs.named(letters), *first), input=((tuple(*held for held in names), (changed,)),), lookahead=glyphs.stacked(tail))
@@ -116,8 +116,7 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
             return max((across + min(before) - max(own) - runs.line.clearance) / fine, least - 1)
 
         def met(rooms: Mapping[tuple[int, int], float], /) -> tuple[tuple[frozenset[int], frozenset[int], ChainedSubstitution], ...]:
-            close = {pair: room for pair, room in _rounded(rooms, len(runs.spelled), most).items() if room < most}
-            return tuple((owners, letters, told(room)) for owners, letters, room in cells(close))
+            return tuple((owners, letters, told(room)) for owners, letters, room in cells(_rounded(rooms, len(runs.spelled), most)))
 
         if second:
             for passing in (False, True) if runs.passed else (False,):
@@ -162,7 +161,7 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
     Yields:
         Rules that set every glyph of a run too near back to one that is not.
     """
-    runs, fine = glyphs.runs, glyphs.runs.unit / 4
+    runs, fine = glyphs.runs, glyphs.runs.unit / _GRAIN
     gap = round(runs.line.clearance / fine)
     heights = {height: round(float(runs.heights[height]) / fine) for _, height in glyphs.rising}
     meeting = tuple(glyphs.meeting.values())
@@ -175,7 +174,7 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
     def grounds(at: int, /) -> tuple[Ground, ...]:
         """Letters by the height of the first or last foot of each tier, rounded both ways."""
         rows = grouped((owner, (tier, (math.floor(float(feet[at, 1]) / fine), _filled(float(feet[at, 1]), fine)))) for (owner, tier), feet in runs.feet.items() if not second or owner in runs.several)
-        return tuple((dict(feet), frozenset(owners)) for feet, owners in grouped((tuple(feet), owner) for owner, feet in rows.items()).items())
+        return tuple((dict(feet), frozenset(owners)) for feet, owners in grouped((feet, owner) for owner, feet in rows.items()).items())
 
     def standing(rests: frozenset[Names], /) -> tuple[Stand, ...]:
         """Marks at the height of their letter's seat, by tier and by the top of their runs."""
@@ -210,16 +209,16 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
 
     @cache
     def under(ceiling: int, /) -> ChainedSubstitution:
-        return settling(ends, lambda feet, top: feet[1] + top + gap <= 4 * ceiling)
+        return settling(ends, lambda feet, top: feet[1] + top + gap <= _GRAIN * ceiling)
 
     @cache
     def over(least: int, /) -> tuple[ChainedSubstitution, Substitution] | None:
         """Lookup that takes the runs over a height as clear, and the change that raises the others to the first shared one, `None` where none is."""
-        target = next((height for height, at in heights.items() if at >= 4 * least), None)
+        target = next((height for height, at in heights.items() if at >= _GRAIN * least), None)
         if target is None:
             return None
         up = Substitution(features=frozendict(), rules=frozendict({(name,): (glyphs.at[mark, (0, target)],) for (mark, _), name in glyphs.meeting.items()}))
-        return settling((((), alone),), lambda feet, _: feet[0] >= 4 * least), up
+        return settling((((), alone),), lambda feet, _: feet[0] >= _GRAIN * least), up
 
     def sent(on: tuple[Names, ...], ceiling: int, least: int, marks: tuple[Names, ...], /) -> Iterator[Context[Applied]]:
         """Rule for a run beside marks on some letters or at a height, which it stays under or goes over."""
@@ -228,17 +227,17 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
             applied: Applied = (*(lookup for lookup in (under(ceiling), clear) if lookup.rules), up)
             yield ruled(on[0] if on else everyone, meeting, applied, first=marks) if second else ruled(everyone, meeting, applied, before=(*on, *marks))
 
+    def span(low: int, high: int, top: int, /) -> tuple[int, int]:
+        return low // (2 * _GRAIN) * 2, _filled(high + top + gap, _GRAIN)
+
     for behind, stands in ((behind, stands) for tail, stands in ends for behind in glyphs.behind(tail)):
-        level = {(at, place): (feet[tier][0] // 8 * 2, _filled(feet[tier][1] + top + gap, 4)) for at, (feet, _) in enumerate(before) for place, (tier, top, _) in enumerate(stands) if tier in feet}
+        level = {(at, place): span(*feet[tier], top) for at, (feet, _) in enumerate(before) for place, (tier, top, _) in enumerate(stands) if tier in feet}
         for inside in ((), *(() if second else glyphs.prefixes)):
             for owners, places, (ceiling, least) in cells(level):
                 if held := letters(owners, before) & (runs.several if inside else letters(owners, before)):
                     yield from sent((glyphs.named(held), *inside), ceiling, least, (glyphs.placed(tuple(*stands[at][2] for at in places), glyphs.level), *behind))
         up = grouped(
-            ((at // 8 * 2, _filled(at + top + gap, 4)), name)
-            for _, top, names in stands
-            for height, at in heights.items()
-            for name in glyphs.placed(names, tuple(place for place in glyphs.places if place[1] == height))
+            (span(at, at, top), name) for _, top, names in stands for height, at in heights.items() for name in glyphs.placed(names, tuple(place for place in glyphs.places if place[1] == height))
         )
         for (ceiling, least), names in up.items():
             yield from sent((), ceiling, least, (names, *behind))
@@ -267,7 +266,7 @@ def _rounded(rooms: Mapping[tuple[int, int], float], count: int, most: float, /)
     for (owner, letter), room in rooms.items():
         table[owner, letter] = room
     settled = alike(alike(table).T).T
-    return {(owner, letter): math.floor(settled[owner, letter]) for owner, letter in rooms}
+    return {pair: room for pair in rooms if (room := math.floor(settled[pair])) < most}
 
 
 def _filled(length: float, part: float, /) -> int:

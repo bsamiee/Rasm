@@ -88,7 +88,11 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
 
     def positions(self) -> dict[K, Position[K]]:
         """Returns the position of each node."""
-        return {key: Position(parent=parent, index=index) for parent, children in _siblings(self) for index, key in enumerate(children)}
+        return {key: Position(parent=parent, index=index) for parent, children in self._siblings() for index, key in enumerate(children)}
+
+    def _siblings(self) -> Iterator[tuple[Option[K], tuple[K, ...]]]:
+        yield NOTHING, self.roots
+        yield from ((Some(key), node.children) for key, node in self.nodes.items())
 
     # --- [COMPOSITION]
 
@@ -109,7 +113,7 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
         """Returns the edits turning this tree into `after`: deletions, changed values, then the fewest moves with the insertions in the order of `after`."""
         was, now = self.positions(), after.positions()
         old, new = self.nodes, after.nodes
-        kept = frozenset(chain.from_iterable(_rising({key: was[key].index for key in siblings if key in was and was[key].parent == parent}) for parent, siblings in _siblings(after)))
+        kept = frozenset(chain.from_iterable(_rising((key, was[key].index) for key in siblings if key in was and was[key].parent == parent) for parent, siblings in after._siblings()))
         return (
             *(Deleted(key=key, position=was[key], rows=node.rows) for key, node in old.items() if key not in new),
             *(edit for key, node in new.items() if key in old for edit in _changed(key, old[key].values, node.values, equal=equal)),
@@ -145,7 +149,7 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
             removed = edit.before.keys() - edit.after.keys()
             return tuple({**{name: value for name, value in values if name not in removed}, **edit.after}.items())
 
-        order: defaultdict[Option[K], list[K]] = defaultdict(list, {parent: list(filterfalse(lifted.__contains__, children)) for parent, children in _siblings(self)})
+        order: defaultdict[Option[K], list[K]] = defaultdict(list, {parent: list(filterfalse(lifted.__contains__, children)) for parent, children in self._siblings()})
         for edit in sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.position.index):
             order[edit.position.parent].insert(edit.position.index, edit.key)
 
@@ -160,15 +164,11 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _siblings[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> Iterable[tuple[Option[K], tuple[K, ...]]]:
-    return chain(((NOTHING, tree.roots),), ((Some(key), node.children) for key, node in tree.nodes.items()))
-
-
-def _rising[K](indexes: Mapping[K, int], /) -> Iterator[K]:
+def _rising[K](indexes: Iterable[tuple[K, int]], /) -> Iterator[K]:
     """Yields the longest run of keys whose indexes rise, last key first, by patience sorting. Before each key of the run stands the nearest one a place shorter."""
     ends: list[int] = []
     places: list[tuple[K, int]] = []
-    for key, index in indexes.items():
+    for key, index in indexes:
         place = bisect_left(ends, index)
         ends[place : place + 1] = (index,)
         places.append((key, place))
@@ -179,9 +179,8 @@ def _rising[K](indexes: Mapping[K, int], /) -> Iterator[K]:
 
 
 def _changed[V, K: Hashable, N: Hashable](key: K, before: Mapping[N, V], after: Mapping[N, V], /, *, equal: Callable[[V, V], bool], names: Collection[N] | None = None) -> tuple[Changed[V, K, N], ...]:
-    added = after.keys() - before.keys()
-    revised = {name for name, value in before.items() if (names is None or name in names) and (name not in after or not equal(after[name], value))}
-    changed = revised | (added if names is None else {name for name in added if name in names})
+    candidates = before.keys() | after.keys() if names is None else names
+    changed = {name for name in candidates if name not in before or name not in after or not equal(after[name], before[name])}
     if not changed:
         return ()
     prior, later = (MappingProxyType({name: value for name, value in held.items() if name in changed}) for held in (before, after))

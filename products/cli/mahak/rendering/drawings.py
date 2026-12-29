@@ -5,7 +5,7 @@ import copy
 from itertools import chain, starmap
 from pathlib import Path
 import sys
-from typing import ClassVar, Final, override, Self
+from typing import Final, override, Self
 
 from expression import Ok
 import msgspec
@@ -93,7 +93,6 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 class MapSetDrawing(Drawing, frozen=True, kw_only=True):
     """Drawable surface backed by a `TextureSet` and physical height range in meters."""
 
-    plots: ClassVar[tuple[tuple[Channel, str], ...]] = (Channel.COLOR, "base_color"), (Channel.ROUGHNESS, "specular_roughness"), (Channel.HEIGHT, "height")
     textures: TextureSet
     relief: float = 0.0
 
@@ -110,7 +109,7 @@ class MapSetDrawing(Drawing, frozen=True, kw_only=True):
     @property
     def missing_channels(self) -> frozenset[Channel]:
         """Map channels unavailable for standalone display (including unscaled height)."""
-        return frozenset(channel for channel, name in self.plots if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(name) for file in self.textures.files.values()))
+        return frozenset(channel for channel in Channel if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(channel.texture) for file in self.textures.files.values()))
 
     @override
     def jobs(self, regions: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:

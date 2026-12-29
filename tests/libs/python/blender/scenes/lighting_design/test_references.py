@@ -10,8 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.lighting_design.references.setups import Blinds, Dapples, DISTRIBUTIONS, fitted_lighting, Gel, Highlight, ReferenceDistribution, ReferenceLighting, Rim
-from rasm.lighting_design.rigs.stated import read_rig, RIGS
+from rasm.lighting_design.references import Blinds, Dapples, DISTRIBUTIONS, Gel, Highlight, ReferenceDistribution, ReferenceLighting, Rim
+from rasm.lighting_design.rigs.stated import RIGS, StatedRig
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -188,7 +188,7 @@ def test_a_sun_is_a_lamp_at_its_place_and_the_rest_of_the_photograph_keeps_its_l
     x, y = numpy.meshgrid((2.0 * numpy.arange(240) + 1.0) / 240.0 - 1.0, 1.0 - (2.0 * numpy.arange(160) + 1.0) / 160.0)
     plane = numpy.full((160, 240, 3), 0.2, dtype=numpy.float32)
     plane[numpy.hypot(x + 0.5, y - 0.6) < 0.05], plane[numpy.hypot(x - 0.7, y + 0.6) < 0.01] = sun, numpy.nan
-    found = settled(fitted_lighting(plane, lamps=1))
+    found = settled(ReferenceLighting.fitted(plane, lamps=1))
     (lamp,) = found.highlights
     assert (*lamp.center, found.level) == pytest.approx((-0.5, 0.6, 0.2), abs=0.03)
     assert 7.0 < lamp.intensity * numpy.pi / (4.0 * lamp.sharpness) < most
@@ -198,11 +198,11 @@ def test_a_cut_out_picture_is_read_by_the_light_of_what_it_covers() -> None:
     """Coverage multiplied into the light darkens nothing, an empty half says nothing, and a picture that covers nothing is refused."""
     plane = numpy.full((32, 48, 4), (0.4, 0.2, 0.1, 0.5), dtype=numpy.float32)
     plane[:, 24:] = 0.0
-    found = settled(fitted_lighting(plane))
+    found = settled(ReferenceLighting.fitted(plane))
     assert found.level == pytest.approx(0.8, abs=1e-3)
     assert not found.highlights
     assert found.tint.color == pytest.approx((1.0, 0.5, 0.25), abs=1e-3)
-    refused(fitted_lighting(numpy.zeros_like(plane)), Reason.ABSENT)
+    refused(ReferenceLighting.fitted(numpy.zeros_like(plane)), Reason.ABSENT)
 
 
 # --- [FILES]
@@ -215,7 +215,7 @@ def test_a_preset_of_another_host_names_itself_and_takes_a_gel_and_a_part_by_nam
         '{"Id": "019b61c0-0000-7000-8000-000000000000", "Name": "Porch at dusk", "Value": {"sky": {"base": "even", "gel": "cool", "level": 0.1}, "rim": {"base": "edge", "amount": 0.25}}}',
         encoding="utf-8",
     )
-    name, rig = settled(read_rig(path))
+    name, rig = settled(StatedRig.read(path))
     assert name == "Porch at dusk"
     assert rig.picture.tint.color == pytest.approx((0.6, 0.72, 1.0))
     assert rig.picture.level == pytest.approx(0.1 / (0.2126 * 0.6 + 0.7152 * 0.72 + 0.0722), rel=1e-3)

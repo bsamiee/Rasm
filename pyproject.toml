@@ -245,6 +245,7 @@ visualization  = [
 
 core          = [
     "beartype",                                         # Runtime type checks over annotations
+    "more-itertools",
     "msgspec",                                          # Typed records and codecs
     "pydantic-settings",                                # Settings models read from environment and files
     "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop

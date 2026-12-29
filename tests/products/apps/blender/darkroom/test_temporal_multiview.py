@@ -14,8 +14,8 @@ from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import use_cycles
 from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.jobs import RenderQueue
-from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
+from rasm.render_jobs.queues.progress import Status
+from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings, supervise
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -33,8 +33,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
-    succeeded = extension.module(Progress.__module__).Status.SUCCEEDED
-    scope = RenderScope.SCENE
+    succeeded = extension.vendored(Status).SUCCEEDED
     settings = extension.vendored(RunSettings)(retries=0, scout_frames=0, interval=timedelta(seconds=1))
 
     use_cycles(camera_scene, threads=2)
@@ -62,7 +61,8 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     secondary = camera_scene.view_layers.new("Second layer")
     layers = (layer.name, secondary.name)
 
-    sparse, dense = range(1, 6, 2), range(1, 6)
+    dense = range(1, 6)
+    sparse = dense[::2]
 
     def verify_render(mode: str, frames: range) -> Path:
         output = tmp_path / mode
@@ -70,8 +70,8 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         source = output / "Motion_001.blend"
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
-        _, run, host = prepare_queue(source, scope, settings)
-        progress = settled(extension.module(Run.__module__).supervise(run, host))
+        _, run, host = prepare_queue(source, RenderScope.SCENE, settings)
+        progress = settled(extension.vendored(supervise)(run, host))
         assert progress.ending is succeeded, progress
 
         root = output / source.stem
@@ -88,13 +88,11 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         delivered = read_exr(sparse_root / "v002" / rel)
         reference = read_exr(dense_root / "v002" / rel)
         assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=tmp_path, label=f"{name}-{suffix}-{frame}")
-        match frame:
-            case value if value == middle:
-                base = read_exr(sparse_root / "v001" / rel)
-                assert float(numpy.max(numpy.abs(delivered[..., :3] - base[..., :3]))) > 0.004, rel
-                return (delivered[..., 3] > 0.5).tobytes()
-            case _:
-                return None
+        if frame != middle:
+            return None
+        base = read_exr(sparse_root / "v001" / rel)
+        assert float(numpy.max(numpy.abs(delivered[..., :3] - base[..., :3]))) > 0.004, rel
+        return (delivered[..., 3] > 0.5).tobytes()
 
     footprints = {mask for mask in starmap(checked, product(layers, suffixes, sparse)) if mask is not None}
     assert len(footprints) == len(layers) * len(suffixes), f"Found {len(footprints)} distinct foreground masks at frame {middle}"

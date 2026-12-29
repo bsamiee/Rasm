@@ -1,6 +1,6 @@
 """Metrics of view layers that rendered to their end, in the messages Blender 5.4 logs."""
 
-from rasm.blender_host.cycles_log import CyclesMetrics, parse_cycles_log
+from rasm.blender_host.cycles_log import CyclesMetrics
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ Info: a line another program part printed
 00:01.800  render           | Start rendering: Scene, Foreground
 00:02.000  cycles           | Render time (without synchronization): 0.25
 """
-    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=625_000_000, render_sample_ns=31_250_000, render_peak_bytes=536_870_912), CyclesMetrics(render_ns=250_000_000))
+    assert tuple(CyclesMetrics.read(log)) == (CyclesMetrics(render_ns=625_000_000, render_sample_ns=31_250_000, render_peak_bytes=536_870_912), CyclesMetrics(render_ns=250_000_000))
 
 
 def test_view_layers_that_were_cancelled_or_failed_give_no_metrics() -> None:
@@ -45,4 +45,4 @@ def test_view_layers_that_were_cancelled_or_failed_give_no_metrics() -> None:
 00:00.950  cycles           | Render time (without synchronization): 0.03
 00:01.000  render           | Start rendering: Scene, Unfinished
 """
-    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=250_000_000),)
+    assert tuple(CyclesMetrics.read(log)) == (CyclesMetrics(render_ns=250_000_000),)

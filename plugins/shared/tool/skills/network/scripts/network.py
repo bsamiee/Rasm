@@ -9,11 +9,12 @@
 """Diagnoses, monitors, audits, and organizes macOS and remote Linux network, Wi-Fi, LAN, and Tailscale state."""
 
 from collections.abc import Mapping
+from enum import Enum
 from functools import cache
 import os
 from pathlib import Path
 import sys
-from typing import Annotated, Literal, TypeForm
+from typing import Annotated, get_args, Literal, TypeForm
 lazy from collections import Counter, defaultdict
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 lazy from contextlib import AsyncExitStack, nullcontext
@@ -72,63 +73,6 @@ _DEVICE_RULES: tuple[tuple[str, frozenset[str], str | None], ...] = (
     ("tv_media", frozenset({"_airplay._tcp", "_raop._tcp", "_spotify-connect._tcp"}), None),
 )
 _BONJOUR_INSPECT = frozenset({"_companion-link._tcp"}).union(*(services for _, services, _ in _DEVICE_RULES))
-_FINDINGS: frozendict[str, tuple[str, _Sev, str, str]] = frozendict({
-    "awdl_active": ("wifi", "high", "AWDL or AirDrop Everyone active; risks 524 ms stalls", 'Set AirDrop `"Contacts Only"`, restart `sharingd`, verify `wdutil info`.'),
-    "awdl_periodic_spikes": ("wifi", "high", "Gateway spikes repeat near 524.3 ms AWDL cadence", 'Set `DiscoverableMode` to `"Contacts Only"` and restart `sharingd`.'),
-    "wifi_weak_signal": ("wifi", "high", "Signal below -75 dBm roam floor or SNR under 20 dB", "Move closer to AP, add wired backhaul AP, or use Ethernet."),
-    "wifi_channel_overlap": ("wifi", "medium", "Current Wi-Fi channel has high or severe overlap", "Run `network.py wifi --scan active` to rank clean 5/6 GHz channels."),
-    "wifi_cca_crowded": ("wifi", "medium", "Channel airtime occupancy is at least 50%", "Run `network.py wifi --scan active` to pick a quieter channel."),
-    "wifi_rate_fallback": ("wifi", "medium", "PHY rate under 25% of max or 1 NSS at strong RSSI", "Narrow channel width or switch channels; see `references/wifi.md`."),
-    "usb3_rf_desense": ("wifi", "medium", "USB 3 peripheral interference triggers CCA desense", "Move unshielded USB 3 hubs from antennas or use shielded cables."),
-    "wifi_weak_security": ("wifi", "high", "Wi-Fi uses open or legacy WEP security", "Enable WPA3-SAE with PMF required (or WPA2/WPA3 on legacy SSIDs)."),
-    "wifi_bss_color_collision": ("wifi", "medium", "Neighbor shares current Wi-Fi 6 or 7 BSS color", "Enable auto BSS color change or move channels; see `references/wifi.md`."),
-    "wifi_roam_candidate": ("wifi", "info", "Same-SSID AP is >=12 dB stronger than active link", "Lower AP Tx power or raise min basic rates; see `references/wifi.md`."),
-    "wifi_missing_roam_protocols": ("wifi", "info", "Multi-AP SSID omits 802.11k or 802.11v flags", "Enable 802.11k, 802.11v BTM, and 802.11r FT-SAE; see `references/wifi.md`."),
-    "gateway_jitter_or_loss": ("link", "medium", "Sustained gateway tail jitter, bursts, or loss", "Inspect Wi-Fi via `network.py wifi --scan cached` or test Ethernet."),
-    "interface_errors": ("link", "medium", "Primary interface reports packet errors or drops", "Measure error delta on both ends and inspect link; see `references/tuning.md`."),
-    "local_bandwidth_consumer": ("host", "medium", "Local process transfers >1 MiB/s during test", "Pause bulk transfers before blaming the network for latency or loss."),
-    "ipv4_v6_gap": ("wan", "info", "IPv4 ICMP trails IPv6 on clean hop (uncorroborated)", "Corroborate via `diagnose --speed --family-split` and `trip -m json -4|-6`."),
-    "ipv6_unreachable": ("wan", "info", "IPv6 WAN target unreachable while IPv4 succeeds", "Verify router IPv6 Passthrough or SLAAC delegation."),
-    "bufferbloat": ("wan", "medium", "Responsiveness degraded or loaded RTT >=4x idle", "Enable SQM (CAKE or fq_codel) shaped to 85-95%; see `references/tuning.md`."),
-    "ipv4_throughput_penalty": ("wan", "medium", "IPv4 download trails IPv6 by >25% (CGNAT/464XLAT)", "Prefer native IPv6 peering and verify router IPv6 Passthrough."),
-    "ecn_disabled_on_path": ("stack", "info", "Host sets `tcp.ecn=1` but path sent `ecn_disabled`", "Test `networkQuality -s -c -f h3,L4S` vs `noL4S` and inspect gateway ECN."),
-    "tcp_l4s_disabled": ("stack", "info", "fq_codel L4S enabled while `net.inet.tcp.l4s` is 0", "A/B test `networkQuality -s -c -f h3,L4S` vs `noL4S` before tuning."),
-    "slow_local_dns": ("dns", "medium", "Local cached DNS exceeds 1.5x direct WAN UDP RTT", "Inspect router or MagicDNS forwarding vs `q --format=json @1.1.1.1`."),
-    "app_firewall_disabled": ("host_security", "medium", "macOS Application Firewall is disabled", "Enable via `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on`."),
-    "lan_wildcard_listeners": ("host_security", "info", "Listening sockets bind LAN or wildcard interfaces", "Rebind dev services to `127.0.0.1` or `[::1]` unless LAN access is required."),
-    "private_mac_hosts": ("lan", "info", "LAN hosts use private randomized MAC addresses", "Set Private Wi-Fi Address to Fixed on trusted devices before DHCP reservations."),
-    "non_rfc8375_domain": ("lan", "info", "DHCP advertises domain outside `home.arpa`/`.internal`", "Replace `.local` or unreserved TLDs in DHCP with `home.arpa` or `.internal`."),
-    "gateway_mac_changed": ("lan", "high", "Default gateway IPv4 MAC changed from baseline", "Confirm router swap or inspect for ARP spoofing; see `references/capture.md`."),
-    "tailscale_exit_node_active": ("tailscale", "medium", "Internet routes through a Tailscale exit node", "Retest with exit node off before blaming Wi-Fi; see `references/tailscale.md`."),
-    "tailscale_hard_nat_no_ipv6": ("tailscale", "medium", "Symmetric NAT without IPv6 blocks direct UDP", "Enable IPv6, forward UDP 41641, or use Peer Relay; see `references/tailscale.md`."),
-    "tailscale_derp_relay": ("tailscale", "medium", "Active or probed Tailscale peers remain on DERP", "Verify UDP 41641 and IPv6 or use Peer Relay; see `references/tailscale.md`."),
-    "tailscale_funnel_exposed": ("tailscale", "high", "Tailscale Funnel exposes local services publicly", "Confirm exposure or run `tailscale funnel reset`; see `references/tailscale.md`."),
-    "tailscale_ssh_enabled": (
-        "tailscale",
-        "medium",
-        "A node runs Tailscale SSH despite its host configuration's OpenSSH setup",
-        "Redeploy the node's host configuration; the policy has no `ssh` rule. See `references/tailscale.md`.",
-    ),
-    "tailscale_health_warning": ("tailscale", "medium", "Tailscale daemon reported active health warnings", "Inspect `tailscale status` warnings and NAT path; see `references/tailscale.md`."),
-    "tailscale_packet_drops": ("tailscale", "medium", "Tailscale metrics report drops or send errors", "Inspect `tailscale metrics print`, buffers, and MSS; see `references/tailscale.md`."),
-    "tailscale_key_expiring": (
-        "tailscale",
-        "medium",
-        "Tailscale node keys expired or expire in 30 days",
-        "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`.",
-    ),
-    "tailscale_unapproved_routes": ("tailscale", "info", "Advertised Tailscale routes await approval", "Approve routes or add `autoApprovers.routes`; see `references/tailscale.md`."),
-    "tailscale_legacy_acls": ("tailscale", "info", "Tailnet policy uses legacy `acls` syntax", "Migrate legacy `acls` to `grants` via `tscli`; see `references/tailscale.md`."),
-    "tailscale_permissive_policy": ("tailscale", "info", "Tailnet policy holds wildcard or `danger-all`", "Scope `grants` to `autogroup:member` and `tag:*`; see `references/tailscale.md`."),
-    "linux_no_bbr": ("linux", "info", "Linux TCP congestion control is not `bbr`", "Set `net.ipv4.tcp_congestion_control=bbr` with `fq` pacing; see `references/tuning.md`."),
-    "linux_no_fq_pacing": ("linux", "info", "Linux default or NIC qdisc is neither `fq` nor `cake`", "Set `net.core.default_qdisc=fq` (or `cake` on WAN edge); see `references/tuning.md`."),
-    "linux_udp_gro_off": ("linux", "info", "Default Linux NIC disables `rx-udp-gro-forwarding`", "Run `ethtool -K <nic> rx-udp-gro-forwarding on rx-gro-list off`; see `references/tailscale.md`."),
-    "linux_udp_buf_small": ("linux", "info", "Linux `rmem_max` or `wmem_max` is under 7 MiB", "Raise `rmem_max` and `wmem_max` to `>=7340032` for QUIC/WireGuard; see `references/tuning.md`."),
-    "linux_no_plpmtud": ("linux", "info", "Linux `tcp_mtu_probing` is disabled (`0`)", "Set `net.ipv4.tcp_mtu_probing=1` to avoid PMTU blackholes; see `references/edge-and-vps.md`."),
-    "linux_softnet_drops": ("linux", "medium", "Linux softnet backlog dropped receive packets", "Raise `netdev_max_backlog` and `netdev_budget` or enable RSS/RPS; see `references/tuning.md`."),
-    "linux_conntrack_pressure": ("linux", "medium", "Linux conntrack table near limit or undersized", "Raise `nf_conntrack_max` and `buckets` (`max/4`); see `references/edge-and-vps.md`."),
-    "linux_wildcard_listeners": ("host_security", "info", "Linux sockets bind non-loopback or wildcard", "Check `nftables` or bind services to loopback/tailnet; see `references/edge-and-vps.md`."),
-})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -162,6 +106,70 @@ class _Finding(msgspec.Struct, frozen=True, gc=False):
     summary: str
     evidence: str
     action: str
+
+
+class _Issue(Enum):
+    _value_: tuple[str, _Sev, str, str]
+
+    AWDL_ACTIVE = ("wifi", "high", "AWDL or AirDrop Everyone active; risks 524 ms stalls", 'Set AirDrop `"Contacts Only"`, restart `sharingd`, verify `wdutil info`.')
+    AWDL_PERIODIC_SPIKES = ("wifi", "high", "Gateway spikes repeat near 524.3 ms AWDL cadence", 'Set `DiscoverableMode` to `"Contacts Only"` and restart `sharingd`.')
+    WIFI_WEAK_SIGNAL = ("wifi", "high", "Signal below -75 dBm roam floor or SNR under 20 dB", "Move closer to AP, add wired backhaul AP, or use Ethernet.")
+    WIFI_CHANNEL_OVERLAP = ("wifi", "medium", "Current Wi-Fi channel has high or severe overlap", "Run `network.py wifi --scan active` to rank clean 5/6 GHz channels.")
+    WIFI_CCA_CROWDED = ("wifi", "medium", "Channel airtime occupancy is at least 50%", "Run `network.py wifi --scan active` to pick a quieter channel.")
+    WIFI_RATE_FALLBACK = ("wifi", "medium", "PHY rate under 25% of max or 1 NSS at strong RSSI", "Narrow channel width or switch channels; see `references/wifi.md`.")
+    USB3_RF_DESENSE = ("wifi", "medium", "USB 3 peripheral interference triggers CCA desense", "Move unshielded USB 3 hubs from antennas or use shielded cables.")
+    WIFI_WEAK_SECURITY = ("wifi", "high", "Wi-Fi uses open or legacy WEP security", "Enable WPA3-SAE with PMF required (or WPA2/WPA3 on legacy SSIDs).")
+    WIFI_BSS_COLOR_COLLISION = ("wifi", "medium", "Neighbor shares current Wi-Fi 6 or 7 BSS color", "Enable auto BSS color change or move channels; see `references/wifi.md`.")
+    WIFI_ROAM_CANDIDATE = ("wifi", "info", "Same-SSID AP is >=12 dB stronger than active link", "Lower AP Tx power or raise min basic rates; see `references/wifi.md`.")
+    WIFI_MISSING_ROAM_PROTOCOLS = ("wifi", "info", "Multi-AP SSID omits 802.11k or 802.11v flags", "Enable 802.11k, 802.11v BTM, and 802.11r FT-SAE; see `references/wifi.md`.")
+    GATEWAY_JITTER_OR_LOSS = ("link", "medium", "Sustained gateway tail jitter, bursts, or loss", "Inspect Wi-Fi via `network.py wifi --scan cached` or test Ethernet.")
+    INTERFACE_ERRORS = ("link", "medium", "Primary interface reports packet errors or drops", "Measure error delta on both ends and inspect link; see `references/tuning.md`.")
+    LOCAL_BANDWIDTH_CONSUMER = ("host", "medium", "Local process transfers >1 MiB/s during test", "Pause bulk transfers before blaming the network for latency or loss.")
+    IPV4_V6_GAP = ("wan", "info", "IPv4 ICMP trails IPv6 on clean hop (uncorroborated)", "Corroborate via `diagnose --speed --family-split` and `trip -m json -4|-6`.")
+    IPV6_UNREACHABLE = ("wan", "info", "IPv6 WAN target unreachable while IPv4 succeeds", "Verify router IPv6 Passthrough or SLAAC delegation.")
+    BUFFERBLOAT = ("wan", "medium", "Responsiveness degraded or loaded RTT >=4x idle", "Enable SQM (CAKE or fq_codel) shaped to 85-95%; see `references/tuning.md`.")
+    IPV4_THROUGHPUT_PENALTY = ("wan", "medium", "IPv4 download trails IPv6 by >25% (CGNAT/464XLAT)", "Prefer native IPv6 peering and verify router IPv6 Passthrough.")
+    ECN_DISABLED_ON_PATH = ("stack", "info", "Host sets `tcp.ecn=1` but path sent `ecn_disabled`", "Test `networkQuality -s -c -f h3,L4S` vs `noL4S` and inspect gateway ECN.")
+    TCP_L4S_DISABLED = ("stack", "info", "fq_codel L4S enabled while `net.inet.tcp.l4s` is 0", "A/B test `networkQuality -s -c -f h3,L4S` vs `noL4S` before tuning.")
+    SLOW_LOCAL_DNS = ("dns", "medium", "Local cached DNS exceeds 1.5x direct WAN UDP RTT", "Inspect router or MagicDNS forwarding vs `q --format=json @1.1.1.1`.")
+    APP_FIREWALL_DISABLED = ("host_security", "medium", "macOS Application Firewall is disabled", "Enable via `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on`.")
+    LAN_WILDCARD_LISTENERS = ("host_security", "info", "Listening sockets bind LAN or wildcard interfaces", "Rebind dev services to `127.0.0.1` or `[::1]` unless LAN access is required.")
+    PRIVATE_MAC_HOSTS = ("lan", "info", "LAN hosts use private randomized MAC addresses", "Set Private Wi-Fi Address to Fixed on trusted devices before DHCP reservations.")
+    NON_RFC8375_DOMAIN = ("lan", "info", "DHCP advertises domain outside `home.arpa`/`.internal`", "Replace `.local` or unreserved TLDs in DHCP with `home.arpa` or `.internal`.")
+    GATEWAY_MAC_CHANGED = ("lan", "high", "Default gateway IPv4 MAC changed from baseline", "Confirm router swap or inspect for ARP spoofing; see `references/capture.md`.")
+    TAILSCALE_EXIT_NODE_ACTIVE = ("tailscale", "medium", "Internet routes through a Tailscale exit node", "Retest with exit node off before blaming Wi-Fi; see `references/tailscale.md`.")
+    TAILSCALE_HARD_NAT_NO_IPV6 = ("tailscale", "medium", "Symmetric NAT without IPv6 blocks direct UDP", "Enable IPv6, forward UDP 41641, or use Peer Relay; see `references/tailscale.md`.")
+    TAILSCALE_DERP_RELAY = ("tailscale", "medium", "Active or probed Tailscale peers remain on DERP", "Verify UDP 41641 and IPv6 or use Peer Relay; see `references/tailscale.md`.")
+    TAILSCALE_FUNNEL_EXPOSED = ("tailscale", "high", "Tailscale Funnel exposes local services publicly", "Confirm exposure or run `tailscale funnel reset`; see `references/tailscale.md`.")
+    TAILSCALE_SSH_ENABLED = (
+        "tailscale",
+        "medium",
+        "A node runs Tailscale SSH despite its host configuration's OpenSSH setup",
+        "Redeploy the node's host configuration; the policy has no `ssh` rule. See `references/tailscale.md`.",
+    )
+    TAILSCALE_HEALTH_WARNING = ("tailscale", "medium", "Tailscale daemon reported active health warnings", "Inspect `tailscale status` warnings and NAT path; see `references/tailscale.md`.")
+    TAILSCALE_PACKET_DROPS = ("tailscale", "medium", "Tailscale metrics report drops or send errors", "Inspect `tailscale metrics print`, buffers, and MSS; see `references/tailscale.md`.")
+    TAILSCALE_KEY_EXPIRING = (
+        "tailscale",
+        "medium",
+        "Tailscale node keys expired or expire in 30 days",
+        "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`.",
+    )
+    TAILSCALE_UNAPPROVED_ROUTES = ("tailscale", "info", "Advertised Tailscale routes await approval", "Approve routes or add `autoApprovers.routes`; see `references/tailscale.md`.")
+    TAILSCALE_LEGACY_ACLS = ("tailscale", "info", "Tailnet policy uses legacy `acls` syntax", "Migrate legacy `acls` to `grants` via `tscli`; see `references/tailscale.md`.")
+    TAILSCALE_PERMISSIVE_POLICY = ("tailscale", "info", "Tailnet policy holds wildcard or `danger-all`", "Scope `grants` to `autogroup:member` and `tag:*`; see `references/tailscale.md`.")
+    LINUX_NO_BBR = ("linux", "info", "Linux TCP congestion control is not `bbr`", "Set `net.ipv4.tcp_congestion_control=bbr` with `fq` pacing; see `references/tuning.md`.")
+    LINUX_NO_FQ_PACING = ("linux", "info", "Linux default or NIC qdisc is neither `fq` nor `cake`", "Set `net.core.default_qdisc=fq` (or `cake` on WAN edge); see `references/tuning.md`.")
+    LINUX_UDP_GRO_OFF = ("linux", "info", "Default Linux NIC disables `rx-udp-gro-forwarding`", "Run `ethtool -K <nic> rx-udp-gro-forwarding on rx-gro-list off`; see `references/tailscale.md`.")
+    LINUX_UDP_BUF_SMALL = ("linux", "info", "Linux `rmem_max` or `wmem_max` is under 7 MiB", "Raise `rmem_max` and `wmem_max` to `>=7340032` for QUIC/WireGuard; see `references/tuning.md`.")
+    LINUX_NO_PLPMTUD = ("linux", "info", "Linux `tcp_mtu_probing` is disabled (`0`)", "Set `net.ipv4.tcp_mtu_probing=1` to avoid PMTU blackholes; see `references/edge-and-vps.md`.")
+    LINUX_SOFTNET_DROPS = ("linux", "medium", "Linux softnet backlog dropped receive packets", "Raise `netdev_max_backlog` and `netdev_budget` or enable RSS/RPS; see `references/tuning.md`.")
+    LINUX_CONNTRACK_PRESSURE = ("linux", "medium", "Linux conntrack table near limit or undersized", "Raise `nf_conntrack_max` and `buckets` (`max/4`); see `references/edge-and-vps.md`.")
+    LINUX_WILDCARD_LISTENERS = ("host_security", "info", "Linux sockets bind non-loopback or wildcard", "Check `nftables` or bind services to loopback/tailnet; see `references/edge-and-vps.md`.")
+
+    def __call__(self, evidence: str, /, *, when: bool = True, severity: _Sev | None = None, summary: str | None = None, action: str | None = None) -> tuple[_Finding, ...]:
+        layer, rank, message, remedy = self.value
+        return (_Finding(layer, severity or rank, self.name.lower(), summary or message, evidence, action or remedy),) if when else ()
 
 
 class _DiagBaseline(msgspec.Struct, frozen=True):
@@ -231,7 +239,9 @@ def _decoder[T](kind: TypeForm[T], /) -> Callable[[str | bytes], Result[T, msgsp
 
 
 def _decode[T](src: _Out[str] | bytes, kind: TypeForm[T], /) -> _Out[T]:
-    return src if isinstance(src, _Failure) else _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge() if src.strip() else _Failure("empty JSON")
+    if isinstance(src, _Failure):
+        return src
+    return _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge() if src.strip() else _Failure("empty JSON")
 
 
 def _raw_json(src: _Out[str], default: bytes = b"{}", /) -> msgspec.Raw:
@@ -283,13 +293,10 @@ def _report(payload: object, /) -> bytes:
 # --- [FINDINGS]
 
 
-def _finding(code: str, ev: str, /, *, when: bool = True, severity: _Sev | None = None, summary: str | None = None, action: str | None = None) -> tuple[_Finding, ...]:
-    layer, dsev, dsum, dact = _FINDINGS[code]
-    return (_Finding(layer, severity or dsev, code, summary or dsum, ev, action or dact),) if when else ()
-
-
 def _dedupe(*groups: Sequence[_Finding]) -> tuple[_Finding, ...]:
-    return tuple(sorted({f.code: f for g in reversed(groups) for f in reversed(g)}.values(), key=lambda f: (("high", "medium", "info").index(f.severity), f.layer, f.code)))
+    severities = get_args(_Sev.__value__)
+    firsts = {finding.code: finding for group in reversed(groups) for finding in reversed(group)}
+    return tuple(sorted(firsts.values(), key=lambda finding: (severities.index(finding.severity), finding.layer, finding.code)))
 
 
 # --- [STACK]
@@ -355,7 +362,7 @@ async def _collect_stack(route: _Route, /) -> _Obj:
 def _classify_stack(stack: _Obj, procs: Sequence[_Obj], /, *, io_d: tuple[int, int, int, int] | None = None, speed: _Obj | None = None) -> tuple[_Finding, ...]:
     ifc, sysctls, nq = _map(stack, "interface"), _map(stack, "sysctls"), _map(speed, "network_quality")
     hot = ((p, (_flt(p, "rx_bytes_per_s") or 0.0) / 1_048_576.0, (_flt(p, "tx_bytes_per_s") or 0.0) / 1_048_576.0) for p in procs[:3] if (_flt(p, "total_bytes_per_s") or 0.0) >= 1_048_576.0)
-    bw = [f for p, rx, tx in hot for f in _finding("local_bandwidth_consumer", f"pid={p['pid']}, rx={rx:.2f} MiB/s, tx={tx:.2f} MiB/s", summary=f"Active process `{p['process']}` transfers >1 MiB/s")]
+    bw = [f for p, rx, tx in hot for f in _Issue.LOCAL_BANDWIDTH_CONSUMER(f"pid={p['pid']}, rx={rx:.2f} MiB/s, tx={tx:.2f} MiB/s", summary=f"Active process `{p['process']}` transfers >1 MiB/s")]
     dl_r, ul_r, brtt = _flt(nq, "dl_rpm"), _flt(nq, "ul_rpm"), _flt(nq, "base_rtt_ms")
     peak, min_r = max((v for v in (_flt(nq, "peak_dl_ms"), _flt(nq, "peak_ul_ms")) if v is not None), default=None), min((v for v in (dl_r, ul_r) if v is not None), default=None)
     ratio = peak / brtt if peak is not None and brtt is not None and brtt > 0.0 else None
@@ -368,13 +375,13 @@ def _classify_stack(stack: _Obj, procs: Sequence[_Obj], /, *, io_d: tuple[int, i
     l4s_off = sysctls.get("net.inet.tcp.l4s") == 0 and sysctls.get("net.classq.fq_codel.enable_l4s") == 1
     return (
         *bw,
-        *_finding("interface_errors", f"{ifc.get('interface')}: d_ierrs={io_d[0]}, d_oerrs={io_d[1]}, d_idrops={io_d[2]}, d_odrops={io_d[3]}" if io_d is not None else "", when=io_hit),
-        *_finding("interface_errors", ev_s, when=not io_hit and stat_err, severity="info" if io_d is not None else "medium"),
-        *_finding("tcp_l4s_disabled", f"net.inet.tcp.l4s=0, fq_codel.enable_l4s=1, tcp.ecn={sysctls.get('net.inet.tcp.ecn')}", when=l4s_off),
-        *_finding("bufferbloat", ev_nq, when=sev_bloat, severity="high", summary="Responsiveness <200 RPM (Low band) proves severe bufferbloat"),
-        *_finding("bufferbloat", f"{ev_nq}{f', peak_ratio={ratio:.1f}x' if ratio is not None else ''}", when=not sev_bloat and mod_bloat, action=b_act),
-        *_finding("ecn_disabled_on_path", f"tcp.ecn=1, networkQuality ecn=ecn_disabled, l4s={nq.get('l4s')}", when=sysctls.get("net.inet.tcp.ecn") == 1 and nq.get("ecn") == "ecn_disabled"),
-        *_finding("ipv4_throughput_penalty", f"v4_dl={v4} Mbps, v6_dl={v6} Mbps", when=v4 is not None and v6 is not None and v6 > 0.0 and v4 < v6 * 0.75),
+        *_Issue.INTERFACE_ERRORS(f"{ifc.get('interface')}: d_ierrs={io_d[0]}, d_oerrs={io_d[1]}, d_idrops={io_d[2]}, d_odrops={io_d[3]}" if io_d is not None else "", when=io_hit),
+        *_Issue.INTERFACE_ERRORS(ev_s, when=not io_hit and stat_err, severity="info" if io_d is not None else None),
+        *_Issue.TCP_L4S_DISABLED(f"net.inet.tcp.l4s=0, fq_codel.enable_l4s=1, tcp.ecn={sysctls.get('net.inet.tcp.ecn')}", when=l4s_off),
+        *_Issue.BUFFERBLOAT(ev_nq, when=sev_bloat, severity="high", summary="Responsiveness <200 RPM (Low band) proves severe bufferbloat"),
+        *_Issue.BUFFERBLOAT(f"{ev_nq}{f', peak_ratio={ratio:.1f}x' if ratio is not None else ''}", when=not sev_bloat and mod_bloat, action=b_act),
+        *_Issue.ECN_DISABLED_ON_PATH(f"tcp.ecn=1, networkQuality ecn=ecn_disabled, l4s={nq.get('l4s')}", when=sysctls.get("net.inet.tcp.ecn") == 1 and nq.get("ecn") == "ecn_disabled"),
+        *_Issue.IPV4_THROUGHPUT_PENALTY(f"v4_dl={v4} Mbps, v6_dl={v6} Mbps", when=v4 is not None and v6 is not None and v6 > 0.0 and v4 < v6 * 0.75),
     )
 
 
@@ -459,16 +466,16 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
     ev_fb, ov_sm = f"rssi={rssi} dBm, tx={tx_rate}/{max_spd} Mbps, mcs={m['mcs_index']}, nss={nss}/{ap_nss}", f"Current channel has {ov} overlap ({spec.get('overlappingCount')} APs)"
     cca_act, fb_act = "See `wifi_channel_overlap` target and re-measure CCA." if ov_hit else ch_act, "Retest PHY rate after switching channels." if ov_hit or cca_hit else ch_act
     wf = (
-        *_finding("awdl_active", f"awdl={wd.get('awdl_enabled')}, sched={wd.get('awdl_schedule_state')}, rt={coex.get('awdlRealTimeMode')}, airdrop={m['airdrop_mode']}", when=awdl_on),
-        *_finding("wifi_weak_signal", f"rssi={rssi} dBm, snr={snr} dB", when=rssi is not None and (rssi < -75 or (snr is not None and snr < 20))),
-        *_finding("usb3_rf_desense", "ccaDesenseUsbPresence=true", when=coex.get("ccaDesenseUsbPresence") is True),
-        *_finding("wifi_weak_security", f"security={sec}", when=assoc and sec in {"none", "open", "wep"}),
-        *_finding("wifi_bss_color_collision", f"bss_color={cur.get('bssColor')}, collisions={spec.get('bssColorCollisionCount')}", when=(_int(spec, "bssColorCollisionCount") or 0) > 0),
-        *_finding("wifi_missing_roam_protocols", f"roam={sorted(roam)}, same_ess_peers={len(rcands)}", when=bool(rcands) and bool(cur) and not {"k", "v"}.issubset(roam)),
-        *_finding("wifi_roam_candidate", ev_b, when=rssi is not None and rssi <= -68 and b is not None),
-        *_finding("wifi_channel_overlap", ev_ov, when=ov_hit, severity="high" if ov == "severe" else "medium", summary=ov_sm, action=ch_act),
-        *_finding("wifi_cca_crowded", ev_cca, when=cca_hit, severity="high" if cca is not None and cca >= 70 else "medium", action=cca_act),
-        *_finding("wifi_rate_fallback", ev_fb, when=rssi is not None and rssi >= -65 and (low_phy or one_nss), action=fb_act),
+        *_Issue.AWDL_ACTIVE(f"awdl={wd.get('awdl_enabled')}, sched={wd.get('awdl_schedule_state')}, rt={coex.get('awdlRealTimeMode')}, airdrop={m['airdrop_mode']}", when=awdl_on),
+        *_Issue.WIFI_WEAK_SIGNAL(f"rssi={rssi} dBm, snr={snr} dB", when=rssi is not None and (rssi < -75 or (snr is not None and snr < 20))),
+        *_Issue.USB3_RF_DESENSE("ccaDesenseUsbPresence=true", when=coex.get("ccaDesenseUsbPresence") is True),
+        *_Issue.WIFI_WEAK_SECURITY(f"security={sec}", when=assoc and sec in {"none", "open", "wep"}),
+        *_Issue.WIFI_BSS_COLOR_COLLISION(f"bss_color={cur.get('bssColor')}, collisions={spec.get('bssColorCollisionCount')}", when=(_int(spec, "bssColorCollisionCount") or 0) > 0),
+        *_Issue.WIFI_MISSING_ROAM_PROTOCOLS(f"roam={sorted(roam)}, same_ess_peers={len(rcands)}", when=bool(rcands) and bool(cur) and not {"k", "v"}.issubset(roam)),
+        *_Issue.WIFI_ROAM_CANDIDATE(ev_b, when=rssi is not None and rssi <= -68 and b is not None),
+        *_Issue.WIFI_CHANNEL_OVERLAP(ev_ov, when=ov_hit, severity="high" if ov == "severe" else None, summary=ov_sm, action=ch_act),
+        *_Issue.WIFI_CCA_CROWDED(ev_cca, when=cca_hit, severity="high" if cca is not None and cca >= 70 else None, action=cca_act),
+        *_Issue.WIFI_RATE_FALLBACK(ev_fb, when=rssi is not None and rssi >= -65 and (low_phy or one_nss), action=fb_act),
     )
     core = {**view, "spectrum": {k: v for k, v in spec.items() if k not in {"networks", "candidates"}}} if not include_scan_lists and view is not None and spec else view
     return frozendict(corewlan=core, wdutil=wd, findings=wf, corewlan_error=err), wf
@@ -534,8 +541,9 @@ def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], i
             stats = {k: round(v, 2) for k, v in zip(_LAT_KEYS, metrics, strict=True)}
             spikes = tuple(item for item in ordered if item[1] is None or item[1] >= threshold)
     step = float(interval_ms)
-    onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
-    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets))
+    runs = tuple(map(tuple, consecutive_groups(spikes, lambda item: item[0])))
+    onsets = (run[0][0] for index, run in enumerate(runs) if rtts and (index == 0 or run[0][0] - runs[index - 1][-1][0] > 1))
+    deltas = tuple((after - before) * step for before, after in pairwise(onsets))
     median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
     cv = statistics.pstdev(deltas) / median if median > 0.0 else None
     awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
@@ -550,7 +558,7 @@ def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], i
             timeouts=sum(ms is None for _, ms in run),
             duration_ms=round(len(run) * step, 1),
         )
-        for run in map(tuple, consecutive_groups(spikes, lambda item: item[0]))
+        for run in runs
         for peak in (max((ms for _, ms in run if ms is not None), default=None),)
     )
     return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
@@ -564,7 +572,7 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
     per = _map(gw, "periodicity")
     ev_a = f"gw={_at(gw, 'host')}, med={per.get('median_interval_ms')} ms, cv={per.get('cv')}, spikes={_at(gw, 'spike_count')}, max={_at(gw, 'max_ms')} ms"
     ev_g = f"gw={_at(gw, 'host')}, p50={p50} ms, p95={p95} ms, bursts={bursts}, loss={_at(gw, 'loss_pct')}%"
-    local = _finding("awdl_periodic_spikes", ev_a, when=per.get("awdl_cadence_match") is True) or _finding("gateway_jitter_or_loss", ev_g, when=unstable, severity="high" if loss > 0 else "medium")
+    local = _Issue.AWDL_PERIODIC_SPIKES(ev_a, when=per.get("awdl_cadence_match") is True) or _Issue.GATEWAY_JITTER_OR_LOSS(ev_g, when=unstable, severity="high" if loss > 0 else None)
     v4, v6 = by_host.get(_WAN_V4), by_host.get(_WAN_V6)
     t4, t6 = _flt(speed, "cloudflare_v4", "avg_latency_ms"), _flt(speed, "cloudflare_v6", "avg_latency_ms")
     p4, p6 = _flt(v4, "p50_ms"), _flt(v6, "p50_ms")
@@ -575,13 +583,13 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
             return local
         case {"p50_ms": float(a), "loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if lag and t4 is not None and t6 is not None and t4 >= t6 * 1.25:
             ev = f"icmp p50 v4={a} vs v6={b} ms (loss {x}% vs {y}%); tcp avg v4={t4} vs v6={t6} ms"
-            return local + _finding(
-                "ipv4_v6_gap", ev, severity="medium", summary="IPv4 lags IPv6 on ICMP and TCP (CGNAT or 464XLAT)", action="Trace hop via `trip -m json -4|-6 -p tcp -P 443 -C 5` and prefer IPv6."
+            return local + _Issue.IPV4_V6_GAP(
+                ev, severity="medium", summary="IPv4 lags IPv6 on ICMP and TCP (CGNAT or 464XLAT)", action="Trace hop via `trip -m json -4|-6 -p tcp -P 443 -C 5` and prefer IPv6."
             )
         case {"loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if lag:
-            return local + _finding("ipv4_v6_gap", f"icmp p50 v4={p4} ms vs v6={b} ms (loss {x}% vs {y}%)")
+            return local + _Issue.IPV4_V6_GAP(f"icmp p50 v4={p4} ms vs v6={b} ms (loss {x}% vs {y}%)")
         case {"received": int(count), "p50_ms": a}, {"sent": int(sent), "received": 0, "loss_pct": y} if count > 0 and sent > 0:
-            return local + _finding("ipv6_unreachable", f"v4_p50={a} ms, v6_loss={y}%")
+            return local + _Issue.IPV6_UNREACHABLE(f"v4_p50={a} ms, v6_loss={y}%")
         case _:
             return local
 
@@ -649,17 +657,17 @@ def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj |
         ()
         if ts.get("state") in {"not_installed", "Stopped", "error"}
         else (
-            *_finding("tailscale_exit_node_active", f"exit_node={ts.get('exit_node')}", when=ts.get("exit_node") is not None),
-            *_finding("tailscale_hard_nat_no_ipv6", ev_nat, when=nc.get("MappingVariesByDestIP") is True and nc.get("IPv6") is not True),
-            *_finding("tailscale_derp_relay", ev_derp, when=derp_on),
-            *_finding("tailscale_funnel_exposed", f"funnel={', '.join(str(e) for e in fn)}", when=bool(fn)),
-            *_finding("tailscale_ssh_enabled", f"nodes={', '.join(ssh)}", when=bool(ssh)),
-            *_finding("tailscale_health_warning", "; ".join(str(x) for x in hw[:3]), when=bool(hw)),
-            *_finding("tailscale_packet_drops", f"in_drop={in_drop}, out_err={out_err}", when=in_drop > 0 or out_err > 0),
-            *_finding("tailscale_key_expiring", f"nodes={', '.join(exp[:8])}", when=bool(exp)),
-            *_finding("tailscale_unapproved_routes", f"approved={app_r}/{adv_r}, pending={', '.join(str(x) for x in pend[:8]) or 'self'}", when=adv_r > app_r or bool(pend)),
-            *_finding("tailscale_legacy_acls", f"uses_grants={pol.get('uses_grants')}, uses_legacy_acls=True", when=pol.get("uses_legacy_acls") is True),
-            *_finding("tailscale_permissive_policy", f"wildcard={pol.get('has_wildcard_grant')}, danger_all={pol.get('has_danger_all')}", when=perm),
+            *_Issue.TAILSCALE_EXIT_NODE_ACTIVE(f"exit_node={ts.get('exit_node')}", when=ts.get("exit_node") is not None),
+            *_Issue.TAILSCALE_HARD_NAT_NO_IPV6(ev_nat, when=nc.get("MappingVariesByDestIP") is True and nc.get("IPv6") is not True),
+            *_Issue.TAILSCALE_DERP_RELAY(ev_derp, when=derp_on),
+            *_Issue.TAILSCALE_FUNNEL_EXPOSED(f"funnel={', '.join(str(e) for e in fn)}", when=bool(fn)),
+            *_Issue.TAILSCALE_SSH_ENABLED(f"nodes={', '.join(ssh)}", when=bool(ssh)),
+            *_Issue.TAILSCALE_HEALTH_WARNING("; ".join(str(x) for x in hw[:3]), when=bool(hw)),
+            *_Issue.TAILSCALE_PACKET_DROPS(f"in_drop={in_drop}, out_err={out_err}", when=in_drop > 0 or out_err > 0),
+            *_Issue.TAILSCALE_KEY_EXPIRING(f"nodes={', '.join(exp[:8])}", when=bool(exp)),
+            *_Issue.TAILSCALE_UNAPPROVED_ROUTES(f"approved={app_r}/{adv_r}, pending={', '.join(str(x) for x in pend[:8]) or 'self'}", when=adv_r > app_r or bool(pend)),
+            *_Issue.TAILSCALE_LEGACY_ACLS(f"uses_grants={pol.get('uses_grants')}, uses_legacy_acls=True", when=pol.get("uses_legacy_acls") is True),
+            *_Issue.TAILSCALE_PERMISSIVE_POLICY(f"wildcard={pol.get('has_wildcard_grant')}, danger_all={pol.get('has_danger_all')}", when=perm),
         )
     )
 
@@ -725,7 +733,8 @@ async def diagnose(
     proc_d = tuple(nlargest(10, p_rows, key=lambda r: _flt(r, "total_bytes_per_s") or 0.0))
     io_d = (max(0, c1.errin - c0.errin), max(0, c1.errout - c0.errout), max(0, c1.dropin - c0.dropin), max(0, c1.dropout - c0.dropout)) if c0 is not None and c1 is not None else None
     busy = any((_flt(p, "total_bytes_per_s") or 0.0) >= 1_048_576.0 for p in proc_d[:3])
-    pre_lat, run_cf = (pl := _classify_latency(lat_d, gw, busy=busy)), family_split or (speed and any(f.code == "ipv4_v6_gap" for f in pl))
+    pre_lat = _classify_latency(lat_d, gw, busy=busy)
+    run_cf = family_split or (speed and any(f.code == _Issue.IPV4_V6_GAP.name.lower() for f in pre_lat))
     nq_c = ("networkQuality", "-s", "-c", "-M", str(speed_seconds), *(("-I", interface) if interface is not None else ()))
     match _decode(await _run_cmd(nq_c), dict[str, object]) if speed else None:
         case None:
@@ -855,7 +864,7 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
     async with await anyio.open_file(out, "ab") if out is not None else nullcontext() as sink:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
         chosen = targets or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
-        count, started_iso, started_mono = None if duration == 0 else max(1, (duration * 1000 + interval_ms - 1) // interval_ms), _now_iso(), time.monotonic()
+        count, started_iso, started_mono = -(-duration * 1000 // interval_ms) or None, _now_iso(), time.monotonic()
         lock, encoder = anyio.Lock(), msgspec.json.Encoder()
 
         async def emit_ndjson(obj: object, /) -> None:
@@ -961,9 +970,9 @@ async def audit(*, interface: str | None = None, dns_domain: str = "example.com"
     base_f = (*wf, *_classify_latency(lat_d, gw), *_classify_tailscale(ts_d), *_classify_stack(stack_d, ()))
     findings = _dedupe(
         base_f,
-        _finding("app_firewall_disabled", f"app_firewall=False, stealth={fw_d.get('stealth_mode')}, pf={fw_d.get('pf_enabled')}", when=fw_d.get("app_firewall_enabled") is False),
-        _finding("lan_wildcard_listeners", f"privileged_lsof={ls_d.get('privileged')}, sample=[{sample}]", when=exp_n > 0, summary=f"{exp_n} listening sockets bind LAN or wildcard interfaces"),
-        _finding("slow_local_dns", f"local_cached={lt} ms ({_at(dns_d[0], 'server')}), direct_1.1.1.1={dt} ms", when=lt is not None and dt is not None and lt > dt * 1.5),
+        _Issue.APP_FIREWALL_DISABLED(f"app_firewall=False, stealth={fw_d.get('stealth_mode')}, pf={fw_d.get('pf_enabled')}", when=fw_d.get("app_firewall_enabled") is False),
+        _Issue.LAN_WILDCARD_LISTENERS(f"privileged_lsof={ls_d.get('privileged')}, sample=[{sample}]", when=exp_n > 0, summary=f"{exp_n} listening sockets bind LAN or wildcard interfaces"),
+        _Issue.SLOW_LOCAL_DNS(f"local_cached={lt} ms ({_at(dns_d[0], 'server')}), direct_1.1.1.1={dt} ms", when=lt is not None and dt is not None and lt > dt * 1.5),
     )
     return frozendict(timestamp=_now_iso(), stack=stack_d, wifi=wifi_d, latency_parity=lat_d, dns_probes=dns_d, tailscale=ts_d, firewall=fw_d, listeners=ls_d, findings=findings)
 
@@ -1096,9 +1105,9 @@ async def lan(*, interface: str | None = None, baseline: Path | None = None, act
     p_ev = f"ips={', '.join(priv_ips[:8])}{f' (+{len(priv_ips) - 8} more)' if len(priv_ips) > 8 else ''}"
     gw_m = next((_map(c) for c in _seq(diff, "mac_changed") if gw is not None and _at(c, "key") == gw), None)
     fnds = _dedupe(
-        _finding("non_rfc8375_domain", f"domain_name={d_raw}", when=bad_dom, severity="medium" if is_loc else "info", summary=d_sm),
-        _finding("private_mac_hosts", p_ev, when=bool(priv_ips), summary=f"{len(priv_ips)} LAN hosts use private randomized MAC addresses"),
-        _finding("gateway_mac_changed", f"gateway={gw}, before={_at(gw_m, 'before')}, after={_at(gw_m, 'after')}", when=gw_m is not None),
+        _Issue.NON_RFC8375_DOMAIN(f"domain_name={d_raw}", when=bad_dom, severity="medium" if is_loc else None, summary=d_sm),
+        _Issue.PRIVATE_MAC_HOSTS(p_ev, when=bool(priv_ips), summary=f"{len(priv_ips)} LAN hosts use private randomized MAC addresses"),
+        _Issue.GATEWAY_MAC_CHANGED(f"gateway={gw}, before={_at(gw_m, 'before')}, after={_at(gw_m, 'after')}", when=gw_m is not None),
     )
     net_d = frozendict(mode="active" if active and safe_cidr is not None else "passive", interface=iface, cidr=safe_cidr, gateway=gw, self_ip=self_ip)
     named_n, v6_n, inc = sum(bool(h["ptr_name"] or h["mdns_name"]) for h in hosts), sum(bool(h["ipv6_addresses"]) for h in hosts), sum(raw == "(incomplete)" for _, raw in arp_hits)
@@ -1203,14 +1212,14 @@ async def remote(host: str, /) -> _Out[object]:
     cc, dq, rm, wm = _str(sysctls, "net.ipv4.tcp_congestion_control"), _str(sysctls, "net.core.default_qdisc"), _int(sysctls, "net.core.rmem_max"), _int(sysctls, "net.core.wmem_max")
     nic_q, ct_hi, ct_med = tuple(_str(q, "kind") for q in qdiscs if nic is not None and q.get("dev") == nic), ct_pct is not None and ct_pct >= 80.0, ct_ratio is not None and ct_ratio > 8.0
     fnds = _dedupe(
-        _finding("linux_no_bbr", f"tcp_congestion_control={cc}", when=cc is not None and cc != "bbr"),
-        _finding("linux_no_fq_pacing", f"default_qdisc={dq}, nic_qdisc={nic_q}", when=dq is not None and dq not in {"fq", "cake"} and not any(k in {"fq", "cake"} for k in nic_q)),
-        _finding("linux_udp_gro_off", f"nic={nic}, rx-udp-gro-forwarding=off, rx-gro-list={offloads.get('rx-gro-list')}", when=offloads.get("rx-udp-gro-forwarding") is False),
-        _finding("linux_udp_buf_small", f"rmem_max={rm}, wmem_max={wm}", when=(rm is not None and rm < 7_340_032) or (wm is not None and wm < 7_340_032)),
-        _finding("linux_no_plpmtud", "net.ipv4.tcp_mtu_probing=0", when=_int(sysctls, "net.ipv4.tcp_mtu_probing") == 0),
-        _finding("linux_softnet_drops", f"dropped={sn_drop}, time_squeeze={sn_sqz}, cpus={len(sn_rows)}", when=sn_drop > 0),
-        _finding("linux_conntrack_pressure", f"count={cc_}, max={cm}, buckets={cb}, used_pct={ct_pct}, chain_ratio={ct_ratio}", when=ct_hi or ct_med, severity="high" if ct_hi else "medium"),
-        _finding("linux_wildcard_listeners", f"count={len(exp_s)}, sample=[{', '.join(f'{s["process"] or "?"}:{s["protocol"]}/{s["port"]}' for s in exp_s[:8])}]", when=bool(exp_s)),
+        _Issue.LINUX_NO_BBR(f"tcp_congestion_control={cc}", when=cc is not None and cc != "bbr"),
+        _Issue.LINUX_NO_FQ_PACING(f"default_qdisc={dq}, nic_qdisc={nic_q}", when=dq is not None and dq not in {"fq", "cake"} and not any(k in {"fq", "cake"} for k in nic_q)),
+        _Issue.LINUX_UDP_GRO_OFF(f"nic={nic}, rx-udp-gro-forwarding=off, rx-gro-list={offloads.get('rx-gro-list')}", when=offloads.get("rx-udp-gro-forwarding") is False),
+        _Issue.LINUX_UDP_BUF_SMALL(f"rmem_max={rm}, wmem_max={wm}", when=(rm is not None and rm < 7_340_032) or (wm is not None and wm < 7_340_032)),
+        _Issue.LINUX_NO_PLPMTUD("net.ipv4.tcp_mtu_probing=0", when=_int(sysctls, "net.ipv4.tcp_mtu_probing") == 0),
+        _Issue.LINUX_SOFTNET_DROPS(f"dropped={sn_drop}, time_squeeze={sn_sqz}, cpus={len(sn_rows)}", when=sn_drop > 0),
+        _Issue.LINUX_CONNTRACK_PRESSURE(f"count={cc_}, max={cm}, buckets={cb}, used_pct={ct_pct}, chain_ratio={ct_ratio}", when=ct_hi or ct_med, severity="high" if ct_hi else None),
+        _Issue.LINUX_WILDCARD_LISTENERS(f"count={len(exp_s)}, sample=[{', '.join(f'{s["process"] or "?"}:{s["protocol"]}/{s["port"]}' for s in exp_s[:8])}]", when=bool(exp_s)),
     )
     raw_js = {k: _raw_json(secs.get(s, ""), b"[]") for k, s in (("addresses", "A"), ("routes_v4", "R4"), ("routes_v6", "R6"), ("qdiscs", "Q"))}
     sn = frozendict(cpus=len(sn_rows), dropped=sn_drop, time_squeeze=sn_sqz) if sn_rows else None
@@ -1246,11 +1255,14 @@ async def session(*tokens: Annotated[str, Parameter(show=False, allow_leading_hy
     """
     command, bound, _ = app.parse_args(tokens)
     result = (await _attempt(command(*bound.args, **bound.kwargs), OSError, ExceptionGroup)).map_error(_Failure.io).merge()
-    body = _report(result)
-    saved = catch(Path.write_bytes, exception=OSError)(save, body) if save is not None and not isinstance(result, _Failure) else None
-    fault = _Failure(f"cannot write snapshot {save}: {saved.error}") if isinstance(saved, Error) else result if isinstance(result, _Failure) else None
-    (sys.stderr if fault else sys.stdout).buffer.write(_report(fault) if fault is not None else body)
-    return fault.code if fault is not None else 0
+    if not isinstance(result, _Failure):
+        body = _report(result)
+        if save is None or isinstance(saved := catch(Path.write_bytes, exception=OSError)(save, body), Ok):
+            sys.stdout.buffer.write(body)
+            return 0
+        result = _Failure(f"cannot write snapshot {save}: {saved.error}")
+    sys.stderr.buffer.write(_report(result))
+    return result.code
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

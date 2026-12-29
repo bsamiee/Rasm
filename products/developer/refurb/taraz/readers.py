@@ -2,9 +2,10 @@
 
 from collections import Counter
 from collections.abc import Container, Iterable
-from itertools import chain, groupby
+from itertools import chain
 from typing import override, Self
 
+from more_itertools import map_reduce
 import msgspec
 from mypy.nodes import (
     AssignmentStmt,
@@ -254,7 +255,7 @@ class ErrorNameReaders(Rule):
             for scope, dot, name in (resolved(reference).rpartition("."),)
             if dot
         )
-        reads = {key: tuple(use for _, _, use in group) for key, group in groupby(sorted(read, key=lambda found: found[0]), key=lambda found: found[0])}
+        reads = map_reduce(read, lambda found: found[0], lambda found: found[2], tuple)
         outside: dict[tuple[str, str], Node] = {
             **{key: reference for key, reference, _ in reversed(read) if isinstance(reference, MemberExpr)},
             **{(correct_relative_import(module, found.relative, found.id, entry)[0], name): found for found in node.imports if isinstance(found, ImportFrom) for name, _ in found.names},

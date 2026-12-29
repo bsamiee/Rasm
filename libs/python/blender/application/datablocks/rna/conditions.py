@@ -50,7 +50,7 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
 
     def __invert__(self) -> "Condition":
         """Negation of this requirement."""
-        return Not(condition=self)
+        return self.condition if isinstance(self, Not) else Not(condition=self)
 
 
 class Equals[P: bpy.types.Property = bpy.types.Property](Condition, frozen=True, kw_only=True):
@@ -120,8 +120,9 @@ class Contains(Condition, frozen=True, kw_only=True):
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         def bounded(owner: RnaOwner, /) -> bool:
-            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.identifier))
-            return self.least <= size <= (size if self.most is None else self.most)
+            values = getattr(owner, self.collection.identifier)
+            size = len(values) if self.where is None else sum(self.where.holds(context, value) for value in values)
+            return self.least <= size and (self.most is None or size <= self.most)
 
         return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
 

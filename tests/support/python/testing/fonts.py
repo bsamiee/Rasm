@@ -3,7 +3,6 @@
 from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from io import BytesIO, StringIO
-from itertools import groupby
 import re
 from types import MappingProxyType
 
@@ -15,6 +14,8 @@ from fontTools.feaLib.parser import Parser
 from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.timeTools import timestampSinceEpoch
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,27 +39,31 @@ def _drawn(
     features: str,
     family: str,
     style: str,
-    ascent: int,
-    descent: int,
+    revision: float,
+    units_per_em: int,
+    ascent: int | None,
+    descent: int | None,
     /,
 ) -> bytes:
-    drawings: dict[str, _Drawing] = {".notdef": (500, ()), **dict(glyphs)}
+    drawings: dict[str, _Drawing] = {".notdef": (units_per_em // 2, ()), **dict(glyphs)}
     encoding = dict(cmap) if cmap is not None else {ord(code): name for name in drawings if "." not in name and len(code := agl.toUnicode(name)) == 1}
     if missing := {*encoding.values(), *(name for _, name in variations if name is not None)}.difference(drawings):
         raise ValueError(f"Character map names glyphs nobody drew: {', '.join(sorted(missing))}")
     outlines = {name: _pen(contours).glyph() for name, (_, contours) in drawings.items()}
     words = style.casefold().split()
     bold, italic = "bold" in words, "italic" in words
-    builder = FontBuilder(1000, isTTF=True)
+    builder = FontBuilder(units_per_em)
     epoch = timestampSinceEpoch(0)
-    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=1.0)
+    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=revision)
     builder.setupGlyphOrder(list(drawings))
     builder.setupCharacterMap(encoding, uvs=[(code, selector, name) for (code, selector), name in variations] or None)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
+    ascent = round(units_per_em * 0.8) if ascent is None else ascent
+    descent = round(units_per_em * -0.3) if descent is None else descent
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
     postscript = re.sub(r"[^\w-]", "", f"{family}-{style}", flags=re.ASCII)[:63]
-    builder.setupNameTable({"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": f"{family} {style}", "version": "Version 1.000", "psName": postscript})
+    builder.setupNameTable({"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": f"{family} {style}", "version": f"Version {revision:.3f}", "psName": postscript})
     builder.setupOS2(
         sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
     )
@@ -70,45 +75,36 @@ def _drawn(
 
 
 def _pen(contours: tuple[_Contour, ...], /) -> TTGlyphPen:
-    pen = TTGlyphPen(outputImpliedClosingLine=True)
-
-    def trace(points: tuple[tuple[int, int], ...], /) -> None:
+    pen = TTGlyphPen()
+    for contour in contours:
+        match contour:
+            case (int(xmin), int(ymin), int(xmax), int(ymax)):
+                points = ((xmin, ymin), (xmin, ymax), (xmax, ymax), (xmax, ymin))
+            case () | (_,):
+                continue
+            case (a, b) if a == b:
+                continue
+            case _:
+                points = contour
         pen.moveTo(points[0])
         seq.iter(pen.lineTo)(points[1:])
         pen.closePath()
-
-    seq.iter(trace)(filter(None, map(_polygon, contours)))
     return pen
 
 
-def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
-    match contour:
-        case (int(xmin), int(ymin), int(xmax), int(ymax)):
-            points = ((xmin, ymin), (xmin, ymax), (xmax, ymax), (xmax, ymin))
-        case _:
-            points = contour
-    return () if len(points) < 2 else points[:-1] if points[0] == points[-1] else points
-
-
 def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> None:
-    positions = sorted(((tag, base, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names), key=lambda row: row[0])
-    forms = {tag: _form(tag, tuple((base, glyph) for _, base, glyph in glyphs)) for tag, glyphs in groupby(positions, key=lambda row: row[0])}
-    match features, forms:
-        case "", empty if not empty:
-            return
-        case _:
-            with StringIO(features) as source:
-                document = Parser(source, glyphNames=names).parse()
-            index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
-            document.statements[index:index] = (forms[tag] for tag in _POSITIONS if tag in forms)
-            addOpenTypeFeatures(builder.font, document)
-
-
-def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
-    originals, replacements = zip(*pairs, strict=True)
-    feature = FeatureBlock(tag)
-    feature.statements = [SingleSubstStatement([GlyphClass(originals)], [GlyphClass(replacements)], [], [], forceChain=False)]
-    return feature
+    forms = grouped((tag, (base, glyph)) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names)
+    if not (features or forms):
+        return
+    with StringIO(features) as source:
+        document = Parser(source, glyphNames=names).parse()
+    index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
+    for offset, tag in enumerate(filter(forms.__contains__, _POSITIONS), start=index):
+        originals, replacements = zip(*forms[tag], strict=True)
+        feature = FeatureBlock(tag)
+        feature.statements = [SingleSubstStatement([GlyphClass(originals)], [GlyphClass(replacements)], [], [], forceChain=False)]
+        document.statements.insert(offset, feature)
+    addOpenTypeFeatures(builder.font, document)
 
 
 def draw_ttf(
@@ -120,19 +116,22 @@ def draw_ttf(
     features: str = "",
     family: str = "Probe",
     style: str = "Regular",
-    ascent: int = 800,
-    descent: int = -300,
+    revision: float = 1.0,
+    units_per_em: int = 1000,
+    ascent: int | None = None,
+    descent: int | None = None,
 ) -> bytes:
     """Draws a TrueType font from advances, rectangles or polygons, and OpenType feature code.
 
     Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variations name the glyph of a letter and the variation selector after it, or None where the letter keeps its own.
 
     Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
+    Default ascent and descent are 80% and -30% of the em.
 
     Returns:
         Compiled TrueType bytes.
     """
-    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, ascent, descent)
+    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, revision, units_per_em, ascent, descent)
 
 
 def probe_font(letter_count: int, /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:

@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import partial, reduce
-from itertools import chain, count
+from itertools import chain, count, repeat, starmap
 from typing import Annotated, Final, get_args, TypeIs
 
 import bpy
@@ -110,16 +110,15 @@ class _Placement(msgspec.Struct, frozen=True):
     def run(self, material: bpy.types.Material, given: tuple[Step, ...], after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /) -> Outcome[tuple[bpy.types.Node, ...]]:
         """Places items behind each other, on stock of their own where the tree shades no surface yet."""
 
-        def lead(nodes: tuple[bpy.types.Node, ...], /) -> bpy.types.Node | None:
-            return next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
+        def added(nodes: tuple[bpy.types.Node, ...], item: Step, /) -> Outcome[tuple[bpy.types.Node, ...]]:
+            lead = next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
+            return self.joined(item, lead or after, before if lead is None else None).map(lambda node: (*nodes, node))
 
-        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Step, /) -> Outcome[tuple[bpy.types.Node, ...]]:
-            return done.bind(lambda nodes: self.joined(item, lead(nodes) or after, None if lead(nodes) else before).map(lambda node: (*nodes, node)))
-
-        if _shaded(self.tree) is not None:
-            return reduce(added, given, Ok(()))
-        opening, further = (given[0], given[1:]) if given and isinstance(given[0], Stock) else (Stock(), given)
-        return reduce(added, further, self.opened(material, opening).map(lambda stock: (stock,)))
+        initial: Outcome[tuple[bpy.types.Node, ...]] = Ok(())
+        if _shaded(self.tree) is None:
+            opening, given = (given[0], given[1:]) if given and isinstance(given[0], Stock) else (Stock(), given)
+            initial = self.opened(material, opening).map(lambda stock: (stock,))
+        return reduce(lambda done, item: done.bind(lambda nodes: added(nodes, item)), given, initial)
 
     def opened(self, material: bpy.types.Material, opening: Step, /) -> Outcome[bpy.types.Node]:
         """Starts a chain below whatever the tree holds: stock, the node that shades it, and the material output, relief kept in the shading until a mesh is divided for it."""
@@ -162,9 +161,10 @@ class _Placement(msgspec.Struct, frozen=True):
         if composed:
             return Error(Fault.of(Reason.OUTSIDE, type(item), composed, member="values, as an expression belongs to a graph a script composes"))
         placed, values = Placed.of(item), {str(address): value for address, value in term.inputs if not isinstance(value, Expr | End)}
-        alike = (control_socket(node, "seed").to_option() for node in self.tree.nodes if placed.made(node))
+        draw = item_key(Process.seed)
+        alike = (control_socket(node, draw).to_option() for node in self.tree.nodes if placed.made(node))
         seeds = {getattr(socket, "default_value", None) for held in alike for socket in held.to_list()}
-        seeded = {"seed": next(float(seed) for seed in count() if seed not in seeds)} if values.get("seed") == 0.0 else {}
+        seeded = {draw: next(float(seed) for seed in count() if seed not in seeds)} if values.get(draw) == 0.0 else {}
 
         def recorded(group: NodeGroup, /) -> Outcome[bpy.types.Node]:
             given = _in_scene(group, {**values, **seeded}, self.meters_per_unit)
@@ -205,7 +205,7 @@ def _reshaped[T](held: T, shape: object, annotation: object = None, /) -> T:
             return msgspec.structs.replace(held, **{name: _reshaped(getattr(held, name), shape[name], kind) for name, kind in fields})
         case tuple(), list():
             last = held[-1] if held else next(iter(get_args(annotation)))()
-            return type(held)(_reshaped((*held, last)[min(index, len(held))], part) for index, part in enumerate(shape))
+            return type(held)(starmap(_reshaped, zip(chain(held, repeat(last)), shape, strict=False)))
         case msgspec.Struct(), _:
             return held
         case _:

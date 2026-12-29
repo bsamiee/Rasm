@@ -7,7 +7,7 @@
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
-from functools import partial, reduce
+from functools import partial
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
 import stat
@@ -19,7 +19,7 @@ lazy from collections.abc import Collection, Iterable, Iterator, Mapping, Sequen
 lazy import copy
 lazy from email.parser import BytesParser
 lazy from io import BytesIO, StringIO
-lazy from itertools import accumulate, chain, filterfalse, pairwise
+lazy from itertools import accumulate, filterfalse, groupby, pairwise
 lazy from token import STRING
 lazy from tokenize import detect_encoding, generate_tokens
 lazy import tomllib
@@ -32,20 +32,15 @@ lazy from packaging.metadata import Metadata
 lazy from packaging.pylock import PackageWheel, Pylock, PylockSelectError
 lazy from packaging.specifiers import Specifier
 lazy from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
-lazy from packaging.utils import canonicalize_name, parse_wheel_filename
+lazy from packaging.utils import canonicalize_name, NormalizedName, parse_wheel_filename
 lazy from packaging.version import InvalidVersion, Version
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _FAMILIES = frozendict({"darwin": "macosx", "linux": "linux", "win32": "win"})
 _LEGACY_MANYLINUX = frozendict({5: "manylinux1", 12: "manylinux2010", 17: "manylinux2014"})
-_MACHINES = frozendict({"linux-arm64": "aarch64", "macos-arm64": "arm64", "windows-arm64": "ARM64", "windows-x64": "AMD64"})
 _OWN = "vendored-platforms"
-_SYSTEMS = frozendict({
-    "linux": {"os_name": "posix", "platform_system": "Linux", "sys_platform": "linux"},
-    "macos": {"os_name": "posix", "platform_system": "Darwin", "sys_platform": "darwin"},
-    "windows": {"os_name": "nt", "platform_system": "Windows", "sys_platform": "win32"},
-})
+_SYSTEMS = frozendict({"linux": ("posix", "Linux", "linux", "x86_64", "aarch64"), "macos": ("posix", "Darwin", "darwin", "x86_64", "arm64"), "windows": ("nt", "Windows", "win32", "AMD64", "ARM64")})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,11 +58,8 @@ class _Request(msgspec.Struct, frozen=True):
 
 
 def _require(checks: Iterable[tuple[bool, str]], /) -> None:
-    match next((message for refused, message in checks if refused), None):
-        case str(message):
-            raise ValueError(message)
-        case None:
-            return
+    if (message := next((message for refused, message in checks if refused), None)) is not None:
+        raise ValueError(message)
 
 
 def _sole[T](items: Iterable[T], subject: str, /) -> T:
@@ -80,29 +72,28 @@ def _sole[T](items: Iterable[T], subject: str, /) -> T:
 
 def _vendor(stage: Path, selections: Mapping[str, Collection[Path]], /) -> None:
     """Stage what every platform holds alike once, and the rest in a folder for each platform, which its archive unpacks."""
-    staged = {wheel: _stage_wheel(stage, wheel) for wheel in sorted(frozenset(chain.from_iterable(selections.values())))}
+    staged = {wheel: _stage_wheel(stage, wheel) for wheel in sorted({*wheels for wheels in selections.values()})}
 
     def layout(wheels: Collection[Path], /) -> tuple[dict[str, str], dict[Path, bytes]]:
-        imports = sorted((name, path) for wheel in wheels for name, path in staged[wheel][0].items())
+        imports = sorted(*staged[wheel][0].items() for wheel in wheels)
         _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
-        files = tuple(entry for wheel in wheels for entry in staged[wheel][1])
+        files = tuple(*staged[wheel][1] for wheel in wheels)
         _require((count > 1, f"overlapping file {path}") for path, count in Counter(path for path, _ in files).items())
         return dict(imports), dict(files)
 
     layouts = {platform: layout(wheels) for platform, wheels in selections.items()}
-    mapping = {name: path for imports, _ in layouts.values() for name, path in imports.items()}
+    mapping = {**imports for imports, _ in layouts.values()}
     portions = frozenset(mapping)
     files = tuple(contents for _, contents in layouts.values())
     shared = {path: contents for path, contents in files[0].items() if all(held.get(path) == contents for held in files)}
     own = tuple((stage / _OWN / platform / path.relative_to(stage), path, contents) for platform, (_, held) in layouts.items() for path, contents in held.items() if path not in shared)
     vendored = (*((path, path, contents) for path, contents in shared.items()), *own)
     sources = (*vendored, *((module, module, None) for module in stage.rglob("*.py")))
-    added = frozenset(path for path, _, _ in vendored)
 
     async def apply() -> None:
         prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
         with (stage / "vendored-imports.toml").open("xb") as stream:
-            await amap(partial(run_sync, partial(_write, added)), (entry for entry in prepared if entry is not None))
+            await amap(partial(run_sync, _write), (entry for entry in prepared if entry is not None))
             stream.write(msgspec.toml.encode(mapping, order="sorted"))
 
     run(apply)
@@ -118,7 +109,7 @@ def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tup
         dist_info = metadata_file.removesuffix("/METADATA")
         metadata = Metadata.from_email(archive.read(metadata_file))
         wheel_info = BytesParser().parsebytes(archive.read(f"{dist_info}/WHEEL"))
-        tagged = frozenset(tag for value in wheel_info.get_all("Tag", ()) for tag in parse_tag(value))
+        tagged = frozenset(*parse_tag(value) for value in wheel_info.get_all("Tag", ()))
         portions = _import_fields(metadata.import_names or ())
         namespaces = _import_fields(metadata.import_namespaces or ())
         roots = {PurePosixPath(*portion.split(".")): portion for portion in portions}
@@ -129,7 +120,7 @@ def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tup
             ((canonicalize_name(metadata.name), metadata.version, tagged) != (name, version, tags), f"{wheel}: metadata disagrees with the wheel filename"),
             (not portions, f"{wheel}: metadata declares no import names"),
             (
-                namespaces.keys() != {".".join(parent.parts) for parent in parents} or any((parent / "__init__.py").as_posix() in entries or parent in roots for parent in parents),
+                namespaces != {".".join(parent.parts) for parent in parents} or any((parent / "__init__.py").as_posix() in entries or parent in roots for parent in parents),
                 f"{wheel}: invalid implicit namespace",
             ),
             (bool(missing_licenses), f"{wheel}: missing license files {sorted(missing_licenses)}"),
@@ -157,17 +148,17 @@ def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tup
         return installed, tuple((target, archive.read(entry)) for entry, _, _, target in plan)
 
 
-def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
-    fields = frozendict({name.strip(): annotation.strip() for value in values for name, _, annotation in (value.partition(";"),)})
+def _import_fields(values: Sequence[str], /) -> frozenset[str]:
+    fields = frozenset(value.partition(";")[0].strip() for value in values)
     _require(((len(fields) != len(values), f"duplicate import declarations: {values}"),))
     return fields
 
 
-def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, Path, bytes | None], /) -> tuple[Path, bytes] | None:
+def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, Path, bytes | None], /) -> tuple[Path, bytes, bool] | None:
     path, installed, contents = entry
     source = path.read_bytes() if contents is None else contents
     rewritten = _rebound(source, portions, installed.relative_to(stage)) if path.suffix == ".py" else source
-    return (path, rewritten) if contents is not None or rewritten != source else None
+    return (path, rewritten, contents is not None) if contents is not None or rewritten != source else None
 
 
 def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> bytes:
@@ -186,13 +177,12 @@ def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> by
 
     def bound(alias: ast.alias, /) -> str:
         """Bind through `__import__`, as a nonempty `fromlist` returns the named module even where its parent exports a same-named attribute."""
-        match alias.name.partition(".")[0]:
-            case root if root in roots:
-                held(alias.name)
-                fromlist = ", fromlist=('__name__',)" if alias.asname is not None else ""
-                return f"{alias.asname or root} = __import__({alias.name!r}, globals(){fromlist}, level={levels})"
-            case _:
-                return f"import {ast.unparse(alias)}"
+        root = alias.name.partition(".")[0]
+        if root not in roots:
+            return f"import {ast.unparse(alias)}"
+        held(alias.name)
+        fromlist = ", fromlist=('__name__',)" if alias.asname is not None else ""
+        return f"{alias.asname or root} = __import__({alias.name!r}, globals(){fromlist}, level={levels})"
 
     def edit(node: ast.AST, /) -> tuple[int, int, bytes] | None:
         match node:
@@ -205,32 +195,34 @@ def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> by
             case _:
                 return None
 
-    edits = (found for node in ast.walk(ast.parse(text, str(module))) if (found := edit(node)) is not None)
-    return reduce(lambda held, found: held[: found[0]] + found[2] + held[found[1] :], sorted(edits, reverse=True), encoded).decode().encode(encoding)
+    edits = sorted(found for node in ast.walk(ast.parse(text, str(module))) if (found := edit(node)) is not None)
+    spans = pairwise(((0, 0, b""), *edits, (len(encoded), len(encoded), b"")))
+    return b"".join(*(encoded[end:start], replacement) for (_, end, _), (start, _, replacement) in spans).decode().encode(encoding)
 
 
-def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
-    path, contents = entry
+def _write(entry: tuple[Path, bytes, bool], /) -> None:
+    path, contents, added = entry
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("xb" if path in added else "wb") as stream:
+    with path.open("xb" if added else "wb") as stream:
         stream.write(contents)
 
 
 def _environment(python: str, platform: str = "", marker: str = "", /) -> Environment:
     """Build the CPython marker fields of a Blender platform with no host leakage, at the oldest `platform_release` its required environment admits."""
+    system, _, architecture = platform.partition("-")
+    os_name, platform_system, sys_platform, x64, arm64 = _SYSTEMS.get(system, ("posix", "", "", "", ""))
     fields = {
         "implementation_name": "cpython",
         "implementation_version": f"{python}.0",
-        "os_name": "posix",
-        "platform_machine": _MACHINES.get(platform, "x86_64") if platform else "",
+        "os_name": os_name,
+        "platform_machine": arm64 if architecture == "arm64" else x64,
         "platform_python_implementation": "CPython",
         "platform_release": "",
-        "platform_system": "",
+        "platform_system": platform_system,
         "platform_version": "",
         "python_full_version": f"{python}.0",
         "python_version": python,
-        "sys_platform": "",
-        **_SYSTEMS.get(platform.partition("-")[0], {}),
+        "sys_platform": sys_platform,
     }
     if not marker:
         return msgspec.convert(fields, Environment)
@@ -276,7 +268,7 @@ def _built_for(wheels: Sequence[PackageWheel], environment: Environment, /) -> S
     return native or wheels
 
 
-def _selected(lock: Pylock, request: _Request, built: Mapping[str, Sequence[PackageWheel]], /) -> dict[str, tuple[PackageWheel, ...]]:
+def _selected(lock: Pylock, request: _Request, built: Mapping[NormalizedName, Sequence[PackageWheel]], /) -> dict[str, tuple[PackageWheel, ...]]:
     """Choose one wheel of each package per required environment, or the one loading everywhere under a lock requiring none."""
     match tuple(lock.requires_python or ()):
         case (Specifier(operator="==", version=stated),) if stated.endswith(".*") and len(version := Version(stated.removesuffix(".*")).release) == 2:
@@ -313,14 +305,14 @@ def _stage(stage: Path, /) -> None:
     request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
     lock = Pylock.from_dict(tomllib.loads(request.lock))
     local = {package.name: package.version for package in lock.packages if package.directory is not None}
-    named = tuple((name, version, wheel) for wheel in sorted(request.wheels) for name, version, *_ in (parse_wheel_filename(Path(wheel).name),))
-    built = {name: tuple(PackageWheel(path=wheel, hashes={}) for owner, version, wheel in named if owner == name and stated in {None, version}) for name, stated in local.items()}
-    missing = ", ".join(sorted(name for name, wheels in built.items() if not wheels))
+    named = sorted((name, path) for path in request.wheels for name, version, *_ in (parse_wheel_filename(Path(path).name),) if name in local and local[name] in {None, version})
+    built = {name: tuple(PackageWheel(path=path, hashes={}) for _, path in group) for name, group in groupby(named, key=lambda pair: pair[0])}
+    missing = ", ".join(sorted(local.keys() - built.keys()))
     _require(((bool(missing), f"no build wrote a wheel of {missing}"),))
     selections = _selected(lock, request, built)
     if local:
         _vendor(stage, {platform: tuple(Path(wheel.path) for wheel in selected if wheel.path is not None) for platform, selected in selections.items()})
-    chosen = {wheel.hashes["sha256"]: wheel for wheel in chain.from_iterable(selections.values()) if wheel.path is None}
+    chosen = {wheel.hashes["sha256"]: wheel for selected in selections.values() for wheel in selected if wheel.path is None}
     sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in chosen.items()]))
 
 
@@ -347,7 +339,7 @@ def _seal(folder: Path, built: Path, /) -> None:
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
-def _main() -> None:
+if __name__ == "__main__":
     match sys.argv[1:]:
         case ["stage", folder]:
             _stage(Path(folder).resolve(strict=True))
@@ -355,7 +347,3 @@ def _main() -> None:
             run(amap, partial(run_sync, partial(_seal, Path(folder))), tuple(map(Path, archives)))
         case arguments:
             raise ValueError(f"unknown step: {arguments}")
-
-
-if __name__ == "__main__":
-    _main()

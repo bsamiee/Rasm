@@ -21,7 +21,7 @@ from rasm.blender_host.scenes import add_file_output, use_cycles
 from rasm.render.queues.plans import RenderScope
 from rasm.render.queues.sent import RunCommand
 from rasm.render_jobs.queues.jobs import RenderQueue
-from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.queues.progress import Progress, Status
 from rasm.render_jobs.workers.processes import terminate_child
 from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 from rasm.testing.outcomes import settled
@@ -53,9 +53,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     """
     layer = bpy.context.view_layer
     assert layer is not None
-    ending = extension.module(Progress.__module__).Status
-    scope = RenderScope.LAYER
-    command_kind = RunCommand.WORK
+    ending = extension.vendored(Status)
     settings = extension.vendored(RunSettings)(retries=0, interval=timedelta(seconds=0.2))
 
     _, samples = motion_scene
@@ -73,10 +71,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = addon.log.folder / f"{addon.identifier(command_kind)}.log"
+    log = addon.log.folder / f"{addon.identifier(RunCommand.WORK)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    queue, run, host = prepare_queue(source, scope, settings)
+    queue, run, host = prepare_queue(source, RenderScope.LAYER, settings)
     command, progress = host.argv(host.supervise, run), run.file.progress
     assert "--offline-mode" in command
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
@@ -117,9 +115,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     saved[5].write_bytes(b"interrupted native receipt")
 
     settled(run.file.resume())
-    with (tmp_path / "resumed.stdout").open("wb") as output:
-        resumed = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=120)
-    assert resumed.returncode == 0, (tmp_path / "resumed.stdout").read_text(encoding="utf-8")
+    resumed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    assert resumed.returncode == 0, resumed.stdout.decode()
 
     done = settled(progress.read())
     assert done.ending is ending.SUCCEEDED
@@ -148,6 +145,6 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
             assert f"{frame:04}" in path.stem, (path, frame)
             output = read_exr(path)[::-1]
             actual = output[y, x]
-            wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
+            wanted = numpy.asarray((2.0 * expected,) * 3 + (1.0,), dtype=numpy.float32)
             assert_pixels_close(actual, wanted, atol=0.004, artifacts=tmp_path, label=f"v{version}-frame-{frame}")
             numpy.testing.assert_allclose(output[2, 2], (0.0, 0.0, 0.0, 0.0), atol=1e-5, err_msg=str(path))

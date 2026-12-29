@@ -1,32 +1,32 @@
 """Queues saved in a folder every machine that renders them reaches, from their first record to their removal."""
 
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import ExitStack
 import datetime
-from functools import partial, reduce
+from functools import partial
 from itertools import chain
 import os
 from pathlib import Path
 import time
 from typing import Final
 
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, NOTHING, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.files import read_bytes, RecordFile, remove_file, remove_folder, Update
-from rasm.records.locks import with_lock
+from rasm.records.faults import accumulated, completed, Fault, keyed, Outcome, Reason
+from rasm.records.files import RecordFile, remove_file, remove_folder, Update
+from rasm.records.locks import hold_lock, with_lock
 from rasm.render_jobs.queues.jobs import KEY, RenderQueue, Task
 from rasm.render_jobs.queues.progress import Heartbeats, Progress, Status
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LOCKS: Final = ".leases"
-TIMEOUT: Final = datetime.timedelta(seconds=30)
-REMOVAL: Final = datetime.timedelta(minutes=10)
+_TIMEOUT: Final = datetime.timedelta(seconds=30)
 
-QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
-PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
+_QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
+_PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,17 +72,17 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def jobs(self) -> RecordFile[RenderQueue]:
         """Queue as it is saved. `located` has its paths as this machine opens them."""
-        return RecordFile(path=self.path, decoder=QUEUE_DECODER)
+        return RecordFile(path=self.path, decoder=_QUEUE_DECODER)
 
     @property
     def progress(self) -> RecordFile[Progress]:
         """State of the run, written by every machine in it."""
-        return RecordFile(path=self.folder / "progress.json", decoder=PROGRESS_DECODER)
+        return RecordFile(path=self.folder / "progress.json", decoder=_PROGRESS_DECODER)
 
     @property
     def ending(self) -> Status | None:
         """How the run ended, `None` while it goes on and where nobody can read it now, as on a drive that is away."""
-        return self.progress.found().default_value(NOTHING).bind(lambda held: option.of_optional(held.ending)).to_optional()
+        return self.progress.found().default_value(NOTHING).map(lambda held: held.ending).to_optional()
 
     @property
     def supervisors(self) -> Path:
@@ -115,31 +115,23 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
 
     def beats(self, machines: Iterable[str], /) -> Outcome[Mapping[str, bytes]]:
         """Reads the last beat of each machine, empty for one that has yet to write its first."""
-
-        def beat(machine: str) -> Outcome[tuple[str, bytes]]:
-            match read_bytes(self._beat(machine)):
-                case Error((Fault(cause=FileNotFoundError()),)):
-                    return Ok((machine, b""))
-                case held:
-                    return held.map(lambda beat: (machine, beat))
-
-        return accumulated(map(beat, machines)).map(dict[str, bytes])
+        return keyed((machine, RecordFile[bytes](path=self._beat(machine), decoder=bytes).found().map(lambda beat: beat.default_value(b""))) for machine in machines)
 
     # --- [DIRECTING]
 
-    def stop(self, machines: Collection[str] = (), *, timeout: datetime.timedelta = TIMEOUT) -> Outcome[Update[Progress]]:
+    def stop(self, machines: Collection[str] = (), *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[Update[Progress]]:
         """Asks the named machines to leave the run, or every machine to end it, which each does at its next look."""
         return self._directed(lambda progress: progress.stopped(machines), timeout)
 
-    def resume(self, *, timeout: datetime.timedelta = TIMEOUT) -> Outcome[Update[Progress]]:
+    def resume(self, *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[Update[Progress]]:
         """Opens a stopped, failed or cancelled run for the machines started next. Finished tasks stay finished."""
         return self._directed(Progress.resumed, timeout)
 
-    def keep_on(self, *, timeout: datetime.timedelta = TIMEOUT) -> Outcome[Update[Progress]]:
+    def keep_on(self, *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[Update[Progress]]:
         """Calls off the shutdown of machines that would follow a run that succeeded."""
         return self._directed(Progress.kept_on, timeout)
 
-    def edit(self, change: Callable[[RenderQueue], Outcome[RenderQueue]], /, *, timeout: datetime.timedelta = TIMEOUT) -> Outcome[RenderQueue]:
+    def edit(self, change: Callable[[RenderQueue], Outcome[RenderQueue]], /, *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[RenderQueue]:
         """Changes the jobs whether or not machines are rendering them.
 
         Each machine drops what the change takes away at its next look and goes on with the rest. Finished tasks stay finished as long as their job shows the same.
@@ -214,18 +206,13 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
     def release(self, key: str, stored: Collection[Path], /) -> Outcome[None]:
         """Removes folders of stored frames a queue no longer needs, leaving those another unfinished queue reads. What cannot go now goes when the queue is cleared."""
-
-        def held(faults: Faults) -> Outcome[None]:
-            return Ok(None) if faults[0].reason in {Reason.LOCKED, Reason.UNWRITABLE} else Error(faults)
-
-        return self._retained(lambda: self._released(key, stored)).or_else_with(held) if stored else Ok(None)
+        return self._removed(lambda: self._released(key, stored), deferred={Reason.LOCKED, Reason.UNWRITABLE}) if stored else Ok(None)
 
     def prune(self, kept: int, /, *, unfinished: bool = False) -> Outcome[None]:
         """Removes the queues past the newest `kept`, the last saved first. One that neither succeeded nor was cancelled stays, unless told to remove `unfinished` ones too, and one a machine takes part in stays anyway."""
 
         def oldest() -> tuple[QueueFile, ...]:
-            saved = (path for path in self.folder.glob("*.json") if KEY.fullmatch(path.stem))
-            return tuple(QueueFile(path=path) for path in sorted(saved, key=lambda path: path.stat().st_mtime, reverse=True)[kept:])
+            return tuple(sorted(self._saved(), key=lambda file: file.path.stat().st_mtime, reverse=True)[kept:])
 
         files = catch(oldest, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, self.folder))
         return files.bind(lambda held: accumulated(self.clear(file.key) for file in held if unfinished or file.ending in {Status.SUCCEEDED, Status.CANCELLED})).map(lambda _: None)
@@ -244,17 +231,19 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda _: None)
             )
 
-        def held(faults: Faults) -> Outcome[None]:
-            return Ok(None) if faults[0].reason is Reason.LOCKED else Error(faults)
+        return self._removed(cleared, leases=self.folder.joinpath(LOCKS, key).glob("*"))
 
-        def locked(inner: Callable[[], Outcome[None]], lease: Path) -> Callable[[], Outcome[None]]:
-            return lambda: with_lock(lease, inner, timeout=datetime.timedelta())
-
-        leases = self.folder.joinpath(LOCKS, key).glob("*")
-        return reduce(locked, leases, partial(self._retained, cleared))().or_else_with(held)
+    def _removed(self, operation: Callable[[], Outcome[None]], *, leases: Iterable[Path] = (), deferred: Collection[Reason] = (Reason.LOCKED,)) -> Outcome[None]:
+        """Defers removal when a machine holds a lease or a retryable fault prevents cleanup."""
+        with ExitStack() as scope:
+            locked = completed(hold_lock(scope, lease, timeout=datetime.timedelta()) for lease in leases)
+            return locked.bind(lambda _: self._retained(operation)).or_else_with(lambda faults: Ok(None) if faults[0].reason in deferred else Error(faults))
 
     def _retained[T](self, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
-        return with_lock(self.folder / LOCKS / ".retention", operation, timeout=REMOVAL)
+        return with_lock(self.folder / LOCKS / ".retention", operation, timeout=datetime.timedelta(minutes=10))
+
+    def _saved(self) -> Iterable[QueueFile]:
+        return (QueueFile(path=path) for path in self.folder.glob("*.json") if KEY.fullmatch(path.stem))
 
     def _released(self, key: str, stored: Collection[Path], /) -> Outcome[None]:
         def removed(others: tuple[Option[RenderQueue], ...]) -> Outcome[None]:
@@ -262,8 +251,7 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
             kept = frozenset(chain.from_iterable((path, *path.parents) for path in read))
             return accumulated(remove_folder(path) for path in stored if path not in kept).map(lambda _: None)
 
-        others = (path.stem for path in self.folder.glob("*.json") if path.stem != key and KEY.fullmatch(path.stem))
-        return accumulated(file.jobs.found().map(lambda found, file=file: found.map(file.located)) for file in map(self.queue, others) if file.ending is not Status.SUCCEEDED).bind(removed)
+        return accumulated(file.jobs.found().map(lambda found, file=file: found.map(file.located)) for file in self._saved() if file.key != key and file.ending is not Status.SUCCEEDED).bind(removed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

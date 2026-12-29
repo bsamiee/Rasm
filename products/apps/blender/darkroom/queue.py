@@ -23,16 +23,12 @@ from .catalog import effect_chain
 sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon))
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
 items: Final = (Button(batch.send, text="Render in Background..."), Layout(batch.draw_progress, prerequisites=(batch,)))
-queue: Final = Panel(
-    key="queue",
-    items=(Label(batch.output_status), Layout.grid(*map(Button, (stop_queue, open_queue_log, cancel_shutdown, pack_blend)), columns=2, align=True), Preflight().panel),
-    use_property_split=False,
-    default_closed=True,
-)
+_controls: Final = tuple(map(Button, (stop_queue, open_queue_log, cancel_shutdown, pack_blend)))
+queue: Final = Panel(key="queue", items=(Label(batch.output_status), Layout.grid(*_controls, columns=2, align=True), Preflight().panel), use_property_split=False, default_closed=True)
 declarations: Final = (
     sets,
     batch,
     temporal_denoise,
-    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget(key=RenderSet.key)), *map(Button, (batch.send, resume_queue, stop_queue, open_queue_log, cancel_shutdown, pack_blend)))),
+    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget(key=RenderSet.key)), Button(batch.send), Button(resume_queue), *_controls)),
     *(panel.placed(EditorRegion.of(RENDER_PT_color_management)) for panel in (sets.panel, temporal_denoise.panel)),
 )

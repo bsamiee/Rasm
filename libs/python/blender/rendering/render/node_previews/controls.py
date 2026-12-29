@@ -83,9 +83,14 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def _switch(self, call: Call, name: str, /) -> Outcome[None]:
-        """Turns a preference over and draws the editors by it."""
-        return NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {name: not getattr(held, name)})).bind(lambda _: self._followed(call.addon))
+    def _switch(self, member: str, key: Identifier, description: str, /) -> Operator:
+        return Operator(
+            key=key,
+            description=description,
+            options=frozenset(),
+            condition=self.condition,
+            run=lambda call: NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {member: not getattr(held, member)})).bind(lambda _: self._followed(call.addon)),
+        )
 
     def _followed(self, addon: Addon, /) -> Outcome[None]:
         """Draws the editors by the preferences as they are now, and makes what they newly show."""
@@ -95,24 +100,12 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def toggle(self) -> Operator:
         """Command toggling node editor thumbnails."""
-
-        @Operator.of(options=frozenset(), condition=self.condition)
-        def toggle_node_previews(call: Call) -> Outcome[None]:
-            """Toggle node editor thumbnails."""
-            return self._switch(call, "enabled")
-
-        return toggle_node_previews
+        return self._switch("enabled", "toggle_node_previews", "Toggle node editor thumbnails")
 
     @cached_property
     def enlarge(self) -> Operator:
         """Command toggling the larger active node thumbnail."""
-
-        @Operator.of(options=frozenset(), condition=self.condition)
-        def enlarge_node_preview(call: Call) -> Outcome[None]:
-            """Toggle the larger active node thumbnail on top."""
-            return self._switch(call, "use_enlarge")
-
-        return enlarge_node_preview
+        return self._switch("use_enlarge", "enlarge_node_preview", "Toggle the larger active node thumbnail on top")
 
     @cached_property
     def refresh(self) -> Operator:

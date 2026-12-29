@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
+from enum import auto
 import functools
 import math
 from pathlib import Path
@@ -21,7 +22,7 @@ from rasm.lighting_design.solar import Site
 from rasm.rasters.files.exif import Photograph
 from rasm.records.faults import Fault, Faults, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite
-from rasm.records.files import atomic_write, read_bytes, RecordFile
+from rasm.records.files import atomic_write, read_with, RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.structs import FieldEnum
 
@@ -38,14 +39,14 @@ _FAR_RIG: Final = functools.partial(Rig, distance=1000.0, meter=emitters.Angle(e
 class Light(FieldEnum):
     """Standard lighting presets with distant emitters illuminating the field uniformly."""
 
-    OVERCAST = "overcast", _FAR_RIG(illuminance=10_000.0, lights=(), sky=OvercastSky())
-    SUN = "sun", Rig.daylight(math.pi / 4.0, azimuth=math.radians(150.0))
+    OVERCAST = auto(), _FAR_RIG(illuminance=10_000.0, lights=(), sky=OvercastSky())
+    SUN = auto(), Rig.daylight(math.pi / 4.0, azimuth=math.radians(150.0))
     DUSK = (
-        "dusk",
+        auto(),
         _FAR_RIG(illuminance=6.0, lights=(), sky=PhotographedSky(file="rosendal_park_sunset.hdr", sun=emitters.Angle(azimuth=math.radians(150.0)), bearing=math.radians(35.3), white_balance=5539.0)),
     )
     STUDIO = (
-        "studio",
+        auto(),
         _FAR_RIG(
             illuminance=2_000.0,
             lights=tuple(
@@ -56,10 +57,10 @@ class Light(FieldEnum):
         ),
     )
     RAKING = (
-        "raking",
+        auto(),
         _FAR_RIG(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=math.radians(10.0), azimuth=math.radians(-115.0), size=math.radians(2.0), temperature=5000.0),)),
     )
-    TRANSMITTED = "transmitted", _FAR_RIG(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=-math.pi / 2.0, size=math.radians(120.0), temperature=5000.0),))
+    TRANSMITTED = auto(), _FAR_RIG(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=-math.pi / 2.0, size=math.radians(120.0), temperature=5000.0),))
 
     rig: Rig
 
@@ -139,7 +140,7 @@ def cache_sky(path: Path, cache: Path, /) -> Outcome[str]:
         picture = cache / "skies" / f"{content_hash(PhotographedSky, raw).hex()}{path.suffix}"
         return atomic_write(picture, raw).bind(lambda _: atomic_write(picture.with_suffix(".json"), b"{}")).map(lambda _: picture.name)
 
-    return read_bytes(path).bind(written)
+    return read_with(Path.read_bytes, path).bind(written)
 
 
 def sky_files(rigs: Iterable[Rig], cache: Path, /) -> Outcome[Mapping[str, Path]]:

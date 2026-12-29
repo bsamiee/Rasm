@@ -19,7 +19,7 @@ from rasm.rasters.files.buffers import reduced
 from rasm.records.faults import completed, Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
 from rasm.textures.materials.listing import Channel, Plane, Transform
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import averaged, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -147,7 +147,7 @@ class Scan(msgspec.Struct, frozen=True, eq=False):
         maps, (rows, columns), scale = exemplar.maps, exemplar.maps.extent, min(1.0, exemplar.pitch / pitch)
         channels, shape = {name: maps.listing.channels[name] for name in names}, (max(1, round(rows * scale)), max(1, round(columns * scale)))
 
-        def averaged(plane: Plane, /) -> Outcome[Plane]:
+        def reduced_plane(plane: Plane, /) -> Outcome[Plane]:
             return Ok(plane) if shape == (rows, columns) or plane.shape[:2] == (1, 1) else reduced(plane, (0.0, 0.0, float(columns), float(rows)), shape[::-1])
 
         def evened(plane: Plane, usable: NDArray[numpy.bool], /) -> Plane:
@@ -165,8 +165,8 @@ class Scan(msgspec.Struct, frozen=True, eq=False):
             return cls(channels, held, usable[..., 0], (rows * exemplar.pitch, columns * exemplar.pitch), exemplar.periodic)
 
         usable = numpy.ones((1, 1, 1), numpy.float32) if exemplar.usable is None else exemplar.usable[..., None].astype(numpy.float32)
-        planes = (Ok(maps[name]) if channel.transform is Transform.IDENTITY else averaged(maps[name]) for name, channel in channels.items())
-        return completed((averaged(usable), *planes)).map(scanned)
+        planes = (Ok(maps[name]) if channel.transform is Transform.IDENTITY else reduced_plane(maps[name]) for name, channel in channels.items())
+        return completed((reduced_plane(usable), *planes)).map(scanned)
 
     def whole(self, name: str, /) -> Plane:
         """A property over every texel of the scan, labels by the one in its middle."""
@@ -352,7 +352,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
         def formed(number: int, times: int, /) -> NDArray[numpy.complex64]:
             index = self.window(number, 0, 0, self.shape)
             features, held = self.look(index)
-            features, guides, held = _shrunk(features, times), _shrunk(self.guides(index), times), _shrunk(held[..., None], times) == 1.0
+            features, guides, held = averaged(features, times), averaged(self.guides(index), times), averaged(held[..., None], times) == 1.0
             lanes = numpy.concatenate((features, numpy.square(features).sum(axis=2, keepdims=True), ~held, guides, numpy.square(guides)), axis=2, dtype=numpy.float32)
             return numpy.asarray(rfft2(numpy.moveaxis(lanes, -1, 0), workers=-1), numpy.complex64)
 
@@ -369,8 +369,8 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
         """
 
         def searched(numbers: Iterable[int], times: int, /) -> dict[int, Plane]:
-            shares, paints, bare = (_shrunk(plane, times) for plane in (shared, painted, needed))
-            held, asked = _shrunk(known * shared, times) / numpy.maximum(shares, 1e-6), _shrunk(wanted * painted, times) / numpy.maximum(paints, 1e-6)
+            shares, paints, bare = (averaged(plane, times) for plane in (shared, painted, needed))
+            held, asked = averaged(known * shared, times) / numpy.maximum(shares, 1e-6), averaged(wanted * painted, times) / numpy.maximum(paints, 1e-6)
             share, pull = shares / max(float(shares.sum()), 1e-6), self.strength * paints / shares.size
             size, first = (self.shape[0] // times, self.shape[1] // times), held.shape[2]
             layers = numpy.concatenate((-2.0 * share * held, share, 100.0 * bare / bare.size, -2.0 * pull * asked, pull), axis=2, dtype=numpy.float32)
@@ -398,16 +398,19 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, bool], order: int, /) -> Plane:
     """Values between texels, never past those around them. Above the first order the texels near them alone are filtered."""
     if order == 1:
-        return numpy.stack([map_coordinates(plane[..., lane], at, numpy.float32, order=1, mode="nearest") for lane in range(plane.shape[2])], axis=1)
+        return numpy.stack([map_coordinates(lane, at, numpy.float32, order=order, mode="nearest") for lane in numpy.moveaxis(plane, -1, 0)], axis=1)
     low, high = numpy.floor(at.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(at.max(axis=1)).astype(numpy.intp) + 9
     spans = starmap(numpy.arange, zip(low, high, strict=True))
     near = plane[numpy.ix_(*(span % size if wraps else span.clip(0, size - 1) for span, size, wraps in zip(spans, plane.shape, periodic, strict=False)))]
-    values = numpy.stack([map_coordinates(near[..., lane], at - low[:, None], numpy.float32, order=order, mode="mirror") for lane in range(plane.shape[2])], axis=1)
+    local = at - low[:, None]
+    values = numpy.stack([map_coordinates(lane, local, numpy.float32, order=order, mode="mirror") for lane in numpy.moveaxis(near, -1, 0)], axis=1)
     return values.clip(near.min(axis=(0, 1)), near.max(axis=(0, 1)))
 
 
 def stretched[V: (numpy.bool, numpy.float32, numpy.int32)](plane: NDArray[V], shape: tuple[int, int], rows: "slice[int, int, None] | None" = None, /) -> NDArray[V]:
     """Lays a plane of any resolution over a raster of `shape`, or over some of its rows, each texel with what lies under its middle."""
+    if plane.shape[:2] == shape:
+        return plane[rows or slice(None)]
     down, across = (((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in zip(shape, plane.shape[:2], strict=True))
     return plane[down[rows or slice(None), None], across, ...]
 
@@ -459,11 +462,6 @@ def compared(channel: Channel, values: Plane, /) -> Plane:
     if channel.color:
         return numpy.concatenate((xyz_to_oklab(values[..., :3] @ BT709_RGB_TO_XYZ.T), values[..., 3:]), axis=-1, dtype=numpy.float32)
     return values[..., 2:] if channel.transform is Transform.DIRECTION_UP else numpy.linalg.norm(values, axis=-1, keepdims=True) if channel.transform is Transform.GRADIENT else values
-
-
-def _shrunk(plane: Plane | NDArray[numpy.bool], times: int, /) -> Plane:
-    rows, columns, lanes = plane.shape[0] // times, plane.shape[1] // times, plane.shape[2]
-    return numpy.asarray(plane, numpy.float32) if times == 1 else plane[: rows * times, : columns * times].reshape(rows, times, columns, times, lanes).mean(axis=(1, 3), dtype=numpy.float32)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

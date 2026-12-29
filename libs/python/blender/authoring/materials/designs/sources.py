@@ -232,7 +232,7 @@ def _drawn(source: bpy.types.Object, receiver: Receiver, curves: GeometryCompone
 def _along(edges: MarkedEdges, receiver: Receiver, curves: GeometryComponent, /) -> tuple[Mapping[str, object], ...] | None:
     """States runs of marked edges, a loop whole and any other without its two ends, `None` where those take all of them."""
     offsets, normals = numpy.asarray(curves.offsets), numpy.asarray(curves.attributes[_OUTWARD].values, numpy.float64) @ receiver.frame[:3, :3].T
-    facing = normals / numpy.maximum(numpy.linalg.vector_norm(normals, axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    facing = unit_vectors(normals, minimum=float(numpy.finfo(numpy.float32).tiny))
     places, closed = numpy.c_[_placed(curves, receiver.frame), numpy.full(len(facing), edges.width / 2.0), facing, numpy.ones(len(facing))], _column(curves, "cyclic", 0.0, len(offsets) - 1)
     runs = tuple(places[first:last] if loop else _trimmed(places[first:last], edges.ends) for (first, last), loop in zip(pairwise(offsets.tolist()), closed.tolist(), strict=True))
     kept = tuple(index for index, run in enumerate(runs) if len(run))

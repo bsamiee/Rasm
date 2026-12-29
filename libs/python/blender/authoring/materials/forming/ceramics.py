@@ -1,6 +1,5 @@
 """Clay formed by hand or machine, fired in lots, and glazed."""
 
-from functools import reduce
 from math import tau
 from typing import Annotated, override
 
@@ -47,7 +46,7 @@ class Forming(Process, frozen=True, kw_only=True):
         lines = abs(ruggedness(bent / combine_xyz(folds.stretch, 1.0, 1.0), folds.distance, 0.45, seed=seed + 2.0, octaves=3.0)) * folds.distance * 0.3
         crease = notch(lines, folds.width) ** 1.5 * folds.place.over(stock, seed + 3.0) * folds.depth
 
-        scored = reduce(lambda total, stroke: total + stroke.pressure * mix(stroke.marks["Red"], 0.3, 1.0), tool.drawn(stock, seed + 4.0), number(0.0)) * tool.depth
+        scored = sum((pressure * mix(marks["Red"], 0.3, 1.0) for marks, pressure, _ in tool.drawn(stock, seed + 4.0)), start=number(0.0)) * tool.depth
 
         dried = held.draw(seed, 5.0)
         across = vector_math("DOT_PRODUCT", held.within, combine_xyz(math("COSINE", dried["Green"] * tau), math("SINE", dried["Green"] * tau)))

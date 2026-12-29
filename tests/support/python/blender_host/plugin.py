@@ -3,8 +3,8 @@
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 import faulthandler
+from functools import partial
 from importlib import import_module
 import os
 from pathlib import Path
@@ -14,12 +14,13 @@ from types import ModuleType
 from typing import Protocol
 
 import bpy
+from expression.collections import Block
 from expression.extra.result import catch
 import gpu
 import msgspec
 import pytest
 
-from rasm.blender_host.runner import extension_logs, logged_errors, RunMode
+from rasm.blender_host.runner import extension_logs, logged_errors, RunMode, VERDICT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -41,8 +42,7 @@ class _Definition(Protocol):
     def __name__(self) -> str: ...
 
 
-@dataclass(frozen=True, slots=True)
-class Extension:
+class Extension(msgspec.Struct, frozen=True):
     """Extension the session installed and enabled."""
 
     package: str
@@ -57,8 +57,7 @@ class Extension:
         return copy
 
 
-@dataclass(frozen=True, slots=True)
-class BlendFile:
+class BlendFile(msgspec.Struct, frozen=True):
     """File of one case, whose scene is a new object after each `open`."""
 
     path: Path
@@ -78,6 +77,12 @@ class BlendFile:
         """Save the current scene and open it again."""
         self.save()
         return self.open()
+
+    def detach(self) -> Path:
+        """Save the source library and start a fresh Main database for importing it."""
+        self.save()
+        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+        return self.path
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -114,22 +119,20 @@ def scene(tmp_path: Path) -> Iterator[bpy.types.Scene]:  # ruff: ignore[unused-f
     """Open an empty factory file for each case, in whose folder a failure keeps the scene, and fail one that leaves application handlers changed or in which the extension logs an error."""
     extensions = Path(bpy.utils.user_resource("EXTENSIONS"))
     logs = extension_logs(extensions)
-    handlers = {name: entries for name in dir(bpy.app.handlers) if isinstance(entries := getattr(bpy.app.handlers, name), list)}
-    before = {name: tuple(entries) for name, entries in handlers.items()}
+    handlers = {name: (entries, tuple(entries)) for name in dir(bpy.app.handlers) if isinstance(entries := getattr(bpy.app.handlers, name), list)}
 
     def restore() -> None:
-        for name, entries in handlers.items():
-            entries[:] = before[name]
+        for entries, before in handlers.values():
+            entries[:] = before
 
     assert bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True) == {"FINISHED"}
     restore()
     opened = bpy.context.scene
     assert opened is not None
     yield opened
-    changed = {name: tuple(entries) for name, entries in handlers.items() if tuple(entries) != before[name]}
+    left = tuple(f"bpy.app.handlers.{name} held {before} before the case and {after} after it" for name, (entries, before) in handlers.items() if (after := tuple(entries)) != before)
     restore()
-    left = tuple(f"bpy.app.handlers.{name} held {before[name]} before the case and {after} after it" for name, after in changed.items())
-    if faults := (*left, *logged_errors(extensions, since=logs)):
+    if faults := (*left, *logged_errors(extension_logs(extensions), since=logs)):
         pytest.fail("\n".join(faults), pytrace=False)
 
 
@@ -218,6 +221,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     """Keep Blender's own console, which capturing hides from the watch over a case, and limit cases to 5 minutes where the suite states no limit."""
     config.stash[_CONSOLE] = os.dup(2)
+    config.add_cleanup(partial(os.close, config.stash[_CONSOLE]))
     if config.pluginmanager.has_plugin("timeout") and config.option.timeout is None and not config.getini("timeout"):
         config.option.timeout = 300
 
@@ -227,11 +231,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     mode, gpu_allowed = config.getoption("--blender-mode"), config.getoption("--blender-gpu")
 
     def runs(item: pytest.Item) -> bool:
-        return (mode is None or mode.windowed is ("window" in takes(item))) and (gpu_allowed or "gpu_backend" not in takes(item))
+        fixtures = takes(item)
+        return (mode is None or mode.windowed is ("window" in fixtures)) and (gpu_allowed or "gpu_backend" not in fixtures)
 
-    kept = {item: runs(item) for item in items}
-    config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
-    items[:] = [item for item, keep in kept.items() if keep]
+    kept, removed = Block(items).partition(runs)
+    config.hook.pytest_deselected(items=list(removed))
+    items[:] = kept
 
 
 @pytest.hookimpl(wrapper=True, optionalhook=True)
@@ -274,7 +279,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "blender_build_hash": bpy.app.build_hash.decode("ascii"),
         **config.stash.get(METRICS, {}),
     }
-    (config.getoption("--blender-artifacts") / "session-exit.json").write_bytes(msgspec.json.encode(ending))
+    (config.getoption("--blender-artifacts") / VERDICT).write_bytes(msgspec.json.encode(ending))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

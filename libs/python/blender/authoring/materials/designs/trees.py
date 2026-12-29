@@ -93,11 +93,12 @@ class DesignTree(StagedTree):
         seq.iter(GroupNode.arrange)(node for tree in design_trees() if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self)
 
     @classmethod
-    def new(cls, name: str, scope: ExitStack | None = None, /) -> Outcome["DesignTree"]:
-        """Creates an empty design, removed again when a given scope unwinds."""
+    def new(cls, name: str, scope: ExitStack | None = None, /, *, design: Design | None = None) -> Outcome["DesignTree"]:
+        """Create a tree, discarding it if initial placement fails or the given scope unwinds."""
         absent = Fault.of(Reason.ABSENT, "Blender", f"No enabled extension offers {cls.bl_label} trees", member=TREE)
         made = bpy_call(name, lambda: bpy.data.node_groups.new(name, TREE))  # ty: ignore[invalid-argument-type]
-        return build_id(made.bind(partial(typed, DesignTree, name)).map_error(lambda _: absent), Ok, scope)
+        tree = made.bind(partial(typed, DesignTree, name)).map_error(lambda _: absent)
+        return build_id(tree, lambda held: Ok(held) if design is None else held.place(design).map(lambda _: held), scope)
 
     # --- [READING]
 
@@ -122,7 +123,7 @@ class DesignTree(StagedTree):
             if isinstance(node, StageNode):
                 return node.role
             laid = node.node_tree.wiring if isinstance(node.node_tree, DesignTree) else None
-            return Role.WEAR if laid is not None and all(laid.roles[step] is Role.WEAR for step in laid.steps) else Role.SUBSTANCE
+            return Role.SUBSTANCE if laid is None else laid.role
 
         def origin(link: bpy.types.NodeLink, passed: frozenset[bpy.types.Node] = frozenset(), /) -> StageNode | GroupNode | None:
             node = link.from_node
@@ -213,7 +214,7 @@ class DesignTree(StagedTree):
         lacking = next(((node, member) for _, node in nodes if (member := lacked(node))), None if wirings[self].steps else (self, "surface at its output"))
         if lacking is not None:
             return Error(Fault.of(Reason.ABSENT, lacking[0], member=lacking[1]))
-        slots = keyed(((node, slot.name), supplied(tree, slot)) for tree, node in nodes if isinstance(node, StageNode) for slot in (*node.pictures, *node.strokes))
+        slots = keyed(((node, slot.name), supplied(tree, slot)) for tree, node in nodes if isinstance(node, StageNode) for slot in node.sources().values())
         writer = slots.map(lambda held: _Writer(wirings=wirings, titles=_titles(wirings), supplied=held, whole=whole))
         return writer.bind(lambda held: Design.read(library, held.document(self), folder=self.folder))
 
@@ -376,6 +377,14 @@ class DesignTree(StagedTree):
         """Moves a step within its run, with the relief measured where it was measured before."""
         return _CHAIN.move(node, offset)
 
+    @staticmethod
+    def inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]:
+        """Finds what takes a field on a node: a control by its path, or an input of a shared design by its name."""
+        found = (
+            node.socket(control) if isinstance(node, StageNode) else next((socket for socket in node.inputs if isinstance(socket, InputSocket) and control in {socket.identifier, socket.name}), None)
+        )
+        return present(node, control, found)
+
     def follow(self, node: StageNode | GroupNode, control: str, field: StageNode, /) -> Outcome[None]:
         """Has a control of a stage, a field that combines others or an input of a shared design follow a field.
 
@@ -393,7 +402,7 @@ class DesignTree(StagedTree):
             self.links.new(field.outputs["out"], socket)
             return Ok(None)
 
-        return _inlet(node, control).bind(linked) if field.role is Role.FIELD else Error(Fault.of(Reason.INVALID, field, "It forms the surface, and a control follows a field"))
+        return self.inlet(node, control).bind(linked) if field.role is Role.FIELD else Error(Fault.of(Reason.INVALID, field, "It forms the surface, and a control follows a field"))
 
     def release(self, node: StageNode | GroupNode, control: str, /) -> Outcome[None]:
         """Returns a control or an input to its own value, and takes the socket of a control off the node."""
@@ -403,7 +412,7 @@ class DesignTree(StagedTree):
             if isinstance(socket, ControlSocket) and isinstance(node, StageNode) and not control.endswith("]"):
                 node.drop_socket(control)
 
-        return _inlet(node, control).map(freed)
+        return self.inlet(node, control).map(freed)
 
     def measure_after(self, node: StageNode | GroupNode, /) -> None:
         """Measures the relief just after a step, so the ones behind it wear it."""
@@ -548,11 +557,10 @@ class _Writer:
         taken = {path: source for path, source in held.sources[node].items() if path not in {"on", "with"}}
         waiting = frozenset(path for path, source in taken.items() if held.is_field(source) and self.waits(tree, source, given))
         named = {path: self.field(tree, source, given) if held.is_field(source) else held.names[source] for path, source in taken.items()}
-        shown = {slot.name: _picture(slot, self.supplied.get((node, slot.name))) for slot in node.pictures}
-        drawn = {slot.name: self.supplied.get((node, slot.name)) or [] for slot in node.strokes}
+        shown = {path: _picture(slot, source) if slots[path].kind is SlotKind.PICTURE else source or [] for path, slot in node.sources().items() for source in (self.supplied.get((node, path)),)}
         following = {path: field for path, field in named.items() if path not in slots or (slots[path].kind is SlotKind.GUIDE and path not in waiting)}
         read = {path: field for path, field in named.items() if path in slots and slots[path].kind is not SlotKind.GUIDE}
-        return node.document(following, {**shown, **drawn, **read}, paused=waiting.union(path for owner, path in held.paused if owner == node), value=value)
+        return node.document(following, {**shown, **read}, paused=waiting.union(path for owner, path in held.paused if owner == node), value=value)
 
     # --- [FIELDS]
 
@@ -571,7 +579,7 @@ class _Writer:
         held = self.wirings[tree]
         if self.whole or held.names[node] in given or not isinstance(node, StageNode):
             return False
-        lacking = any(self.supplied.get((node, slot.name)) is None for slot in (*node.pictures, *node.strokes))
+        lacking = any(self.supplied.get((node, path)) is None for path in node.sources())
         read = (source for path, source in held.sources[node].items() if path in node.outline.slots)
         return lacking or any(self.waits(tree, source, given | {held.names[node]}) for source in read)
 
@@ -592,12 +600,6 @@ def _shift(nodes: Iterable[bpy.types.Node], x: float, y: float, /) -> None:
 
 def _registered(kind: type[bpy.types.Node], /) -> type[bpy.types.Node]:
     return unwrap(bpy_type(bpy.types.Node, kind.bl_idname))
-
-
-def _inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]:
-    """Finds what takes a field on a node: a control by its path, or an input of a shared design by its name."""
-    found = node.socket(control) if isinstance(node, StageNode) else next((socket for socket in node.inputs if isinstance(socket, InputSocket) and control in {socket.identifier, socket.name}), None)
-    return present(node, control, found)
 
 
 def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:

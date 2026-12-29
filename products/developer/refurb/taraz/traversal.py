@@ -1,10 +1,9 @@
 """Nodes of a mypy tree in visit order, through Refurb's visitor completed for the node kinds it omits and for operations nested past the recursion limit."""
 
 from collections.abc import Callable, Iterable, Iterator
-from functools import lru_cache, partial, reduce
+from functools import lru_cache, reduce
 from itertools import chain
 from types import NoneType
-from typing import override
 
 from expression import NOTHING, Some
 from expression.collections import Seq, seq
@@ -32,8 +31,7 @@ from mypy.nodes import (
     YieldExpr,
     YieldFromExpr,
 )
-from refurb.visitor import TraverserVisitor
-from refurb.visitor.mapping import METHOD_NODE_MAPPINGS
+from refurb.visitor import METHOD_NODE_MAPPINGS, TraverserVisitor
 from refurb.visitor.traverser import accept
 
 from refurb_taraz.symbols import fullname, resolved
@@ -49,25 +47,19 @@ type _Pending[T] = tuple[T, _Pending[T]] | None
 
 
 class _Children(TraverserVisitor):
-    """Holds each node it visits in place of descending into it, a function's shared visit aside."""
+    """Run the root's Refurb visitor once, retaining its immediate children in visit order."""
 
-    vars().update({name: lambda self, o: self.nodes.append(o) for name in METHOD_NODE_MAPPINGS if name != "visit_func"})
+    vars().update({
+        name: lambda self, node, visit=visit: visit(self, node) if node is self.root else self.nodes.append(node)
+        for name, visit in vars(TraverserVisitor).items()
+        if name in METHOD_NODE_MAPPINGS and METHOD_NODE_MAPPINGS[name] is not FuncItem
+    })
 
-    def __init__(self) -> None:
+    def __init__(self, root: Node) -> None:
         super().__init__()
+        self.root = root
         self.nodes: list[Node] = []
-
-
-class _Opening(TraverserVisitor):
-    """Runs Refurb's own descent into the one node it visits, over the visitor holding its children."""
-
-    def __init__(self, children: _Children) -> None:
-        super().__init__()
-        self.children = children
-
-    @override
-    def __getattribute__(self, name: str) -> object:
-        return partial(getattr(TraverserVisitor, name), object.__getattribute__(self, "children"))
+        accept(root, self)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -84,9 +76,7 @@ def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) ->
 
 @lru_cache(maxsize=1 << 16)
 def _held(node: Node, /) -> list[Node]:
-    children = _Children()
-    accept(node, _Opening(children))
-    return children.nodes
+    return _Children(node).nodes
 
 
 def walked[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:

@@ -565,7 +565,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Every pattern with the nearest sizes, or a fault where one cannot be formed.
         """
         native = self.library.native
-        structure, sides = native.records.types.structure, native.records.listing.interface.cases["shading_pattern_side_flags"]
+        structure, sides = native.records.structure, native.records.listing.interface.cases["shading_pattern_side_flags"]
         texel, (rows, columns), (down, across) = tile.texel(self.width), tile.shape, tile.repeats
         ends = structure("material_tile")(width=columns * texel * across, height=rows * texel * down, stretch=tile.stretch)
         laid, count = ctypes.POINTER(structure("material_spacing"))(), ctypes.c_size_t()
@@ -588,7 +588,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def told(_: None, /) -> Closing:
             patterns = tuple(laid[: count.value])
             chosen = tuple(row.steps for row in patterns if places is None or row.place.decode() in places)
-            near = (native.read(name, (structure("shading_pattern_steps") * len(chosen))(*chosen), len(chosen), ends) for name in ("material_spacings_across_read", "material_spacings_down_read"))
+            rows = (structure("shading_pattern_steps") * len(chosen))(*chosen)
+            near = (native.read(name, rows, len(rows), ends) for name in ("material_spacings_across_read", "material_spacings_down_read"))
             widths, heights = ((found.shorter or None, found.longer or None) for found in near)
             return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
 
@@ -640,11 +641,12 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             `(count, lanes)` values, or a fault naming what was refused.
         """
-        places, values = numpy.ascontiguousarray(points, numpy.float32), numpy.empty((len(points), 4), numpy.float32)
+        places = numpy.ascontiguousarray(points, numpy.float32)
         if places.ndim != 2 or places.shape[1] != 3:
             return Error(Fault.of(Reason.OUTSIDE, "points", places.shape, member="rows of x, y and z in meters"))
 
         def sampled(held: Channel, /) -> Outcome[Plane]:
+            values = numpy.empty((len(places), 4), numpy.float32)
             stated = {"points": places, "count": len(places), "footprint": footprint, "property": held.property, "values": values}
             return self.library.native.call("material_program_sample", self.name, self.native, **stated).map(lambda _: values[:, : held.lanes])
 
@@ -674,17 +676,16 @@ def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str,
     height, width = window.height // reduction, window.width // reduction
 
     def laid(held: dict[str, Plane], band: Window, /) -> Generator[float, None, Outcome[dict[str, Plane]]]:
-        def placed(name: str, plane: Plane, /) -> None:
-            whole = held.setdefault(name, plane[:1, :1].copy())
-            if whole.shape[:2] == (1, 1) and (plane != whole).any():
-                held[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
-                held[name][: band.top] = whole
-            if held[name].shape[:2] != (1, 1) and held[name] is not plane:
-                held[name][band.top :][: band.height] = plane
-
         def filled(formed: Mapping[str, Plane], /) -> dict[str, Plane]:
             for name, plane in formed.items():
-                placed(name, plane)
+                whole = held[name] if name in held else plane[:1, :1].copy()
+                if whole.shape[:2] == (1, 1) and (plane != whole).any():
+                    expanded = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
+                    expanded[: band.top] = whole
+                    whole = expanded
+                if whole.shape[:2] != (1, 1) and whole is not plane:
+                    whole[band.top : band.top + band.height] = plane
+                held[name] = whole
             return held
 
         return (yield from form(Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction))).map(filled)

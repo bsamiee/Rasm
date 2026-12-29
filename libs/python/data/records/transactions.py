@@ -13,24 +13,18 @@ from rasm.records.faults import Outcome
 
 def commit[T](result: Outcome[T], rollback: ExitStack, scope: ExitStack | None = None) -> Outcome[T]:
     """Hands the undo steps of a success to an outer scope, or drops them without one. A failure leaves them to run when `rollback` closes."""
-
-    def committed(value: T) -> T:
+    if isinstance(result, Ok):
         held = rollback.pop_all()
         if scope is not None:
             scope.enter_context(held)
-        return value
-
-    return result.map(committed)
+    return result
 
 
 def remove_on_exit[T](scope: ExitStack, remove: Callable[[T], object], made: Outcome[T], /) -> Outcome[T]:
     """Calls `remove` on a made item when the scope closes."""
-
-    def registered(item: T) -> T:
-        scope.callback(remove, item)
-        return item
-
-    return made.map(registered)
+    if isinstance(made, Ok):
+        scope.callback(remove, made.ok)
+    return made
 
 
 def unwrap[T](outcome: Outcome[T], /) -> T:

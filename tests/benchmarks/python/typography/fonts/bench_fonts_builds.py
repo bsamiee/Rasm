@@ -4,7 +4,7 @@ from io import BytesIO
 
 lazy from fontTools.ttLib import TTFont
 
-from rasm.fonts.builds import Build, built
+from rasm.fonts.builds import Build
 from rasm.fonts.faces import Face
 from rasm.fonts.opentype import OpenTypeFont
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
@@ -18,7 +18,7 @@ def test_built(benchmark: BenchmarkFixture, probe: tuple[OpenTypeFont, Face], bu
     original, face = probe
 
     def run() -> bytes:
-        return settled(built(OpenTypeFont(data=original.data), face)).font.data
+        return settled(Build.from_font(OpenTypeFont(data=original.data), face)).font.data
 
     result = benchmark(run)
     assert result == build.font.data

@@ -1,6 +1,7 @@
 """Repeat, Closure, Simulation and For Each Element zones as functions over records of inputs, and bundles that carry one along a link."""
 
 from collections.abc import Callable, Mapping
+from functools import cached_property
 from types import MappingProxyType
 from typing import Annotated, Final, TYPE_CHECKING, TypeGuard, TypeIs
 
@@ -23,14 +24,38 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 DOMAINS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.SimulationStateItem, "attribute_domain", bpy.types.EnumProperty).prop.enum_items_static)
-DOMAIN_SECTIONS: Final = frozenset({ItemCollection.STATE, ItemCollection.GENERATION})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type InputRecord = msgspec.Struct | Mapping[str, object] | tuple[object, ...]
 
 
-class Closure[I: InputRecord, O: InputRecord](msgspec.Struct, frozen=True, kw_only=True):
+class Ports[S: InputRecord](msgspec.Struct, frozen=True, dict=True):
+    """A record and the dynamic sockets carrying it in one collection."""
+
+    section: ItemCollection
+    record: Final[S]
+
+    @cached_property
+    def terms(self) -> tuple[tuple[SocketItem, Input], ...]:
+        """Declared items paired with their values in record order."""
+        return ports(self.record, domains=self.section in {ItemCollection.STATE, ItemCollection.GENERATION})
+
+    @property
+    def inputs(self) -> tuple[tuple[str, Input], ...]:
+        """Terms by native collection address."""
+        return tuple((self.section.address(item), term) for item, term in self.terms)
+
+    def attached(self, node: Expr, /) -> Expr:
+        """Adds the items and their inputs to a node."""
+        return msgspec.structs.replace(node, inputs=(*node.inputs, *self.inputs), content=declared(self))
+
+    def read(self, node: Expr, /, structure: Callable[[SocketItem], StructureType] = lambda item: item.structure_type) -> S:
+        """Projects the node's sockets into the shape of this record."""
+        return filled(self.record, {item.address: node.at(self.section.address(item), item.kind, structure_type=structure(item)) for item, _ in self.terms})
+
+
+class Closure[I: InputRecord, O: InputRecord](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Native closure value beside records of the types it takes and returns, whatever terms those hold."""
 
     value: Expr
@@ -38,23 +63,20 @@ class Closure[I: InputRecord, O: InputRecord](msgspec.Struct, frozen=True, kw_on
     results: Annotated[O, Fixed]
     define_signature: bool = False
 
-    @property
+    @cached_property
+    def outputs(self) -> Ports[O]:
+        """Result sockets shared by each evaluation."""
+        return Ports(ItemCollection.OUTPUT, self.results)
+
+    @cached_property
     def content(self) -> SocketItems:
-        """Items a definition and an evaluation of the closure share."""
-        return declared((ItemCollection.INPUT, self.arguments), (ItemCollection.OUTPUT, self.results))
+        """Native items for both sides of the closure."""
+        return declared(Ports(ItemCollection.INPUT, self.arguments), self.outputs)
 
     def __call__(self, arguments: I, /) -> O:
         """Evaluates the closure over a record of terms."""
-        inputs = (("Closure", self.value), *wired(ItemCollection.INPUT, arguments))
-        return projected(self.results, Expr(kind=bpy.types.NodeEvaluateClosure, inputs=inputs, members={"define_signature": self.define_signature}, content=self.content), ItemCollection.OUTPUT)
-
-
-class ForeachResult[M: InputRecord, G: InputRecord](msgspec.Struct, frozen=True, kw_only=True):
-    """Original geometry with the record of each element, and the joined records the bodies generated."""
-
-    geometry: Expr
-    main: M
-    generated: G
+        inputs = (("Closure", self.value), *Ports(ItemCollection.INPUT, arguments).inputs)
+        return self.outputs.read(Expr(kind=bpy.types.NodeEvaluateClosure, inputs=inputs, members={"define_signature": self.define_signature}, content=self.content))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -93,15 +115,16 @@ def place(*path: str) -> Identifier:
     return ".".join(path) or "value"
 
 
-def ports(held: object, annotation: object = Input, /, *path: str, domain: "rna_enums.AttributeDomainItems | None" = None) -> tuple[tuple[SocketItem, Input], ...]:
+def ports(held: object, annotation: object = Input, /, *path: str, domains: bool = False, domain: "rna_enums.AttributeDomainItems | None" = None) -> tuple[tuple[SocketItem, Input], ...]:
     """Every term of a record at any depth beside the item it takes, in the socket class and on the attribute domain its field states."""
-    stated = next(filter(attribute_domain, (entry for _, metadata in value_types(annotation) for entry in metadata)), domain)
+    stated = next(filter(attribute_domain, (entry for _, metadata in value_types(annotation) for entry in metadata)), domain) if domains else None
     if not connects(held, annotation):
-        return tuple(port for name, (part, kind) in branches(held).items() for port in ports(part, kind, *path, name, domain=stated))
+        return tuple(port for name, (part, kind) in branches(held).items() for port in ports(part, kind, *path, name, domains=domains, domain=stated))
 
-    kind = Socket.of(place(*path), annotation, held).map(lambda socket: socket.base).default_with(lambda: socket_type_of(held))
+    address = place(*path)
+    kind = Socket.of(address, annotation, held).map(lambda socket: socket.base).default_with(lambda: socket_type_of(held))
     structure = held.structure_type if isinstance(held, Expr) else "AUTO"
-    return ((SocketItem(bpy.path.display_name(item_key(*path) or place()), kind, structure, stated, place(*path)), held),)
+    return ((SocketItem(bpy.path.display_name(item_key(*path) or address), kind, structure, stated, address), held),)
 
 
 def filled[S](held: S, terms: Mapping[Identifier, Expr], /, *path: str) -> S:
@@ -127,32 +150,9 @@ def mapped[S: InputRecord](held: S, apply: Callable[[Input], Expr], /) -> S:
     return filled(held, {item.address: apply(term) for item, term in ports(held)})
 
 
-# --- [ITEMS]
-
-
-def items(section: ItemCollection, held: InputRecord, /) -> tuple[SocketItem, ...]:
-    """Items a record takes in a native collection, with a domain where the collection evaluates fields itself."""
-    return tuple(item if section in DOMAIN_SECTIONS else msgspec.structs.replace(item, domain=None) for item, _ in ports(held))
-
-
-def declared(*records: tuple[ItemCollection, InputRecord]) -> SocketItems:
-    """Native collections holding the items of a record each."""
-    return SocketItems(sections=tuple((section, items(section, held)) for section, held in records))
-
-
-def wired(section: ItemCollection, held: InputRecord, /) -> tuple[tuple[str, Input], ...]:
-    """Inputs of a record at the sockets of a native collection."""
-    return tuple((section.address(item), term) for item, term in ports(held))
-
-
-def itemized(node: Expr, section: ItemCollection, held: InputRecord, /) -> Expr:
-    """The same node taking every term of a record in a native collection."""
-    return msgspec.structs.replace(node, inputs=(*node.inputs, *wired(section, held)), content=declared((section, held)))
-
-
-def projected[S: InputRecord](held: S, node: Expr, section: ItemCollection, structure: Callable[[SocketItem], StructureType] = lambda item: item.structure_type, /) -> S:
-    """The same record, each term read from the node socket that carries it."""
-    return filled(held, {item.address: node.at(section.address(item), item.kind, structure_type=structure(item)) for item in items(section, held)})
+def declared(*records: Ports[InputRecord]) -> SocketItems:
+    """Declares the items of each collection in record order."""
+    return SocketItems(sections=tuple((record.section, tuple(item for item, _ in record.terms)) for record in records))
 
 
 # --- [REGIONS]
@@ -187,9 +187,10 @@ def carried_zone[S: InputRecord](
         return "AUTO" if item.structure_type == "SINGLE" else item.structure_type
 
     entering, leaving = pair
-    entry = region_input(entering, key, *initial, *wired(section, state))
-    result = body(entry.at(*step), projected(state, entry, section, structure))
-    return projected(state, region_output(leaving, entry, key, declared((section, state)), members, *final, *wired(section, result)), section, structure)
+    given = Ports(section, state)
+    entry = region_input(entering, key, *initial, *given.inputs)
+    result = Ports(section, body(entry.at(*step), given.read(entry, structure)))
+    return given.read(region_output(leaving, entry, key, declared(given), members, *final, *result.inputs), structure)
 
 
 def repeat_zone[S: InputRecord](iterations: Input, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Identifier | None = None) -> S:
@@ -201,9 +202,10 @@ def repeat_zone[S: InputRecord](iterations: Input, state: S, body: Callable[[Exp
 def closure_zone[I: InputRecord, O: InputRecord](arguments: I, body: Callable[[I], O], /, *, define_signature: bool = False, key: Identifier | None = None) -> Closure[I, O]:
     """Defines a closure from a body, taking the types of its arguments from a record of terms."""
     entry = region_input(bpy.types.NodeClosureInput, key)
-    closure = Closure(value=entry, arguments=arguments, results=body(projected(arguments, entry, ItemCollection.INPUT)), define_signature=define_signature)
-    output = region_output(bpy.types.NodeClosureOutput, entry, key, closure.content, {"define_signature": define_signature}, *wired(ItemCollection.OUTPUT, closure.results))
-    return msgspec.structs.replace(closure, value=output.at("Closure", bpy.types.NodeSocketClosure))
+    inputs = Ports(ItemCollection.INPUT, arguments)
+    outputs = Ports(ItemCollection.OUTPUT, body(inputs.read(entry)))
+    output = region_output(bpy.types.NodeClosureOutput, entry, key, declared(inputs, outputs), {"define_signature": define_signature}, *outputs.inputs)
+    return Closure(value=output.at("Closure", bpy.types.NodeSocketClosure), arguments=arguments, results=outputs.record, define_signature=define_signature)
 
 
 def simulation_zone[S: InputRecord](state: S, body: Callable[[Expr, S], S], /, *, skip: Input = False, key: Identifier | None = None) -> S:
@@ -222,22 +224,18 @@ def foreach_zone[S: InputRecord, M: InputRecord, G: InputRecord](
     selection: Input = True,
     inspection_index: int = 0,
     key: Identifier | None = None,
-) -> ForeachResult[M, G]:
-    """Applies a body on selected elements, which returns a record for the element and one of generated geometry, each followed by its fields, an empty mapping for none."""
-    entry = region_input(bpy.types.GeometryNodeForeachGeometryElementInput, key, ("Geometry", geometry), ("Selection", selection), *wired(ItemCollection.INPUT, fields))
+) -> tuple[Expr, M, G]:
+    """Returns geometry, per-element values and joined generated records. Each generated geometry precedes its fields. An empty mapping generates nothing."""
+    inputs = Ports(ItemCollection.INPUT, fields)
+    entry = region_input(bpy.types.GeometryNodeForeachGeometryElementInput, key, ("Geometry", geometry), ("Selection", selection), *inputs.inputs)
     main, generated = body(
-        entry.at("Index", bpy.types.NodeSocketInt, structure_type="SINGLE"),
-        None if domain == "CORNER" else entry.at("Element", bpy.types.NodeSocketGeometry),
-        projected(fields, entry, ItemCollection.INPUT, lambda _: "SINGLE"),
+        entry.at("Index", bpy.types.NodeSocketInt, structure_type="SINGLE"), None if domain == "CORNER" else entry.at("Element", bpy.types.NodeSocketGeometry), inputs.read(entry, lambda _: "SINGLE")
     )
-    content = declared((ItemCollection.INPUT, fields), (ItemCollection.MAIN, main), (ItemCollection.GENERATION, generated))
-    members, results = {"domain": domain, "inspection_index": inspection_index}, (*wired(ItemCollection.MAIN, main), *wired(ItemCollection.GENERATION, generated))
-    output = region_output(bpy.types.GeometryNodeForeachGeometryElementOutput, entry, key, content, members, *results)
-    return ForeachResult(
-        geometry=output.at("Geometry", bpy.types.NodeSocketGeometry),
-        main=projected(main, output, ItemCollection.MAIN, lambda _: "FIELD"),
-        generated=projected(generated, output, ItemCollection.GENERATION, lambda item: "AUTO" if item.kind is bpy.types.NodeSocketGeometry else "FIELD"),
-    )
+    values, joined = Ports(ItemCollection.MAIN, main), Ports(ItemCollection.GENERATION, generated)
+    members = {"domain": domain, "inspection_index": inspection_index}
+    output = region_output(bpy.types.GeometryNodeForeachGeometryElementOutput, entry, key, declared(inputs, values, joined), members, *values.inputs, *joined.inputs)
+    generated_fields = joined.read(output, lambda item: "AUTO" if item.kind is bpy.types.NodeSocketGeometry else "FIELD")
+    return output.at("Geometry", bpy.types.NodeSocketGeometry), values.read(output, lambda _: "FIELD"), generated_fields
 
 
 # --- [BUNDLES]
@@ -246,15 +244,15 @@ def foreach_zone[S: InputRecord, M: InputRecord, G: InputRecord](
 def combine_bundle(values: InputRecord, /, *, define_signature: bool = False) -> Expr:
     """Packs a record of terms into one link."""
     node = Expr(kind=bpy.types.NodeCombineBundle, members={"define_signature": define_signature}, socket="Bundle", socket_type=bpy.types.NodeSocketBundle)
-    return itemized(node, ItemCollection.BUNDLE, values)
+    return Ports(ItemCollection.BUNDLE, values).attached(node)
 
 
 def separate_bundle[S: InputRecord](bundle: Expr, values: S, /, *, define_signature: bool = False) -> S:
     """Reads a bundle back as a record, whose terms give the type of each item."""
-    section = ItemCollection.BUNDLE
-    return projected(values, Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=declared((section, values))), section)
+    ports = Ports(ItemCollection.BUNDLE, values)
+    return ports.read(Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=declared(ports)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Closure", "ForeachResult", "InputRecord", "closure_zone", "combine_bundle", "foreach_zone", "mapped", "repeat_zone", "separate_bundle", "simulation_zone"]
+__all__ = ["Closure", "InputRecord", "closure_zone", "combine_bundle", "foreach_zone", "mapped", "repeat_zone", "separate_bundle", "simulation_zone"]

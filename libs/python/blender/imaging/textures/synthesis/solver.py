@@ -490,13 +490,16 @@ def cut_window(
     down, across = numpy.divmod(numpy.arange(len(new)), shape[1])
     block, (first, second) = down // 2 * half[1] + across // 2, neighbors(half)
     apart = block[begins] != block[ends]
-    pairs = numpy.searchsorted(first * len(new) + second, block[begins[apart]] * len(new) + block[ends[apart]], sorter=(order := numpy.argsort(first * len(new) + second)))
+    keys = first * len(new) + second
+    order = numpy.argsort(keys)
+    pairs = order[numpy.searchsorted(keys, block[begins[apart]] * len(new) + block[ends[apart]], sorter=order)]
     within = summed(block[begins[~apart]], costs[0, ~apart], math.prod(half))
     forced, barred, leaning = (summed(block, plane, math.prod(half)) for plane in (new, old, lean))
-    rough = cut_window(half, forced > 0.0, (barred > 0.0) & (forced == 0.0), numpy.stack([summed(order[pairs], cost[apart], len(first)) for cost in costs]), leaning - within)
-    line = rough[block].reshape(shape)
+    rough = cut_window(half, forced > 0.0, (barred > 0.0) & (forced == 0.0), numpy.stack([summed(pairs, cost[apart], len(first)) for cost in costs]), leaning - within)
+    coarse = rough[block]
+    line = coarse.reshape(shape)
     settled = (~binary_dilation(line, iterations=3) | binary_erosion(line, iterations=3, border_value=1)).ravel() & ~(new | old)
-    return cut(new | (settled & rough[block]), old | (settled & ~rough[block]), begins, ends, costs, lean)
+    return cut(new | (settled & coarse), old | (settled & ~coarse), begins, ends, costs, lean)
 
 
 @cache
@@ -530,7 +533,7 @@ def _guided(
     sources: tuple[Exemplar, ...], scans: tuple[Scan, ...], values: list[Plane], guide: Guide, pitch: float, patch: tuple[int, int], shape: tuple[int, int], /
 ) -> Outcome[tuple[Plane, Plane, list[Plane]]]:
     """Lays a guide over the coarse target: what it asks, how much, and the same measures of each exemplar, each spread as far as a compared feature is."""
-    grain = [_grain(plane, scan.usable, min(patch) / 6.0) for plane, scan in zip(values, scans, strict=True)]
+    grain = [_grain(plane, scan.usable, min(patch) / 6.0) for plane, scan in zip(values, scans, strict=True)] if guide.direction is not None or guide.amount is not None else []
     told: list[tuple[NDArray[numpy.float32 | numpy.float64], NDArray[numpy.bool | numpy.float32 | numpy.float64], Sequence[NDArray[numpy.float32 | numpy.float64]]]] = [
         (numpy.zeros((*shape, 0)), numpy.zeros((*shape, 0)), [numpy.zeros((*scan.usable.shape, 0)) for scan in scans])
     ]
@@ -546,8 +549,9 @@ def _guided(
     if guide.amount is not None:
         amounts = (detail if item.amount is None else stretched(item.amount, detail.shape) for item, (_, detail) in zip(sources, grain, strict=True))
         wide = [gaussian_filter(plane, min(patch) / 4.0, mode="nearest") for plane in amounts]
-        ranks = (rankdata(numpy.concatenate([plane.ravel() for plane in wide])) - 0.5) / sum(plane.size for plane in wide)
-        parts = numpy.split(ranks, numpy.cumsum([plane.size for plane in wide])[:-1])
+        ends = numpy.cumsum([plane.size for plane in wide])
+        ranks = (rankdata(numpy.concatenate([plane.ravel() for plane in wide])) - 0.5) / ends[-1]
+        parts = numpy.split(ranks, ends[:-1])
         ask(stretched(guide.amount, shape)[..., None], [part.reshape(*plane.shape, 1) for part, plane in zip(parts, wide, strict=True)])
     read = Scan.of(sources, pitch, guide.wanted.keys())
     if isinstance(read, Error):
@@ -564,8 +568,9 @@ def _guided(
         elif channel.color:
             sought, *shown = (compared(channel, held) for held in (sought, *shown))
         ask(sought, shown)
-    wanted, painted = (numpy.nan_to_num(numpy.concatenate(planes, axis=2)).astype(numpy.float32) for planes in ([row[side] for row in told] for side in (0, 1)))
-    return Ok((wanted, painted, [numpy.concatenate(planes, axis=2).astype(numpy.float32) for planes in zip(*(shown for _, _, shown in told), strict=True)]))
+    targets, weights, samples = zip(*told, strict=True)
+    wanted, painted = (numpy.nan_to_num(numpy.concatenate(planes, axis=2, dtype=numpy.float32), copy=False) for planes in (targets, weights))
+    return Ok((wanted, painted, [numpy.concatenate(planes, axis=2, dtype=numpy.float32) for planes in zip(*samples, strict=True)]))
 
 
 def stroke_directions(painted: NDArray[numpy.bool], /) -> Plane:

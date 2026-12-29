@@ -13,7 +13,7 @@ import PyOpenColorIO
 
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, checked, pixels, unassociated
-from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import NonNegative
 from rasm.records.structs import ArrayRecord
 
@@ -84,11 +84,7 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
         inside = (y >= 0.0) & (y <= height - 1.0) & (x >= 0.0) & (x <= width - 1.0)
         mapping = OpenImageIO.ImageBuf(numpy.stack(((numpy.where(inside, x, 0.0) + 0.5) / width, (numpy.where(inside, y, 0.0) + 0.5) / height), axis=-1, dtype=numpy.float32))
         reverse = 2 - toward
-        match _warped(mapping, neighbor.color, "triangle", 2.0):
-            case Error() as fault:
-                return fault
-            case Ok(color):
-                return _warped(mapping, neighbor.motion[..., reverse : reverse + 2], "box", 1.0).map(partial(blended, inside, vectors, color))
+        return combined(_warped(mapping, neighbor.color, "triangle", 2.0), _warped(mapping, neighbor.motion[..., reverse : reverse + 2], "box", 1.0)).map(partial(blended, inside, vectors))
 
     alpha = center.color[..., 3:4]
 

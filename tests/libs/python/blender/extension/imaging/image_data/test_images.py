@@ -9,7 +9,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender_host.scenes import use_cycles
-from rasm.image_data.images import image_colorspace, load_image, read_image, use_original, use_proxy
+from rasm.image_data.images import image_colorspace, load_image, read_image, use_proxy
 from rasm.image_data.pixels import decode_pixels, display_aspect, read_pixels, write_pixels
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.errors import RasterReason
@@ -18,6 +18,19 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _second_frame(image: bpy.types.Image) -> bpy.types.ImageUser:
+    """Select the second frame on a texture node."""
+    tree = bpy.data.materials.new("Screen").node_tree
+    assert tree is not None
+    node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
+    assert isinstance(node, bpy.types.ShaderNodeTexImage)
+    node.image, node.image_user.frame_current = image, 2
+    return node.image_user
+
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -88,14 +101,10 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
         plate = ImageFile(pixels=numpy.full((5, 10, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), colorspace="sRGB")
         settled(plate.written(first.with_stem(f"plate_{frame:04}"), Storage(depth=Depth.UINT8), {}, ocio_config))
     image = settled(load_image(first, ImageSettings(source="SEQUENCE")))
-    tree = bpy.data.materials.new("Screen").node_tree
-    assert tree is not None
-    node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
-    assert isinstance(node, bpy.types.ShaderNodeTexImage)
-    node.image, node.image_user.frame_current = image, 2
+    second_frame = _second_frame(image)
 
     def shown() -> NDArray[numpy.float32]:
-        return settled(read_image(image, ocio_config, working="sRGB", image_user=node.image_user)).pixels
+        return settled(read_image(image, ocio_config, working="sRGB", image_user=second_frame)).pixels
 
     assert settled(use_proxy(image, 16, ocio_config)) is None
     assert Path(image.filepath) == first
@@ -106,7 +115,7 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
     assert copied.shape[:2] == (3, 5)
     numpy.testing.assert_allclose(copied[..., :3], 0.75, atol=0.01)
 
-    settled(use_original(image))
+    settled(use_proxy(image))
     assert Path(image.filepath) == first
     assert shown().shape[:2] == (5, 10)
 
@@ -114,15 +123,11 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
 def test_a_sequence_loads_before_its_first_frame_is_there(tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Show a folder still to be filled, then the second frame once something wrote it."""
     image = settled(load_image(tmp_path / "plate_0001.png", ImageSettings(colorspace="sRGB", source="SEQUENCE")))
-    tree = bpy.data.materials.new("Screen").node_tree
-    assert tree is not None
-    node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
-    assert isinstance(node, bpy.types.ShaderNodeTexImage)
-    node.image, node.image_user.frame_current = image, 2
-    refused(read_image(image, ocio_config, working="sRGB", image_user=node.image_user), Reason.ABSENT)
+    second_frame = _second_frame(image)
+    refused(read_image(image, ocio_config, working="sRGB", image_user=second_frame), Reason.ABSENT)
 
     plate = ImageFile(pixels=numpy.full((8, 12, 4), (0.75, 0.75, 0.75, 1.0), dtype=numpy.float32), colorspace="sRGB")
     settled(plate.written(tmp_path / "plate_0002.png", Storage(depth=Depth.UINT8), {}, ocio_config))
     image.reload()
 
-    numpy.testing.assert_allclose(settled(read_image(image, ocio_config, working="sRGB", image_user=node.image_user)).pixels[..., :3], 0.75, atol=0.01)
+    numpy.testing.assert_allclose(settled(read_image(image, ocio_config, working="sRGB", image_user=second_frame)).pixels[..., :3], 0.75, atol=0.01)

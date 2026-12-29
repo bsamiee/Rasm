@@ -302,23 +302,13 @@ def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[Py
 
     def declared() -> Option[PyOpenColorIO.ColorSpace]:
         matches = tuple(space for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL) if space.getInteropID() in identities)
-        match tuple(space for space in matches if space.getInteropID() == identifier) or matches:
-            case (unique,):
-                return Some(unique)
-            case _:
-                return NOTHING
+        preferred = tuple(space for space in matches if space.getInteropID() == identifier) or matches
+        return Some(preferred[0]) if len(preferred) == 1 else NOTHING
 
-    match identifier:
-        case "" | "NONE":
-            return NOTHING
-        case _:
-            return (
-                option
-                .of_optional(config.getColorSpace(identifier))
-                .filter(lambda space: space.getInteropID() in identities)
-                .or_else_with(lambda: option.of_optional(config.getColorSpace(standard)).filter(lambda space: space.getInteropID() in identities))
-                .or_else_with(declared)
-            )
+    if identifier in {"", "NONE"}:
+        return NOTHING
+    candidates = (config.getColorSpace(key) for key in dict.fromkeys((identifier, standard)))
+    return option.of_optional(next((space for space in candidates if space is not None and space.getInteropID() in identities), None)).or_else_with(declared)
 
 
 def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str | None = None) -> Option[PyOpenColorIO.ColorSpace]:

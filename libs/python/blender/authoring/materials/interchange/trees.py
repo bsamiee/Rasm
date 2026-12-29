@@ -39,7 +39,7 @@ SOCKET_TYPES: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType
 """Socket that reads each MaterialX type back, the last of several with one type."""
 UNITS: Final = "units"
 """Name under which `changes` answers that a scene counts in other units."""
-_RECORD: Final = "blender_node"
+NODE_RECORD: Final = "blender_node"
 _STATE: Final = "blender_state"
 CARRIERS: Final[Mapping[type[bpy.types.NodeSocket], type[bpy.types.Node]]] = MappingProxyType({
     bpy.types.NodeSocketFloat: bpy.types.ShaderNodeValue,
@@ -59,13 +59,6 @@ _SUPPLIED: Final[Mapping[str, Expr]] = MappingProxyType({
 type Plain = bool | int | float | str | tuple[float, ...] | None
 
 
-class Tap(Struct, frozen=True):
-    """Where a value crosses the material's own tree, from the output that carries it into the input that reads it."""
-
-    source: bpy.types.NodeSocket
-    target: bpy.types.NodeSocket
-
-
 class LiveNode(Struct, frozen=True):
     """A node behind an expression, named with the groups around it, and the type of each input, which converts what is linked to it."""
 
@@ -80,12 +73,12 @@ class LiveTree(Struct, frozen=True):
     Attributes:
         terminals: Terms by socket identifier of the Material Output, the unlinked ones left out.
         nodes: Live node behind each expression.
-        taps: Crossing of each value read in the material's own tree, which a bake can sample.
+        taps: Source and target sockets of each link a bake can sample in the material tree.
     """
 
     terminals: Mapping[str, Input]
     nodes: Mapping[Expr, LiveNode]
-    taps: Mapping[Expr, Tap]
+    taps: Mapping[Expr, tuple[bpy.types.NodeSocket, bpy.types.NodeSocket]]
 
     @property
     def labels(self) -> frozenset[str]:
@@ -154,7 +147,7 @@ def recorded(expr: Expr, held: Callable[[Expr], Term], inputs: Mapping[str, Inpu
         socket=expr.socket,
         shape=SOCKET_KINDS.get(expr.socket_type, "vector3"),
         members={name: plain_value(value) for name, value in expr.members.items()},
-        inputs={str(name): kept(term) for name, term in (dict(expr.inputs) if inputs is None else inputs).items()},
+        inputs={str(name): kept(term) for name, term in (expr.inputs if inputs is None else inputs.items())},
         content=None if expr.content is None else msgspec.to_builtins(expr.content),
         ports=dict(ports),
     )
@@ -185,13 +178,13 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
 
 def remember(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> None:
     """Keeps a Blender node on the node or definition that stands for it, with what each input of that one states now and the units it was counted in. A link says a node only restates another."""
-    element.setAttribute(_RECORD, msgspec.json.encode(record).decode())
+    element.setAttribute(NODE_RECORD, msgspec.json.encode(record).decode())
     element.setAttribute(_STATE, msgspec.json.encode(_stated(element, record, units)).decode())
 
 
 def remembered(element: Node | NodeDef, /) -> Record | Link | None:
     """Finds the Blender node kept on a node or definition."""
-    text = element.getAttribute(_RECORD)
+    text = element.getAttribute(NODE_RECORD)
     return msgspec.json.decode(text, type=Record | Link) if text else None
 
 
@@ -244,8 +237,9 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     links = feeds(nested((tree,)))
     follow = upstream(links)
     nodes: dict[Expr, LiveNode] = {}
-    taps: dict[Expr, Tap] = {}
+    taps: dict[Expr, tuple[bpy.types.NodeSocket, bpy.types.NodeSocket]] = {}
 
+    @cache
     def feeding(held: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         return value_or(follow(held), ())
 
@@ -288,7 +282,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
             case held:
                 return typed_value(held.socket)
         if not inlet.groups and (sources := links.get(inlet.socket, ())):
-            taps[found] = Tap(sources[0][1], inlet.socket)
+            taps[found] = sources[0][1], inlet.socket
         return found
 
     output = tree.get_output_node(target)
@@ -316,9 +310,9 @@ def default_input(held: SocketOccurrence, /) -> str:
 
 def node_settings(node: bpy.types.Node, /) -> dict[str, Value]:
     """Reads the choices, switches and numbers a node class adds to every node's own."""
-    own = {name: prop for name, prop in node.bl_rna.properties.items() if name not in bpy.types.Node.bl_rna.properties}
+    inherited = bpy.types.Node.bl_rna.properties
     kinds = bpy.types.BoolProperty | bpy.types.EnumProperty | bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.StringProperty
-    return {name: plain_value(getattr(node, name)) for name, prop in own.items() if isinstance(prop, kinds) and not prop.is_readonly}
+    return {name: plain_value(getattr(node, name)) for name, prop in node.bl_rna.properties.items() if name not in inherited and isinstance(prop, kinds) and not prop.is_readonly}
 
 
 def typed_value(socket: bpy.types.NodeSocket, /) -> Plain:

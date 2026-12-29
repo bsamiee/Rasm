@@ -11,7 +11,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
-from rasm.compositing.effects.declaration import CompositorEffect, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.warping.warps import Warp
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
@@ -252,18 +251,12 @@ def luma_height(level: Expr, gain: Expr) -> Expr:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-twirl: Final = CompositorEffect(Twirl, category="Transform", mix=Mix.RESULT, synonyms=("swirl", "whirl", "spin", "vortex", "twist", "warp"))
-wave_warp: Final = CompositorEffect(WaveWarp, category="Transform", mix=Mix.RESULT, synonyms=("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle"))
-turbulent_displace: Final = CompositorEffect(
-    TurbulentDisplace, category="Transform", mix=Mix.RESULT, synonyms=("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort")
-)
-bulge: Final = CompositorEffect(Bulge, category="Transform", mix=Mix.RESULT, synonyms=("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp"))
-displacement_map: Final = CompositorEffect(
-    DisplacementMap,
-    category="Transform",
-    mix=Mix.RESULT,
-    synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
-    derives=(UNDER_EXPOSURE,),
+twirl: Final = Twirl.effect("swirl", "whirl", "spin", "vortex", "twist", "warp")
+wave_warp: Final = WaveWarp.effect("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle")
+turbulent_displace: Final = TurbulentDisplace.effect("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort")
+bulge: Final = Bulge.effect("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp")
+displacement_map: Final = DisplacementMap.effect(
+    "displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp", derives=(UNDER_EXPOSURE,)
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

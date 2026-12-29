@@ -4,7 +4,7 @@ import base64
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, ExitStack
+from contextlib import closing, ExitStack, suppress
 from contextvars import copy_context
 from datetime import timedelta
 from functools import partial
@@ -21,7 +21,7 @@ import threading
 import time
 from typing import Annotated, Final
 
-from expression import Error, Ok, Some
+from expression import Error, identity, Ok, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -30,7 +30,7 @@ from wakepy import keep
 
 from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder, remove_file, Update
-from rasm.records.locks import with_lock
+from rasm.records.locks import hold_lock, with_lock
 from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.files import LOCKS, QueueFile, QueueFiles
 from rasm.render_jobs.queues.jobs import RenderQueue, Task
@@ -93,7 +93,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         work: Callable[[subprocess.Popen[bytes]], Outcome[None]] = lambda _: Ok(None),
         *,
         owned: bool = False,
-        lines: Callable[[Iterable[bytes]], Iterable[bytes]] = lambda lines: lines,
+        lines: Callable[[Iterable[bytes]], Iterable[bytes]] = identity,
     ) -> Outcome[None]:
         """Runs a program in the current trace, retaining its last twenty lines on failure.
 
@@ -119,7 +119,8 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         """Names what this machine lacks to render a queue as the machine that saved it would, `None` where it lacks nothing."""
         blender = self.blender is not None and self.blender.split(".")[:2] != queue.blender.split(".")[:2]
         extension = self.extension is not None and queue.extension not in {"", self.extension}
-        return " and ".join((*((f"Blender {queue.blender}",) if blender else ()), *((f"extension {queue.extension}",) if extension else ()))) or None
+        needs = ((blender, f"Blender {queue.blender}"), (extension, f"extension {queue.extension}"))
+        return " and ".join(name for missing, name in needs if missing) or None
 
 
 class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
@@ -183,29 +184,24 @@ class _Turns:
         """Counts the runs that go before this one."""
         return sum(name < self.ticket.name for name in self.others())
 
-    def last(self) -> bool:
-        """Whether this machine takes part in no other run."""
-        return not self.others() and with_lock(self.rendering, lambda: Ok(None), timeout=timedelta()).is_ok()
+    def may_power_off(self, progress: Progress, /) -> bool:
+        """Only the last successful run on this machine can shut it down."""
+        return progress.ending is Status.SUCCEEDED and not progress.stays_on and not self.others() and with_lock(self.rendering, lambda: Ok(None), timeout=timedelta()).is_ok()
 
     def take(self, render: Callable[[], Outcome[None]], /) -> Outcome[None]:
         """Renders while no other run does, or answers at once. A run lets one look pass for each that goes before it, in which that one would have begun."""
         earlier = self.earlier
 
-        def turn() -> Outcome[Outcome[None]]:
-            if self.passed < earlier:
-                self.passed += 1
-                return Ok(Ok(None))
-            self.passed = 0
-            return Ok(render())
-
-        match with_lock(self.rendering, turn, timeout=timedelta()):
-            case Ok(answer):
-                return answer
-            case Error(faults) if faults[0].reason is not Reason.LOCKED:
-                return Error(faults)
-            case _:
-                self.passed = 0
-                return Ok(None)
+        with ExitStack() as scope:
+            match hold_lock(scope, self.rendering, timeout=timedelta()):
+                case Ok():
+                    self.passed = self.passed + 1 if self.passed < earlier else 0
+                    return Ok(None) if self.passed else render()
+                case Error((Fault(reason=Reason.LOCKED),)):
+                    self.passed = 0
+                    return Ok(None)
+                case Error() as fault:
+                    return fault
 
 
 class _Supervisor:
@@ -384,13 +380,10 @@ class _Supervisor:
         lines = SimpleQueue[bytes | None]()
 
         def written() -> None:
-            """Writes on a thread of its own, as a worker reads nothing while its file opens, until the worker or this call has closed the stream."""
-            try:
-                for line in iter(lines.get, None):
-                    if child.stdin is not None:
-                        child.stdin.write(line)
-            except (OSError, ValueError):
-                return
+            """Writes on a thread of its own while the worker opens its file."""
+            with suppress(OSError, ValueError):
+                if child.stdin is not None:
+                    child.stdin.writelines(iter(lines.get, None))
 
         def exited() -> None:
             child.wait()
@@ -450,10 +443,6 @@ class _Supervisor:
         machine, records = self.host.machine, self.file.progress
         parted: Outcome[object] = Ok(None)
 
-        def started(held: Progress) -> Outcome[Progress]:
-            """Makes the record where there is none, and answers an earlier request to leave, as someone started this machine since."""
-            return Ok(msgspec.structs.replace(held, leaving=held.leaving - {machine}))
-
         def left() -> None:
             nonlocal parted
             if machine in self.progress.machines:
@@ -470,8 +459,7 @@ class _Supervisor:
             scope.callback(left)
             outcome = (
                 make_folder(self.file.log(machine).parent)
-                .bind(lambda _: records.found())
-                .bind(lambda held: records.update(started, initial=Progress.begun()) if held.filter(lambda progress: machine not in progress.leaving).is_none() else Ok(None))
+                .bind(lambda _: records.update(lambda held: Ok(msgspec.structs.replace(held, leaving=held.leaving - {machine})), initial=Progress.begun()))
                 .bind(lambda _: self.look(takes=False))
             )
             while outcome.is_ok() and self.present():
@@ -506,7 +494,7 @@ def supervise(
         `UNREADABLE` where this machine does not see the queue, `UNMET` where another Blender or extension saved it, which the run then says of every job,
         `LOCKED` while it already takes part, and any other fault for a run it could not go on with, followed by why its record still lists this machine where it does.
     """
-    told = list[Future[None]]()
+    file, told = run.file, list[Future[None]]()
     with ExitStack() as scope:
         if awake:
             scope.enter_context(keep.running())
@@ -515,30 +503,34 @@ def supervise(
 
         def joined(queue: RenderQueue) -> Outcome[Progress]:
             if (missing := host.missing(queue)) is None:
-                return with_lock(run.file.lease(host.machine), lambda: with_lock(turns.ticket, lambda: supervisor.supervise(turns)).bind(ended), timeout=timedelta())
+                return with_lock(file.lease(host.machine), lambda: with_lock(turns.ticket, lambda: supervisor.supervise(turns)).bind(ended), timeout=timedelta())
             failures = tuple(Failure(job=key, machine=host.machine, reason=f"misses {missing}") for key in queue.keys)
-            noted = run.file.progress.update(lambda held: Ok(msgspec.structs.replace(held, failures=tuple(dict.fromkeys((*held.failures, *failures))))), initial=Progress.begun())
+            noted = file.progress.update(lambda held: Ok(msgspec.structs.replace(held, failures=tuple(dict.fromkeys((*held.failures, *failures))))), initial=Progress.begun())
             return noted.bind(lambda _: Error(Fault.of(Reason.UNMET, host.machine, member=missing)))
 
         def ended(progress: Progress) -> Outcome[Progress]:
             if progress.ending is not Status.SUCCEEDED or supervisor.queue is None:
                 return Ok(progress)
-            return QueueFiles(folder=run.file.path.parent).release(run.file.key, run.file.located(supervisor.queue).raw_paths).bind(lambda _: powered_off(progress))
+            return QueueFiles(folder=file.path.parent).release(file.key, file.located(supervisor.queue).raw_paths).bind(lambda _: powered_off(progress))
 
         def powered_off(progress: Progress) -> Outcome[Progress]:
-            if power_off is None or not turns.last():
+            if power_off is None:
                 return Ok(progress)
+
             deadline = time.monotonic() + power_off.delay.total_seconds()
             while (left := deadline - time.monotonic()) > 0:
-                supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
-                progress = run.file.progress.read().default_value(progress)
-                if progress.stays_on or progress.ending is not Status.SUCCEEDED or not turns.last():
+                if not turns.may_power_off(progress):
                     return Ok(progress)
+                supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
+                progress = file.progress.read().default_value(progress)
             if any(held.exception() is not None for held in told):
                 return Ok(progress)
-            return (_shut_down if power_off.perform is None else power_off.perform)().map(lambda _: progress)
+            final = file.progress.read().default_value(progress)
+            if not turns.may_power_off(final):
+                return Ok(final)
+            return (_shut_down if power_off.perform is None else power_off.perform)().map(lambda _: final)
 
-        answer = run.file.jobs.read().bind(joined)
+        answer = file.jobs.read().bind(joined)
     seq.iter(Future.result)(told)
     return answer
 

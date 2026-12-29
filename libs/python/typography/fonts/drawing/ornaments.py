@@ -1,5 +1,6 @@
 """Ornament sets: drawings on Private Use code points at even bearings, copies merged, text glyphs dropped."""
 
+import sys
 lazy import copy
 lazy from functools import reduce
 lazy import unicodedata
@@ -45,7 +46,7 @@ def encoded(source: Source, face: OrnamentFace, /) -> Outcome[Source]:
     groups = tuple((art[head], tuple(art[index] for index in members)) for head, members in reduce(classified, range(len(art)), Map[int, tuple[int, ...]].empty()).to_seq())
     owned = {head.name.text: own for (head, _, _), group in groups if (own := tuple(sorted({code for glyph, _, _ in group for code in glyph.codes if categories[code] == "Co"})))}
     reserved = frozenset(*values for values in owned.values())
-    fresh = (code for code in range(face.first, 0x110000) if code not in reserved and unicodedata.category(chr(code)) == "Co")
+    fresh = (code for code in range(face.first, sys.maxunicode + 1) if code not in reserved and unicodedata.category(chr(code)) == "Co")
     spare = measures.middle(tuple(side for glyph, box, _ in art for side in (box.xmin, glyph.advance - box.xmax) if side > 0))
     kept = tuple(
         Glyph(name=GlyphName(stem=(codes[0],)), advance=advance, codes=frozenset(codes), outline=head.outline if tile else head.outline.transformed(box.centered(advance)))
@@ -55,7 +56,7 @@ def encoded(source: Source, face: OrnamentFace, /) -> Outcome[Source]:
         for advance in (head.advance if tile else _advance(group, spare),)
     )
     spaces = {glyph.name.text: values for glyph in source.glyphs if (values := frozenset(code for code in glyph.codes if categories[code] == "Zs"))}
-    primary = min(spaces, key=lambda name: min(spaces[name])) if spaces else None
+    primary = min(spaces, key=lambda name: min(spaces[name]), default=None)
     nonbreaking = ord("\N{NO-BREAK SPACE}")
     words = tuple(
         copy.replace(source.named[name], advance=face.word_space * source.upem, codes=values | {nonbreaking} if name == primary and nonbreaking not in categories else values)

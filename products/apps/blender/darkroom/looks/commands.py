@@ -1,5 +1,6 @@
 """Film stocks, looks of the color configuration and saved ones, tone response and LUT export."""
 
+from functools import partial
 from typing import Annotated, Final
 
 from bl_ui.properties_render import RENDER_PT_color_management
@@ -10,7 +11,6 @@ import msgspec
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.menus import Append
-from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel
@@ -21,18 +21,14 @@ from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
 from rasm.compositing.looks import LookFiles
 from rasm.compositing.panels.formation import FormationLooks
 from rasm.compositing.panels.tone_response import ToneResponse
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color import ConfigView, UserConfig
 from rasm.image_data.registration import ConfigCommands
-from rasm.rasters.color.film import Film
+from rasm.rasters.color.lattices import Lattice
 from rasm.records.faults import combined, Outcome
-from rasm.records.fields import Identifier
 
 from ..catalog import effect_chain, tones
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-TONE_KINDS: Final[frozenset[Identifier]] = frozenset(row.kind for row in tones)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,7 +36,7 @@ TONE_KINDS: Final[frozenset[Identifier]] = frozenset(row.kind for row in tones)
 class FilmStockChoice(bpy.types.PropertyGroup):
     """Negative and print stock the picture is developed on."""
 
-    stock: Annotated[str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock the Film Stock effect starts from", items=tuple((name, name, "") for name in STOCKS))]
+    stock: Annotated[str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock the Film Stock effect starts from", items=enum_items((name, name, "") for name in STOCKS))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -60,13 +56,15 @@ def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[OperatorResult]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 film_install: Final = ConfigCommands(
-    config=UserConfig(views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=stock.transform, space=Film.space) for name, stock in STOCKS.items()))
+    config=UserConfig(
+        views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=partial(stock.baked, Lattice.transform), space=stock.space) for name, stock in STOCKS.items())
+    )
 )
 formation: Final = FormationLooks(tile=effect_chain.tiles.icon)
 look_files: Final = LookFiles(chain=effect_chain)
 colors: Final = ColorChain(catalog=effect_chain.catalog, forming=view_transform, preview=effect_chain.tiles.preview)
-lut_export: Final = LutExport(chain=colors, viewed=TONE_KINDS)
-tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=TONE_KINDS | {view_transform.kind}), encoding=encoding)
+lut_export: Final = LutExport(chain=colors, viewed=frozenset(row.kind for row in tones))
+tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=lut_export.viewed | {view_transform.kind}), encoding=encoding)
 declarations: Final = (
     lut_export,
     tone_response,
@@ -77,7 +75,7 @@ declarations: Final = (
     Panel(
         key="image_formation",
         items=(
-            Layout.row(*(Button(OperatorCall(apply_film_stock, {"stock": name}), text=name) for name in STOCKS), align=True),
+            Layout.row(Button(apply_film_stock, enum="stock"), align=True),
             formation.gallery,
             Panel(
                 key="ocio_config_export",

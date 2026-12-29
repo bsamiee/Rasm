@@ -124,7 +124,7 @@ def text_outline(original: OpenTypeFont, text: str, /) -> Outline:
 def line(source: Source, /) -> float | None:
     """Returns the height letters join at, `None` where most medial forms leave their neighbors at different heights, as the letters of a Nastaliq word climb."""
     medial = tuple((joint(glyph, 0.0, after=False)[1], joint(glyph, 0.0, after=True)[1]) for glyph in source.by_role(Role.LETTER) if glyph.name.form is Form.MEDI)
-    return middle(tuple(y for pair in medial for y in pair)) if abs(middle(tuple(before - after for before, after in medial))) <= source.upem / 100 else None
+    return middle(tuple(*pair for pair in medial)) if abs(middle(tuple(before - after for before, after in medial))) <= source.upem / 100 else None
 
 
 def joint(glyph: Glyph, line: float, /, *, after: bool) -> tuple[float, float]:

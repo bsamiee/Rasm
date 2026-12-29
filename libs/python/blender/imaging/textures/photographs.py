@@ -13,7 +13,7 @@ import PyOpenColorIO
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
 from rasm.rasters.files.buffers import applied, Coding, Depth, srgb_curve
-from rasm.rasters.files.images import DisplayPart, read_display, read_display_part, write_codes
+from rasm.rasters.files.images import DisplayPart, write_codes
 from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, StMap
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash, file_hash
@@ -74,12 +74,7 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Rows of sRGB codes from the top, with 0 in the fourth lane where a pixel does not count or the file is transparent, or a fault for a file that cannot be read or corners of no rectangle.
         """
-
-        def uncovered(pair: tuple[DisplayPart, NDArray[numpy.uint8]], /) -> Outcome[NDArray[numpy.uint8]]:
-            part, black = pair
-            return read_display(file, background=1.0).map(lambda white: _uncovered(black, white)) if part.alpha >= 0 else Ok(_uncovered(black, None))
-
-        lit = read_display_part(file, background=0.0).bind(uncovered)
+        lit = DisplayPart.read(file, background=None).map(lambda picture: picture.codes)
         shown = lit if self.corners == Quad().corners and shorter is None else combined(lit, self._seen()).bind(lambda codes, seen: _straightened(codes, seen, shorter, self.relative_focal_length))
         return shown.map(self._counted)
 
@@ -112,23 +107,11 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _uncovered(black: NDArray[numpy.uint8], white: NDArray[numpy.uint8] | None, /) -> NDArray[numpy.uint8]:
-    """States a picture by its own colors and how far it covers what lies behind, as what it shows over black and over white differs by what it lets through."""
-    if white is None:
-        return numpy.dstack((black, numpy.full(black.shape[:2], 255, numpy.uint8)))
-    lit, over = (_light(codes) for codes in (black, white))
-    covers = (1.0 - (over - lit).mean(axis=2, keepdims=True)).clip(0.0, 1.0)
-    return _codes(numpy.concatenate((lit, covers), axis=2))
-
-
-def _light(codes: NDArray[numpy.uint8], /) -> NDArray[numpy.float32]:
-    return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(codes, 255, dtype=numpy.float32))
-
-
 def _codes(lit: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
-    """Encodes light that is multiplied by the coverage in its fourth lane."""
-    covers = lit[..., 3:]
-    color = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), lit[..., :3] / numpy.where(covers > 0.0, covers, 1.0))
+    """Divides filtered light by coverage, taking independently filtered straight color where coverage vanishes."""
+    covers = lit[..., 3:4]
+    straight = numpy.divide(lit[..., :3], covers, where=covers > 0.0, out=lit[..., 4:] if lit.shape[-1] > 4 else lit[..., :3])
+    color = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), straight)
     return Coding.ROUNDED.coded(numpy.concatenate((color, covers), axis=2), Depth.UINT8)
 
 
@@ -150,7 +133,8 @@ def _straightened(codes: NDArray[numpy.uint8], seen: Homography, shorter: int | 
         part = codes[rowed, columned]
         within = (texels - (columned.start, rowed.start)) / part.shape[1::-1] * (1.0, -1.0) + (0.0, 1.0)
         covers = numpy.divide(part[..., 3:], 255, dtype=numpy.float32)
-        lanes = numpy.concatenate((_light(part[..., :3]) * covers, covers), axis=2)
+        color = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(part[..., :3], 255, dtype=numpy.float32))
+        lanes = numpy.concatenate((color * covers, covers) if covers.all() else (color * covers, covers, color), axis=2)
         mapped = StMap.of(numpy.concatenate((within, places[..., 2:]), axis=2), (OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Clamp), source_size=(part.shape[1], part.shape[0]))
         return mapped.warp(lanes).map(_codes)
 

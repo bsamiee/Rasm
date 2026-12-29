@@ -3,7 +3,7 @@
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import batched, starmap
+from itertools import batched
 from typing import Annotated, Final
 
 import bpy
@@ -15,11 +15,10 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
-from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import field_tree, inlet, lend_name, outlet, prepare_cycles, private, put_in_place, stand_in
+from rasm.materials.baking.cycles import field_tree, lend_name, prepare_cycles, private, put_in_place, render_image, stand_in
 from rasm.materials.baking.positions import scene_of, store_chart, SurfaceDomain
 from rasm.materials.surfaces.baked import primaries
 from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, closures
@@ -33,9 +32,10 @@ from rasm.nodes.groups.definitions import group_input, node_group
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import emptied, new_group_node, new_node, remove_item, tree_of
-from rasm.nodes.trees.links import interface_of, links_of, new_link
+from rasm.nodes.trees.links import interface_of, links_of, new_link, socket_at
 from rasm.rasters.frames import slope
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
+from rasm.records.faults import combined, completed, Fault, keyed, Outcome, Reason, typed
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 from rasm.textures.errors import TextureReason
 from rasm.textures.materials.listing import Channel, listed, Listing, Plane
@@ -54,13 +54,8 @@ _DRAWING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeBev
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Sample(msgspec.Struct, frozen=True):
-    """A number that differs between texels, by its place among the lanes a material gives off."""
-
-    index: int
-
-
-type _Lanes = tuple[float | _Sample, ...]
+type _Lanes = tuple[float | int, ...]
+"""Constants as floats and sampled channels as integer indices."""
 
 
 class _Worn(msgspec.Struct, frozen=True, eq=False):
@@ -96,7 +91,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     context: bpy.types.Context
     domain: SurfaceDomain
-    worn: Mapping[int, _Worn]
+    slots: Mapping[_Worn, tuple[int, ...]]
     copy: bpy.types.Object
     targets: tuple[bpy.types.ShaderNodeTexImage, ...]
     white_luminance: float
@@ -107,7 +102,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         grown, inner = window.grown(self.domain.shape, 1, reduction)
         middles = grown.texels(reduction)
         slots = numpy.where(self.domain.positions[middles][..., 3] > 0.0, self.domain.slots[middles], 0)
-        masks = {worn: numpy.isin(slots, [slot + 1 for slot, held in self.worn.items() if held is worn]) for worn in dict.fromkeys(self.worn.values())}
+        masks = {worn: numpy.isin(slots, indices) for worn, indices in self.slots.items()}
         texels = {worn: numpy.nonzero(mask) for worn, mask in masks.items() if mask.any()}
         samples = {worn: numpy.empty((len(across), worn.lanes), numpy.float32) for worn, (_, across) in texels.items()}
         covered = numpy.logical_or.reduce(tuple(masks.values()))
@@ -134,14 +129,12 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _sampled(self, index: int, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[Plane]:
         """Runs one pass and leaves the scene as it was. Every slot bakes into the one image, as Blender gives faces past the last slot of an object the image of that one."""
-        for target in self.targets:
-            target.image = image
-        wired = completed(worn.show(index) for worn in dict.fromkeys(self.worn.values()))
-        return wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, window, reduction)).bind(identity).bind(lambda _: read_pixels(image))
+        wired = completed(worn.show(index) for worn in self.slots)
+        return wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, window, reduction, image)).bind(identity).bind(read_pixels)
 
-    def _rendered(self, window: Window, reduction: int, /) -> Outcome[object]:
+    def _rendered(self, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
         receiver, (rows, columns), (across, up), (scene, seen) = self.domain.receiver, self.domain.shape, self.domain.corner, scene_of(self.context)
-        traces, draws = (any(worn.holds(kinds) for worn in self.worn.values()) for kinds in (_TRACING, _DRAWING))
+        traces, draws = (any(worn.holds(kinds) for worn in self.slots) for kinds in (_TRACING, _DRAWING))
         with ExitStack() as state:
             scale = (columns / window.width, rows / window.height, 0.0)
             offset = (-(across + window.left / columns) * scale[0], -(up + 1.0 - (window.top + window.height) / rows) * scale[1], 0.0)
@@ -151,8 +144,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             else:
                 lend_name(state, receiver, self.copy)
             prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), 32 if draws else 1))
-            settings = {"type": "EMIT", "target": "IMAGE_TEXTURES", "save_mode": "INTERNAL", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW}
-            return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"}))
+            return render_image(image, self.targets, {"type": "EMIT", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW})
 
     # --- [TEXELS]
 
@@ -199,20 +191,20 @@ def node_surface(
         The surface, uncovered on every other slot, or the fault of a material without an output.
     """
 
-    def laid(held: Listing, copies: tuple[_Worn, ...], blank: tuple[bpy.types.Material, bpy.types.ShaderNodeTexImage], /) -> Outcome[Raster]:
-        copied = dict(zip(dict.fromkeys(materials.values()), copies, strict=True))
-        worn, targets = {slot: copied[material] for slot, material in materials.items()}, (*(copy.target for copy in copies), blank[1])
+    def laid(held: Listing, copies: Mapping[bpy.types.Material, _Worn], blank: tuple[bpy.types.Material, bpy.types.ShaderNodeTexImage], /) -> Outcome[Raster]:
+        worn, targets = {slot: copies[material] for slot, material in materials.items()}, (*(copy.target for copy in copies.values()), blank[1])
 
         def read(copy: bpy.types.Object, mesh: bpy.types.Mesh, /) -> Outcome[Raster]:
             if mesh.uv_layers.new(name=_WINDOW, do_init=False) is None:
                 return Error(Fault.of(Reason.OUTSIDE, domain.receiver, len(mesh.uv_layers), member="at most 7 UV maps, as the bake adds one of its own"))
-            bake = _Bake(context=context, domain=domain, worn=worn, copy=copy, targets=targets, white_luminance=white_luminance, listing=held)
+            slots = grouped((held, slot + 1) for slot, held in worn.items())
+            bake = _Bake(context=context, domain=domain, slots=slots, copy=copy, targets=targets, white_luminance=white_luminance, listing=held)
             return Ok(Raster(listing=held, shape=domain.shape, texel=domain.pitch, uv_map=domain.uv_map, read=bake.read))
 
         made = bpy_call(domain.receiver, stand_in, scope, context, domain.receiver, domain.uv_map, lambda slot, _: worn[slot].material if slot in worn else blank[0])
         return made.bind(lambda copy: typed(bpy.types.Mesh, domain.receiver, copy.data).bind(partial(read, copy)))
 
-    copies = accumulated(_flat(scope, material).bind(partial(_lit, scope, domain.uv_map)) for material in dict.fromkeys(materials.values()))
+    copies = keyed((material, _flat(scope, material).bind(partial(_lit, scope, domain.uv_map))) for material in dict.fromkeys(materials.values()))
     return combined(listed(listing), copies, _targeted(scope, _WINDOW)).bind(laid)
 
 
@@ -298,7 +290,7 @@ def _read(flat: bpy.types.ShaderNodeTree, /) -> Outcome[tuple[Input, Input, Mapp
         return Expr(kind=type(node), inputs=tuple((index if mixing else target.name, term(target)) for index, target in enumerate(held)), members=members, socket_type=shape)
 
     def read(output: bpy.types.Node, /) -> tuple[Input, Input, Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:
-        surface, offset = (source(inlet(output, name)) for name in ("Surface", "Displacement"))
+        surface, offset = (source(unwrap(socket_at(output.inputs, name))) for name in ("Surface", "Displacement"))
         ends = None if surface is None else shader(surface), None if offset is None else wired(offset, bpy.types.NodeSocketVector)
         return *ends, {socket.key: (socket, wire) for (wire, _), (socket, _) in wires.items()}
 
@@ -310,32 +302,30 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
     """Has a flat tree give off what its closures state in place of shading, through a material of its own. Every lane is weighed by the area of its closure, as light is, so a texel holds the mean of what shows there."""
 
     def placed(surface: Input, offset: Input, wires: Mapping[str, tuple[Socket, bpy.types.NodeSocket]], /) -> Outcome[_Worn]:
-        drawn = dict[tuple[Expr, Input[float]], _Sample]()
-
-        def weighed(lane: Expr, area: Input[float], /) -> Input[float]:
-            return product(lane, area)
+        drawn = dict[tuple[Input[float], Expr], int]()
 
         def sampled(lanes: tuple[Input[float], ...], area: Input[float] = 1.0, /) -> _Lanes:
-            return tuple(drawn.setdefault((lane, area), _Sample(len(drawn))) if isinstance(lane, Expr) else float(lane) for lane in lanes)
+            return tuple(drawn.setdefault((area, lane), len(drawn)) if isinstance(lane, Expr) else float(lane) for lane in lanes)
 
         parts = tuple(Part(sampled((area,)), {name: sampled(lanes, area) for name, lanes in closure_lanes(closure, uv_map).items()}) for closure, area in closures(surface).items())
         raised = sampled((0.0 if offset is None else vector_math("DOT_PRODUCT", offset, geometry_normal()),))
-        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched(starmap(weighed, drawn), 3))}
+        weighted = (product(lane, area) for area, lane in drawn)
+        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched(weighted, 3))}
 
         for node in tuple(flat.nodes):
             if isinstance(node, bpy.types.ShaderNodeOutputMaterial):
                 flat.nodes.remove(node)
         light, leaving = unwrap(new_node(flat, bpy.types.ShaderNodeEmission)), unwrap(new_node(flat, bpy.types.NodeGroupOutput))
         unwrap(write(interface_of(flat).new_socket("Surface", in_out="OUTPUT"), {"socket_type": bpy.types.NodeSocketShader.__name__}))
-        color = inlet(light, "Color")
+        color = unwrap(socket_at(light.inputs, "Color"))
         unwrap(write(color, {"default_value": (0.0, 0.0, 0.0, 1.0)}))
-        unwrap(new_link(flat, outlet(light), inlet(leaving, 0)))
+        unwrap(new_link(flat, unwrap(socket_at(light.outputs, 0)), unwrap(socket_at(leaving.inputs, 0))))
 
         def fed() -> tuple[bpy.types.NodeSocket, ...]:
             fields = unwrap(field_tree(scope, shown, tuple(socket for socket, _ in wires.values())).bind(partial(new_group_node, flat)))
             for name, (_, wire) in wires.items():
-                unwrap(new_link(flat, wire, inlet(fields, name)))
-            return tuple(outlet(fields, index) for index in range(len(shown)))
+                unwrap(new_link(flat, wire, unwrap(socket_at(fields.inputs, name))))
+            return tuple(unwrap(socket_at(fields.outputs, index)) for index in range(len(shown)))
 
         passes = fed() if shown else ()
 
@@ -343,7 +333,7 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
             tree = unwrap(tree_of(made[0]))
             ending, group = unwrap(new_node(tree, bpy.types.ShaderNodeOutputMaterial)), unwrap(new_group_node(tree, flat))
             held = _Worn(*made, flat=flat, light=color, passes=passes, lanes=len(drawn), closures=parts, raised=raised)
-            return new_link(tree, outlet(group), inlet(ending, "Surface")).map(lambda _: held)
+            return new_link(tree, unwrap(socket_at(group.outputs, 0)), unwrap(socket_at(ending.inputs, "Surface"))).map(lambda _: held)
 
         return _targeted(scope, flat.name).bind(worn)
 
@@ -360,10 +350,10 @@ def _properties(worn: _Worn, lanes: Plane, listing: Listing, unit: float, white_
     def drawn(values: _Lanes, area: NDArray[numpy.float64] = one, /) -> NDArray[numpy.float64]:
         """Reads lanes, those that were sampled freed of the area they were weighed by."""
 
-        def lane(value: float | _Sample, /) -> NDArray[numpy.float64]:
-            if not isinstance(value, _Sample):
+        def lane(value: float, /) -> NDArray[numpy.float64]:
+            if isinstance(value, float):
                 return one * value
-            held = lanes[:, value.index, None, None].astype(numpy.float64)
+            held = lanes[:, value, None, None].astype(numpy.float64)
             return numpy.where(area > _FAINT, held / numpy.maximum(area, _FAINT), held.mean() / max(float(area.mean()), _FAINT))
 
         return numpy.concatenate(numpy.broadcast_arrays(*map(lane, values)), axis=-1)

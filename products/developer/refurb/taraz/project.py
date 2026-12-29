@@ -5,11 +5,13 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from io import StringIO
-from itertools import chain, groupby
+from itertools import chain
 from pathlib import Path
 from types import MappingProxyType
 
+from expression import fst, snd
 from expression.extra.result import catch
+from more_itertools import map_reduce
 import msgspec
 from mypy.build import default_data_dir
 from mypy.main import process_options
@@ -59,10 +61,6 @@ class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _grouped[K, V](pairs: Iterator[tuple[K, V]], /) -> dict[K, tuple[V, ...]]:
-    return {key: tuple(value for _, value in group) for key, group in groupby(sorted(pairs), key=lambda pair: pair[0])}
-
-
 def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
     """Loads in field annotations that read the enclosing class namespace, lambda defaults and the first iterable of a comprehension evaluating there too."""
     match node:
@@ -106,15 +104,12 @@ def _quoted(node: ast.AST, /) -> Iterator[ast.expr]:
             return iter(())
 
 
-def _manifest(folder: Path, /) -> _Manifest:
-    """Nearest `pyproject.toml` at or above a folder, empty where none exists or reads."""
-    return next(
-        (
-            catch(Path.read_bytes, exception=OSError)(found).map(lambda raw: msgspec.toml.decode(raw, type=_Manifest)).default_value(_Manifest())
-            for found in (above / "pyproject.toml" for above in (folder, *folder.parents))
-            if found.is_file()
-        ),
-        _Manifest(),
+def _entries(roots: tuple[Path, ...], /) -> Iterator[str]:
+    """Object references from each distinct nearest project manifest."""
+    folders = dict.fromkeys(root.parent if root.is_file() else root for root in roots)
+    manifests = dict.fromkeys(next((path for above in (folder, *folder.parents) if (path := above / "pyproject.toml").is_file()), None) for folder in folders)
+    return (
+        entry for manifest in filter(None, manifests) for raw in catch(Path.read_bytes, exception=OSError)(manifest).to_option().to_list() for entry in msgspec.toml.decode(raw, type=_Manifest).entries
     )
 
 
@@ -150,7 +145,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         module: tuple(
             item.value
             for statement in tree.body
-            if isinstance(statement, ast.Assign | ast.AnnAssign)
+            if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
             and any(isinstance(target, ast.Name) and target.id == "__all__" for target in (statement.targets if isinstance(statement, ast.Assign) else (statement.target,)))
             and isinstance(statement.value, ast.List | ast.Tuple)
             for item in statement.value.elts
@@ -168,7 +163,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
     literals = tuple(part.value for parts in nodes.values() for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str))
     references = tuple(
         (source, name.partition(".")[0])
-        for reference in (*chain.from_iterable(_manifest(root).entries for root in roots), *literals)
+        for reference in chain(_entries(roots), literals)
         for source, colon, name in (reference.partition(":"),)
         if colon and all(map(str.isidentifier, source.split(".")))
     )
@@ -184,12 +179,15 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         if file in files
     }
     imports = tuple((module, modules[source], alias.name, modules.get(f"{source}.{alias.name}", "")) for module, alias, source in statements if source in modules)
-    bindings = _grouped(
+    bindings = map_reduce(
         (
-            (module, alias.asname or (alias.name if source else alias.name.partition(".")[0])),
-            f"{source}.{alias.name}" if source else alias.name if alias.asname is not None else alias.name.partition(".")[0],
-        )
-        for module, alias, source in statements
+            ((module, alias.asname or name), f"{source}.{name}" if source else name)
+            for module, alias, source in statements
+            for name in (alias.name if source or alias.asname is not None else alias.name.partition(".")[0],)
+        ),
+        fst,
+        snd,
+        tuple,
     )
     qualified = frozenset(
         (modules[source], tail.partition(".")[0])
@@ -205,12 +203,17 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         modules=MappingProxyType(modules),
         loads=MappingProxyType(Counter((module, read.id) for module, parts in nodes.items() for read in parts if isinstance(read, ast.Name) and isinstance(read.ctx, ast.Load))),
         annotations=MappingProxyType(
-            _grouped(
-                ((f"{module}.{statement.name}", use.id), use.lineno)
-                for module, tree in trees.items()
-                for statement in tree.body
-                if isinstance(statement, ast.ClassDef)
-                for use in chain.from_iterable(map(_loads, statement.body))
+            map_reduce(
+                (
+                    ((f"{module}.{statement.name}", use.id), use.lineno)
+                    for module, tree in trees.items()
+                    for statement in tree.body
+                    if isinstance(statement, ast.ClassDef)
+                    for use in chain.from_iterable(map(_loads, statement.body))
+                ),
+                fst,
+                snd,
+                tuple,
             )
         ),
         imported=qualified | frozenset((source, name) for module, source, name, _ in imports if module != source),
@@ -219,7 +222,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
             *((module, name) for module, names in exports.items() if not any(part.startswith("_") for part in module.split(".")) for name in names),
             *(key for module, source, name, submodule in imports if is_init_file(paths[module]) for key in ((source, name), *((submodule, exported) for exported in exports.get(submodule, ())))),
         )),
-        members=MappingProxyType({name: frozenset(readers) for name, readers in _grouped((name, module) for module, parts in nodes.items() for name in members(parts)).items()}),
+        members=MappingProxyType(map_reduce(((name, module) for module, parts in nodes.items() for name in members(parts)), fst, snd, frozenset)),
         spelled=frozenset(literal.rpartition(".")[2] for literal in literals),
     )
 

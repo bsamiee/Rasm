@@ -1,13 +1,12 @@
 """Members of a render set, and the render settings they share by the job those do."""
 
 from collections.abc import Iterable, Mapping
-from enum import auto, Enum
-from itertools import chain
+from enum import Enum
 from typing import Annotated, Final
 
 import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -25,7 +24,7 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.resolution.framing import Framing
-from rasm.render.view_layers.selection import layer_of
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -40,8 +39,8 @@ type Owner = bpy.types.Scene | bpy.types.ViewLayer
 class Form(Enum):
     """Render set form."""
 
-    LAYERS = auto()
-    COPIES = auto()
+    LAYERS = bpy.types.ViewLayer
+    COPIES = bpy.types.Scene
 
 
 class Sets(bpy.types.PropertyGroup):
@@ -110,13 +109,26 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Returns source, then its member scenes in data order."""
         return self.source(context).map(lambda source: (source, *(copy for copy, _ in OWNERSHIP.blocks(self.addon.manifest.id, source=source))))
 
-    def member_scenes(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
-        """Returns member scenes under copy form, else source scene."""
-        return self.form(context).bind(lambda form: self.copies(context) if form is Form.COPIES else self.source(context).map(lambda scene: (scene,)))
+    def scenes_for(self, context: bpy.types.Context, /) -> Outcome[tuple[Form, tuple[bpy.types.Scene, ...]]]:
+        """Reads the form once, with the source and any copies it includes."""
+        return self.form(context).bind(lambda form: (self.copies(context) if form is Form.COPIES else self.source(context).map(lambda scene: (scene,))).map(lambda scenes: (form, scenes)))
 
     def members(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
-        """Returns members of file form in list order."""
-        return combined(self.form(context), self.member_scenes(context)).map(lambda form, scenes: scenes if form is Form.COPIES else tuple(scenes[0].view_layers))
+        """Returns members in file order."""
+        return self.scenes_for(context).map(lambda held: held[1] if held[0] is Form.COPIES else tuple(held[1][0].view_layers))
+
+    def rendered(self, context: bpy.types.Context, /, *, split_layers: bool = False) -> Outcome[tuple[tuple[bpy.types.Scene, bpy.types.ViewLayer | None], ...]]:
+        """Returns included scenes and their used layers, keeping copies whole unless layers are requested."""
+
+        def selected(form: Form, scenes: tuple[bpy.types.Scene, ...]) -> tuple[tuple[bpy.types.Scene, bpy.types.ViewLayer | None], ...]:
+            return tuple(
+                (scene, layer)
+                for scene in scenes
+                if form is Form.LAYERS or self.scenes.struct(scene).rendered
+                for layer in (rendered_layers(scene) if split_layers or form is Form.LAYERS else (None,))
+            )
+
+        return self.scenes_for(context).map(lambda held: selected(*held))
 
     def membership(self, owner: Owner) -> Membership:
         """Returns the membership group of a member scene or view layer."""
@@ -125,20 +137,6 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
     def unlocked[O: Owner](self, owners: Iterable[O]) -> tuple[O, ...]:
         """Returns unlocked owners in given order."""
         return tuple(owner for owner in owners if not self.membership(owner).locked)
-
-    def rendered(self, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]]:
-        """Returns dispatch scenes, paired with each used layer under layer form."""
-
-        def included(owner: Owner) -> tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]:
-            match owner:
-                case bpy.types.Scene() as scene if self.scenes.struct(scene).rendered:
-                    return ((scene, NOTHING),)
-                case bpy.types.ViewLayer(use=True, id_data=bpy.types.Scene() as scene) as layer:
-                    return ((scene, Some(layer)),)
-                case _:
-                    return ()
-
-        return self.members(context).map(lambda owners: tuple(chain.from_iterable(map(included, owners))))
 
     # --- [SETTINGS]
 
@@ -160,6 +158,12 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
             Snapshot.capture(target, self.categories[category]).map(lambda held: {path: value for path, value in source.values.items() if held.values.get(path, value) != value}) for target in targets
         )
 
+    def changes(self, category: Category, context: bpy.types.Context, /) -> Outcome[tuple[Snapshot, tuple[Owner, ...], int]]:
+        """Returns the source, unlocked targets that differ from it, and the total number of settings to copy."""
+        return combined(self.captured(category, context), MemberScope(self, category.root).owners(context)).bind(
+            lambda source, targets: self.transfers(category, source, targets).map(lambda rows: (source, tuple(target for target, row in zip(targets, rows, strict=True) if row), sum(map(len, rows))))
+        )
+
     def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[WriteReport]:
         """Writes source settings to each target and retains prior values for restoration."""
         return accumulated(self.recovery.apply(target, ((target, source),)) for target in targets).map(WriteReport.join)
@@ -174,14 +178,16 @@ class MemberScope(msgspec.Struct, frozen=True):
 
     def owners(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
         """Returns owners of the member scenes, unlocked ones alone when `unlocked` is set."""
-        layered = self.owner_type is bpy.types.ViewLayer
 
         def reached(form: Form, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Owner, ...]:
+            layered = self.owner_type is bpy.types.ViewLayer
             held = self.members.unlocked(scenes) if self.unlocked and (form is Form.COPIES or not layered) else scenes
-            layers = tuple(layer for scene in held for layer in scene.view_layers) if layered else ()
-            return held if not layered else self.members.unlocked(layers) if self.unlocked else layers
+            if not layered:
+                return held
+            layers = tuple(layer for scene in held for layer in scene.view_layers)
+            return self.members.unlocked(layers) if self.unlocked else layers
 
-        return combined(self.members.form(context), self.members.member_scenes(context)).map(reached)
+        return self.members.scenes_for(context).map(lambda held: reached(*held))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

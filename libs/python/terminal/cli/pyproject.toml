@@ -10,7 +10,7 @@ import-namespaces = ["rasm"]
 requires-python   = ">=3.13"
 
 dependencies = [
-    "anyio",                                                                    # Event loop of async commands and results
+    "anyio>=4.14.0",                                                            # TaskGroup.create_task and TaskGroup.cancel
     "cyclopts>=5.9.0",                                                          # `allow_config` of a parameter from 5.9.0. Meta app settings, command selection, and argument binding
     "expression",                                                               # Results every command answers in
     "msgspec",                                                                  # JSON-line encoding of command results

@@ -1,8 +1,8 @@
 """Settings of a log: the levels its loggers pass, and the rotation and retention of its file."""
 
-__lazy_modules__ = ("logging", "msgspec", "structlog.stdlib", "structlog.typing", f"{__package__}.logs")
+__lazy_modules__ = ("logging", "msgspec", "opentelemetry.logs", "structlog.stdlib", "structlog.typing", f"{__package__}.logs")
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, fields
 from datetime import timedelta
 import logging
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TextIO
 
 import msgspec
+from opentelemetry.logs import Logger
 from structlog.stdlib import BoundLogger, NAME_TO_LEVEL
 from structlog.typing import Processor
 
@@ -65,21 +66,17 @@ class LogSettings:
 
     def warn_unknown(self, log: BoundLogger, /) -> None:
         """Logs one warning for each variable of the wrong type, and for each level name nobody knows with the names accepted."""
-        for setting in fields(self):
-            match setting.default_factory:
-                case _Variable() as variable:
-                    try:
-                        variable.stated()
-                    except msgspec.ValidationError as error:
-                        log.warning("Log variable unreadable", variable=variable.name, value=os.environ[variable.name], cause=str(error))
-                case _:
-                    pass
+        for variable in (setting.default_factory for setting in fields(self) if isinstance(setting.default_factory, _Variable)):
+            try:
+                variable.stated()
+            except msgspec.ValidationError as error:
+                log.warning("Log variable unreadable", variable=variable.name, value=os.environ[variable.name], cause=str(error))
         named = (("level", self.level, _level(self.level)), *(("filter", f"{name}={text}", level) for name, text, level in _filtered(self.filter)))
         for setting, value, level in named:
             if level is None:
                 log.warning("Log level unknown", setting=setting, value=value, accepted=" ".join(NAME_TO_LEVEL))
 
-    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str = "") -> logging.Handler:
+    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str = "", export: Callable[[logging.LogRecord], Logger | None] | None = None) -> logging.Handler:
         """Returns the handler writing each entry and each standard library record as one JSON line.
 
         Processes appending to one path rotate it under a lock file beside it, name each rotated file by its UTC time, and keep the newest `files`.
@@ -90,6 +87,7 @@ class LogSettings:
             added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
             service: Service name of every line, the program or plug-in.
             version: Service version of every line.
+            export: OpenTelemetry logger receiving a record, or `None` to keep it local.
 
         Raises:
             ValueError: A file rotation setting below its bound.
@@ -103,7 +101,7 @@ class LogSettings:
                 handler: logging.Handler = RotatedFile(sink, when="S", interval=seconds, backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip)
             case _:
                 handler = logging.StreamHandler(sink)
-        handler.setFormatter(formatter(*added, service=service, version=version))
+        handler.setFormatter(formatter(*added, service=service, version=version, export=export))
         return handler
 
 

@@ -1,6 +1,7 @@
 """Menus and operators that place processes, and edit, vary and update them in the shader editor."""
 
 from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import Annotated, Final
 
 from bl_ui import UI_MT_button_context_menu
@@ -31,6 +32,7 @@ from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_DIRECTIONS: Final = MappingProxyType({"EARLIER": (-1, "Before the process in front of it"), "LATER": (1, "After the process behind it")})
 _SHADER_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -50,12 +52,7 @@ class ReliefChoice(bpy.types.PropertyGroup):
 class StepChoice(bpy.types.PropertyGroup):
     """Way a process moves along its chain."""
 
-    direction: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Direction", items=enum_items((("EARLIER", "Earlier", "Before the process in front of it"), ("LATER", "Later", "After the process behind it"))), options={"SKIP_SAVE"}
-        ),
-    ]
+    direction: Annotated[str, bpy.props.EnumProperty(name="Direction", items=enum_items((key, label(key.lower()), note) for key, (_, note) in _DIRECTIONS.items()), options={"SKIP_SAVE"})]
 
 
 class NameChoice(bpy.types.PropertyGroup):
@@ -90,8 +87,8 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Registers the operators, and their menus where materials, nodes and controls are edited."""
-        starts = {f"{trade}_{name}": (label(name), start) for trade, group in self.processes.items() for name, start in group.items()}
-        rows = ((key, title, summary(type(first) if isinstance(first, Process) else first.body)) for key, (title, (first, *_)) in starts.items())
+        starts = {f"{trade}_{name}": (trade, label(name), steps) for trade, group in self.processes.items() for name, steps in group.items()}
+        rows = ((key, title, summary(type(first) if isinstance(first, Process) else first.body)) for key, (_, title, (first, *_)) in starts.items())
 
         class ProcessChoice(bpy.types.PropertyGroup):
             """Process a click places."""
@@ -106,13 +103,13 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
         @Operator.of(ProcessChoice, key=f"place_{self.key}", label="Place Process", condition=ACTIVE_OBJECT, icon="ADD")
         def place(call: Call[ProcessChoice]) -> Outcome[OperatorResult]:
             """Places a process after the active node of a material, or after its last process."""
-            _, start = starts[call.properties.process]
+            _, _, steps = starts[call.properties.process]
             match call.context.space_data:
                 case bpy.types.SpaceNodeEditor(id=bpy.types.Material() as material, edit_tree=tree) if tree is not None and tree == material.node_tree:
                     active = option.of_optional(tree.nodes.active).filter(lambda node: SURFACE_CHAIN.socket(node, output=True) is not None).to_optional()
-                    return place_processes(material, start, after=active, meters_per_unit=length_scale(call.context.scene)).map(lambda _: Finished())
+                    return place_processes(material, steps, after=active, meters_per_unit=length_scale(call.context.scene)).map(lambda _: Finished())
                 case _:
-                    return _on_active(call, lambda receiver, units: place_processes(receiver, start, meters_per_unit=units)).map(lambda _: Finished())
+                    return _on_active(call, lambda receiver, units: place_processes(receiver, steps, meters_per_unit=units)).map(lambda _: Finished())
 
         @Operator.of(RecipeChoice, key=f"start_{self.key}", label="Start Formed Material", condition=ACTIVE_OBJECT, icon="MATERIAL")
         def start(call: Call[RecipeChoice]) -> Outcome[OperatorResult]:
@@ -127,7 +124,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             return shown.bind(lambda tree: update_processes(tree, self.processes, meters_per_unit=units)).map(lambda _: Finished())
 
         materials = (("materials", Button(OperatorCall(start, {"recipe": key}), text=label(key))) for key in self.recipes)
-        processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
+        processes = ((trade, Button(OperatorCall(place, {"process": key}), text=title)) for key, (trade, title, _) in starts.items())
         mesh = (("mesh", Button(item)) for item in (displace_formed_material, rain_on_object, crack_along_curves))
         menu = Menu.grouped((*materials, *processes, *mesh), key=self.key, description="Form a material from the processes it went through", search=True)
         return (
@@ -154,7 +151,7 @@ def _on_active[R](call: Call, edit: Callable[[bpy.types.Object, float], Outcome[
 @Operator.of(StepChoice, condition=_SHADER_EDITOR, icon="SORT_ASC")
 def move_material_process(call: Call[StepChoice]) -> Outcome[OperatorResult]:
     """Moves the active node one place along the chain of its material."""
-    offset = {"EARLIER": -1, "LATER": 1}[call.properties.direction]
+    offset, _ = _DIRECTIONS[call.properties.direction]
     return _shown(call.context, "space_data.edit_tree.nodes.active", bpy.types.Node).bind(lambda node: SURFACE_CHAIN.move(node, offset)).map(lambda _: Finished())
 
 
@@ -200,7 +197,7 @@ def crack_along_curves(call: Call[AttributeChoice]) -> Outcome[OperatorResult]:
 _EDITS: Final = (
     Append(
         target=NODE_MT_context_menu,
-        items=(*(Button(OperatorCall(move_material_process, {"direction": direction}), text=f"Move {label(direction)}") for direction in ("EARLIER", "LATER")), Button(remove_material_process)),
+        items=(*(Button(OperatorCall(move_material_process, {"direction": direction}), text=f"Move {label(direction)}") for direction in _DIRECTIONS), Button(remove_material_process)),
         condition=_SHADER_EDITOR,
     ),
     Append(target=UI_MT_button_context_menu, hovered=bpy.types.NodeSocket, items=(Button(vary_control_by_object),), condition=_SHADER_EDITOR),

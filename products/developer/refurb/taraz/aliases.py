@@ -5,7 +5,6 @@ from itertools import chain
 from typing import override, Self
 
 from mypy.nodes import (
-    AssignmentStmt,
     CallExpr,
     Decorator,
     FuncDef,
@@ -65,7 +64,6 @@ class ErrorAliasedBinding(Rule):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports relays of typed declarations and final names, including literal unpacking and chained assignments, renaming imports, and renaming `type` statements."""
-        alone = {found.lvalues[0]: found for found in file.nodes(AssignmentStmt) if len(found.lvalues) == 1}
         module, project = file.tree.fullname, file.project
         executed = frozenset(found.node for found in file.nodes(NameExpr) if isinstance(found.node, TypeAlias))
 
@@ -117,7 +115,7 @@ class ErrorAliasedBinding(Rule):
                 cls.at(
                     target,
                     f"`{target.name}` renames `{file.line(source)}`, use the owning declaration directly",
-                    file.inlined(alone[target], target.node, source) if target in alone and target.node is not None else (),
+                    file.inlined(found, target.node, source) if found.lvalues == [target] and target.node is not None else (),
                 )
                 for found, target, source in file.bindings
                 if found.unanalyzed_type is None

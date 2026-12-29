@@ -74,7 +74,7 @@ def test_missing_glyphs_are_named_under_every_language_and_an_absent_shaper_is_i
 def test_characters_finds_a_missing_letter_and_one_outside_the_coverage() -> None:
     """A required alef the font lacks is found, as are a Cyrillic and a Chinese character no kept block holds, while Latin and an excluded Private Use character pass."""
     data = draw_ttf(dict.fromkeys(("uni0628", "A", "uniE000", "uni4E00", "uni0410"), (500, ((0, 0, 400, 100),))))
-    face = Face(family="Probe", style="Regular", coverage=Coverage(languages=(), characters=frozenset({0x0627, 0x0628})))
+    face = copy.replace(NASKH, coverage=Coverage(languages=(), characters=frozenset({0x0627, 0x0628})))
     assert [(finding.subject, finding.measured) for finding in _found(Check.CHARACTERS, data, face=face)] == [("U+0627", "unmapped"), ("U+0410", "mapped"), ("U+4E00", "mapped")]
 
 
@@ -165,7 +165,7 @@ def test_mark_clearance_reads_a_stencil_stroke_at_a_join_as_body(stroke: tuple[i
 def test_a_join_overlapping_by_the_least_reach_composites_at_or_above_the_band_floor(reach: int, found: tuple[tuple[str, str], ...]) -> None:
     """Two glyphs overlapping by twice the reach about the middle of a 12 ppem pixel composite at the 0.87 band floor from 12 units each, the overlap `(1 - 2 * sqrt(1 - 0.87)) / 24` em rounded up, and under it from 11."""
     glyphs = {"a": (542, ((0, 0, 542 + reach, 833),)), "b": (500, ((-reach, 0, 500, 833),))}
-    face = Face(family="Probe", style="Regular", proportions=Proportions(join_density=(0.87, 1.58), join_sizes=(12,)))
+    face = copy.replace(NASKH, proportions=Proportions(join_density=(0.87, 1.58), join_sizes=(12,)))
     assert _places(_found(Check.JOINS, draw_ttf(glyphs), Corpus(joins=("ab",)), face=face)) == found
 
 
@@ -192,7 +192,7 @@ def test_two_alike_digits_of_one_language_are_found_and_shared_ones_across_langu
 
 def test_the_line_stays_in_its_band_and_the_windows_metrics_cover_every_glyph() -> None:
     """A 1.1 em line passes a band around it and misses one from 1.5, and a glyph drawn past the ascent of 800 and the descent of 300 is found on both sides."""
-    banded, loose = (Face(family="Probe", style="Regular", proportions=Proportions(line_height=height)) for height in ((1.0, 1.2), (1.5, 2.0)))
+    banded, loose = (copy.replace(NASKH, proportions=Proportions(line_height=height)) for height in ((1.0, 1.2), (1.5, 2.0)))
     assert not _found(Check.LINE_METRICS, draw_ttf({"a": (500, ((0, -200, 400, 700),))}), face=banded)
     found = _found(Check.LINE_METRICS, draw_ttf({"a": (500, ((0, -400, 400, 950),))}), face=loose)
     assert [(finding.subject, finding.measured, finding.bound) for finding in found] == [("line height", 1100, 1500.0), ("win ascent of a", 800, 950.0), ("win descent of a", 300, 400.0)]
@@ -215,9 +215,9 @@ def test_an_ornament_set_is_held_to_its_characters_and_its_originals_line() -> N
     "face, left_out",
     [
         pytest.param(NASKH, set(), id="plain-naskh"),
-        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.OUTLINE,)), {Check.JOINS, Check.DOTS}, id="outline-composites-no-solid-join"),
-        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.DOT_MATRIX,)), {Check.DOTS}, id="dot-matrix-loses-dot-shapes"),
-        pytest.param(Face(family="Probe", style="Italic", italic_angle=10.0), {Check.DOTS}, id="slant-loses-dot-shapes"),
+        pytest.param(copy.replace(NASKH, effects=(Effect.OUTLINE,)), {Check.JOINS, Check.DOTS}, id="outline-composites-no-solid-join"),
+        pytest.param(copy.replace(NASKH, effects=(Effect.DOT_MATRIX,)), {Check.DOTS}, id="dot-matrix-loses-dot-shapes"),
+        pytest.param(copy.replace(NASKH, style="Italic", italic_angle=10.0), {Check.DOTS}, id="slant-loses-dot-shapes"),
         pytest.param(OrnamentFace(family="Flora", style="Regular"), set(Check) - {Check.CHARACTERS, Check.LINE_METRICS, Check.SANITIZER, Check.FONTSPECTOR}, id="ornaments-hold-no-letters"),
     ],
 )

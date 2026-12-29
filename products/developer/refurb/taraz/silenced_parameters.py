@@ -1,9 +1,9 @@
 """Statements discarding a parameter the function never reads."""
 
 from collections.abc import Iterable
-from itertools import groupby
 from typing import override, Self
 
+from more_itertools import map_reduce
 from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, Statement, TupleExpr
 
 from refurb_taraz.modules import Module
@@ -40,7 +40,7 @@ class ErrorSilencedParameter(Rule):
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each statement whose every value is a parameter the function reads nowhere else, bound to names nothing reads or deleted."""
         written = frozenset(target for _, target, _ in file.bindings if isinstance(target, NameExpr))
-        bound = {statement: tuple(target for _, target, _ in entries) for statement, entries in groupby(file.bindings, key=lambda entry: entry[0])}
+        bound = map_reduce(file.bindings, lambda entry: entry[0], lambda entry: entry[1], tuple)
 
         def parts(value: Expression) -> tuple[Expression, ...]:
             return tuple(part for part in descended((value,), lambda held: held.items if isinstance(held, TupleExpr | ListExpr) else ()) if not isinstance(part, TupleExpr | ListExpr))

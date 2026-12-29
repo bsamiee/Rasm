@@ -23,8 +23,8 @@ from rasm.image_data.settings import ImageSettings, portable_space
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Outcome
-from rasm.records.files import read_bytes
+from rasm.records.faults import combined, Outcome
+from rasm.records.files import read_with
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.structs import Case
 
@@ -47,8 +47,8 @@ class PackedImage(Case, frozen=True, dict=True, forbid_unknown_fields=True):
             The picture, or the fault of an image without pixels.
         """
         name, settings = IdName.of(image), msgspec.structs.replace(ImageSettings.of(image), source=None)
-        tiles = sorted(image.packed_files, key=lambda held: held.tile_number)
-        packed = next((held.packed_file for held in tiles if held.packed_file is not None), None)
+        tiles = ((held.tile_number, file) for held in image.packed_files if (file := held.packed_file) is not None)
+        _, packed = min(tiles, key=lambda tile: tile[0], default=(0, None))
         if packed is not None and not image.is_dirty:
             return Ok(cls(block=name, data=bytes(packed.data), settings=settings))
         config, floats = PyOpenColorIO.GetCurrentConfig(), image.is_float
@@ -59,7 +59,7 @@ class PackedImage(Case, frozen=True, dict=True, forbid_unknown_fields=True):
             file, storage = ImageFile(pixels=numpy.ascontiguousarray(values), colorspace=space.getName()), Storage(depth=Depth.FLOAT if floats else Depth.UINT8)
             with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
                 wrote = file.written(Path(folder, "picture.exr" if floats else "picture.png"), storage, {}, config, straight=not floats)
-                return wrote.bind(read_bytes).map(lambda data: cls(block=name, data=data, settings=read))
+                return wrote.bind(lambda path: read_with(Path.read_bytes, path)).map(lambda data: cls(block=name, data=data, settings=read))
 
         return combined(buffer_space(image, config), read_pixels(image)).bind(filed)
 
@@ -70,12 +70,12 @@ class PackedImage(Case, frozen=True, dict=True, forbid_unknown_fields=True):
 
     def found(self) -> Outcome[bpy.types.Image | None]:
         """Returns the image of the open file that packs this picture and reads it alike, `None` where there is none."""
-        alike = tuple(
-            held
+        alike = (
+            (held, self.settings.matches(held))
             for held in bpy.data.images
             if held.source == "FILE" and held.library is None and not held.is_dirty and (packed := held.packed_file) is not None and packed.size == len(self.data) and bytes(packed.data) == self.data
         )
-        return accumulated(map(self.settings.holds, alike)).map(lambda same: next((held for held, holds in zip(alike, same, strict=True) if holds), None))
+        return next((same.map(lambda _, image=held: image) for held, same in alike if same != Ok(False)), Ok(None))
 
     def placed(self, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Image]:
         """Returns the image `found` does, else a new one with the picture packed, which the scope removes."""

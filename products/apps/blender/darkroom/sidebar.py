@@ -8,7 +8,7 @@ from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
-from expression import Error, Ok
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -38,7 +38,7 @@ from rasm.lights.panels.mesh_lights import MeshLights
 from rasm.lights.panels.rig_controls import LightRig
 from rasm.lights.panels.world import SceneSun
 from rasm.physics.panels import SmokeAndFire
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
@@ -64,9 +64,8 @@ if TYPE_CHECKING:
 CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-WAS_VIEW: Final = IMAGE_SPACE & Contains(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
+WAS_VIEW: Final = IMAGE_SPACE & Contains(collection=Descriptor.of(bpy.types.Area, "spaces", bpy.types.CollectionProperty), where=VIEW_SPACE)
 TAB: Final = EditorState(root=bpy.types.Region, values={"active_panel_category": CATEGORY}, region="UI")
-EFFECT_MENU: Final = effect_chain.commands.menu
 node_previews: Final = NodePreview()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -103,11 +102,7 @@ def arranged(call: Call, *changes: EditorState | EditorPlacement) -> Outcome[Ope
 @Operator.of(condition=VIEW_SPACE | IMAGE_SPACE | COMPOSITOR, icon="IMAGE_DATA", options=frozenset())
 def show_darkroom(call: Call) -> Outcome[OperatorResult]:
     """Open Darkroom's tab in this editor's sidebar."""
-    match call.context.space_data:
-        case bpy.types.SpaceView3D() | bpy.types.SpaceImageEditor() | bpy.types.SpaceNodeEditor() as space:
-            return arranged(call, EditorState(root=type(space), values={"show_region_ui": True}), TAB)
-        case _:
-            return Error(Fault.of(Reason.UNMET, CATEGORY, member="a 3D View, Image Editor or Compositor"))
+    return arranged(call, EditorState(values={"show_region_ui": True}), TAB)
 
 
 @Operator.of(condition=VIEW_SPACE | WAS_VIEW, icon="IMAGE_DATA", options=frozenset())
@@ -129,15 +124,15 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
 def toggle_difference(call: Call) -> Outcome[OperatorResult]:
     """Preview what the effects on scene light change, leaving the render as it is."""
 
-    def toggled(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+    def toggled(scene: bpy.types.Scene) -> Outcome[object]:
         effects = effect_chain.commands.on(call.addon, scene)
         match effects.entries(difference):
             case (*_, held):
-                return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW})).map(lambda _: Finished())
+                return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW}))
             case _:
-                return effects.place(Entry(Difference(), enables=frozenset({Enabled.PREVIEW}))).map(lambda _: Finished())
+                return effects.place(Entry(Difference(), enables=frozenset({Enabled.PREVIEW})))
 
-    return context_member(call.context, bpy.types.Scene).bind(toggled)
+    return context_member(call.context, bpy.types.Scene).bind(toggled).map(lambda _: Finished())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -147,7 +142,8 @@ EDITORS: Final = (
     EditorRegion(space=IMAGE_HT_header.bl_space_type, category=CATEGORY),
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
-sky, lights, rig, mesh_lights, light_groups = lighting = (SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups())
+sky, lights, rig, mesh_lights, light_groups = SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups()
+_sidebar: Final = ((Chord(type="D", alt=1, shift=1), show_darkroom),)
 declarations: Final[tuple[Declaration, ...]] = (
     views.placed(*EDITORS, subpanels=(queue.queue,)),
     Panel(
@@ -210,7 +206,7 @@ declarations: Final[tuple[Declaration, ...]] = (
                 items=(
                     Layout.row(
                         Property(DataPath(bpy.types.Scene, "render.use_compositing"), toggle=True),
-                        Button(EFFECT_MENU, icon="ADD", text="Add Effect"),
+                        Button(effect_chain.commands.menu, icon="ADD", text="Add Effect"),
                         Button(toggle_difference, text="Difference"),
                         align=True,
                     ),
@@ -224,7 +220,11 @@ declarations: Final[tuple[Declaration, ...]] = (
         ),
     ).placed(*EDITORS),
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),
-    *lighting,
+    sky,
+    lights,
+    rig,
+    mesh_lights,
+    light_groups,
     LightLinks(),
     lights.panel.placed(
         EDITORS[0],
@@ -249,14 +249,6 @@ declarations: Final[tuple[Declaration, ...]] = (
     node_previews,
     msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),
     Append(target=IMAGE_HT_header, items=(Button(show_darkroom, text=CATEGORY),), condition=PICTURE),
-    *(
-        Keymap(
-            keymap,
-            (
-                (Chord(type="D", alt=1, shift=1), show_darkroom),
-                *((Chord(type=key, alt=1, shift=1), placement) for key, placement in (("K", EFFECT_MENU), ("R", toggle_render_view)) if keymap != "Node Editor"),
-            ),
-        )
-        for keymap in ("3D View", "Image", "Node Editor")
-    ),
+    Keymap("Node Editor", _sidebar),
+    *(Keymap(keymap, (*_sidebar, (Chord(type="K", alt=1, shift=1), effect_chain.commands.menu), (Chord(type="R", alt=1, shift=1), toggle_render_view))) for keymap in ("3D View", "Image")),
 )

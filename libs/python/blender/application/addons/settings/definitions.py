@@ -1,7 +1,8 @@
 """Properties a class states in its annotations, and the property groups an add-on registers from them, with the callbacks they run."""
 
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager
+from functools import cache
 import graphlib
 from inspect import get_annotations
 from types import FunctionType, MappingProxyType, prepare_class
@@ -110,12 +111,11 @@ def subclass[T](base: type[T], name: str, members: Mapping[str, object], /) -> t
     """Return a class of a name that derives from another one and has these members."""
     bases = (base,)
     factory, namespace, keywords = prepare_class(name, bases)
-    derived: object = factory(name, bases, {**namespace, **members}, **keywords)
-    match derived:
-        case type() if issubclass(derived, base):
-            return derived
-        case _:
-            raise TypeError(derived)
+    namespace.update(members)
+    derived: object = factory(name, bases, namespace, **keywords)
+    if not isinstance(derived, type) or not issubclass(derived, base):
+        raise TypeError(derived)
+    return derived
 
 
 def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
@@ -132,9 +132,11 @@ def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.P
             return None
 
 
-def group_targets(group: type[bpy.types.PropertyGroup], /) -> Iterator[type[bpy.types.PropertyGroup]]:
-    """Return the property groups a group holds directly."""
-    return (target for definition in property_definitions(group).values() if (target := group_target(definition)) is not None)
+def group_definitions(form: type[bpy.types.PropertyGroup], /) -> dict[type[bpy.types.PropertyGroup], dict[str, bpy.props._PropertyDeferred]]:
+    """Read each group's properties once, in the order the form reaches them."""
+    fields = cache(property_definitions)
+    groups = reachable((form,), lambda group: (target for definition in fields(group).values() if (target := group_target(definition)) is not None))
+    return {group: fields(group) for group in groups}
 
 
 def hosted(
@@ -227,22 +229,20 @@ def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Nev
     return isinstance(callbacks, Mapping)
 
 
-def scoped_form[G: bpy.types.PropertyGroup](
-    addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: UpdateCallback | None = None, /, *, scope: str = ""
-) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
-    """Derive a form and its nested groups for one registration, the groups first and the form last, leaving their classes as they were."""
-    dependencies = {group: tuple(group_targets(group)) for group in reachable((form,), group_targets)}
+def scoped_fields(
+    addon: Addon, form: type[bpy.types.PropertyGroup], callbacks: Mapping[str, PropertyCallbacks[Never]], update: UpdateCallback | None = None, /, *, scope: str
+) -> dict[str, bpy.props._PropertyDeferred]:
+    """Derive the nested groups and the fields to install on an operator or attachment, leaving the source classes as they were."""
+    fields = group_definitions(form)
+    dependencies = {group: tuple(target for prop in props.values() if (target := group_target(prop)) is not None) for group, props in fields.items()}
     groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
-    def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, PropertyCallbacks[Never]], /) -> type[P]:
-        fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), update=update) for name, definition in property_definitions(group).items()}
-        return annotated_subclass(group, addon.name(bpy.types.PropertyGroup, f"{scope}_{group.__name__}" if scope else group.__name__), fresh)
+    def rebuilt(group: type[bpy.types.PropertyGroup], bindings: Mapping[str, PropertyCallbacks[Never]], /) -> dict[str, bpy.props._PropertyDeferred]:
+        return {name: hosted(definition, remap=groups, callbacks=bindings.get(name), update=update) for name, definition in fields[group].items()}
 
-    ordered = tuple(graphlib.TopologicalSorter(dependencies).static_order())
-    for group in ordered[:-1]:
-        groups[group] = rebuilt(group, {})
-    derived = rebuilt(form, callbacks)
-    return (*groups.values(), derived), derived
+    for group in tuple(graphlib.TopologicalSorter(dependencies).static_order())[:-1]:
+        groups[group] = annotated_subclass(group, addon.name(bpy.types.PropertyGroup, f"{scope}_{group.__name__}"), rebuilt(group, {}))
+    return rebuilt(form, callbacks)
 
 
 def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Addon], Outcome[Option[str]]], /) -> Callable[[Addon], AbstractContextManager[UpdateCallback]]:

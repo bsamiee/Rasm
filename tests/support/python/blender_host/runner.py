@@ -1,7 +1,7 @@
 """Run pytest inside Blenders with user profiles of their own, from a terminal or from Python."""
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict
 from enum import auto, StrEnum
@@ -27,6 +27,8 @@ from rasm.blender_host.bootstrap import Launch
 
 _REPOSITORY = "user_default"
 _INHERITED_LOCATIONS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
+VERDICT = "session-exit.json"
+LOG = "blender.log"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,13 +68,6 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
     artifacts: Path | None = None
 
 
-class Ending(msgspec.Struct, frozen=True, kw_only=True):
-    """How pytest ended in one Blender, which the exit status of a windowed one leaves out."""
-
-    exit_code: int
-    faults: tuple[str, ...] = ()
-
-
 class Host(msgspec.Struct, frozen=True, kw_only=True):
     """What every Blender of one run starts from."""
 
@@ -85,20 +80,7 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
     debug_cycles: bool
     timeout: int | None
 
-    def start(
-        self,
-        scope: ExitStack,
-        root: Path,
-        folder: Path,
-        arguments: Sequence[str],
-        /,
-        *,
-        log: Path | None,
-        windowed: bool,
-        measured: bool = False,
-        leads: bool = True,
-        display: Mapping[str, str] = MappingProxyType({}),
-    ) -> subprocess.Popen[bytes]:
+    def start(self, scope: ExitStack, root: Path, folder: Path, arguments: Sequence[str], /, *, mode: RunMode | None, display: Mapping[str, str] = MappingProxyType({})) -> subprocess.Popen[bytes]:
         """Start pytest inside a new Blender, which ends with `scope`.
 
         Args:
@@ -106,15 +88,14 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
             root: Folder to lay the profile out in.
             folder: Folder the session writes its evidence to.
             arguments: Arguments of pytest.
-            log: File to write to, this process's own output when absent.
-            windowed: Opens a window, whose input comes from the cases unless benchmarks are measured in it.
-            measured: Fixes the hash seed and thread counts of a benchmark.
-            leads: Ends every process Blender started with it, which a Blender started by another leaves to that one.
+            mode: Work this Blender runs, or none for the controller that only collects and reports.
             display: Variables naming the display to open the window on.
 
         Returns:
-            The process, whose output is the log's.
+            The process, writing to the terminal for a controller or benchmark, to its own log for a worker.
         """
+        running = mode or RunMode.HEADLESS
+        windowed, measured = running.windowed, running.measured
         environment = _environment(root, measured=measured)
         if self.extensions is not None:
             shutil.copytree(self.extensions, root / "user" / "extensions", dirs_exist_ok=True)
@@ -140,9 +121,12 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
             f"{__package__}.plugin",
             f"--blender-artifacts={folder}",
             *(() if self.gpu_backend is None else ("--blender-gpu",)),
+            *(("-p", f"{__package__}.windows") if windowed else ()),
+            *(() if mode is None else (f"--basetemp={folder / 'cases'}", "-o", "tmp_path_retention_policy=failed", "-o", f"cache_dir={root / 'tmp' / 'pytest-cache'}")),
             *arguments,
         )
-        return _start(scope, command, {**environment, **display}, log, leads=leads)
+        leads = mode is None or measured
+        return _start(scope, command, {**environment, **display} if windowed else environment, None if leads else folder / LOG, leads=leads)
 
 
 class _ErrorRecord(msgspec.Struct, frozen=True):
@@ -152,7 +136,7 @@ class _ErrorRecord(msgspec.Struct, frozen=True):
 
 
 _error_record = catch(msgspec.json.Decoder(_ErrorRecord).decode, exception=msgspec.DecodeError)
-_ending = catch(msgspec.json.Decoder(Ending).decode, exception=msgspec.DecodeError)
+_ending = catch(msgspec.json.Decoder(Session).decode, exception=msgspec.DecodeError)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -207,7 +191,7 @@ def run_pytest(
         passing = scope.enter_context(ExitStack())
         if artifacts is None:
             passing.callback(shutil.rmtree, evidence, ignore_errors=True)
-        collected, workers, installed, ending = (evidence / name for name in ("main", "workers", "install.log", "session-exit.json"))
+        collected, workers, installed, ending = (evidence / name for name in ("main", "workers", "install.log", VERDICT))
         for folder in filter(Path.is_dir, (collected, workers)):
             shutil.rmtree(folder)
         collected.mkdir(parents=True)
@@ -222,21 +206,24 @@ def run_pytest(
                 site_paths=tuple(site.getsitepackages()), extension=None if archive is None else _install(blender, archive.resolve(), template, installed), test_dependencies=test_dependencies
             ),
             arguments=tuple(arguments),
-            sessions=sessions,
+            sessions=max(1, sessions),
             gpu_backend=gpu_backend,
             debug_cycles=debug_cycles,
             timeout=timeout,
         )
-        measured, windowed, profile = (mode is not None and mode.measured), mode is RunMode.VIEWPORT, root / "main"
+        measured, profile = mode is not None and mode.measured, root / "main"
+        plugins = (
+            ("-p", f"{__package__}.benchmarks", "-p", "benchmark", "-p", "rasm.testing.bench", "-p", "no:randomly", "-p", "no:memray", "-o", "timeout=0", f"--benchmark-storage={evidence}")
+            if measured
+            else ("-p", f"{__package__}.controller", f"--blender-host={msgspec.json.encode(host).decode()}")
+        )
         main = host.start(
             scope,
             profile,
             evidence,
-            (*(_measuring(profile, evidence, windowed=windowed) if measured else _dividing(host, mode)), *arguments),
-            log=None,
-            windowed=windowed,
-            measured=measured,
-            display=open_display(scope) if windowed else {},
+            (*plugins, *(() if mode is None else (f"--blender-mode={mode}",)), *arguments),
+            mode=mode if measured else None,
+            display=open_display(scope) if mode is RunMode.VIEWPORT else {},
         )
         limit = 600 if measured and timeout is None else timeout
         try:
@@ -253,34 +240,10 @@ def run_pytest(
 
 def _ended(status: int, ending: Path, /) -> Session:
     """Read how pytest ended where Blender itself ended well, which a file cut off as Blender ended leaves unsaid."""
-    match status, _ending(catch(ending.read_bytes, exception=FileNotFoundError)().default_value(b"")).to_option().to_optional():
-        case 0, None:
-            return Session(exit_code=1, faults=("Blender ended before pytest did",))
-        case 0, Ending(exit_code=code, faults=faults):
-            return Session(exit_code=code, faults=faults)
-        case _, read:
-            return Session(exit_code=status if status > 0 else 128 - status, faults=() if read is None else read.faults)
-
-
-def _measuring(profile: Path, evidence: Path, /, *, windowed: bool) -> tuple[str, ...]:
-    """Load the plugins that time benchmarks and leave out those that disturb a measurement."""
-    return (
-        *(("-p", f"{__package__}.windows") if windowed else ()),
-        *("-p", f"{__package__}.benchmarks", "-p", "benchmark", "-p", "rasm.testing.bench", "-p", "no:randomly", "-p", "no:memray", "-o", "timeout=0"),
-        f"--benchmark-storage={evidence}",
-        f"--blender-mode={RunMode.VIEWPORT if windowed else RunMode.BENCH}",
-        *case_folders(profile, evidence),
-    )
-
-
-def _dividing(host: Host, mode: RunMode | None, /) -> tuple[str, ...]:
-    """Load the plugin that runs cases in other Blenders."""
-    return ("-p", f"{__package__}.controller", f"--blender-host={msgspec.json.encode(host).decode()}", *(() if mode is None else (f"--blender-mode={mode}",)))
-
-
-def case_folders(profile: Path, evidence: Path, /) -> tuple[str, ...]:
-    """Keep the folders of failed cases with the evidence, and write everything else in the profile."""
-    return (f"--basetemp={evidence / 'cases'}", "-o", "tmp_path_retention_policy=failed", "-o", f"cache_dir={profile / 'tmp' / 'pytest-cache'}")
+    recorded = catch(ending.read_bytes, exception=FileNotFoundError)().bind(_ending).to_option()
+    if status:
+        return Session(exit_code=status if status > 0 else 128 - status, faults=recorded.map(lambda session: session.faults).default_value(()))
+    return recorded.default_value(Session(exit_code=1, faults=("Blender ended before pytest did",)))
 
 
 # --- [PROFILE]
@@ -310,8 +273,9 @@ def _install(blender: str, source: Path, root: Path, log: Path, /) -> str:
         with ExitStack() as scope:
             _start(scope, (blender, "--offline-mode", "--factory-startup", "--command", "extension", *arguments), environment, log).wait(120)
 
-    archive = root / "extension.zip" if source.is_dir() else source
+    archive = source
     if source.is_dir():
+        archive = root / "extension.zip"
         extension("build", "--source-dir", str(source), "--output-filepath", str(archive))
     extension("install-file", "--repo", _REPOSITORY, str(archive))
     match tuple((root / "user" / "extensions" / _REPOSITORY).glob("*/blender_manifest.toml")):
@@ -374,10 +338,10 @@ def open_display(scope: ExitStack, /) -> Mapping[str, str]:
 
 def collect(profile: Path, folder: Path, /) -> tuple[str, tuple[str, ...]]:
     """Copy native stacks and extension logs of a profile to `folder`, and return the stacks and each error an extension logged."""
-    reports, extensions = sorted((profile / "tmp").glob("*.crash.txt")), profile / "user" / "extensions"
-    for source in (*reports, *extension_logs(extensions)):
+    reports, logs = sorted((profile / "tmp").glob("*.crash.txt")), extension_logs(profile / "user" / "extensions")
+    for source in (*reports, *logs):
         shutil.copy(source, folder)
-    return "\n".join(report.read_text(encoding="utf-8", errors="replace") for report in reports), logged_errors(extensions)
+    return "\n".join(report.read_text(encoding="utf-8", errors="replace") for report in reports), tuple(logged_errors(logs))
 
 
 def extension_logs(extensions: Path, /) -> Mapping[Path, int]:
@@ -385,11 +349,13 @@ def extension_logs(extensions: Path, /) -> Mapping[Path, int]:
     return {log: log.stat().st_size for log in sorted((extensions / ".user").rglob("*.log"))}
 
 
-def logged_errors(extensions: Path, /, *, since: Mapping[Path, int] = MappingProxyType({})) -> tuple[str, ...]:
-    """Return each error extensions logged past the sizes their files had."""
-    return tuple(
-        f"{log.name}: {line}" for log in extension_logs(extensions) for line in log.read_bytes()[since.get(log, 0) :].decode("utf-8", errors="replace").splitlines() if _error_record(line).is_ok()
-    )
+def logged_errors(logs: Mapping[Path, int], /, *, since: Mapping[Path, int] = MappingProxyType({})) -> Iterator[str]:
+    """Read the new part of each extension log, starting over when a file shrinks."""
+    for log, size in logs.items():
+        offset = since.get(log, 0)
+        with log.open("rb") as stream:
+            stream.seek(offset if offset <= size else 0)
+            yield from (f"{log.name}: {line}" for line in stream.read().decode("utf-8", errors="replace").splitlines() if _error_record(line).is_ok())
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

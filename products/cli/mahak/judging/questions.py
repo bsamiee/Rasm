@@ -16,7 +16,7 @@ import numpy
 from rasm.mahak.comparisons import Comparison, Pair, Position, Role, shuffled
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, GRADE_STEPS, rubric_tables, Severity
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import ImageCodes, visit_frames
+from rasm.mahak.subjects.captures import ImageCodes
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import CLIP_RUN, CLIP_RUNS
@@ -372,7 +372,7 @@ def write_session_images(comparison: Comparison, sessions: Iterable[Session], /)
             return write_codes(path, codes[down][:, across] // 32 * 32 + 16)
         return write_codes(path, codes)
 
-    return visit_frames(((frame, comparison.source_path(frame)) for _, (frame, _) in rows), save_image)
+    return comparison.visit_frames((frame for _, (frame, _) in rows), save_image)
 
 
 def _frame_captions(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:

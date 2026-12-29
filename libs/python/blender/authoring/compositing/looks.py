@@ -4,7 +4,6 @@ import base64
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cached_property, partial
-from itertools import starmap
 from pathlib import Path
 from types import GenericAlias
 from typing import ClassVar, Final, TYPE_CHECKING
@@ -44,8 +43,8 @@ from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import ocio_call
 from rasm.rasters.files.luts import LutFormat, LutOutput
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, read_bytes
+from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.files import atomic_write, read_with
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import Enabled
@@ -151,7 +150,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def joined(look: SceneLook) -> Outcome[LookFile]:
             layers = () if look.stack is None else look.stack.walked()
             paths = dict.fromkeys((*(path for entry in look.entries for path in file_fields(entry.record).values()), *(path for layer in layers for path in picture_file(layer))))
-            files = accumulated(read_bytes(Path(bpy.path.abspath(path))) for path in paths).map(lambda found: dict(zip(paths, found, strict=True)))
+            files = keyed((path, read_with(Path.read_bytes, Path(bpy.path.abspath(path)))) for path in paths)
             view = (
                 Ok(None)
                 if self.chain.catalog.forms(look.entries)
@@ -190,13 +189,13 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def tabled(file: LookFile, recipe: bytes) -> Outcome[tuple[str, ...]]:
             look = file.look.content
-            single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and (entry.enables is None or Enabled.RENDER in entry.enables)}
+            single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and entry.enabled(Enabled.RENDER)}
             owners, stack = tuple(scene.compositor_effects[name] for name in single), None if look.stack is None else narrowed(look.stack, self.pointwise)
             ran = (*single.values(), *(() if stack is None else (entry for layer in stack.layers for entry in layer.effects)))
             has_view = self.chain.catalog.forms(ran)
-            rendered = tuple(entry for entry in look.entries if entry.enables is None or Enabled.RENDER in entry.enables)
+            rendered = tuple(entry for entry in look.entries if entry.enabled(Enabled.RENDER))
             titles, left = (tuple(dict.fromkeys(self.title(entry) for entry in rendered if (entry in ran) is kept)) for kept in (True, False))
-            tiles, plan = self.chain.tiles, TilePlan(routed=(), offered=(), stack=stack)
+            tiles, plan = self.chain.tiles, TilePlan(stack=stack)
             sampled = partial(tiles.preview.sampled, addon, scene, owners, place=partial(tiles.place_plan, plan, has_input=True))
 
             def formed(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
@@ -291,34 +290,34 @@ def shown(scene: bpy.types.Scene, view: SavedView, scope: ExitStack, /) -> Outco
 def relinked(addon: Addon, files: Mapping[str, bytes], look: SceneLook, /) -> Outcome[SceneLook]:
     """Points each effect and layer at its file: where it was if that file is unchanged, else a copy in the add-on's folder."""
 
-    def placed(path: str, held: bytes) -> Outcome[tuple[str, str]]:
+    def placed(path: str, held: bytes) -> Outcome[str]:
         original, name = Path(bpy.path.abspath(path)), Path(path)
         copy = addon.folder / "looks" / f"{name.stem}-{content_hash(LookFile, held).hex()[:12]}{name.suffix}"
-        there = original.is_file() and read_bytes(original).to_option().filter(lambda current: current == held).is_some()
-        return Ok((path, path)) if there else (Ok(copy) if copy.is_file() else atomic_write(copy, held)).map(lambda made: (path, str(made)))
+        there = original.is_file() and read_with(Path.read_bytes, original).to_option().filter(lambda current: current == held).is_some()
+        return Ok(path) if there else (Ok(copy) if copy.is_file() else atomic_write(copy, held)).map(str)
 
     def moved(paths: Mapping[str, str], entry: Entry) -> Entry:
         named = {field: paths.get(path, path) for field, path in file_fields(entry.record).items()}
-        return msgspec.structs.replace(entry, _record=msgspec.structs.replace(entry.record, **named)) if named else entry
+        return msgspec.structs.replace(entry, record=msgspec.structs.replace(entry.record, **named)) if named else entry
 
     def renamed(paths: Mapping[str, str]) -> SceneLook:
         def placed(layer: StackLayer) -> StackLayer:
             source = layer.source
             if isinstance(source, NodeSource) and source.picture is not None:
                 source = msgspec.structs.replace(source, picture=msgspec.structs.replace(source.picture, path=paths.get(source.picture.path, source.picture.path)))
-            return msgspec.structs.replace(layer, source=source, _effects=tuple(moved(paths, entry) for entry in layer.effects))
+            return msgspec.structs.replace(layer, source=source, effects=tuple(moved(paths, entry) for entry in layer.effects))
 
         return msgspec.structs.replace(look, effects={name: moved(paths, held) for name, held in look.effects.items()}, stack=None if look.stack is None else look.stack.edited(placed))
 
-    return accumulated(starmap(placed, files.items())).map(dict[str, str]).map(renamed)
+    return keyed((path, placed(path, held)) for path, held in files.items()).map(renamed)
 
 
 def narrowed(stack: LayerStack, keeps: Callable[[Entry], bool], /) -> LayerStack | None:
     """The adjustment layers a stack shows with the effects a condition keeps, None when no effect is left."""
     layers = tuple(
-        msgspec.structs.replace(layer, _effects=tuple(filter(keeps, layer.effects)))
+        msgspec.structs.replace(layer, effects=effects)
         for layer in stack.composited()
-        if isinstance(layer.source, Adjustment) and not layer.blend.masks and any(map(keeps, layer.effects))
+        if isinstance(layer.source, Adjustment) and not layer.blend.masks and (effects := tuple(filter(keeps, layer.effects)))
     )
     return LayerStack(layers) if layers else None
 

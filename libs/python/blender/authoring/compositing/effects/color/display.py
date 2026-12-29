@@ -81,27 +81,6 @@ class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
 # --- [DISPLAYS]
 
 
-class DisplayFollowing(msgspec.Struct, frozen=True):
-    """Keeps every View Transform on the display its scene shows, through the view Blender matches to the one before."""
-
-    @staticmethod
-    @contextmanager
-    def declarations(addon: Addon, /) -> Generator[Declarations]:
-        """Has the views follow once a person chose another display."""
-
-        def matched(held: PlacedEffect[ViewTransform], node: bpy.types.CompositorNodeConvertToDisplay) -> Outcome[bool]:
-            device = {"display_settings.display_device": str(held.scene.display_settings.display_device)}
-            view = write(node, device).map(lambda _: display_view(node))
-            return view.bind(lambda found: revise_view(held, lambda prior: msgspec.structs.replace(found, exposure=prior.exposure, gamma=prior.gamma)))
-
-        def followed() -> Outcome[Option[str]]:
-            shown = (row for scene in bpy.data.scenes for row in displays(addon, scene) if str(row[1].display_settings.display_device) != str(scene.display_settings.display_device))
-            return accumulated(starmap(matched, shown)).map(lambda moved: Some("Follow Display Device") if moved else NOTHING)
-
-        with addon.scheduler.deferred(followed) as defer:
-            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), lambda: Ok(defer())),)
-
-
 class HdrWindow(Condition, frozen=True, kw_only=True):
     """Window showing HDR color while the context scene's preview forms an HDR frame, PQ alone under `absolute`."""
 
@@ -136,6 +115,23 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [VIEWS]
+
+
+@contextmanager
+def follow_display(addon: Addon, /) -> Generator[Declarations]:
+    """Keeps each view on the display its scene uses when the display changes."""
+
+    def matched(held: PlacedEffect[ViewTransform], node: bpy.types.CompositorNodeConvertToDisplay) -> Outcome[bool]:
+        device = {"display_settings.display_device": str(held.scene.display_settings.display_device)}
+        view = write(node, device).map(lambda _: display_view(node))
+        return view.bind(lambda found: revise_view(held, lambda prior: msgspec.structs.replace(found, exposure=prior.exposure, gamma=prior.gamma)))
+
+    def followed() -> Outcome[Option[str]]:
+        shown = (row for scene in bpy.data.scenes for row in displays(addon, scene) if str(row[1].display_settings.display_device) != str(scene.display_settings.display_device))
+        return accumulated(starmap(matched, shown)).map(lambda moved: Some("Follow Display Device") if moved else NOTHING)
+
+    with addon.scheduler.deferred(followed) as defer:
+        yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), lambda: Ok(defer())),)
 
 
 def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
@@ -234,10 +230,12 @@ view_transform: Final = CompositorEffect(
     synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
     source=lambda scene: ViewTransform(display_view=display_view(scene)),
     holds=Holds(scene=unformed),
-    registers=(Operator(form=EffectForm, run=use_display_encoding_only), DisplayFollowing()),
+    registers=(Operator(form=EffectForm, run=use_display_encoding_only), follow_display),
 )
 peak_mapping: Final = measuring(
-    CompositorEffect(HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=("target_peak",)),
+    CompositorEffect(
+        HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=(HDRPeakMapping.target_peak,)
+    ),
     measure_peak,
     native=True,
 )

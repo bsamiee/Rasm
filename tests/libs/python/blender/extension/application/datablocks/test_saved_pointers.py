@@ -27,18 +27,17 @@ def test_stored_object_reference_survives_rename_and_blend_reload(scene: bpy.typ
     target = bpy.data.objects.new("OriginalTarget", None)
     scene.collection.objects.link(target)
 
-    settled(store.write(scene, Selection(label="live", target=target)))
+    stored = Selection(label="live", target=target)
+    settled(store.write(scene, stored))
     original_name = target.name
     target.name = "RenamedTarget"
     decoy = bpy.data.objects.new(original_name, None)
     scene.collection.objects.link(decoy)
-    after_rename = settled(store.read(scene))
-    assert after_rename == Some(Selection(label="live", target=target))
+    assert settled(store.read(scene)) == Some(stored)
 
     reloaded_scene = blend_file.reload()
     reloaded_target = bpy.data.objects["RenamedTarget"]
-    after_reload = settled(store.read(reloaded_scene))
-    assert after_reload == Some(Selection(label="live", target=reloaded_target))
+    assert settled(store.read(reloaded_scene)) == Some(Selection(label=stored.label, target=reloaded_target))
     assert bpy.data.objects[original_name] != reloaded_target
 
     settled(store.remove(reloaded_scene))

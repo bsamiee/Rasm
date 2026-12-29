@@ -7,7 +7,6 @@ lazy from functools import reduce
 lazy from heapq import nsmallest
 lazy from itertools import accumulate, pairwise, repeat, starmap
 lazy import math
-lazy from typing import Literal
 lazy import unicodedata
 
 lazy from expression import Ok
@@ -20,7 +19,7 @@ lazy from scipy.special import cosdg, sindg
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.joining import joining_group
-lazy from rasm.fonts.scripts.languages import Composite, Language
+lazy from rasm.fonts.scripts.languages import Composite
 lazy from rasm.fonts.sources.glyphs import Component, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.lookups import Adjustment, Lookup, Substitution
 lazy from rasm.fonts.sources.names import Form, GlyphName
@@ -33,7 +32,7 @@ lazy from rasm.records.faults import Outcome
 def completed(source: Source, face: Face, /) -> Outcome[Source]:
     """Draws the signs the coverage composes, seats a stem letter's drawn above mark over the stem where it strays, composes every required and kept-block character the source lacks, blanks the format controls at zero advance, and lays out their lookups."""
     script, coverage = face.script, face.coverage
-    systems = frozendict({_suffix(language): language for language in coverage.languages})
+    systems = frozendict({language.system.strip().lower(): language for language in coverage.languages})
     rows = tuple(
         (GlyphName(stem=(sign.code,), suffixes=(suffix,) * sign.local), sign)
         for suffix, sign in (*((suffix, sign) for suffix, language in systems.items() for sign in language.composites), *zip(repeat(""), coverage.composites))
@@ -93,19 +92,15 @@ def completed(source: Source, face: Face, /) -> Outcome[Source]:
 # --- [COMPOSITES]
 
 
-def _suffix(language: Language, /) -> str:
-    return language.system.strip().lower()
-
-
 def _composite(source: Source, name: GlyphName, sign: Composite, reference: Box | None, /) -> Glyph | None:
     """Draws a sign from the source's glyphs, `None` where the source holds the sign or lacks a glyph it is drawn from."""
     held = source.named.get(name.text)
     key = source.key(sign.base) if isinstance(sign.base, int) else sign.base
-    parts = tuple(map(source.key, (*sign.below, *sign.over, *sign.after)))
+    parts = {code: source.key(code) for code in (*sign.below, *sign.over, *sign.after)}
     if (
         (reference is None and (sign.height is not None or sign.aligned in {"raised", "centered"}))
         or (not sign.redrawn and held is not None and held.outline)
-        or not source.named.keys() >= {key, *parts}
+        or not source.named.keys() >= {key, *parts.values()}
     ):
         return None
     base = source.drawn(key)
@@ -120,12 +115,14 @@ def _composite(source: Source, name: GlyphName, sign: Composite, reference: Box 
     step = 1.25 * dot[1].width if dot else 0.0
     if sign.circle:
         return None if dot is None or sign.height is None else _circled(name, dot[0], dot[1], sign.circle, sign.height * reference.height / 2, step, reference.middle[1])
-    shift, below, over = sign.repeats * step, len(sign.below), len(sign.below) + len(sign.over)
-    joined = reduce(
-        lambda drawing, row: _joined(drawing, "below" if row[0] < below else "over" if row[0] < over else "after", source.drawn(row[1]).outline.transformed(Scale(factor)), sign.gap * scaled.stroke),
-        enumerate(parts),
-        scaled,
+    shift, gap = sign.repeats * step, sign.gap * scaled.stroke
+    groups: tuple[tuple[tuple[int, ...], Callable[[Outline, Box, Box], Outline]], ...] = (
+        (sign.below, lambda part, frame, piece: part.shifted(frame.middle[0] - piece.middle[0], frame.ymin - gap - piece.ymax)),
+        (sign.over, lambda part, frame, piece: part.shifted(frame.middle[0] - piece.middle[0], frame.middle[1] - piece.middle[1]).strip(frame.ymin - gap, frame.ymax + gap, axis=1)),
+        (sign.after, lambda part, frame, piece: part.shifted(frame.xmax + gap - piece.xmin)),
     )
+    layers = ((position, source.drawn(parts[code]).outline.transformed(Scale(factor))) for codes, position in groups for code in codes)
+    joined = reduce(lambda drawing, layer: drawing | layer[0](layer[1], frame, piece) if (frame := drawing.bounds) and (piece := layer[1].bounds) else drawing, layers, scaled)
     x, y = (joined.bounds or box).middle
     leaned = joined.transformed(Offset(x, y).skew(math.radians(sign.slant)).translate(-x, -y))
     extent = leaned.bounds or box
@@ -140,22 +137,6 @@ def _circled(name: GlyphName, piece: Outline, box: Box, count: int, radius: floa
     turns, (x, y) = numpy.linspace(0.0, 360.0, count, endpoint=False), box.middle
     spots = zip(radius + step - x + radius * cosdg(turns), middle - y + radius * sindg(turns), strict=True)
     return Glyph.of(name, 2 * (radius + step), outline=sum(starmap(piece.shifted, spots), start=Outline()))
-
-
-def _joined(drawing: Outline, placement: Literal["below", "over", "after"], part: Outline, gap: float, /) -> Outline:
-    """Joins a part to a drawing: centered a gap under it, centered over it within its height grown by the gap, or a gap after it on its own height."""
-    frame, piece = drawing.bounds, part.bounds
-    if frame is None or piece is None:
-        return drawing
-    x, y = frame.middle
-    own_x, own_y = piece.middle
-    match placement:
-        case "below":
-            return drawing | part.shifted(x - own_x, frame.ymin - gap - piece.ymax)
-        case "over":
-            return drawing | part.shifted(x - own_x, y - own_y).strip(frame.ymin - gap, frame.ymax + gap, axis=1)
-        case "after":
-            return drawing | part.shifted(frame.xmax + gap - piece.xmin)
 
 
 def _recentered(source: Source, stem: Box, code: int, /) -> tuple[Glyph, ...]:

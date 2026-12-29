@@ -77,14 +77,6 @@ class NodeSettings(NodeContent, frozen=True, kw_only=True):
         return self.holds(live, namespace).bind(lambda held: Ok(False) if held else change())
 
 
-class ItemSettings(NodeSettings, frozen=True, kw_only=True):
-    """Items a node makes sockets of, each reached by its declared address."""
-
-    @abstractmethod
-    def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
-        """Socket identifiers by declared address."""
-
-
 class EditorSettings(NodeSettings, frozen=True, kw_only=True):
     """Curve or ramp in a native editor, whose later edits by hand stay until its declaration changes."""
 
@@ -160,4 +152,4 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: ContentHash | No
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EditorSettings", "ItemSettings", "NodeContent", "NodeSettings", "SocketMap"]
+__all__ = ["EditorSettings", "NodeContent", "NodeSettings", "SocketMap"]

@@ -1,14 +1,13 @@
 """Words and labels read from identifiers, file names and titles in any script."""
 
 from collections.abc import Iterable
-from functools import cache
 import re
 from typing import Final
 import unicodedata
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_WORD: Final = re.compile(r"(?:Um*+)+(?!l)|(?:Um*+)?(?:lm*+)+|(?:om*+)+|(?:0m*+)+")
+_WORD: Final = re.compile(r"(?:[ut]M*+)+(?!l)|(?:[ut]M*+)?(?:lM*+)+|(?:[om]M*+)+|(?:NM*+)+")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -17,31 +16,15 @@ def words(name: str, /) -> tuple[str, ...]:
     """Returns the words a name spells, each case change, digit run and separator a boundary, an acronym run kept whole (`HDRTone` as `HDR`, `Tone`).
 
     Letters without case (Persian, Chinese) form words of their own, and marks and zero width joiners stay with the letter they follow.
+    Each letter keeps its Unicode subcategory and each other character its category, with joiners treated as marks.
     """
-    return tuple(name[found.start() : found.end()] for found in _WORD.finditer("".join(map(_kind, name))))
-
-
-@cache
-def _kind(character: str, /) -> str:
-    """Classifies a character as upper case (`U`), lower case (`l`), other letter (`o`), digit (`0`), mark or joiner (`m`), or separator."""
-    match unicodedata.category(character):
-        case "Lu" | "Lt":
-            return "U"
-        case "Ll":
-            return "l"
-        case "Lo" | "Lm":
-            return "o"
-        case "Nd" | "Nl" | "No":
-            return "0"
-        case "Mn" | "Mc" | "Me":
-            return "m"
-        case _:
-            return "m" if character in "\N{ZERO WIDTH NON-JOINER}\N{ZERO WIDTH JOINER}" else " "
+    categories = "".join("M" if character in "\N{ZERO WIDTH NON-JOINER}\N{ZERO WIDTH JOINER}" else unicodedata.category(character).removeprefix("L")[0] for character in name)
+    return tuple(name[found.start() : found.end()] for found in _WORD.finditer(categories))
 
 
 def counted(name: str, /) -> tuple[tuple[bool, int, str], ...]:
     """Returns a key that sorts names as a person counts them, `take 9` before `take 10`."""
-    return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(name))
+    return tuple((True, int(part), part) if part.isdecimal() else (False, 0, part) for part in words(name))
 
 
 def numbered(names: Iterable[str], /) -> tuple[int, ...]:

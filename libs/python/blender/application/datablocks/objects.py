@@ -213,7 +213,7 @@ def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constra
     if wanted is None:
         return Ok(())
     current = {row.name: row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None for row in stack}
-    kept = tuple(name for name, kind in current.items() if name in wanted and wanted[name] == kind)
+    kept = dict.fromkeys(name for name, kind in current.items() if name in wanted and wanted[name] == kind)
     adding = tuple(name for name in wanted if name not in kept)
     ranks = {name: index for index, name in enumerate((*kept, *adding))}
     lowest = tuple(accumulate((ranks[name] for name in reversed(tuple(wanted))), min))

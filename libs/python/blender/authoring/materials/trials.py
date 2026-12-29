@@ -36,8 +36,9 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.materials import MaterialDesign
-from rasm.materials.gallery import GALLERY, material_title, OwnMaterial, PAGE, place_found_material, QUERY
+from rasm.materials.gallery import GALLERY, material_title, OwnMaterial, PAGE, place_found_material, QUERY, recipients
 from rasm.rasters.files.buffers import rgba
+from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.progress import continued
 from rasm.textures.materials.designs import Design
@@ -93,9 +94,8 @@ class MaterialTrials:
         if place is None and self._at not in {None, at}:
             return Ok(None)
         gallery = GALLERY[self.addon]
-        page = QUERY.read(self.addon, bpy.context).map(lambda query: gallery.page(query.page)).default_value(())
         gallery.given = None
-        self.match = None if place is None else next((match for _, match in page[place : place + 1]), None)
+        self.match = None if place is None else gallery.at(bpy.context, place).default_value(None)
         self.message, self._at, self._laid, self._faces = "", at, None, ()
         self._course = iter(()) if self.match is None else self._trying(self.match)
         self.addon.scheduler.repeat(self._advance, persistent=False)
@@ -143,7 +143,7 @@ class MaterialTrials:
 
     def _layered(self, match: Match, place: str, /) -> Outcome[Design]:
         with self._context():
-            worn = MaterialDesign.active(bpy.context).bind(lambda held: held.repeating(match.library))
+            worn = MaterialDesign.of(bpy.context).bind(lambda held: held.repeating(match.library))
         return worn.bind(lambda design: match.design().bind(lambda layer: design.edited({place: layer})))
 
     # --- [OBJECTS]
@@ -156,9 +156,7 @@ class MaterialTrials:
     def _items(self) -> tuple[bpy.types.Object, ...]:
         """The objects a press would give the material to: the active one, and the others selected but for a layer, which goes over the design of the active one."""
         with self._context():
-            active, layered = bpy.context.active_object, self.match is not None and self.match.layer is not None
-            others = () if layered else (item for item in bpy.context.selected_objects if item != active and hasattr(item.data, "materials"))
-            return () if active is None else (active, *others)
+            return recipients(bpy.context, self.match)
 
     def _worn(self) -> Outcome[tuple[tuple[IdReference[bpy.types.Object], TexturedTriangles], ...]]:
         """Reads the faces a press would give the material to, as the view shows them."""
@@ -186,10 +184,10 @@ class MaterialTrials:
 
     def row(self, context: bpy.types.Context, /) -> Outcome[Option[_Row]]:
         """The pictures of the page shown, as many as a view has room for."""
-        cells, gallery = _cells(self.addon, context), GALLERY[self.addon]
+        page = GALLERY[self.addon].visible(context).default_value(())
+        cells = _cells(self.addon, context, len(page))
         if not cells:
             return Ok(NOTHING)
-        page = QUERY.read(self.addon, context).map(lambda query: gallery.page(query.page)).default_value(())
         text = "" if self.match is None else ". ".join(filter(None, (material_title(self.match), self.message)))
         return Ok(Some(_Row(tuple((rect, self._picture(index, match)) for rect, (index, match) in zip(cells, page, strict=False)), text)))
 
@@ -209,25 +207,21 @@ class MaterialTrials:
         return held[2]
 
 
-class MaterialTrialRow(msgspec.Struct, frozen=True):
-    """The pictures the finder shows, in every 3D View too, where resting on one tries it."""
+def material_trials(addon: Addon, /) -> Declarations:
+    """Register a gizmo for each picture and draw the material under the pointer on its recipients."""
+    picture = GizmoShape(key="material_picture", primitive="TRIS", vertices=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)))
+    gizmos = tuple(
+        Gizmo(kind=picture, matrix=partial(_placed, place), target=(OperatorCall(place_found_material, {"index": place}),), properties={"use_draw_scale": False}, colors=_veiled)
+        for place in range(PAGE)
+    )
 
-    @staticmethod
-    def declarations(addon: Addon, /) -> Declarations:
-        """Registers a gizmo for each picture of a page, and what is drawn under them and over the objects."""
-        picture = GizmoShape(key="material_picture", primitive="TRIS", vertices=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)))
-        gizmos = tuple(
-            Gizmo(kind=picture, matrix=partial(_placed, place), target=(OperatorCall(place_found_material, {"index": place}),), properties={"use_draw_scale": False}, colors=_veiled)
-            for place in range(PAGE)
-        )
-
-        return (
-            TRIALS,
-            Overlay(area=_VIEWS, read=lambda held, context: TRIALS[held].shown(context), draw=_draw_trial, draw_type="POST_VIEW", respect_overlays=False),
-            Overlay(area=_VIEWS, read=lambda held, context: TRIALS[held].row(context), draw=_draw_row, respect_overlays=False),
-            GizmoGroup(key="material_trials", space="VIEW_3D", gizmos=gizmos, read=_row_cells, highlighted=lambda held, at, place: TRIALS[held].hover(at, place)),
-            Handler(bpy.app.handlers.depsgraph_update_post, lambda _scene, depsgraph: TRIALS[addon].follow(depsgraph)),
-        )
+    return (
+        TRIALS,
+        Overlay(area=_VIEWS, read=lambda held, context: TRIALS[held].shown(context), draw=_draw_trial, draw_type="POST_VIEW", respect_overlays=False),
+        Overlay(area=_VIEWS, read=lambda held, context: TRIALS[held].row(context), draw=_draw_row, respect_overlays=False),
+        GizmoGroup(key="material_trials", space="VIEW_3D", gizmos=gizmos, read=_row_cells, highlighted=lambda held, at, place: TRIALS[held].hover(at, place)),
+        Handler(bpy.app.handlers.depsgraph_update_post, lambda _scene, depsgraph: TRIALS[addon].follow(depsgraph)),
+    )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -245,10 +239,9 @@ def _is_open(addon: Addon, context: bpy.types.Context, /) -> bool:
     return wears and QUERY.read(addon, context).map(lambda query: query.show and query.use_trials).default_value(value=False)
 
 
-def _cells(addon: Addon, context: bpy.types.Context, /) -> tuple[Rect, ...]:
+def _cells(addon: Addon, context: bpy.types.Context, count: int, /) -> tuple[Rect, ...]:
     """Places the pictures side by side along the lower edge of a view, clear of the regions that lie over it and of the settings of the last command, smaller in a narrow one and fewer where they would get too small to tell apart."""
     area, region = context.area, context.region
-    count = min(PAGE, len(GALLERY[addon].found))
     if area is None or region is None or not count or not _is_open(addon, context):
         return ()
     canvas = Canvas.of(area, region)
@@ -263,7 +256,7 @@ def _cells(addon: Addon, context: bpy.types.Context, /) -> tuple[Rect, ...]:
 
 
 def _row_cells(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Rect, ...]]]:
-    cells = _cells(addon, context)
+    cells = _cells(addon, context, GALLERY[addon].visible(context).map(len).default_value(0))
     return Ok(Some(cells) if cells else NOTHING)
 
 
@@ -282,13 +275,12 @@ def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> Text
     corner_points = member_values(mesh, "vertices", "co", numpy.float32)[points[worn]]
     meters, normal = corner_points @ (unit * turn.T @ whole).T, numpy.cross(numpy.roll(whole, -1, axis=1), numpy.roll(whole, -2, axis=1), axis=0)
     side = -1.0 if whole[:, 0] @ normal[:, 0] < 0.0 else 1.0
-    normals = numpy.cross(meters[:, 1] - meters[:, 0], meters[:, 2] - meters[:, 0]) * side
-    normals /= numpy.maximum(numpy.linalg.vector_norm(normals, axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    normalize = partial(unit_vectors, minimum=float(numpy.finfo(numpy.float32).tiny))
+    normals = normalize(numpy.cross(meters[:, 1] - meters[:, 0], meters[:, 2] - meters[:, 0]) * side)
     level = numpy.abs(normals[:, 2]) > _STEEP
-    right = numpy.stack((-normals[:, 1], normals[:, 0]), axis=1) / numpy.maximum(numpy.linalg.vector_norm(normals[:, :2], axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    right = normalize(numpy.stack((-normals[:, 1], normals[:, 0]), axis=1))
     walls = numpy.stack((numpy.einsum("tck,tk->tc", meters[..., :2], right), meters[..., 2]), axis=2)
-    facing = member_values(mesh, "corner_normals", "vector", numpy.float32)[corners[worn]] @ (side * normal).T
-    facing /= numpy.maximum(numpy.linalg.vector_norm(facing, axis=2, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    facing = normalize(member_values(mesh, "corner_normals", "vector", numpy.float32)[corners[worn]] @ (side * normal).T)
     return TexturedTriangles(
         positions=corner_points.reshape(-1, 3), texture_coordinates=numpy.where(level[:, None, None], meters[..., :2], walls).reshape(-1, 2), light=(0.35 + 0.325 * (1.0 + facing @ _LAMP)).reshape(-1)
     )

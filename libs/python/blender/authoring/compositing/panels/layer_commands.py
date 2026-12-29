@@ -20,7 +20,7 @@ from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask
 from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.panels.effect_commands import EffectCommands
-from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, PictureFile, RenderPass, Source, StackLayer, StackPlace, structure
+from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, PictureFile, RenderPass, Source, StackLayer, StackPlace
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.rna.enums import enum_items, EnumItem
@@ -291,7 +291,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(held.replaced(place, BlendMask(key=place.mask)))
         if place.effect is not None:
             return seeded(held.effects[place.effect][1]).map(partial(held.replaced, place))
-        plain = structure(held, catalog).bind(lambda found: found.layer(place.layer))
+        plain = held.structure(catalog).bind(lambda found: found.layer(place.layer))
         return plain.map(lambda layer: held.changed(place.layer, lambda _: msgspec.structs.replace(layer, blend=Blend(), matte=None)))
 
     # --- [OPERATORS]

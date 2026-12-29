@@ -20,15 +20,15 @@ from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.materials.designs.baking import export_material_atlas, export_material_textures, import_material_atlas
 from rasm.materials.designs.commands import open_material_design, save_material_design
 from rasm.materials.designs.definitions import Offered
-from rasm.materials.designs.rows import DesignRows
+from rasm.materials.designs.rows import design_rows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.gallery import keep_active_material, material_finder, QUERY
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
 from rasm.materials.texture_maps.imports import import_texture_set
-from rasm.materials.texture_maps.photographs import PhotographPanel, Photographs, repeating_material
+from rasm.materials.texture_maps.photographs import photograph_panel, Photographs, repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
-from rasm.materials.trials import MaterialTrialRow
+from rasm.materials.trials import material_trials
 from rasm.records.faults import Outcome
 from rasm.textures.materials.listing import Listing, packaged_listing
 
@@ -48,7 +48,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
     photographs: Photographs = Photographs()
     processes: ProcessMenu = ProcessMenu()
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Returns the ownership of textured materials and their images, then the panel, the menus a material starts from and is exported by, and every tree and command they reach."""
         starts = (
             Property(DataPath(QUERY, "show")),
@@ -73,14 +73,14 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         )
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
         library = Panel(key="material_library", title="Library", items=(material_finder(self.looks, self.photographs),), expanded=DataPath(QUERY, "show"))
-        design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(library, DesignRows(self.listing), visible=Offered())), at=(place,))
+        design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(library, design_rows(addon, self.listing), visible=Offered())), at=(place,))
         return (
             Textured.ownership,
             FIELDS,
             self.processes,
             design,
-            PhotographPanel(self.photographs),
-            MaterialTrialRow(),
+            *photograph_panel(addon, self.photographs, place=place),
+            *material_trials(addon),
             Append(target=MATERIAL_MT_context_menu, items=menus),
             Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text=f"MaterialX ({DOCUMENT})"),)),
             Append(target=TOPBAR_MT_file_export, items=(Button(export_materialx, text=f"MaterialX ({DOCUMENT})"),)),

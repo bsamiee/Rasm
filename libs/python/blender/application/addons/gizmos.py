@@ -225,12 +225,19 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def transforms[T](frame: Callable[[T], Outcome[Option[mathutils.Matrix]]], /, *, size: float = 1.0) -> "tuple[Gizmo[T], ...]":
+    def transforms[T](
+        frame: Callable[[T], Outcome[Option[mathutils.Matrix]]], /, *, size: float = 1.0, move_length: float = 1.25, scale_length: float = 0.65, opacity: float = 0.65
+    ) -> "tuple[Gizmo[T], ...]":
         """Returns handles that move, rotate and scale the selection along the axes of a world-space frame."""
+        directions = ("X", "Y", "Z")
 
         def handle(axis: int, kind: str, operator: OperatorFunction, settings: Mapping[str, OperatorValue], style: Mapping[str, object]) -> Gizmo[T]:
-            along = tuple(index == axis for index in range(3))
+            along = tuple(direction == directions[axis] for direction in directions)
             facing = mathutils.Vector(tuple(map(float, along))).to_track_quat("Z", "Y")
+
+            def colors(ui: bpy.types.ThemeUserInterface) -> tuple[Shade, Shade]:
+                color = (ui.axis_x, ui.axis_y, ui.axis_z)[axis]
+                return (*display_color(color)[:3], opacity), color
 
             def oriented(matrix: mathutils.Matrix) -> mathutils.Matrix:
                 return mathutils.Matrix.LocRotScale(matrix.translation.to_tuple(), matrix.to_quaternion() @ facing, None)
@@ -249,17 +256,17 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
                 matrix=lambda state: frame(state).map(lambda held: held.map(oriented)),
                 target=(OperatorCall(operator, {"constraint_axis": along, "release_confirm": True, **settings}),),
                 properties={"scale_basis": size, "use_draw_modal": True, "use_tooltip": True, **style},
-                colors=lambda ui: ((*display_color((ui.axis_x, ui.axis_y, ui.axis_z)[axis])[:3], 0.65), (ui.axis_x, ui.axis_y, ui.axis_z)[axis]),
+                colors=colors,
                 invoke_prepare=prepare,
             )
 
         return tuple(
             handle(axis, kind, operator, settings, style)
-            for axis, direction in enumerate(("X", "Y", "Z"))
+            for axis, direction in enumerate(directions)
             for kind, operator, settings, style in (
-                ("GIZMO_GT_arrow_3d", bpy.ops.transform.translate, {}, {"length": 1.25}),
+                ("GIZMO_GT_arrow_3d", bpy.ops.transform.translate, {}, {"length": move_length}),
                 ("GIZMO_GT_dial_3d", bpy.ops.transform.rotate, {"orient_axis": direction}, {}),
-                ("GIZMO_GT_arrow_3d", bpy.ops.transform.resize, {}, {"length": 0.65, "draw_style": "BOX"}),
+                ("GIZMO_GT_arrow_3d", bpy.ops.transform.resize, {}, {"length": scale_length, "draw_style": "BOX"}),
             )
         )
 
@@ -305,33 +312,31 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
             return addon.log.to_option(group.read(addon, context)).default_value(NOTHING)
 
         class Drawn(bpy.types.GizmoGroup):
-            _live: dict[int, _LiveGizmo[S]]
-            _places: dict[int, int]
+            _live: dict[int, tuple[int, _LiveGizmo[S]]]
             _lit: int | None
 
             @override
             def setup(self, context: bpy.types.Context) -> None:
-                built = tuple((place, held) for place, build in enumerate(builders) for held in build(self).to_list())
-                self._live, self._lit = {held.gizmo.as_pointer(): held for _, held in built}, None
-                self._places = {held.gizmo.as_pointer(): place for place, held in built}
+                self._live = {held.gizmo.as_pointer(): (place, held) for place, build in enumerate(builders) for held in build(self).to_list()}
+                self._lit = None
 
             @override
             def refresh(self, context: bpy.types.Context) -> None:
-                for held in self._live.values():
+                for _, held in self._live.values():
                     held.attach(addon, context)
 
             @override
             def draw_prepare(self, context: bpy.types.Context) -> None:
                 metrics, state = Metrics.read(context), read(context)
                 theme = Theme(space=group.space, region=group.region, preferences=metrics.preferences)
-                for held in self._live.values():
+                for _, held in self._live.values():
                     held.draw(addon, theme, metrics.theme.user_interface, state)
                 if group.highlighted is not None:
                     self._told(context, group.highlighted)
 
             def _told(self, context: bpy.types.Context, hears: Callable[[Addon, AreaRef, int | None], Outcome[None]]) -> None:
                 """Passes a change of the highlight on once the drawing is over, as nothing drawn now can redraw a region."""
-                lit = next((self._places[address] for address, held in self._live.items() if held.gizmo.is_highlight and not held.gizmo.hide), None)
+                lit = next((place for place, held in self._live.values() if held.gizmo.is_highlight and not held.gizmo.hide), None)
                 if lit == self._lit:
                     return
                 self._lit = lit
@@ -344,8 +349,8 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
 
             @override
             def invoke_prepare(self, context: bpy.types.Context, gizmo: bpy.types.Gizmo) -> None:
-                if (held := self._live.get(gizmo.as_pointer())) is not None:
-                    held.invoked(addon, context, read(context))
+                if (entry := self._live.get(gizmo.as_pointer())) is not None:
+                    entry[1].invoked(addon, context, read(context))
 
         native = native_class(
             Drawn,
@@ -423,13 +428,15 @@ def _builder[S](model: Gizmo[S], addon: Addon) -> Outcome[Callable[[bpy.types.Gi
             names, dragged = (_NATIVE_TARGETS[kind],) if kind in _NATIVE_TARGETS else (), False
 
     target = model.target
-    calls = tuple(call.resolved(addon) for call in target) if _runs_operators(target) else ()
     targets: Mapping[str, Target[S]] = {}
-    if isinstance(target, DataPath | TargetHandler):
+    calls = ()
+    if _runs_operators(target):
+        calls = tuple(call.resolved(addon) for call in target)
+    elif isinstance(target, DataPath | TargetHandler):
         if len(names) != 1:
             return Error(Fault.of(Reason.ABSENT, kind, member="single target"))
         targets = {names[0]: target}
-    elif not _runs_operators(target):
+    else:
         targets = target
 
     def built(paths: tuple[tuple[str, Finder], ...], icon: LayoutIcon, owner: bpy.types.GizmoGroup) -> Option[_LiveGizmo[S]]:

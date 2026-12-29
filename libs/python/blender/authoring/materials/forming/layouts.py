@@ -290,7 +290,8 @@ class Pointing(Process, frozen=True, kw_only=True):
             plane=level,
             age=number(self.age),
         )
-        dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, Strokes(share=0.3, length=0.03, width=sand.size).drawn(held.site, seed + 7.0), number(0.0))
+        strokes = Strokes(share=0.3, length=0.03, width=sand.size).drawn(held.site, seed + 7.0)
+        dragged = sum((pressure for _, pressure, _ in strokes), start=number(0.0))
         loosened = 1.0 - self.tooling * 0.7
         struck = mortar.relief.at(held.site, seed + 5.0) * loosened - fallen * self.cavity - dragged * self.tooling * (sand.size * 0.25)
         cover, rise, shade = sand.cover(flat.stock, seed, sand.size * 0.15)

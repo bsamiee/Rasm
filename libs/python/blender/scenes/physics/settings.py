@@ -8,6 +8,7 @@ from mathutils import Color, Vector
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.enums import DescribedEnum, enum_items
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -162,7 +163,11 @@ class FluidDomain(bpy.types.PropertyGroup):
     closed: Annotated[
         set[str],
         bpy.props.EnumProperty(
-            name="Closed Sides", description="Sides nothing passes. The others let smoke out and air in", items=enum_items(BoxSide), options={"ENUM_FLAG"}, default={BoxSide.BELOW.value}
+            name="Closed Sides",
+            description="Sides nothing passes. The others let smoke out and air in",
+            items=tuple((side.value, label(side.name.lower()), side.description, "NONE", 1 << index) for index, side in enumerate(BoxSide)),
+            options={"ENUM_FLAG"},
+            default={BoxSide.BELOW.value},
         ),
     ]
     wind: Annotated[Vector, bpy.props.FloatVectorProperty(name="Wind", description="Velocity of the air outside the open sides", subtype="VELOCITY", size=3, soft_min=-20.0, soft_max=20.0)]

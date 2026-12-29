@@ -79,7 +79,7 @@ class MeshSelection(msgspec.Struct, frozen=True, kw_only=True):
         """Lists each mesh in Edit Mode once with the elements of the domain, a fault where the name is an attribute of another kind."""
 
         def edited(mesh: bpy.types.Mesh) -> Outcome[tuple[bpy.types.Mesh, BMesh, BMVertSeq | BMEdgeSeq | BMFaceSeq]]:
-            held = next((attribute for attribute in mesh.attributes if attribute.name == self.name), None)
+            held = mesh.attributes.get(self.name)
             if held is not None and (held.data_type != "BOOLEAN" or held.domain != self.domain or held.is_internal):
                 return Error(Fault.of(Reason.OUTSIDE, self.name, (mesh.name, held.data_type, held.domain), member=f"a Boolean attribute of the {self.domain} domain"))
             grid = bmesh.from_edit_mesh(mesh)
@@ -108,21 +108,21 @@ def write_mesh(
         Whether the mesh changed.
     """
     corners, sizes = _face_corners(faces)
-    loose = numpy.asarray(edges if isinstance(edges, numpy.ndarray) else tuple(edges), dtype=numpy.int32).reshape(-1, 2)
+    loose = numpy.asarray(edges if isinstance(edges, numpy.ndarray) else tuple(edges), dtype=numpy.int64).reshape(-1, 2)
     count = len(vertices)
 
-    def same(collection: str, member: str, wanted: NDArray[numpy.int32], /) -> bool:
+    def same(collection: str, member: str, wanted: NDArray[numpy.int32 | numpy.int64], /) -> bool:
         return len(getattr(mesh, collection)) == len(wanted) and numpy.array_equal(member_values(mesh, collection, member, numpy.int32), wanted)
 
     def same_edges() -> bool:
         is_loose = member_values(mesh, "edges", "is_loose", numpy.bool_)
         if not len(loose):
             return not is_loose.any()
-        held, wanted = (numpy.sort(pairs, axis=1).astype(numpy.int64) @ (count, 1) for pairs in (member_values(mesh, "edges", "vertices", numpy.int32), loose))
+        held, wanted = (numpy.sort(pairs, axis=1).astype(numpy.int64, copy=False) @ (count, 1) for pairs in (member_values(mesh, "edges", "vertices", numpy.int32), loose))
         return bool(numpy.isin(held[is_loose], wanted).all() and numpy.isin(wanted, held).all())
 
     def written(coordinates: NDArray[numpy.float32]) -> bool:
-        starts = numpy.cumsum(numpy.append(0, sizes), dtype=numpy.int32)[:-1]
+        starts = numpy.cumulative_sum(sizes, dtype=numpy.int32, include_initial=True)[:-1]
         if len(mesh.vertices) == count and same("polygons", "loop_start", starts) and same("loops", "vertex_index", corners) and same_edges():
             if changed := not numpy.array_equal(member_values(mesh, "vertices", "co", numpy.float32), coordinates):
                 mesh.vertices.foreach_set("co", coordinates.reshape(-1))
@@ -133,33 +133,35 @@ def write_mesh(
         for held, size in ((mesh.vertices, count), (mesh.edges, len(loose)), (mesh.loops, len(corners)), (mesh.polygons, len(sizes))):
             held.add(size)
         mesh.vertices.foreach_set("co", coordinates.reshape(-1))
-        mesh.edges.foreach_set("vertices", loose.reshape(-1).view(numpy.uint32))
+        mesh.edges.foreach_set("vertices", numpy.ascontiguousarray(loose.reshape(-1), dtype=numpy.uint32))
         mesh.polygons.foreach_set("loop_start", starts.view(numpy.uint32))
-        mesh.loops.foreach_set("vertex_index", corners.view(numpy.uint32))
+        mesh.loops.foreach_set("vertex_index", numpy.ascontiguousarray(corners, dtype=numpy.uint32))
         mesh.shade_flat()
         mesh.update(calc_edges=bool(len(sizes)), calc_edges_loose=bool(len(loose)))
         return True
 
-    indices = numpy.concatenate((corners, loose.reshape(-1)))
+    indices = tuple(part for part in (corners, loose) if part.size)
+    low = min((int(part.min()) for part in indices), default=0)
+    high = max((int(part.max()) for part in indices), default=-1)
     return (
         combined(
             storable(Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop, numpy.asarray(vertices, dtype=numpy.float64).reshape(-1, 3)),
             Error(Fault.of(Reason.UNMET, mesh, member="Object Mode")) if mesh.is_editmode else Ok(None),
             Ok(None) if (sizes >= 3).all() else Error(Fault.of(Reason.OUTSIDE, mesh, int(sizes.min()), member="faces of three or more corners")),
-            Ok(None) if ((indices >= 0) & (indices < count)).all() else Error(Fault.of(Reason.OUTSIDE, mesh, (int(indices.min()), int(indices.max())), member=f"vertex indices below {count}")),
+            Ok(None) if low >= 0 and high < count else Error(Fault.of(Reason.OUTSIDE, mesh, (low, high), member=f"vertex indices below {count}")),
         )
         .map(lambda coordinates, *_: coordinates)
         .bind(lambda coordinates: bpy_call(mesh, written, coordinates))
     )
 
 
-def _face_corners(faces: Iterable[Sequence[int]] | NDArray[numpy.int32 | numpy.int64], /) -> tuple[NDArray[numpy.int32], NDArray[numpy.int32]]:
+def _face_corners(faces: Iterable[Sequence[int]] | NDArray[numpy.int32 | numpy.int64], /) -> tuple[NDArray[numpy.int64], NDArray[numpy.int32]]:
     """Returns the vertex of every corner, face after face, and the corner count of each face."""
     if isinstance(faces, numpy.ndarray) and faces.ndim == 2:
-        return faces.astype(numpy.int32).reshape(-1), numpy.full(len(faces), faces.shape[1], dtype=numpy.int32)
+        return numpy.asarray(faces, dtype=numpy.int64).ravel(), numpy.full(len(faces), faces.shape[1], dtype=numpy.int32)
     held = tuple(faces)
     sizes = numpy.fromiter(map(len, held), dtype=numpy.int32, count=len(held))
-    return numpy.fromiter(chain.from_iterable(held), dtype=numpy.int32, count=int(sizes.sum())), sizes
+    return numpy.fromiter(chain.from_iterable(held), dtype=numpy.int64, count=int(sizes.sum())), sizes
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

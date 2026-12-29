@@ -1,6 +1,7 @@
 """Cases a run gives one Blender, and what that Blender writes as each starts and ends, which outlives it."""
 
 from collections.abc import Generator, Mapping
+from contextlib import ExitStack
 import inspect
 from io import FileIO, TextIOWrapper
 from pathlib import Path
@@ -12,10 +13,11 @@ import msgspec
 import pytest
 
 from rasm.blender_host.bootstrap import C_RUNTIME
+from rasm.blender_host.runner import LOG
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CASES, JOURNAL, LOG = "cases.json", "journal.jsonl", "blender.log"
+CASES, JOURNAL = "cases.json", "journal.jsonl"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -112,13 +114,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
     """Save the scene before each line of a case that ended its Blender once, so the last file holds what the line that ends it again works on."""
-    if (scene := item.config.getoption("--blender-scene")) is not None and isinstance(item, pytest.Function):
-        monitoring, tool = sys.monitoring, 4
-        save = catch(bpy.ops.wm.save_as_mainfile, exception=RuntimeError)
-        monitoring.use_tool_id(tool, __name__)
-        monitoring.register_callback(tool, monitoring.events.LINE, lambda _code, _line: save(filepath=str(scene), copy=True))
-        monitoring.set_local_events(tool, inspect.unwrap(item.function).__code__, monitoring.events.LINE)
-    return (yield)
+    with ExitStack() as scope:
+        if (scene := item.config.getoption("--blender-scene")) is not None and isinstance(item, pytest.Function):
+            monitoring, code = sys.monitoring, inspect.unwrap(item.function).__code__
+            tool = next(number for number in range(monitoring.PROFILER_ID + 1, monitoring.OPTIMIZER_ID) if monitoring.get_tool(number) is None)
+            save = catch(bpy.ops.wm.save_as_mainfile, exception=RuntimeError)
+            monitoring.use_tool_id(tool, __name__)
+            scope.callback(monitoring.free_tool_id, tool)
+            monitoring.register_callback(tool, monitoring.events.LINE, lambda _code, _line: save(filepath=str(scene), copy=True))
+            scope.callback(monitoring.register_callback, tool, monitoring.events.LINE, None)
+            monitoring.set_local_events(tool, code, monitoring.events.LINE)
+            scope.callback(monitoring.set_local_events, tool, code, monitoring.events.NO_EVENTS)
+        return (yield)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

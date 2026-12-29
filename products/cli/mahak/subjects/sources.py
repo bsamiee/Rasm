@@ -1,6 +1,6 @@
 """Track where a subject came from and what a judge can see."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import copy
 from difflib import get_close_matches
 from enum import auto, StrEnum
@@ -98,6 +98,10 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     def rasters(self) -> Mapping[str, str]:
         """Frames cut from the same source share their original file."""
         return {frame.source: str(path) for frame, path in self.frames}
+
+    def map_frames(self, transform: Callable[[Frame], Frame], /) -> Self:
+        """Apply a change to each frame while retaining its source file and input order."""
+        return msgspec.structs.replace(self, frames=tuple((transform(frame), path) for frame, path in self.frames))
 
     def load(self, _subject: str, /) -> "Outcome[Evidence]":
         """Captured frames need no drawing."""

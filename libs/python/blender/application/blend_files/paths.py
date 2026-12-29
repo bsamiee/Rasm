@@ -72,7 +72,7 @@ def _folder(owner: bpy.types.ID, data: bpy.types.BlendData, /) -> str:
 
 def visible_files(folder: Path, pattern: str = "*", /) -> Iterator[Path]:
     """Yields what lies below a folder, without the hidden files a write in progress holds."""
-    return (path for path in folder.rglob(pattern) if not any(part.startswith(".") for part in path.relative_to(folder).parts))
+    return (path for path in folder.rglob(pattern) if not any(part.startswith(".") for part in path.relative_to(folder).parts) and path.is_file())
 
 
 # --- [READING]
@@ -133,7 +133,7 @@ def missing_data(*, data: bpy.types.BlendData | None = None, optional: Callable[
             return LibraryFile(path).contents().swap().default_value(Fault.of(Reason.UNMET, library, member="reload")) if path.is_file() else ()
         return Fault.of(Reason.UNMET, path, "A newer Blender saved it", member=f"Blender {'.'.join(map(str, version))}") if version > bpy.app.version_file else ()
 
-    return tuple(chain.from_iterable((*files, *map(unread, database.libraries), *blocks)))
+    return tuple(chain.from_iterable(chain(files, map(unread, database.libraries), blocks)))
 
 
 # --- [EDITING]
@@ -157,16 +157,23 @@ def find_missing_files(folder: Path, /, *, data: bpy.types.BlendData | None = No
         def agreement(place: Path) -> int:
             return sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(place.parts[::-1], lost.parent.parts[::-1], strict=False)))
 
-        places = frozenset(place for file in files for place in held.get(file.name, ())) if not any(file.exists() for file in files) else ()
+        if any(map(Path.exists, files)):
+            return None
+        places = frozenset(place for file in files for place in held.get(file.name, ()))
         ranked = grouped((agreement(place), place) for place in places)
-        match ranked[max(ranked)] if ranked else ():
-            case (place,):
+        match max(ranked.items(), default=None):
+            case _, (place,):
                 return place / lost.name
             case _:
                 return None
 
-    first, last = (rewrite_paths(found, data=database, reload=True, linked=True, **selection) for _ in range(2))
-    return PathEdits(originals={**first.originals, **last.originals}, refused=last.refused)
+    originals: dict[tuple[IdReference[bpy.types.ID], str, int], str] = {}
+    while True:
+        edits = rewrite_paths(found, data=database, reload=True, linked=True, **selection)
+        libraries = any(issubclass(key[0].kind, bpy.types.Library) for key in edits.originals.keys() - originals.keys())
+        originals.update(edits.originals)
+        if not libraries:
+            return PathEdits(originals=originals, refused=edits.refused)
 
 
 def relocate_paths(source: Path, target: Path, /, *, data: bpy.types.BlendData | None = None, reload: bool = False, linked: bool = False, **selection: Unpack[_Selection]) -> PathEdits:
@@ -224,7 +231,7 @@ def rewrite_paths(
         return None if later else text
 
     def read(held: IdReference[bpy.types.ID], text: str) -> Outcome[bpy.types.Library]:
-        return held.resolve(data=database).bind(lambda owner: typed(bpy.types.Library, owner, owner)).bind(lambda library: _reloaded(library, text))
+        return held.resolve(data=database).bind(lambda owner: typed(bpy.types.Library, owner, owner)).bind(lambda library: reload_library(library, text, data=database))
 
     flags = {"SKIP_PACKED", "SKIP_WEAK_REFERENCES", *(() if linked else ("SKIP_LINKED",)), *(("RELOAD_EDITED",) if reload else ())}
     database.file_path_foreach(visited, **selection, flags=flags)
@@ -246,25 +253,26 @@ def _places(data: bpy.types.BlendData, /) -> Callable[[bpy.types.ID, str], tuple
     return placed
 
 
-def reload_library(library: bpy.types.Library, path: Path | None = None, /) -> Outcome[bpy.types.Library]:
+def reload_library(library: bpy.types.Library, path: Path | str | None = None, /, *, data: bpy.types.BlendData | None = None) -> Outcome[bpy.types.Library]:
     """Reads a library's linked data again, from its own file or from the one at `path`, and applies the overrides of it anew.
+
+    A path keeps the library's relative or absolute spelling. A string specifies the exact Blender path.
 
     Returns:
         Ok(the library that stands for the file afterwards), or a `REFUSED` fault for a file Blender cannot read, the library left as it was. `missing_data` names what the file no longer holds.
     """
-    text = library.filepath
-    return _reloaded(library, text if path is None else _respelled(library, text, absolute_path(library, str(path)), bpy.data))
-
-
-def _reloaded(library: bpy.types.Library, text: str, /) -> Outcome[bpy.types.Library]:
-    destination, archive = absolute_path(library, text), library.is_archive
+    database = bpy.data if data is None else data
+    text = library.filepath if path is None else str(path)
+    destination, archive = absolute_path(library, text, data=database), library.is_archive
+    if isinstance(path, Path):
+        text = _respelled(library, library.filepath, destination, database)
 
     def standing() -> Iterator[bpy.types.Library]:
-        return (held for held in bpy.data.libraries if held.is_archive == archive and absolute_path(held, held.filepath) == destination)
+        return (held for held in database.libraries if held.is_archive == archive and absolute_path(held, held.filepath, data=database) == destination)
 
     def linked() -> Iterator[bpy.types.ID]:
         libraries = frozenset(standing())
-        return (block for block in bpy.data.all_ids if block.library in libraries)
+        return (block for block in database.all_ids if block.library in libraries)
 
     with ExitStack() as undo:
         undo.callback(setattr, library, "filepath", library.filepath)
