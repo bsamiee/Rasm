@@ -20,6 +20,9 @@ target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 compiler-rt::fuz
 function(discover_cases target)
     cmake_parse_arguments(PARSE_ARGN cases "" "SPEC" "")
     target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
+    if(CMAKE_CXX_CLANG_TIDY)
+        return()
+    endif()
     catch_discover_tests(
         ${target}
         TEST_SPEC ${cases_SPEC}
