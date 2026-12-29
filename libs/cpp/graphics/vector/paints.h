@@ -331,7 +331,7 @@ struct Gradient_mesh {
                     const Place place = nearest(cell, pixel);
                     const float away = pixel.pixels(place.gap);
                     const float share = 1.0F - away;
-                    return away <= close ? Seen{held.edge, held.share, place, true} : share > held.share ? Seen{place, share, held.under, false} : held;
+                    return away <= close ? Seen{held.edge, held.edge.patch == place.patch ? 0.0F : held.share, place, true} : share > held.share ? Seen{place, share, held.under, false} : held;
                 },
                 [](const Seen held) { return !held.filled; });
             const auto beyond = [&] {

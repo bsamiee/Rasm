@@ -314,7 +314,7 @@ static inline auto warp_place(const metal::array<Warp_point, 5> sites, const flo
     const auto ways = [&](const Warp_point before, const Warp_point after) {
         const float2 left = nearest_way(center.at - before.at, period);
         const float2 right = nearest_way(after.at - center.at, period);
-        return metal::float2x2(before.coverage > 0.0F ? left : right, after.coverage > 0.0F ? right : left);
+        return before.coverage > 0.0F || after.coverage > 0.0F ? metal::float2x2(before.coverage > 0.0F ? left : right, after.coverage > 0.0F ? right : left) : metal::float2x2(0.0F);
     };
     const auto across = ways(sites[1], sites[2]);
     const auto down = ways(sites[3], sites[4]);

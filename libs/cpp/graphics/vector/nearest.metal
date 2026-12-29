@@ -17,17 +17,13 @@ namespace {
 struct Edge_distance {
     Path_tree edges;
 
-    auto area(const float2 pixel) const -> float {
-        constexpr float reach = 2.0F;
-        constexpr float aside = 0x1p-12F;
-        const float2 corner = pixel - aside;
-        const Path_place beside = edges.nearest(float3(corner, 0.0F), Path_search{reach, 0.0F, float3(0.0F)}, Path_place::beyond(reach));
+    auto area(const float2 corner, const bool covered) const -> float {
         const auto bound = [&](const device field_tree_node& node) {
             const bool4 met = float4(node.low[0]) < corner.x + 1.0F && float4(node.high[0]) > corner.x && float4(node.low[1]) < corner.y + 1.0F && float4(node.high[1]) > corner.y;
             return metal::select(float4(INFINITY), float4(0.0F), met);
         };
         const float entered = edges.walked(
-            beside.side < 0.0F ? -1.0F : 0.0F,
+            covered ? -1.0F : 0.0F,
             bound,
             [](const float) { return 1.0F; },
             [&](const field_tree_leaf leaf, const uint, const float sum) {
@@ -53,12 +49,13 @@ struct Edge_distance {
         const float3 point(pixel + 0.5F, 0.0F);
         const field_nearest found = edges.answer(point, edges.nearest(point, Path_search{reach, 0.0F, float3(0.0F)}, Path_place::beyond(reach)));
         const auto beyond = [&] {
-            const bool covered = inside(point.xy);
+            const bool covered = inside(float2(0.5F));
             return float4(covered ? -reach : reach, 0.0F, 0.0F, float(covered));
         };
         const auto beside = [&] {
+            constexpr float2 offset(0x1p-12F);
             const float distance = found.distance;
-            return float4(distance, float3(found.direction).xy, metal::abs(distance) < touching ? area(pixel) : float(distance < 0.0F));
+            return float4(distance, float3(found.direction).xy, metal::abs(distance) < touching ? area(pixel + offset, inside(offset)) : float(distance < 0.0F));
         };
         return found.source != field_none ? beside() : beyond();
     }
@@ -220,9 +217,9 @@ struct Painted_order {
     constant vector_window& window [[buffer(9)]],
     constant vector_distance_part& part [[buffer(10)]]) {
     const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
-    const auto inside = [&](const float2) {
+    const auto inside = [&](const float2 offset) {
         const uint2 tile = pixel / vector_tile_side;
-        const float2 center = graphics::shading::sample_position(pixel);
+        const float2 center = float2(pixel) + offset;
         return Tile_region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile}.covered(center, center).x;
     };
     place_result(output, window, [&] { return Edge_distance{Path_tree{tree}}(float2(pixel) + float2(part.corner), part.reach, inside); });
