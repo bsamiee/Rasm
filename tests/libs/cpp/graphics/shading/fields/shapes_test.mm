@@ -21,11 +21,8 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/fields/shapes.h"
-}
+#include "testing/tolerance.hxx"
 
 namespace {
 

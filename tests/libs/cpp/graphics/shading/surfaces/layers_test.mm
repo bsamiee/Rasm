@@ -18,13 +18,10 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/properties.h"
-}
+#include "testing/tolerance.hxx"
 
 namespace {
 

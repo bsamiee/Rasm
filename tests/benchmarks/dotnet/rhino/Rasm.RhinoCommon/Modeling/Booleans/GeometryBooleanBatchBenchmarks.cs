@@ -34,7 +34,7 @@ public class GeometryBooleanBatchBenchmarks {
         int columns = (int)double.Sqrt(Bricks * (Height + Joint) / (Length + Joint));
         _bricks = toSeq(Range(0, Bricks)).Map(index => {
             double x = (index % columns - (columns - 1) / 2d) * (Length + Joint);
-            double z = (index / columns) * (Height + Joint);
+            double z = index / columns * (Height + Joint);
             return (X: new Interval(x - Length / 2d, x + Length / 2d), Z: new Interval(z, z + Height));
         }).Strict();
         _broken = [Bricks / 3, Bricks - 1];

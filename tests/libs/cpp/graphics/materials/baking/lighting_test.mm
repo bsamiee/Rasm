@@ -21,12 +21,9 @@
 #include <vector>
 
 #include "../rain.hxx"
+#include "graphics/materials/interface.h"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
-
-extern "C" {
-#include "graphics/materials/interface.h"
-}
 
 namespace material {
 

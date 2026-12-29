@@ -63,7 +63,7 @@ public class AppearanceSearchBenchmarks {
 
     [GlobalCleanup(Target = nameof(Rank))]
     public void VerifyRanking() {
-        var ranked = Rank();
+        Seq<((int Index, PictureAppearance Look) Item, AppearanceDifference Difference)> ranked = Rank();
         DigestValidator.RequireEqual(nameof(Rank), Presets, ranked.Map(static row => row.Item.Index).Distinct().Count);
         DigestValidator.RequireEqual(nameof(Rank), 24, ranked[0].Item.Index % 25);
         DigestValidator.Require(nameof(Rank), ranked.Zip(ranked.Tail).ForAll(static pair => pair.First.Difference.Distance <= pair.Second.Difference.Distance));

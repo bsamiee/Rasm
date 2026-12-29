@@ -7,13 +7,10 @@
 #include <ranges>
 #include <span>
 
-#include "metal/image.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/shading/color/spaces.h"
-}
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 

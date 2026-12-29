@@ -7,15 +7,12 @@
 #include <cstdint>
 #include <ranges>
 
-#include "metal/image.hxx"
-
-extern "C" {
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/film/stocks.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/image.hxx"
 
 namespace imaging {
 

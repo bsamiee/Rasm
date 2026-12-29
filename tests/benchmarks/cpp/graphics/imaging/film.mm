@@ -8,17 +8,14 @@
 #include <span>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/film/burn.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

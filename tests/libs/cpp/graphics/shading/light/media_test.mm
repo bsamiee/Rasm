@@ -14,12 +14,9 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
-
-extern "C" {
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
-}
 
 namespace {
 

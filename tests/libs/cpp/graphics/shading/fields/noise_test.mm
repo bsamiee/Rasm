@@ -21,12 +21,9 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/fields/noise.h"
 #include "noise.metal"
-}
+#include "testing/tolerance.hxx"
 
 namespace {
 

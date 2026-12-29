@@ -71,9 +71,9 @@ internal static partial class RhinoProcess {
     private sealed class LicenseValidator : IValidator {
         public bool TreatsWarningsAsErrors => true;
 
-        public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters) => LicensedAsync(CancellationToken.None);
+        public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => LicensedAsync(CancellationToken.None);
 
-        private static async IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> LicensedAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
+        private static async IAsyncEnumerable<ValidationError> LicensedAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
             _ = await BootAsync(cancellationToken).ConfigureAwait(false);
             yield break;
         }

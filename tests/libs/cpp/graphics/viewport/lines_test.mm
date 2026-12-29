@@ -17,18 +17,15 @@
 #include <ranges>
 #include <vector>
 
-#include "meshes/solids.hxx"
-#include "metal/buffer.hxx"
-#include "metal/operation.hxx"
-#include "scene.hxx"
-
-extern "C" {
 #include "graphics/shading/camera.h"
 #include "graphics/vector/ribbons.h"
 #include "graphics/viewport/lines.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
-}
+#include "meshes/solids.hxx"
+#include "metal/buffer.hxx"
+#include "metal/operation.hxx"
+#include "scene.hxx"
 
 namespace graphics::viewport {
 

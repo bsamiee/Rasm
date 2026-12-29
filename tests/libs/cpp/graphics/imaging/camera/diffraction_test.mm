@@ -7,12 +7,9 @@
 #include <cstdint>
 #include <ranges>
 
+#include "graphics/imaging/camera/diffraction.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/camera/diffraction.h"
-}
 
 namespace imaging {
 

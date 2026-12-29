@@ -3,8 +3,8 @@
 
 #include <string>
 
-extern "C" {
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/viewport/lines.h"
 #include "graphics/viewport/marks.h"
@@ -15,9 +15,6 @@ extern "C" {
 #include "graphics/viewport/textures.h"
 #include "graphics/viewport/tones.h"
 #include "graphics/viewport/visibility.h"
-}
-
-#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::viewport {
 

@@ -10,12 +10,9 @@
 #include <cstddef>
 #include <limits>
 
+#include "graphics/imaging/analysis/overlays.h"
 #include "metal/image.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/analysis/overlays.h"
-}
 
 namespace imaging {
 

@@ -8,10 +8,8 @@
 #include <numbers>
 #include <ranges>
 
-extern "C" {
 #include "graphics/shading/climate.h"
 #include "graphics/shading/presets.h"
-}
 
 namespace {
 

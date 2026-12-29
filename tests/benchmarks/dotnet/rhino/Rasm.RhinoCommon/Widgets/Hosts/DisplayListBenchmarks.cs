@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Typography;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;

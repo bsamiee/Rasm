@@ -7,12 +7,9 @@
 #include <ranges>
 #include <span>
 
+#include "graphics/imaging/painting/kuwahara.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/painting/kuwahara.h"
-}
 
 namespace imaging {
 

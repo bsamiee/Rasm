@@ -9,12 +9,9 @@
 #include <limits>
 #include <numbers>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/painting/paint.h"
 #include "graphics/shading/surfaces/substances.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

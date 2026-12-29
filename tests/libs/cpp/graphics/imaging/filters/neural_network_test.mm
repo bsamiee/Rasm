@@ -14,12 +14,9 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/filters/neural_network.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/filters/neural_network.h"
-}
 
 namespace imaging {
 

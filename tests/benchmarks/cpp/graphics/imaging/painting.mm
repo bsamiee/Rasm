@@ -8,16 +8,13 @@
 #include <utility>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/painting/glyphs.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

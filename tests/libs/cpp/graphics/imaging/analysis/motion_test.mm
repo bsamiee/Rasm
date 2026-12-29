@@ -8,13 +8,10 @@
 #include <cstdint>
 #include <ranges>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/analysis/motion.h"
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/motion.h"
-}
+#include "metal/operation.hxx"
 
 namespace {
 

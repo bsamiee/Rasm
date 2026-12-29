@@ -12,11 +12,8 @@
 #include <span>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/painting/glyphs.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

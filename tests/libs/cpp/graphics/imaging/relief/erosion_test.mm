@@ -13,13 +13,10 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/image.hxx"
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
-}
+#include "metal/image.hxx"
+#include "metal/operation.hxx"
 
 namespace imaging {
 

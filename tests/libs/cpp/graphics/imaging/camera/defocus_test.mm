@@ -13,13 +13,10 @@
 #include <span>
 #include <vector>
 
+#include "graphics/imaging/camera/defocus.h"
 #include "graphics/shading/fields/lowering.h"
 #include "metal/chains.hxx"
 #include "metal/operation.hxx"
-
-extern "C" {
-#include "graphics/imaging/camera/defocus.h"
-}
 
 namespace imaging {
 

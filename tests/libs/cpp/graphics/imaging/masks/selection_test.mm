@@ -13,13 +13,10 @@
 #include <vector>
 
 #include "graphics/imaging/masks/chains.hxx"
+#include "graphics/imaging/masks/selection.h"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/masks/selection.h"
-}
 
 namespace imaging {
 

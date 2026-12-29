@@ -10,14 +10,11 @@
 #include <span>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/warping/pixel_sort.h"
 #include "graphics/imaging/warping/strokes.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

@@ -9,13 +9,10 @@
 #include <string>
 #include <utility>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/fields/noise.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

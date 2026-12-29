@@ -21,11 +21,8 @@
 
 #include "compute_harness.hxx"
 #include "data/outcomes/overloaded.hxx"
-
-extern "C" {
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
-}
 
 namespace imaging {
 

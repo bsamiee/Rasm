@@ -14,15 +14,12 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/masks/chains.hxx"
-#include "metal/image.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/program.h"
+#include "graphics/imaging/masks/chains.hxx"
 #include "graphics/imaging/masks/selection.h"
-}
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 namespace {

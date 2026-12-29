@@ -11,15 +11,11 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/imaging/analysis/measurement.h"
+#include "graphics/imaging/analysis/measurement.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/analysis/measurement.h"
-}
-
-#include "graphics/imaging/analysis/measurement.hxx"
 
 namespace imaging {
 

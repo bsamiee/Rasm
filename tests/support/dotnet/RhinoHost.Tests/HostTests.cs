@@ -2,7 +2,6 @@
 #endif
 
 using System.Drawing;
-using System.Reflection;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Events;
 using Rhino;

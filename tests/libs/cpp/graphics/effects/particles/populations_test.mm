@@ -15,15 +15,12 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
+#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/distributions.h"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
-
-extern "C" {
-#include "graphics/effects/particles/populations.h"
-}
 
 namespace effects {
 

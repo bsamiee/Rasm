@@ -9,13 +9,10 @@
 #include <span>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/proof.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

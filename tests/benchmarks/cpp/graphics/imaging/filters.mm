@@ -14,17 +14,14 @@
 #include <utility>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/convolution.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/textures.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

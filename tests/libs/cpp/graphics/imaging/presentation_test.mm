@@ -17,12 +17,9 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/presentation.h"
 #include "metal/image.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/presentation.h"
-}
 
 namespace imaging {
 

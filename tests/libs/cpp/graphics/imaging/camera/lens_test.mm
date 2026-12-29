@@ -2,9 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-extern "C" {
 #include "graphics/imaging/camera/lens.h"
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -14,17 +14,14 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hxx"
-#include "scene.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/viewport/marks.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
-}
+#include "metal/operation.hxx"
+#include "scene.hxx"
+#include "testing/tolerance.hxx"
 
 namespace graphics::viewport {
 

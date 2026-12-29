@@ -6,11 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/guided.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

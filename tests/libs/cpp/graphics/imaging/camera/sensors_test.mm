@@ -7,12 +7,9 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/imaging/camera/sensors.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/camera/sensors.h"
-}
 
 namespace imaging {
 

@@ -12,10 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/motion.h"
 #include "graphics/imaging/analysis/stripes.h"
@@ -23,7 +19,8 @@ extern "C" {
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/color/spaces.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

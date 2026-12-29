@@ -8,11 +8,8 @@
 #include <array>
 #include <ranges>
 
-#include "metal/image.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/downsampling.h"
-}
+#include "metal/image.hxx"
 
 namespace imaging {
 

@@ -10,11 +10,8 @@
 #include <numbers>
 #include <ranges>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/morphology.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

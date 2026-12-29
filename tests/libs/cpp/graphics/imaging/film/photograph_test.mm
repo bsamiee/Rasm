@@ -11,14 +11,11 @@
 #include <span>
 #include <tuple>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

@@ -7,12 +7,9 @@
 #include <functional>
 #include <ranges>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

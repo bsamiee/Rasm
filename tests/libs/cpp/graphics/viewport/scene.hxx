@@ -9,15 +9,12 @@
 #include <functional>
 #include <ranges>
 
-#include "meshes/solids.hxx"
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/viewport/model.h"
 #include "graphics/viewport/view.h"
-}
+#include "meshes/solids.hxx"
+#include "metal/operation.hxx"
 
 namespace graphics::viewport {
 

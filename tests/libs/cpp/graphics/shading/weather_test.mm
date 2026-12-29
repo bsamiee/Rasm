@@ -11,10 +11,7 @@
 #include <ranges>
 
 #include "dispatch.hxx"
-
-extern "C" {
 #include "graphics/shading/weather.h"
-}
 
 namespace {
 

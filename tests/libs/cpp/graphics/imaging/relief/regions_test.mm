@@ -17,11 +17,8 @@
 #include <utility>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/relief/regions.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

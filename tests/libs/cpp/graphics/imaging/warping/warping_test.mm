@@ -15,14 +15,11 @@
 #include <span>
 #include <vector>
 
+#include "graphics/imaging/warping/resampling.h"
+#include "graphics/imaging/warping/strokes.h"
 #include "graphics/scheduling/plan.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/warping/resampling.h"
-#include "graphics/imaging/warping/strokes.h"
-}
 
 namespace imaging {
 namespace {

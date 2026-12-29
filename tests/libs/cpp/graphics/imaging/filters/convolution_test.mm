@@ -10,12 +10,9 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/imaging/filters/convolution.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/filters/convolution.h"
-}
 
 namespace imaging {
 

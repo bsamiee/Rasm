@@ -12,11 +12,8 @@
 #include <vector>
 
 #include "dispatch.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/camera.h"
-}
+#include "testing/tolerance.hxx"
 
 namespace {
 

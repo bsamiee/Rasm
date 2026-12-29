@@ -13,14 +13,11 @@
 #include <span>
 
 #include "graphics/imaging/masks/chains.hxx"
+#include "graphics/imaging/video/glitch.h"
+#include "graphics/shading/fields/control.h"
 #include "metal/chains.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/video/glitch.h"
-#include "graphics/shading/fields/control.h"
-}
 
 namespace {
 

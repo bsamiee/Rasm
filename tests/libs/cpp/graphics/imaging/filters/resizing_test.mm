@@ -7,12 +7,9 @@
 #include <cstdint>
 #include <ranges>
 
+#include "graphics/imaging/filters/resizing.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/filters/resizing.h"
-}
 
 namespace imaging {
 

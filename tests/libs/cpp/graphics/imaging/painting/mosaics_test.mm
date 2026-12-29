@@ -13,12 +13,9 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/painting/mosaics.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/painting/mosaics.h"
-}
 
 namespace imaging {
 

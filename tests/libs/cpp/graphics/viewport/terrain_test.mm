@@ -6,16 +6,13 @@
 #include <cmath>
 #include <cstdint>
 
-#include "metal/operation.hxx"
-#include "scene.hxx"
-
-extern "C" {
 #include "graphics/shading/camera.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/terrain.h"
 #include "graphics/viewport/view.h"
 #include "graphics/viewport/visibility.h"
-}
+#include "metal/operation.hxx"
+#include "scene.hxx"
 
 namespace graphics::viewport {
 

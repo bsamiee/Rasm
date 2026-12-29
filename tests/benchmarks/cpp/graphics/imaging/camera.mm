@@ -1,3 +1,5 @@
+#include "graphics/shading/camera.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -10,10 +12,6 @@
 #include <span>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/diffraction.h"
 #include "graphics/imaging/camera/flares.h"
@@ -22,10 +20,10 @@ extern "C" {
 #include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/imaging/camera/sensors.h"
 #include "graphics/imaging/presets.h"
-#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

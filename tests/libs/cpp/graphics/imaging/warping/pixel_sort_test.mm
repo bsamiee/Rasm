@@ -10,11 +10,8 @@
 #include <span>
 #include <vector>
 
-#include "metal/image.hxx"
-
-extern "C" {
 #include "graphics/imaging/warping/pixel_sort.h"
-}
+#include "metal/image.hxx"
 
 namespace imaging {
 namespace {

@@ -9,13 +9,10 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/dispatch.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/surfaces/substances.h"
-}
+#include "testing/tolerance.hxx"
 
 namespace {
 

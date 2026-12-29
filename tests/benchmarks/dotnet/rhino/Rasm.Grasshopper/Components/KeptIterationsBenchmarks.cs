@@ -22,7 +22,7 @@ internal sealed class KeptRail : IDefined<ObjectDefinition> {
 
     private static double Moment(double span, double load) {
         double strip = span / (2 * Strips);
-        return Enumerable.Range(0, Strips).Sum(index => load * ((span / 2d) - ((index + 0.5d) * strip)) * strip);
+        return Enumerable.Range(0, Strips).Sum(index => load * (span / 2d - (index + 0.5d) * strip) * strip);
     }
 }
 

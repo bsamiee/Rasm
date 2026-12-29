@@ -20,16 +20,13 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/masks/chains.hxx"
-#include "metal/operation.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/layers.h"
+#include "graphics/imaging/masks/chains.hxx"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/values.h"
-}
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 namespace {

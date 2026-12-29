@@ -7,15 +7,12 @@
 #include <cstdint>
 #include <vector>
 
-#include "metal/chains.hxx"
-
-extern "C" {
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/values.h"
 #include "graphics/shading/textures.h"
-}
+#include "metal/chains.hxx"
 
 namespace imaging {
 

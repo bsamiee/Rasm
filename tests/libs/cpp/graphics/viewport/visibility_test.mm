@@ -16,15 +16,12 @@
 #include <span>
 #include <vector>
 
-#include "metal/operation.hxx"
-#include "scene.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
 #include "graphics/viewport/visibility.h"
-}
+#include "metal/operation.hxx"
+#include "scene.hxx"
+#include "testing/tolerance.hxx"
 
 namespace graphics::viewport {
 

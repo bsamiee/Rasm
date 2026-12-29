@@ -8,13 +8,10 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/effects/water/drops.h"
 #include "graphics/session/session.h"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
-
-extern "C" {
-#include "graphics/effects/water/drops.h"
-}
 
 namespace effects {
 

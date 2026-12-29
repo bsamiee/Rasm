@@ -12,13 +12,10 @@
 #include <string_view>
 #include <vector>
 
-#include "metal/image.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/color/transfers.h"
-}
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 namespace {

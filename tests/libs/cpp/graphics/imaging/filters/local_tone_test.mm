@@ -9,11 +9,8 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/local_tone.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

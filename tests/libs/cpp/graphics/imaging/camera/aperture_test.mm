@@ -10,11 +10,8 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/image.hxx"
-
-extern "C" {
 #include "graphics/imaging/camera/aperture.h"
-}
+#include "metal/image.hxx"
 
 namespace imaging {
 

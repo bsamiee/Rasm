@@ -13,15 +13,12 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/charts/cells.h"
 #include "graphics/charts/frame.h"
 #include "graphics/charts/series.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
-}
+#include "metal/operation.hxx"
 
 namespace graphics::charts {
 

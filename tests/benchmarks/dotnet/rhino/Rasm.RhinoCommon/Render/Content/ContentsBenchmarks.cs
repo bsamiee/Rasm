@@ -2,7 +2,6 @@ using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Traversals;
 using Rhino.Render;

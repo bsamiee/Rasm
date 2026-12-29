@@ -355,7 +355,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         => Planned(doc, capture, looks, stack, shot).Bind(plan => DeliveryReading.Publish(doc, plan)).Map(static published => published.Files.Map(static file => file.Destination));
 
     private static async Task<Header> HeaderAsync(FilePath file)
-        => Assert.Single(Assert.IsType<TinyEXR.Image>((await ExrFile.LoadFromFileAsync(file.To(), cancellationToken: TestContext.Current.CancellationToken)).Value).Parts).Header;
+        => Assert.Single(Assert.IsType<Image>((await ExrFile.LoadFromFileAsync(file.To(), cancellationToken: TestContext.Current.CancellationToken)).Value).Parts).Header;
 
     private static CameraView? Viewed(Header header)
         => JsonSerializer.Deserialize(Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal)).Data,

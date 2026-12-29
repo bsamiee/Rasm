@@ -12,11 +12,8 @@
 #include <utility>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

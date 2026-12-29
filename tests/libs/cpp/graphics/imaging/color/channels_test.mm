@@ -13,13 +13,10 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/color/channels.h"
 #include "graphics/shading/primitives.h"
 #include "metal/image.hxx"
 #include "testing/tolerance.hxx"
-
-extern "C" {
-#include "graphics/imaging/color/channels.h"
-}
 
 namespace imaging {
 

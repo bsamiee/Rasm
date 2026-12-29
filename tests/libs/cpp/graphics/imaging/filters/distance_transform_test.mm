@@ -8,11 +8,8 @@
 #include <functional>
 #include <ranges>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/distance_transform.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

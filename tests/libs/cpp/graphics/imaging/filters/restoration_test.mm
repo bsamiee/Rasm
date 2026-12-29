@@ -11,12 +11,9 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/imaging/filters/restoration.h"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
-
-extern "C" {
-#include "graphics/imaging/filters/restoration.h"
-}
 
 namespace imaging {
 

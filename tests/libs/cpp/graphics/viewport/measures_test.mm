@@ -8,14 +8,11 @@
 #include <initializer_list>
 #include <vector>
 
-#include "metal/operation.hxx"
-#include "scene.hxx"
-
-extern "C" {
 #include "graphics/viewport/measures.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
-}
+#include "metal/operation.hxx"
+#include "scene.hxx"
 
 namespace graphics::viewport {
 

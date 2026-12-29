@@ -10,13 +10,10 @@
 #include <limits>
 #include <vector>
 
+#include "graphics/effects/ground/weather.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/weather.h"
 #include "metal/operation.hxx"
-
-extern "C" {
-#include "graphics/effects/ground/weather.h"
-}
 
 namespace effects {
 

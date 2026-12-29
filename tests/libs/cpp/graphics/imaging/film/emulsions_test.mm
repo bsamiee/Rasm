@@ -14,15 +14,12 @@
 #include <span>
 #include <vector>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/film/stocks.h"
 #include "graphics/imaging/presets.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

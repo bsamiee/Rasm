@@ -12,17 +12,14 @@
 #include <span>
 #include <vector>
 
-#include "metal/chains.hxx"
-#include "metal/operation.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/values.h"
-}
+#include "metal/chains.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 

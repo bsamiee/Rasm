@@ -11,10 +11,6 @@
 #include <span>
 #include <vector>
 
-#include "metal/runner.hxx"
-#include "workloads.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/layers.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
@@ -23,7 +19,8 @@ extern "C" {
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/values.h"
-}
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 namespace bench::imaging {
 

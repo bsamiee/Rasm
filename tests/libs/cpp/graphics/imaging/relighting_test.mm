@@ -9,13 +9,10 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/relighting.h"
 #include "graphics/shading/light/sources.h"
-}
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 

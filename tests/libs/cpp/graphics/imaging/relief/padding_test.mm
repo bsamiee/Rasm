@@ -6,11 +6,8 @@
 #include <cstdint>
 #include <ranges>
 
-#include "metal/operation.hxx"
-
-extern "C" {
 #include "graphics/imaging/relief/padding.h"
-}
+#include "metal/operation.hxx"
 
 namespace imaging {
 

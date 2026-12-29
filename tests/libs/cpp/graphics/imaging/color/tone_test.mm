@@ -17,15 +17,12 @@
 #include <utility>
 #include <vector>
 
-#include "metal/image.hxx"
-#include "testing/tolerance.hxx"
-
-extern "C" {
 #include "graphics/imaging/color/aces.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/color/spaces.h"
-}
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 namespace {
