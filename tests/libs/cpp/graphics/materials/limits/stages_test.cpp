@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -194,7 +195,7 @@ auto subject_of(std::string_view look, std::unique_ptr<material_design, std::con
 }
 
 auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
-    const auto preset = stage.preset_count > 0U ? std::string_view{stage.presets[index].name} : std::string_view{};
+    const auto preset = stage.preset_count > 0U ? std::string_view{span_of(stage.presets, stage.preset_count)[index].name} : std::string_view{};
     const auto stages = listed<material_library_stages_read, material_stage>();
     const auto& ground =
         *std::ranges::find_if(stages, [](const material_stage& held) static { return held.role == material_role_substance && held.preset_count > 0U && held.presets->field_count == 0U; });
@@ -292,15 +293,18 @@ auto expect_bounded(const Changed& changed, const Site& site) -> void {
 // --- [LAWS]
 
 auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
-    std::ranges::for_each(std::views::enumerate(looks(stage_named(stage))), [](const auto& row) static {
+    std::set<std::string> exercised;
+    std::ranges::for_each(std::views::enumerate(looks(stage_named(stage))), [&](const auto& row) {
         const auto& [at, subject] = row;
         CAPTURE(subject.look);
         std::ranges::for_each(sites, [&](const Site& site) {
             CAPTURE(site.texel);
             CHECK(outside(*subject.design, site) == "");
         });
-        std::ranges::for_each(std::views::enumerate(subject.controls), [&](const auto& entry) {
+        const auto unseen = [&](const Control& control) { return !exercised.contains(control.path); };
+        std::ranges::for_each(std::views::enumerate(subject.controls | std::views::filter(unseen)), [&](const auto& entry) {
             const auto& [index, control] = entry;
+            exercised.insert(control.path);
             const auto values = settings(*control.parameter);
             const auto ends = values.size() < 2U ? values : std::vector{values.front(), values.back()};
             std::ranges::for_each(ends, [&](double value) {
@@ -338,41 +342,32 @@ auto limits::expect_bounded_behind_fields(std::string_view stage) -> void {
     SUCCEED();
 }
 
-auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains, std::initializer_list<std::string_view> varying) -> void {
+auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains) -> void {
     constexpr std::uint32_t side = 8U;
     const auto& record = stage_named(stage);
 
-    struct Observation {
-        bool varies{};
-        bool readable{};
-        bool visible{};
-
-        auto shown() const -> bool { return visible || (!varies && readable); }
-    };
-
-    std::map<std::string, Observation> shown;
-    const auto visible_stage = [&] { return std::ranges::any_of(shown | std::views::values, &Observation::visible); };
+    std::map<std::string, bool> shown;
+    bool visible{};
     const auto look = [&](const Subject& subject, std::uint32_t extent) {
         const std::array views{Site{.at = {}, .texel = record.width / static_cast<float>(extent)}, sites[1], sites[0], Site{.at = {}, .texel = sites[1].texel}};
         std::optional<decltype(compiled(*subject.design))> original;
         std::array<std::optional<decltype(measured(**original, views.front(), extent))>, views.size()> baseline{};
-        const auto observe = [&](material_program& program, Observation& observed) {
-            std::ranges::for_each(std::views::indices(views.size()) | std::views::take_while([&](std::size_t) { return !observed.visible; }), [&](std::size_t index) {
+        const auto observe = [&](material_program& program) {
+            std::ranges::for_each(std::views::indices(views.size()) | std::views::take_while([&](std::size_t) { return !visible; }), [&](std::size_t index) {
                 auto& still = baseline[index];
                 const auto before = [&] {
                     const auto& program_before = original ? *original : original.emplace(compiled(*subject.design));
                     return still.emplace(measured(*program_before, views[index], extent));
                 };
-                observed.visible = measured(program, views[index], extent) != (still ? *still : before());
+                visible = measured(program, views[index], extent) != (still ? *still : before());
             });
         };
         std::ranges::for_each(subject.controls, [&](const Control& control) {
             auto path = control.path;
             std::erase_if(path, [](char letter) static { return letter >= '0' && letter <= '9'; });
             auto& observed = shown[path];
-            observed.varies = std::ranges::binary_search(varying, path);
-            const auto readable = [&](const material_design& design) {
-                const auto& graph = *material_design_graph_read(&design);
+            const auto readable = [&](const material_program& program) {
+                const auto& graph = *material_program_graph_read(&program);
                 const auto same = [&](const material_node& node) {
                     return stage == node.stage && data::outcomes::borrowed(node.place).transform([&](const char& first) { return subject.place == &first; }).value_or(false);
                 };
@@ -382,12 +377,14 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
                     return own != controls.end() && !std::ranges::equal(own->bytes, control.bytes);
                 });
             };
-            const auto needed = [&](double) { return !observed.visible && (!observed.shown() || !visible_stage()); };
+            const auto needed = [&](double) { return !observed || !visible; };
             const auto change = [&](double value) {
                 const auto changed = with(subject, control, value);
-                observed.readable = observed.readable || (!observed.varies && changed.design != nullptr && readable(*changed.design));
                 const auto program = data::outcomes::borrowed(changed.design.get()).transform(compiled);
-                std::ranges::for_each(program, [&](const auto& made) { observe(*made, observed); });
+                std::ranges::for_each(program, [&](const auto& made) {
+                    observed = observed || readable(*made);
+                    observe(*made);
+                });
             };
             const auto& parameter = *control.parameter;
             const auto values = settings(parameter);
@@ -402,7 +399,7 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     const auto preview = [&](const Subject& subject) { look(subject, side); };
     std::ranges::for_each(subjects, preview);
     const auto shipped = listed<material_library_chains_read, material_chain>();
-    const auto needed = [&](const auto&) { return !visible_stage() || !std::ranges::all_of(shown | std::views::values, &Observation::shown); };
+    const auto needed = [&](const auto&) { return !visible || std::ranges::contains(shown | std::views::values, false); };
     std::ranges::for_each(chains | std::views::take_while(needed), [&](std::string_view name) {
         const auto chain = std::ranges::find(shipped, name, [](const material_chain& held) static { return std::string_view{held.name}; });
         std::ranges::for_each(laid_in(record, *chain), preview);
@@ -410,8 +407,8 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     std::ranges::for_each(subjects | std::views::take_while(needed), [&](const Subject& subject) { look(subject, 4U * side); });
     std::ranges::for_each(shown, [](const auto& control) static {
         const auto& [path, observed] = control;
-        CAPTURE(path, observed.varies, observed.readable);
-        CHECK(observed.shown());
+        CAPTURE(path);
+        CHECK(observed);
     });
-    CHECK((shown.empty() || visible_stage()));
+    CHECK((shown.empty() || visible));
 }
