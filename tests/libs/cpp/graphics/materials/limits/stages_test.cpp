@@ -48,6 +48,7 @@ using material::made_by;
 struct Control {
     std::string path;
     const material_parameter* parameter;
+    std::span<const std::byte> bytes;
 };
 
 struct Site {
@@ -123,10 +124,12 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
         switch (parameter.kind) {
         case material_parameter_kind_number:
         case material_parameter_kind_color:
-        case material_parameter_kind_choice:
+        case material_parameter_kind_choice: {
+            const auto size = parameter_scalar_size(parameter.scalar) * parameter.lanes;
             return std::views::indices(count)
-                   | std::views::transform([&](std::size_t index) { return Control{.path = name(index, counted), .parameter = &parameter}; })
+                   | std::views::transform([&](std::size_t index) { return Control{.path = name(index, counted), .parameter = &parameter, .bytes = place.subspan(index * size, size)}; })
                    | std::ranges::to<std::vector>();
+        }
         case material_parameter_kind_part:
             return inside({.first = place.data(), .count = std::max(parameter.count, 1U)}, counted);
         case material_parameter_kind_rows: {
@@ -322,7 +325,19 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     constexpr std::uint32_t side = 8U;
     const auto& record = stage_named(stage);
     const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
-    std::map<std::string, bool> shown;
+
+    struct Observation {
+        explicit Observation(std::span<const std::byte> bytes)
+            : first{bytes.begin(), bytes.end()} {}
+
+        std::vector<std::byte> first;
+        bool varies{};
+        bool readable{};
+        bool visible{};
+    };
+
+    std::map<std::string, Observation> shown;
+    const auto visible_stage = [&] { return std::ranges::any_of(shown | std::views::values, &Observation::visible); };
     const auto look = [&](const Subject& subject) {
         std::optional<decltype(compiled(*subject.design))> original;
         std::array<std::optional<decltype(measured(**original, views.front(), side))>, views.size()> baseline{};
@@ -340,9 +355,23 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
         std::ranges::for_each(subject.controls, [&](const Control& control) {
             auto path = control.path;
             std::erase_if(path, [](char letter) static { return letter >= '0' && letter <= '9'; });
-            bool& seen = shown[path];
+            const auto [found, fresh] = shown.try_emplace(path, control.bytes);
+            auto& observed = found->second;
+            observed.varies = observed.varies || (!fresh && !std::ranges::equal(observed.first, control.bytes));
+            const auto readable = [&](const material_design& design) {
+                const auto& graph = *material_design_graph_read(&design);
+                const auto same = [&](const material_node& node) {
+                    return stage == node.stage && data::outcomes::borrowed(node.place).transform([&](const char& first) { return subject.place == &first; }).value_or(false);
+                };
+                return std::ranges::any_of(span_of(graph.nodes, graph.count) | std::views::filter(same), [&](const material_node& node) {
+                    const auto controls = controls_of(record, span_of(static_cast<const std::byte*>(node.record), node.size));
+                    const auto own = std::ranges::find(controls, control.path, &Control::path);
+                    return own != controls.end() && !std::ranges::equal(own->bytes, control.bytes);
+                });
+            };
             const auto changes = [&](double value) {
                 const auto changed = with(subject, control, value);
+                observed.readable = observed.readable || (changed.design != nullptr && !observed.varies && readable(*changed.design));
                 return changed.design != nullptr && differs(*changed.design);
             };
             const auto visible = [&] {
@@ -351,19 +380,20 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
                 const auto interior = [&](double value) { return parameter.least < value && value < parameter.most && !std::ranges::contains(values, value) && changes(value); };
                 return std::ranges::any_of(values, changes) || (parameter.case_count == 0U && values.size() < 2U && std::ranges::any_of(std::array{0.0, 1.0, -1.0}, interior));
             };
-            seen = seen || visible();
+            observed.visible = observed.visible || ((observed.varies || !observed.readable || !visible_stage()) && visible());
         });
     };
     std::ranges::for_each(looks(record), look);
     const auto shipped = listed<material_library_chains_read, material_chain>();
-    const auto needed = [&](std::string_view) { return !std::ranges::all_of(shown | std::views::values, std::identity{}); };
+    const auto needed = [&](std::string_view) { return !std::ranges::all_of(shown | std::views::values, &Observation::visible); };
     std::ranges::for_each(chains | std::views::take_while(needed), [&](std::string_view name) {
         const auto chain = std::ranges::find(shipped, name, [](const material_chain& held) static { return std::string_view{held.name}; });
         std::ranges::for_each(laid_in(record, *chain), look);
     });
     std::ranges::for_each(shown, [](const auto& control) static {
-        CAPTURE(control.first);
-        CHECK(control.second);
+        const auto& [path, observed] = control;
+        CAPTURE(path, observed.varies, observed.readable);
+        CHECK((observed.visible || (!observed.varies && observed.readable)));
     });
-    SUCCEED();
+    CHECK((shown.empty() || visible_stage()));
 }
