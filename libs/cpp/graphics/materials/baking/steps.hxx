@@ -89,7 +89,7 @@ struct Recorder {
         std::optional<std::uint32_t> condition;
 
         Buffer(std::size_t index, std::optional<scheduling::Range> held, std::optional<std::uint32_t> flag = {})
-            : slot{index}, range{held}, condition{flag} {}
+            : slot{index}, range{std::move(held)}, condition{flag} {}
 
         Buffer(std::size_t index, id<MTLBuffer> _Nullable held, std::optional<std::uint32_t> flag = {})
             : Buffer{index, scheduling::filled(held).transform([](id<MTLBuffer> found) static { return scheduling::Range{.buffer = found}; }), flag} {}
