@@ -44,3 +44,5 @@ extension shading_random_seed {
 }
 
 extension packed_float3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
+
+extension SIMD3<Float> { package init(_ packed: packed_float3) { self.init(packed.x, packed.y, packed.z) } }

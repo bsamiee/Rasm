@@ -1,3 +1,8 @@
+#import <Foundation/NSArray.h>
+#import <Foundation/NSRange.h>
+#import <Foundation/NSString.h>
+#import <Metal/Metal.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -7,14 +12,18 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
+#include "catalog.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/pixel_format.h"
+#include "graphics/materials/processor/layouts.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "library.h"
 #include "library.hxx"
+#include "stage.h"
 
 using data::outcomes::each;
 using graphics::scheduling::Cause;
@@ -36,8 +45,8 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
                : earlier != before.end() && ![(*earlier).functionNames containsObject:layout] ? failure(Cause::invalid, held->name + " already denotes a function in another shader library")
                                                                                               : std::expected<void, Failure>{};
     };
-    const auto formed = listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; }) | std::ranges::to<std::vector>();
-    const auto differs = [&] { return failure(Cause::unsupported, (formed.empty() ? listed.stages : formed).front()->name + ": the listing and shader library use different layouts"); };
+    auto formed = listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; });
+    const auto differs = [&] { return failure(Cause::unsupported, (formed.empty() ? listed.stages.front() : formed.front())->name + ": the listing and shader library use different layouts"); };
     return !listed.stages.empty() && ![holder.functionNames containsObject:layout] ? differs() : each(formed, stage);
 }
 
@@ -45,40 +54,34 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
-    const auto catalog = std::make_shared<Catalog>();
-    const auto described = [&] { return catalog->describe(); };
-    const auto portable = [&] {
-        return each(sources, [&](const material_source& source) { return catalog->read(source).transform([](const Listed&) static {}); }).and_then(described).transform([&] {
-            return std::make_unique<material_library>(catalog, nullptr);
-        });
-    };
-    const auto native = [&](id<MTL4CommandQueue> through) {
+auto opened(Catalog& catalog, id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening)
+    -> std::expected<std::shared_ptr<scheduling::Queue>, Failure> {
+    const auto listing = [&](const material_source& source) { return catalog.read(source); };
+    const auto describe = [&] { return catalog.describe(); };
+    const auto open = [&](id<MTL4CommandQueue> _Nonnull through) {
         const id<MTLDevice> device = through.device;
         std::vector<id<MTLLibrary>> holders{};
+        holders.reserve(sources.size());
         const auto add = [&](const material_source& source) {
             return scheduling::library_of(device, source.shaders).and_then([&](id<MTLLibrary> holder) {
-                return catalog->read(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
+                return listing(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
         };
-        const auto open = [&] {
-            const auto paths = sources
-                               | std::views::transform([](const material_source& source) static { return std::filesystem::path{source.shaders.path != nullptr ? source.shaders.path : ""}; })
-                               | std::ranges::to<std::vector>();
+        return each(sources, add).and_then(describe).and_then([&] {
+            const auto paths =
+                sources | std::views::transform([](const material_source& source) static { return std::filesystem::path{text_of(source.shaders.path)}; }) | std::ranges::to<std::vector>();
             opening.libraries = holders;
             opening.library_paths = paths;
             return scheduling::Queue::open(through, opening);
-        };
-        return each(sources, add).and_then(described).and_then(open).transform([&](std::shared_ptr<scheduling::Queue> held) {
-            return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held)));
         });
     };
-    return queue != nil ? native(queue) : portable();
+    const auto active = scheduling::filled(queue);
+    return active ? open(*active) : each(sources, listing).and_then(describe).transform([] static { return std::shared_ptr<scheduling::Queue>{}; });
 }
 
 auto Library::layouts_of(const scheduling::Queue& queue) -> material_layouts {
     const auto bindings = [&](NSString* name) -> NSArray<id<MTLBinding>>* {
-        const id<MTLLibrary> _Nullable holder = queue.library(std::string{scheduling::text(name)});
+        const id<MTLLibrary> _Nullable holder = queue.library(std::string{text_of(name.UTF8String)});
         return holder != nil ? [holder reflectionForFunctionWithName:name].bindings : @[];
     };
     const auto stride = [](NSArray<id<MTLBinding>>* values, NSUInteger slot) static {

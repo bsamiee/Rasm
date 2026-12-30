@@ -110,7 +110,7 @@ MEANING("Widest opening two neighboring cracks can leave between them, over that
 MEANING("Pieces the shards fall into out to a distance from the blow, counting those that never came") static inline uint32_t field_star_crack_pieces(
     const field_star_crack* _Nonnull star, const float extent) {
     const uint32_t radials = star->radials > 0U ? star->radials : 1U;
-    const float widest = 3.1415927F * __builtin_fminf(field_star_crack_opening(star) / STATIC_CAST(float, radials), field_star_crack_widest);
+    const float widest = 0.5F * math_tau * __builtin_fminf(field_star_crack_opening(star) / STATIC_CAST(float, radials), field_star_crack_widest);
     const float bands = __builtin_logf(__builtin_fmaxf(extent / (__builtin_cosf(widest) * star->first), 1.0F)) / __builtin_logf(star->growth);
     const uint32_t paths = star->forking > 0.0F ? STATIC_CAST(uint32_t, __builtin_powf(3.0F, STATIC_CAST(float, star->forks)) + 0.5F) : 1U;
     return 3U * radials * paths * (STATIC_CAST(uint32_t, bands) + 1U);

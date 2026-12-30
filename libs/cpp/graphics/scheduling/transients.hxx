@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __OBJC__
-#include <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceObjC.h>
 
 #include <bit>
@@ -12,9 +11,6 @@
 #include <memory>
 #include <mutex>
 #endif
-
-#include <Metal/Metal.h>
-#include <objc/objc.h>
 
 #include <algorithm>
 #include <concepts>
@@ -35,6 +31,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "errors.hxx"
+#include "objects.hxx"
 #include "queue.h"
 
 #pragma clang assume_nonnull begin

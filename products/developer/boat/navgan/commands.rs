@@ -5,7 +5,7 @@ use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
 use crate::project::Workspace;
-use crate::state::{Refusal, Requirements, Store};
+use crate::state::{Refusal, Store};
 use crate::{Context, output, system};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -56,8 +56,8 @@ fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, Ap
         let (workspace, definition) = Workspace::open(&ctx.paths, revision).map_err(|error| refused(error, None))?;
         (definition.name == project)
             .then(|| {
-                let requirements = Requirements::from(&definition);
-                Pool::of(ctx, workspace, definition).and_then(|pool| supplied(&pool, lock)).map_err(|error| refused(error, Some(requirements)))
+                let pool = Pool::of(ctx, workspace, definition).map_err(|error| refused(error, None))?;
+                supplied(&pool, lock).map_err(|error| refused(error, Some(pool.requirements)))
             })
             .transpose()
             .map(drop)

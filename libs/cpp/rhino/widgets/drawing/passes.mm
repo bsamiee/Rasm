@@ -124,21 +124,17 @@ auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
 
 // --- [PASSES]
 
-auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
-    return viewport::draw_in_pass(
-        target.pipeline, [&](const viewport::Pass& pass) { return Shaders::on(target.scene, pass).and_then([&](const std::shared_ptr<Shaders>& shaders) { return draw(*shaders, pass); }); });
-}
-
-auto shared_texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
+auto shared_texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes)
+    -> std::expected<id<MTLTexture>, values::Rhino_error> {
     return graphics::scheduling::texture({.device = device}, {.format = format, .extent = MTLSizeMake(width, height, 1U), .usage = MTLTextureUsageShaderRead}, MTLResourceStorageModeShared)
         .transform([&](id<MTLTexture> texture) {
             [texture replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:stride];
             return texture;
         })
-        .value_or(nil);
+        .transform_error(viewport::refusal_of);
 }
 
-auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
+auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const Surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
     return pass.bind(std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [pass.encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
 }
 
@@ -206,7 +202,7 @@ struct Drawing {
                 flush();
                 return all<values::Rhino_error>();
             });
-            return painted ? points : painted;
+            return all(painted, points);
         };
         evaluation.get().points.clear();
         return std::ranges::empty(members) ? all<values::Rhino_error>() : with_depth(target.pipeline, target.shown, draw_on_host);
@@ -228,11 +224,10 @@ private:
         const auto stacked = [&] {
             const Interaction& interaction = reader.list().interaction;
             const auto ghost = interaction.held() == reader.part() && row.ghosted_opacity > 0.0 ? std::optional{fade(resolved, row.ghosted_opacity)} : std::nullopt;
-            const auto focused = interaction.focused == reader.part() ? std::optional{resolved_style_of(reader, style, rhino_style_state_focused, at)} : std::nullopt;
+            const auto focused = interaction.focused.part == reader.part() ? std::optional{resolved_style_of(reader, style, rhino_style_state_focused, at)} : std::nullopt;
             const auto departed = ghost.transform([&](const Resolved_style& outline) { return draw_primitives(reader.at(Source::initial), outline); }).value_or(all<values::Rhino_error>());
             const auto outlined = focused.transform([&](const Resolved_style& ink) { return draw_primitives(reader, ink); }).value_or(all<values::Rhino_error>());
-            const auto painted = draw_primitives(reader, resolved, true);
-            return !departed ? departed : !outlined ? outlined : painted;
+            return all(departed, outlined, draw_primitives(reader, resolved, true));
         };
         return target.shown == viewport::Depth_test::Shown::behind ? obscured() : stacked();
     }
@@ -247,9 +242,7 @@ private:
             flush();
             pipeline.PushModelTransform(pipeline.ModelTransform() * frame.placed(copy));
             const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
-            const auto visible = [&](std::uint32_t index) {
-                return target.shown != viewport::Depth_test::Shown::behind || !is_shape<rhino_field, rhino_burst, rhino_inset, rhino_picture>(reader.rows().primitives[index]);
-            };
+            const auto visible = [&](std::uint32_t index) { return target.shown != viewport::Depth_test::Shown::behind || draws_behind(reader.rows().primitives[index]); };
             const auto paint = [&](std::uint32_t primitive) {
                 const auto submitted = widgets::draw(pass, reader, primitive, copy, resolved);
                 return is_shape<rhino_inset>(reader.rows().primitives[primitive]) ? submitted : all<values::Rhino_error>();
@@ -276,23 +269,22 @@ private:
             return strokes.size() > 1U && transparency > 0.0 && transparency < 1.0 && std::ranges::all_of(strokes, face_only) ? planes() : paint_all(strokes | std::views::filter(visible), paint);
         };
         const auto copies = std::views::indices(reader.placement().copies);
-        const auto pupil = [&] {
-            Resolved_style center = resolved;
-            center.fill = resolved.stroke;
-            center.extent = 0.4 * resolved.extent;
-            center.halo_width = 0.0;
-            return center;
-        };
-        const auto gathered = [&](const Resolved_style& held) {
-            std::ranges::for_each(copies, [&](std::uint32_t copy) {
-                const ON_Xform transform = frame.placed(copy);
-                std::ranges::for_each(facts.points, [&](std::uint32_t primitive) { gather(held, transform * reader.cache(primitive).anchor); });
-            });
-        };
-        const auto center = !facts.points.empty() && faces_eye(reader) ? std::optional{pupil()} : std::nullopt;
         const auto laid = paint_all(copies | std::views::filter([&facts](std::uint32_t copy) { return !facts.strokes_on(copy).empty(); }), draw_strokes);
-        gathered(resolved);
-        std::ranges::for_each(center, gathered);
+        const auto dots = [&](const Resolved_style& style) {
+            const auto placed = [&](std::uint32_t copy) {
+                return facts.points | std::views::transform([&reader, transform = frame.placed(copy)](std::uint32_t primitive) { return transform * reader.cache(primitive).anchor; });
+            };
+            gather(style, copies | std::views::transform(placed) | std::views::join);
+        };
+        const auto points = borrowed(facts.points.empty() || copies.empty() ? nullptr : &resolved);
+        const auto center = points && faces_eye(reader) ? points.transform([](Resolved_style pupil) static {
+            pupil.fill = pupil.stroke;
+            pupil.extent *= 0.4;
+            pupil.halo_width = 0.0;
+            return pupil;
+        })
+                                                        : std::nullopt;
+        std::ranges::for_each(std::views::concat(points, center), dots);
         return laid;
     }
 
@@ -302,7 +294,7 @@ private:
         widgets::draw(target.pipeline, std::span<const ON_3dPoint>{points}, resolved);
     }
 
-    auto gather(const Resolved_style& resolved, const ON_3dPoint& point) -> void {
+    auto gather(const Resolved_style& resolved, std::ranges::input_range auto&& points) -> void {
         const auto colors = [](const Resolved_style& held) static { return std::array{held.fill, held.stroke, held.halo}; };
         const auto sizes = [](const Resolved_style& held) static {
             return std::array{held.width, held.halo_width, held.opacity, held.extent, held.inner, held.dpi, static_cast<double>(held.row.get().point_rotation)};
@@ -310,10 +302,9 @@ private:
         const auto same = [&](const Resolved_style& batched) {
             return batched.row.get().point_style == resolved.row.get().point_style && colors(batched) == colors(resolved) && identical(sizes(batched), sizes(resolved));
         };
-        const auto ended = batch.and_then([&](const Resolved_style& batched) { return same(batched) ? std::nullopt : std::optional{batched}; });
-        std::ranges::for_each(ended, std::bind_front(&Drawing::paint_points, this));
+        std::ranges::for_each(batch | std::views::filter(std::not_fn(same)), std::bind_front(&Drawing::paint_points, this));
         batch = resolved;
-        evaluation.get().points.push_back(point);
+        evaluation.get().points.append_range(points);
     }
 };
 
@@ -343,18 +334,19 @@ auto paint_parts(Scene& state,
     const Selection& selection,
     std::optional<const List&> live = std::nullopt) -> std::expected<void, values::Rhino_error> {
     const bool in_front = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT;
-    const auto reader_of = [&](std::uint32_t part) { return Reader{list, evaluation, part}; };
-    const auto selected = [&](const Reader& reader) { return is_selected(reader, selection); };
-    evaluation.staged.assign_range(parts | std::views::transform(reader_of) | std::views::filter(selected) | std::views::transform([&](const Reader& reader) {
-        return Staged{
-            .style = resolved_style_of(reader, at),
-            .passes = passes_of(in_front, style_of(reader, reader.row().style)),
-            .part = reader.part(),
-            .layer = reader.rows().facts[reader.part()].picture            ? Layer_order::pictures
-                     : reader.row().input.kind == rhino_input_kind_passive ? Layer_order::passive
-                                                                           : Layer_order::active
-        };
-    }));
+    const auto stage = [&](std::uint32_t part) -> std::optional<Staged> {
+        const Reader reader{list, evaluation, part};
+        return is_selected(reader, selection) ? std::optional{Staged{
+                                                    .style = resolved_style_of(reader, at),
+                                                    .passes = passes_of(in_front, style_of(reader, reader.row().style)),
+                                                    .part = reader.part(),
+                                                    .layer = reader.rows().facts[reader.part()].picture            ? Layer_order::pictures
+                                                             : reader.row().input.kind == rhino_input_kind_passive ? Layer_order::passive
+                                                                                                                   : Layer_order::active
+                                                }}
+                                              : std::nullopt;
+    };
+    evaluation.staged.assign_range(parts | std::views::transform(stage) | std::views::join);
     const auto members_of = [&](viewport::Depth_test::Shown pass) {
         const auto in = [pass, &evaluation](Layer_order layer) {
             return evaluation.staged | std::views::filter([pass, layer](const Staged& staged) { return staged.layer == layer && std::ranges::contains(staged.passes, pass); });

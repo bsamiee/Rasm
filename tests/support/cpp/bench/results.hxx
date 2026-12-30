@@ -15,22 +15,8 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace bench {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Call_site {
-    std::vector<std::string> stack;
-    double allocations;
-    double bytes;
-};
-
-struct Note {
-    std::vector<std::string_view> defects{};
-    std::vector<Call_site> sites{};
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,7 +41,8 @@ auto verify(benchmark::State& state, bool holds, std::string_view failure) -> vo
 template <std::formattable<char> Value>
 auto verify(benchmark::State& state, const Value& expected, const Value& actual) -> void {
     record_digest(state, digest(std::format("{}", expected)));
-    verify(state, expected == actual, std::format("expected {}, measured {}", expected, actual));
+    const bool holds = expected == actual;
+    verify(state, holds, holds ? std::string{} : std::format("expected {}, measured {}", expected, actual));
 }
 
 template <typename Value>
@@ -67,7 +54,8 @@ auto verify(benchmark::State& state, Value expected, Value actual) -> void {
 template <std::floating_point Value>
 auto verify(benchmark::State& state, Value expected, Value actual, Value tolerance) -> void {
     record_digest(state, digest(std::format("{}", expected)));
-    verify(state, std::isfinite(expected) && std::abs(actual - expected) <= tolerance, std::format("expected {} within {}, measured {}", expected, tolerance, actual));
+    const bool holds = std::isfinite(expected) && std::isfinite(actual) && std::abs(actual - expected) <= tolerance;
+    verify(state, holds, holds ? std::string{} : std::format("expected {} within {}, measured {}", expected, tolerance, actual));
 }
 
 template <std::formattable<char> Value, std::formattable<char> Error>

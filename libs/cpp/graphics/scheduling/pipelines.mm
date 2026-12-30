@@ -10,11 +10,13 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <set>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -187,9 +189,7 @@ auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> 
         return std::ranges::equal(more | others, fewer | others) && (omissions(more, index) & ~omissions(fewer, index)) == 0U;
     };
     const auto alike = [&](const Function& more, const Function& fewer) { return more.name == fewer.name && covers(more.constants, fewer.constants); };
-    const auto graph = [](const Kernel& kernel) static {
-        return kernel.chain.transform([](const Chain& chain) static { return Chain{.name = chain.name, .steps = {}, .advance = chain.advance, .inputs = chain.inputs}; });
-    };
+    const auto graph = [](const Kernel& kernel) static { return kernel.chain.transform([](const Chain& chain) static { return std::tie(chain.name, chain.advance, chain.inputs); }); };
     const bool constants = covers(held.constants, wanted.constants) || (generalizes(wanted) && held.constants == wanted.general);
     return held.name == wanted.name && held.reachable == wanted.reachable && held.direct == wanted.direct && held.library == wanted.library && constants && graph(held) == graph(wanted)
            && held.raster == wanted.raster && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
@@ -431,10 +431,9 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
     called.erase(Function{});
     const auto specialized = [&](const Function& step) {
         const auto named = [&] {
-            const auto base = std::format("f{}_{}", step.constants.size(), step.name);
-            const auto symbol = std::ranges::fold_left(step.constants, base, [](const std::string& held, const Constant& constant) static {
-                return std::format("{}_{}_{}_{:x}", held, constant.index, std::to_underlying(constant.type), constant.value);
-            });
+            auto symbol = std::format("f{}_{}", step.constants.size(), step.name);
+            std::ranges::for_each(
+                step.constants, [&](const Constant& constant) { std::format_to(std::back_inserter(symbol), "_{}_{}_{:x}", constant.index, std::to_underlying(constant.type), constant.value); });
             const auto unused = [&] {
                 const auto lengths = called | std::views::transform([](const Function& other) static { return other.constants.empty() ? other.name.size() : 0UZ; });
                 const auto longest = std::max(chain.name.size(), std::ranges::max(lengths));
@@ -448,13 +447,12 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
         const auto node = [](const std::string& name, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
             return [[MTLFunctionStitchingFunctionNode alloc] initWithName:string_of(name) arguments:arguments controlDependencies:@[]];
         };
-        const auto inputs = std::views::indices(chain.inputs)
-                            | std::views::transform([](std::uint32_t at) static -> id<MTLFunctionStitchingNode> { return [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:at]; })
-                            | std::ranges::to<std::vector>();
+        NSMutableArray<id<MTLFunctionStitchingNode>>* const inputs = [NSMutableArray arrayWithCapacity:chain.inputs];
+        std::ranges::for_each(std::views::indices(chain.inputs), [&](std::uint32_t index) { [inputs addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:index]]; });
         const auto call = [&](const Function& step, id<MTLFunctionStitchingNode> carried, id<MTLFunctionStitchingNode> record) {
-            NSMutableArray<id<MTLFunctionStitchingNode>>* const arguments = [NSMutableArray arrayWithObject:carried];
-            std::ranges::for_each(std::span{inputs}.subspan(1U, inputs.size() - 2U), [&](id<MTLFunctionStitchingNode> shared) { [arguments addObject:shared]; });
-            [arguments addObject:record];
+            NSMutableArray<id<MTLFunctionStitchingNode>>* const arguments = [inputs mutableCopy];
+            arguments[0] = carried;
+            arguments[chain.inputs - 1U] = record;
             return node(specialized(step), arguments);
         };
         struct Link {
@@ -470,7 +468,7 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
             };
             return chain.advance.empty() ? record : moved();
         };
-        const Link first{.output = call(chain.steps.front(), inputs.front(), inputs.back()), .record = inputs.back()};
+        const Link first{.output = call(chain.steps.front(), inputs[0], inputs[chain.inputs - 1U]), .record = inputs[chain.inputs - 1U]};
         const auto last = std::ranges::fold_left(chain.steps | std::views::drop(1U), first, [&](const Link& held, const Function& step) {
             [nodes addObject:held.output];
             const auto record = advanced(held.record);
@@ -588,11 +586,12 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     std::ranges::for_each(kernels | std::views::filter(claimed), start);
 }
 
-auto Pipelines::built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure> {
+auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, bool preparing) -> std::expected<void, Failure> {
     begin(kernels);
     const auto compilation = compilation_;
+    const auto enough = [&](const Kernel& kernel) { return (!preparing || kernel.omitted) && compilation->usable(kernel); };
     std::unique_lock held{compilation->lock};
-    const auto finished = [&] { return std::ranges::all_of(kernels, [&](const Kernel& kernel) { return !compilation->pending.contains(kernel) || std::invoke(enough, *compilation, kernel); }); };
+    const auto finished = [&] { return std::ranges::all_of(kernels, [&](const Kernel& kernel) { return !compilation->pending.contains(kernel) || enough(kernel); }); };
     const auto wait = [&](std::monostate asked) -> std::expected<std::optional<std::monostate>, Failure> {
         const bool done = compilation->finished.wait_for(held, std::chrono::duration<double>{scheduling_pace_shared.command}, finished);
         return !done && stopped(cancelled) ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
@@ -600,17 +599,9 @@ auto Pipelines::built(std::span<const Kernel> kernels, std::optional<const std::
     };
     const auto outcome = [&](const Kernel& kernel) -> std::expected<void, Failure> {
         const auto refusal = compilation->refused.find(kernel);
-        return refusal != compilation->refused.end() && !std::invoke(enough, *compilation, kernel) ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
+        return refusal != compilation->refused.end() && !enough(kernel) ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
     };
     return data::outcomes::iterate(std::monostate{}, wait).and_then([&](std::monostate) { return data::outcomes::each(kernels, outcome); });
-}
-
-auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
-    return built(kernels, cancelled, [](const Compilation& compilation, const Kernel& kernel) static { return compilation.usable(kernel).has_value(); });
-}
-
-auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
-    return built(kernels, cancelled, [](const Compilation& compilation, const Kernel& kernel) static { return kernel.omitted && compilation.usable(kernel).has_value(); });
 }
 
 auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) const -> std::expected<MTLRenderPipelineDescriptor*, Failure> {

@@ -19,7 +19,7 @@ namespace data::outcomes {
 template <typename Error>
     requires(!std::invocable<Error>)
 constexpr auto require(bool holds, Error refusal) noexcept(std::is_nothrow_move_constructible_v<Error>) -> std::expected<void, Error> {
-    return holds ? std::expected<void, Error>{} : std::unexpected{std::move(refusal)};
+    return holds ? std::expected<void, Error>{} : std::expected<void, Error>{std::unexpect, std::move(refusal)};
 }
 
 template <std::invocable Otherwise, typename Error = std::remove_cvref_t<decltype(std::declval<std::invoke_result_t<Otherwise>>().error())>>
@@ -38,7 +38,7 @@ constexpr auto filled(Out seed, Error refusal, Fill fill) -> std::expected<Out, 
 template <typename Value, typename Error, typename Held = std::conditional_t<std::is_reference_v<Value>, std::reference_wrapper<std::remove_reference_t<Value>>, Value>>
     requires(!std::invocable<Error>)
 constexpr auto present(std::optional<Value> found, Error refusal) noexcept(std::is_nothrow_move_constructible_v<Held> && std::is_nothrow_move_constructible_v<Error>) -> std::expected<Held, Error> {
-    return found ? std::expected<Held, Error>{std::in_place, *std::move(found)} : std::unexpected{std::move(refusal)};
+    return found ? std::expected<Held, Error>{std::in_place, *std::move(found)} : std::expected<Held, Error>{std::unexpect, std::move(refusal)};
 }
 
 template <typename Value, std::invocable Otherwise, Outcome Result = std::remove_cvref_t<std::invoke_result_t<Otherwise>>>
@@ -47,9 +47,9 @@ constexpr auto present(std::optional<Value> found, Otherwise otherwise) -> Resul
     return found ? Result{std::in_place, *std::move(found)} : std::invoke(std::move(otherwise));
 }
 
-template <typename Value, typename Error>
-constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Error refusal) noexcept(std::is_nothrow_move_constructible_v<Error>) -> std::expected<std::reference_wrapper<Value>, Error> {
-    return present(borrowed(found), std::move(refusal));
+template <typename Value, typename Otherwise>
+constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Otherwise otherwise) noexcept(noexcept(present(borrowed(found), std::move(otherwise)))) {
+    return present(borrowed(found), std::move(otherwise));
 }
 
 template <typename Given, typename Decode, Outcome Decoded = std::invoke_result_t<Decode&, decltype(*std::declval<const std::optional<Given>&>())>, typename Value = Decoded::value_type>

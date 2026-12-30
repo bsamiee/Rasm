@@ -11,10 +11,12 @@
 #include <memory>
 #include <ranges>
 #include <set>
-#include <utility>
 
 #include "geometry.hxx"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
 #include "rhino/modeling/meshes.h"
+#include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
@@ -43,29 +45,16 @@ struct Boolean_answer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto box_mesh(const ON_BoundingBox& box) -> std::unique_ptr<ON_Mesh> {
-    auto corners = test::box_corners(box);
-    return std::unique_ptr<ON_Mesh>{RhinoMeshBox(corners.data(), 1, 1, 1)};
-}
-
 auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mesh_boolean_kind kind, rhino_cancellation cancellation = {}) -> Boolean_answer {
-    const auto lower_mesh = box_mesh(lower);
-    const auto upper_mesh = box_mesh(upper);
+    const auto lower_mesh = test::box_mesh(lower);
+    const auto upper_mesh = test::box_mesh(upper);
     const ON_Geometry* const first = lower_mesh.get();
     const ON_Geometry* const second = upper_mesh.get();
     const rhino_mesh_boolean request{
         .first = &first, .first_count = 1U, .second = &second, .second_count = 1U, .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .kind = kind, .cancellation = cancellation
     };
     Boolean_answer answer;
-    const rhino_rows pieces{.context = &answer, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
-                                const auto extent = static_cast<std::ptrdiff_t>(count);
-                                const auto made = std::views::zip(std::views::counted(static_cast<const rhino_mesh_boolean_result*>(rows), extent), std::views::counted(geometry, extent));
-                                std::ranges::for_each(made, [context](auto&& piece) {
-                                    auto& [row, slot] = piece;
-                                    static_cast<Boolean_answer*>(context)->take(row, std::unique_ptr<ON_Geometry>{std::exchange(slot, nullptr)});
-                                });
-                                return rhino_status_done;
-                            }};
+    const auto pieces = test::taking_geometry<rhino_mesh_boolean_result>(answer);
     answer.status = rhino_mesh_boolean_create(&request, &answer.outcome, pieces, test::counting_rows(answer.publications), {});
     return answer;
 }

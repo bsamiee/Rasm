@@ -12,7 +12,6 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino/widgets/lists/display_lists.h"
 #include "rhino_host/headless_document.hxx"
 #include "rhino_host/library_session.hxx"
 
@@ -22,8 +21,7 @@ namespace {
 
 auto register_list(const test::Library_session& library) -> test::Display_list_registration {
     REQUIRE(library.opened == rhino_status_done);
-    auto added =
-        test::Display_list_registration::add(library.ownership, {.pools = {}, .scale = 1.0, .singular = {}, .plural = {}, .frame = {}, .presence = rhino_presence_flags_none, .alternate = 0U});
+    auto added = test::Display_list_registration::add(library);
     REQUIRE(added.has_value());
     return *std::move(added);
 }

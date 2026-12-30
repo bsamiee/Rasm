@@ -1,5 +1,3 @@
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -19,20 +17,20 @@ namespace bench::imaging {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array<std::int64_t, 3> moments{4, 11, 20};
+const std::array dirt{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust};
+const std::array scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
+const std::array mold{imaging_film_marks_mold};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto photographed(const benchmark::State&, float wear, std::span<const imaging_film_marks> marks, std::span<const imaging_film_marks> dirt) -> Work {
+auto photographed(Extent, float wear, std::span<const imaging_film_marks> marks) -> Work {
     auto damage = imaging_film_damage_print;
     damage.marking.amount = wear;
     return {
         .plan =
             {imaging_film_plan,
                 damage,
-                [marks, dirt](const imaging_film_damage& held) {
+                [marks](const imaging_film_damage& held) {
                     constexpr packed_float3 grain{.x = 1.0F, .y = 1.0F, .z = 1.0F};
                     const bool worn = held.marking.amount > 0.0F;
                     return imaging_film_photograph{
@@ -54,11 +52,11 @@ auto photographed(const benchmark::State&, float wear, std::span<const imaging_f
     };
 }
 
-auto burnt(const benchmark::State& state) -> Work {
-    const auto [width, height] = extent_of(state);
+auto burnt(Extent extent, std::int64_t seconds) -> Work {
+    const auto [width, height] = extent;
     const auto lit = [](std::uint32_t x, std::uint32_t y) static { return x / 160U % 3U == 1U && y / 160U % 3U == 1U ? Texel::of(0.6F, 0.55F, 0.4F) : Texel::of(0.004F, 0.003F, 0.006F); };
     return {
-        .plan = {imaging_film_burn_plan, imaging_film_burning_shown(imaging_film_burn_stuck_frame, {}, imaging_film_gauge_super8, width, height, static_cast<double>(state.range(2)))},
+        .plan = {imaging_film_burn_plan, imaging_film_burning_shown(imaging_film_burn_stuck_frame, {}, imaging_film_gauge_super8, width, height, static_cast<double>(seconds))},
         .given = {{.role = imaging_film_burn_role_picture, .content = lit}},
         .wanted = imaging_film_burn_role_transmitted,
         .expected = [](std::span<const Texel> texels) static { return varied(texels) && std::ranges::any_of(texels, [](const Texel& texel) static { return texel.lanes[0] > _Float16{0.3F}; }); }
@@ -70,15 +68,14 @@ auto burnt(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_film() -> void {
-    const std::array scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
-    const auto add = [](std::string_view name, float wear, const auto& marks) static {
-        register_plan(std::format("imaging/film/{}", name), std::bind_back(photographed, wear, marks, std::array{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust}), frame);
+    const auto add = [](std::string_view name, float wear, std::span<const imaging_film_marks> marks = {}) static {
+        register_plan(std::format("imaging/film/{}", name), std::bind_back(photographed, wear, marks), frame);
     };
-    add("clean", 0.0F, std::array<imaging_film_marks, 0>{});
+    add("clean", 0.0F);
     add("worn", 1.0F, scattered);
     add("crowded", 10.0F, scattered);
-    add("moldy", 4.0F, std::array{imaging_film_marks_mold});
-    register_plan("imaging/film/burn", burnt, frame, Parameter{.name = "seconds", .values = moments});
+    add("moldy", 4.0F, mold);
+    register_plan("imaging/film/burn", burnt, frame, Parameter{.name = "seconds", .values = {4, 11, 20}});
 }
 
 }

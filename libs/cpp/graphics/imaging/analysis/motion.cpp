@@ -95,7 +95,7 @@ auto descended(Plan& plan, const imaging_flow& flow, Levels levels, const Levele
         const auto halvings = levels.coarsest - (sweep / 2U);
         const auto content = level_of(plan.picture(scheduling_format_rgba32_float), halvings);
         const auto output = plan.scratch(content);
-        plan.add({.function = "imaging_flow_match", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = 166.0F + (25.0F * static_cast<float>(flow.steps))},
+        plan.add(Plan::spread_over({.function = "imaging_flow_match", .weight = 166.0F + (25.0F * static_cast<float>(flow.steps))}, content),
             {texture(0U, output, scheduling_access_written), level_read(1U, reference, halvings), level_read(2U, target, halvings), texture(3U, coarse)},
             {.records = {Record{flow}}});
         return output;
@@ -126,7 +126,7 @@ auto found(Plan& plan, const imaging_flow& flow, const std::array<Resource, 2>& 
 auto planned(const imaging_flow& flow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(flow).transform([&] {
         Plan plan{request, imaging_flow_role_forward};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const auto [forward, backward] = found(plan, flow, {plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)}, request);
         plan.deliver(imaging_flow_role_forward, forward);
         plan.deliver(imaging_flow_role_backward, backward);
@@ -137,7 +137,7 @@ auto planned(const imaging_flow& flow, const scheduling_request& request) -> std
 // --- [FRAMES]
 
 auto moving(Plan& plan, const imaging_frame_between& between, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> std::array<Moving, 2> {
-    const auto any = any_size(plan.picture(scheduling_format_any));
+    const auto any = any_size(plan.picture());
     const auto forward = Moving{.motion = plan.supplied(imaging_flow_role_forward, any), .field = between.forward};
     const auto backward = Moving{.motion = plan.supplied(imaging_flow_role_backward, any), .field = between.backward};
     const auto measured = [&] {
@@ -154,7 +154,7 @@ auto moving(Plan& plan, const imaging_frame_between& between, const std::array<R
 auto planned(const imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(between.flow).and_then([&] { return within_limits(between, between.moment, between.interval); }).transform([&] {
         Plan plan{request, imaging_flow_role_picture};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
         const auto [first, second] = moving(plan, between, pictures, request);
         const auto reach = between.flow.reach * static_cast<float>(std::min(request.width, request.height));
@@ -177,7 +177,7 @@ auto planned(const imaging_frame_between& between, const scheduling_request& req
 auto planned(const imaging_motion_stack& stack, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(stack, stack.count).transform([&] {
         Plan plan{request, imaging_motion_role_joined};
-        const auto motion = any_size(plan.picture(scheduling_format_any));
+        const auto motion = any_size(plan.picture());
         plan.output({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},
             as_role(imaging_motion_role_joined, plan.picture(scheduling_format_rgba32_float)),
             {.resources = std::views::indices(stack.count) | std::views::transform([&](std::uint32_t layer) {

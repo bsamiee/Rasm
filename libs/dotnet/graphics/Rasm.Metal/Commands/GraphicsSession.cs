@@ -38,7 +38,11 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         void* error = null;
         void** told = &error;
         return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(error: null, typeof(NativeMethods))
-            .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
+            .Bind(_ => {
+                scheduling_status status = NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told);
+                GC.KeepAlive(queue);
+                return status.Answered(*told, nameof(IMTL4CommandQueue));
+            })
             .Map(_ => new GraphicsSession(*opened));
     }
 
@@ -59,10 +63,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             using PinnedMemory pins = new();
             Seq<PlannedResource> resources = read + written;
             graphics_resource[] roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
+            Option<IMTLResource>[] given = new Option<IMTLResource>[roles.Length];
             foreach (PlannedResource resource in resources)
-                roles[resource.Role] = new() {
-                    @object = (void*)resource.Object.Map(static held => (nint)held.Handle).IfNone(0), offset = resource.Offset, version = resource.Version,
-                };
+                ignore(resource.Object.Iter(held => {
+                    given[resource.Role] = resource.Object;
+                    roles[resource.Role] = new() { @object = (void*)(nint)held.Handle, offset = resource.Offset, version = resource.Version };
+                }));
             graphics_operation stated = new() {
                 planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
                 record = (void*)operation.Record(pins), shaders = shaders, stream = frames,
@@ -71,15 +77,15 @@ internal sealed unsafe class GraphicsSession : IDisposable {
                 reached = (void**)pins.Of<nint>(reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)reached.Count,
             };
             graphics_operation* call = &stated;
-            try {
-                return Write().BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
-                        ? Prepare().Bind(_ => Write()) : error)
-                    .Map(_ => toHashMap(written.Choose(resource => (resource.Object || Optional(Runtime.GetINativeObject<IMTLResource>((nint)roles[resource.Role].@object, owns: true))
-                        .Map(stream.Resources.Hold)).Map(held => (resource.Role, held)))));
-            } finally {
-                GC.KeepAlive(resources);
-                GC.KeepAlive(reached);
-            }
+            Fin<Unit> recorded = Write().BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
+                ? Prepare().Bind(_ => Write()) : error);
+            GC.KeepAlive(reached);
+            return recorded.Map(_ => {
+                for (int i = 0; i < roles.Length; i++)
+                    if (given[i].IsNone && roles[i].@object is not null)
+                        given[i] = Optional(Runtime.GetINativeObject<IMTLResource>((nint)roles[i].@object, owns: true)).Map(stream.Resources.Hold);
+                return toHashMap(written.Choose(resource => given[resource.Role].Map(held => (resource.Role, held))));
+            });
 
             Fin<Unit> Write() => Written(stream, operation.Name, (commands, retained, error) => NativeMethods.graphics_session_record(session, call, 1u, commands, retained, error));
 

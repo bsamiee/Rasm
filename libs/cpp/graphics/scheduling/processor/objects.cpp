@@ -1,4 +1,4 @@
-#include <Metal/Metal.h>
+#include "metal/objects.hxx"
 
 #include <algorithm>
 #include <array>
@@ -53,8 +53,10 @@ auto level_of(const shading_texture_memory& memory) -> Image_level {
 
 struct By_memory {
     static auto operator()(const shading_texture_memory& left, const shading_texture_memory& right) -> bool {
-        return std::tie(left.first, left.row, left.slice, left.width, left.height, left.depth, left.pictures, left.lanes, left.scalar)
-               < std::tie(right.first, right.row, right.slice, right.width, right.height, right.depth, right.pictures, right.lanes, right.scalar);
+        const auto layout = [](const shading_texture_memory& item) static {
+            return std::tie(item.first, item.row, item.slice, item.width, item.height, item.depth, item.pictures, item.lanes, item.scalar);
+        };
+        return layout(left) < layout(right);
     }
 };
 
@@ -115,6 +117,10 @@ auto MTLDevice::shared() -> id<MTLDevice> {
 
 MTLLibrary::~MTLLibrary() = default;
 
+MTLComputePipelineState::~MTLComputePipelineState() = default;
+
+MTL4CommandQueue::~MTL4CommandQueue() = default;
+
 // --- [ALLOCATIONS]
 
 auto MTLAllocation::occupied() const -> Occupied { return {}; }
@@ -149,9 +155,9 @@ auto MTLTexture::pixelFormat() const -> MTLPixelFormat { return static_cast<MTLP
 auto MTLTexture::allocatedSize() const -> std::uint64_t { return std::ranges::fold_left(levels_ | std::views::transform(&Image_level::bytes), std::uint64_t{}, std::plus{}); }
 
 auto MTLTexture::occupied() const -> Occupied {
-    const auto& [first, row, slice, width, height, depth] = levels_.front();
-    const auto across = std::size_t{width} * image_.lanes * graphics::emulation::scalar_size(image_.scalar);
-    return {.first = static_cast<const std::byte*>(first), .length = (depth - 1U) * slice + (height - 1U) * row + across, .row = row, .width = across};
+    const auto& level = levels_.front();
+    const auto across = std::size_t{level.width} * image_.lanes * graphics::emulation::scalar_size(image_.scalar);
+    return {.first = static_cast<const std::byte*>(level.first), .length = level.occupied(across), .row = level.row, .width = across};
 }
 
 auto MTLTexture::gpuResourceID() -> MTLResourceID {

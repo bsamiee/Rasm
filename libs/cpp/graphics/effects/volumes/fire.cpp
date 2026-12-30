@@ -29,7 +29,7 @@ auto planned(const effect_flame_picture& flame, const scheduling_request& reques
             Plan plan{request, effect_flame_picture_role_picture};
             const auto glow = plan.supplied(effect_flame_picture_role_glow, scheduling::standing_whole(scheduling::plane(scheduling_format_any, 0U, 0U)));
             plan.output({.function = "effect_flame_drawn", .weight = static_cast<float>(flame.slices)},
-                scheduling::as_role(effect_flame_picture_role_picture, plan.picture(scheduling_format_any)),
+                scheduling::as_role(effect_flame_picture_role_picture, plan.picture()),
                 {.records = {Record{flame}}, .handles = {{.record = 0U, .offset = offsetof(effect_flame_picture, glow), .texture = glow}}, .reach = {scheduling::Reach{}}});
             return plan;
         });

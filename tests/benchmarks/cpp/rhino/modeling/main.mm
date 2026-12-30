@@ -2,7 +2,6 @@
 #include <benchmark/state.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -10,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -31,6 +31,7 @@
 #include "rhino/modeling/meshes.h"
 #include "rhino/modeling/morphs.h"
 #include "rhino/modeling/subds.h"
+#include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/runtime.hxx"
 
 using data::outcomes::require;
@@ -59,23 +60,17 @@ struct Caged_morph {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto corners_of(const ON_BoundingBox& box) -> std::array<ON_3dPoint, 8> {
-    return {box.Corner(0, 0, 0), box.Corner(1, 0, 0), box.Corner(1, 1, 0), box.Corner(0, 1, 0), box.Corner(0, 0, 1), box.Corner(1, 0, 1), box.Corner(1, 1, 1), box.Corner(0, 1, 1)};
-}
-
-auto box_mesh(const ON_BoundingBox& box) -> std::unique_ptr<const ON_Mesh> {
-    auto corners = corners_of(box);
-    return std::unique_ptr<const ON_Mesh>{RhinoMeshBox(corners.data(), 1, 1, 1)};
-}
-
 auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> auto& work) -> rhino_status {
     const auto workers = static_cast<std::size_t>(state.range(0));
     std::vector statuses(workers, rhino_status_done);
     const auto run = [&](std::size_t worker) {
-        statuses[worker] = std::ranges::max(std::views::iota(worker, piece_count) | std::views::stride(workers) | std::views::transform(std::cref(work)) | std::ranges::to<std::vector>());
+        const auto pieces = std::views::iota(worker, piece_count) | std::views::stride(std::ssize(statuses));
+        statuses[worker] = std::ranges::fold_left(pieces, rhino_status_done, [&](rhino_status status, std::size_t index) { return std::max(status, work(index)); });
     };
     const auto spread = [&] {
-        const auto others = std::views::iota(1UZ, workers) | std::views::transform([&run](std::size_t worker) { return std::jthread{std::cref(run), worker}; }) | std::ranges::to<std::vector>();
+        std::vector<std::jthread> others;
+        others.reserve(workers - 1UZ);
+        std::ranges::for_each(std::views::iota(1UZ, workers), [&](std::size_t worker) { others.emplace_back(std::cref(run), worker); });
         run(0UZ);
     };
     return measure(state, [&] {
@@ -95,8 +90,8 @@ auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string
     };
     return require(ON_GetCageXform(cage, control.m_nurbs_cage0), rhino::values::Rhino_error::invalid)
         .and_then([&] {
-            return data::outcomes::each(std::views::indices(cage.CVCount()), [&](int index) {
-                const auto [r, s, t] = std::array{index % cage_order, index / cage_order % cage_order, index / cage_order / cage_order};
+            return data::outcomes::each(test::cage_indices(cage), [&](const auto& indices) {
+                const auto& [r, s, t] = indices;
                 ON_3dPoint point;
                 const bool held = cage.GetCV(r, s, t, point);
                 const auto jitter = [&engine] { return std::uniform_real_distribution<>{-1.0, 1.0}(engine); };
@@ -104,7 +99,7 @@ auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string
             });
         })
         .and_then([&] {
-            const rhino_morph_definition definition{.kind = rhino_morph_kind_control, .reserved = 0U, .source = {.control = &control}};
+            const rhino_morph_definition definition{.kind = rhino_morph_kind_control, .source = {.control = &control}};
             Caged_morph made{.cage = cage, .world_to_parameter = control.m_nurbs_cage0, .morph = nullptr};
             const auto status = rhino_morph_create(&definition, 1U, std::out_ptr(made.morph));
             return rhino::values::outcome_of(status).transform([&made] { return std::move(made); });
@@ -157,7 +152,7 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         });
         flat.ComputeVertexNormals();
         ON_Mesh moved{flat};
-        constexpr rhino_morph_settings settings{.tolerance = 0.001, .preserve_structure = false, .quick_preview = false, .reserved = {}};
+        constexpr rhino_morph_settings settings{.tolerance = 0.001};
         return measured(
             state, [&] { return rhino_morph_apply(caged.morph.get(), settings, &moved, nullptr, 0U); }, [&] { moved = flat; })
             .transform([&] { return std::ranges::count_if(std::views::indices(count), [&](int index) { return caged.places(flat.Vertex(index), moved.Vertex(index)); }); });
@@ -171,26 +166,15 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         const auto course = index / 8U;
         return ON_3dPoint{225.0 * static_cast<double>(index % 8U), 0.0, 75.0 * static_cast<double>(course)};
     });
-    const auto bricks = origins | std::views::transform([&brick](const ON_3dPoint& origin) { return box_mesh(ON_BoundingBox{origin, origin + brick}); }) | std::ranges::to<std::vector>();
+    const auto bricks = origins | std::views::transform([&brick](const ON_3dPoint& origin) { return test::box_mesh(ON_BoundingBox{origin, origin + brick}); }) | std::ranges::to<std::vector>();
     const auto openings =
-        origins | std::views::transform([&brick](const ON_3dPoint& origin) { return box_mesh(ON_BoundingBox{origin + 0.5 * brick, origin + 1.5 * brick}); }) | std::ranges::to<std::vector>();
+        origins | std::views::transform([&brick](const ON_3dPoint& origin) { return test::box_mesh(ON_BoundingBox{origin + 0.5 * brick, origin + 1.5 * brick}); }) | std::ranges::to<std::vector>();
     std::vector<std::unique_ptr<ON_Geometry>> cuts(piece_count);
     const auto cut = [&](std::size_t index) {
         const ON_Geometry* const solid = bricks[index].get();
         const ON_Geometry* const opening = openings[index].get();
         const rhino_mesh_boolean request{
-            .first = &solid,
-            .first_count = 1U,
-            .second = &opening,
-            .second_count = 1U,
-            .tolerance = 1.0e-6,
-            .overlap_tolerance = 1.0e-6,
-            .kind = rhino_mesh_boolean_kind_difference,
-            .completes_open_cuts = false,
-            .resolves_self_intersections = false,
-            .reserved = {},
-            .cancellation = {},
-            .share = nullptr
+            .first = &solid, .first_count = 1U, .second = &opening, .second_count = 1U, .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .kind = rhino_mesh_boolean_kind_difference
         };
         const rhino_rows receiver{.context = &cuts[index], .receive = [](void* context, const void*, std::size_t count, ON_Geometry** geometry) static {
                                       static_cast<std::unique_ptr<ON_Geometry>*>(context)->reset(count == 1U ? std::exchange(*geometry, nullptr) : nullptr);
@@ -210,22 +194,12 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
 }
 
 [[gnu::aligned(128)]] auto subd_copies(benchmark::State& state) -> void {
-    const auto corners = corners_of(ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 1.0}});
+    const auto corners = test::box_corners(ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 1.0}});
     ON_SubD shared;
     const bool made = ON_SubD::CreateSubDBox(corners.data(), ON_SubDEdgeTag::Crease, faces_per_side, faces_per_side, faces_per_side, &shared) != nullptr;
     const rhino_subd_edit edit{
         .kind = rhino_subd_edit_kind_symmetry,
-        .reserved = 0U,
-        .parameters =
-            {.symmetry =
-                    {.mirror = rhino::values::plane_record(ON_Plane{ON_3dPoint{0.5, 0.5, 0.5}, ON_3dVector::XAxis}),
-                        .axis = {},
-                        .kind = rhino_subd_symmetry_kind_reflect,
-                        .rotations = 0U,
-                        .world = false,
-                        .reserved = {}}},
-        .components = nullptr,
-        .count = 0U
+        .parameters = {.symmetry = {.mirror = rhino::values::plane_record(ON_Plane{ON_3dPoint{0.5, 0.5, 0.5}, ON_3dVector::XAxis}), .kind = rhino_subd_symmetry_kind_reflect}}
     };
     std::mutex copying;
     std::vector<std::unique_ptr<ON_SubD>> copies(piece_count);

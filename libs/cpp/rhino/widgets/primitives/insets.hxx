@@ -1,7 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-
 #include <array>
 #include <expected>
 #include <optional>
@@ -15,7 +13,6 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Candidate;
 struct Draw_pass;
 class Reader;
 struct Resolved_style;

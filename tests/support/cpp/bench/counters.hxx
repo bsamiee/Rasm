@@ -14,8 +14,6 @@ inline constexpr double uncounted = std::numeric_limits<double>::quiet_NaN();
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Counters {
-    double iterations{uncounted};
-
     double instructions{uncounted};
     double cycles{uncounted};
     double performance_cycles{uncounted};

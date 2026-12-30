@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
 #include <metal_stdlib>
+#include <numeric>
+#include <type_traits>
 
 namespace metal {
 
@@ -11,28 +14,28 @@ namespace emulation {
 template <bool Signed, int... Bits>
 struct Packing {
     static constexpr int count = sizeof...(Bits);
-    static constexpr int bits[]{Bits...};
+    static constexpr std::array bits{Bits...};
+    static constexpr auto shifts = [] {
+        std::array<int, count> offsets{};
+        std::exclusive_scan(bits.begin(), bits.end(), offsets.begin(), 0);
+        return offsets;
+    }();
 
     static constexpr auto full(const int at) -> float { return float((1U << (bits[at] - int(Signed))) - 1U); }
 
     static constexpr auto packed(const vec<float, count> value) -> uint {
-        uint code = 0U;
-        int shift = 0;
-        for (int at = 0; at < count; shift += bits[at++]) {
-            const float lane = __builtin_fminf(__builtin_fmaxf(value.lanes[at], Signed ? -1.0F : 0.0F), 1.0F);
-            code |= (uint(int(__builtin_rintf(lane * full(at)))) & ((1U << bits[at]) - 1U)) << shift;
-        }
-        return code;
+        const auto part = [&](const int at) {
+            const float lane = __builtin_fminf(__builtin_fmaxf(value[at], Signed ? -1.0F : 0.0F), 1.0F);
+            return insert_bits(0U, uint(int(__builtin_rintf(lane * full(at)))), shifts[at], bits[at]);
+        };
+        return indexed<count>([&](const auto... at) { return (part(at) | ...); });
     }
 
     static constexpr auto unpacked(const uint code) -> vec<float, count> {
-        vec<float, count> value;
-        int shift = 0;
-        for (int at = 0; at < count; shift += bits[at++]) {
-            const uint high = code << (32 - bits[at] - shift);
-            value.lanes[at] = Signed ? __builtin_fmaxf(float(int(high) >> (32 - bits[at])) / full(at), -1.0F) : float(high >> (32 - bits[at])) / full(at);
-        }
-        return value;
+        return generated<count, vec<float, count>>([&](const int at) {
+            const float lane = float(extract_bits(std::conditional_t<Signed, int, uint>(code), shifts[at], bits[at])) / full(at);
+            return Signed ? __builtin_fmaxf(lane, -1.0F) : lane;
+        });
     }
 };
 
@@ -48,17 +51,17 @@ constexpr auto each_color(const vec<float, 4> value, float (*const step)(float))
 
 #define PACKED_FORMAT(name, count, Signed, ...) \
     constexpr auto pack_float_to_##name(const vec<float, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(value); } \
-    constexpr auto pack_half_to_##name(const vec<half, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(vec<float, count>(value)); } \
+    constexpr auto pack_half_to_##name(const vec<half, count> value) -> uint { return pack_float_to_##name(vec<float, count>(value)); } \
     constexpr auto unpack_##name##_to_float(const uint code) -> vec<float, count> { return emulation::Packing<Signed, __VA_ARGS__>::unpacked(code); } \
-    constexpr auto unpack_##name##_to_half(const uint code) -> vec<half, count> { return vec<half, count>(emulation::Packing<Signed, __VA_ARGS__>::unpacked(code)); }
+    constexpr auto unpack_##name##_to_half(const uint code) -> vec<half, count> { return vec<half, count>(unpack_##name##_to_float(code)); }
 
-PACKED_FORMAT(unorm4x8, 4, false, 8, 8, 8, 8)
-PACKED_FORMAT(snorm4x8, 4, true, 8, 8, 8, 8)
-PACKED_FORMAT(unorm2x16, 2, false, 16, 16)
-PACKED_FORMAT(snorm2x16, 2, true, 16, 16)
-PACKED_FORMAT(unorm10a2, 4, false, 10, 10, 10, 2)
-PACKED_FORMAT(snorm10a2, 4, true, 10, 10, 10, 2)
+#define NORMALIZED_FORMAT(Unsigned, Signed, count, ...) PACKED_FORMAT(Unsigned, count, false, __VA_ARGS__) PACKED_FORMAT(Signed, count, true, __VA_ARGS__)
 
+NORMALIZED_FORMAT(unorm4x8, snorm4x8, 4, 8, 8, 8, 8)
+NORMALIZED_FORMAT(unorm2x16, snorm2x16, 2, 16, 16)
+NORMALIZED_FORMAT(unorm10a2, snorm10a2, 4, 10, 10, 10, 2)
+
+#undef NORMALIZED_FORMAT
 #undef PACKED_FORMAT
 
 constexpr auto pack_float_to_srgb_unorm4x8(const vec<float, 4> value) -> uint { return pack_float_to_unorm4x8(emulation::each_color(saturate(value), emulation::srgb_encoded)); }

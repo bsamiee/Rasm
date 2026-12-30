@@ -52,19 +52,11 @@ extension ImageContours {
         let reading = try imaging_contour_role.guide.resources(following: pictures, beside: [.depth: depth, .under: under])
         let lines = zip(strokes, chains).map { stroke, chain in (line: stroke.line, marks: UInt32(stroke.marks.count), fields: chain.record.chain) }
         let guides = marks.map(\.record)
-        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { [sheet] request, storage, size, refusal in
-            let arena = RecordArena()
-            defer { withExtendedLifetime(arena) {} }
+        return unsafe Pass.Plan(imaging_contours_plan, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { [sheet] arena in
             let rows = unsafe lines.map { stroke in
                 unsafe imaging_contour_stroke(line: stroke.line, marks: stroke.marks, fields: stroke.fields.isEmpty ? nil : UnsafeRawPointer(arena.copy(stroke.fields)))
             }
-            return rows.withUnsafeBufferPointer { rows in
-                guides.withUnsafeBufferPointer { guides in
-                    let contours = unsafe imaging_contours(
-                        strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
-                    return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
-                }
-            }
+            return unsafe imaging_contours(strokes: arena.copy(rows), stroke_count: rows.count, marks: arena.copy(guides), mark_count: guides.count, sheet: sheet)
         }
     }
 }

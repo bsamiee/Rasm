@@ -1,7 +1,4 @@
-#include <benchmark/state.h>
-
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -25,8 +22,6 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::int64_t, 2> palettes{8, 32};
-constexpr std::array<std::int64_t, 2> margins{0, 5};
 constexpr imaging_measured measured_pixels{
     .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
     .ranged = imaging_measure_light,
@@ -40,12 +35,12 @@ auto folds(std::uint32_t x, std::uint32_t y) -> Texel { return gray(0.5F + 0.2F 
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
+auto counted(Extent extent, std::int64_t ramp, imaging_scope_kind kind) -> Work {
     constexpr auto levels = 256U;
     constexpr auto planes = 4U;
     constexpr auto middle = 64U;
-    const auto [width, height] = extent_of(state);
-    const bool ramped = state.range(2) != 0;
+    const auto [width, height] = extent;
+    const bool ramped = ramp != 0;
     const auto bins = kind == imaging_scope_kind_histogram ? Extent{.width = levels, .height = 1U} : Extent{.width = 512U, .height = levels};
     const auto columns = bins.width * bins.height / levels;
     const auto content = [=](std::uint32_t, std::uint32_t y) { return gray((static_cast<float>(ramped ? y * levels / height : middle) + 0.25F) / static_cast<float>(levels)); };
@@ -66,7 +61,7 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
     };
 }
 
-auto measured(const benchmark::State&) -> Work {
+auto measured(Extent) -> Work {
     return {
         .plan = {imaging_measurement_plan, imaging_measurement{.rows = &measured_pixels, .row_count = 1U}},
         .given = {{.role = imaging_measurement_role_picture, .content = [](std::uint32_t x, std::uint32_t) static { return Texel::of(x % 2U == 0U ? 0.25F : 0.75F, 0.25F, 0.5F); }}},
@@ -81,9 +76,9 @@ auto measured(const benchmark::State&) -> Work {
     };
 }
 
-auto clustered(const benchmark::State& state) -> Work {
-    const auto width = extent_of(state).width;
-    const auto count = static_cast<std::uint32_t>(state.range(2));
+auto clustered(Extent extent, std::int64_t colors) -> Work {
+    const auto width = extent.width;
+    const auto count = static_cast<std::uint32_t>(colors);
     return {
         .plan =
             {imaging_measurement_plan,
@@ -105,10 +100,10 @@ auto clustered(const benchmark::State& state) -> Work {
     };
 }
 
-auto tiled(const benchmark::State& state) -> Work {
+auto tiled(Extent, std::int64_t percent) -> Work {
     constexpr auto level = 0.5F;
     constexpr Extent tiles{.width = 16U, .height = 16U};
-    const auto margin = 0.01F * static_cast<float>(state.range(2));
+    const auto margin = 0.01F * static_cast<float>(percent);
     return {
         .plan =
             {imaging_measurement_plan,
@@ -126,7 +121,7 @@ auto tiled(const benchmark::State& state) -> Work {
     };
 }
 
-auto formed(const benchmark::State&) -> Work {
+auto formed(Extent) -> Work {
     return {
         .plan = {imaging_structure_plan, imaging_structure{.deviation = 2.0F, .faint = 0.01F}},
         .given = {{.role = imaging_structure_role_picture, .content = folds}},
@@ -135,9 +130,9 @@ auto formed(const benchmark::State&) -> Work {
     };
 }
 
-auto between(const benchmark::State& state) -> Work {
+auto between(Extent, std::int64_t halvings) -> Work {
     auto flow = imaging_flow_footage;
-    flow.halvings = static_cast<std::uint32_t>(state.range(2));
+    flow.halvings = static_cast<std::uint32_t>(halvings);
     return {
         .plan = {imaging_frame_between_plan, imaging_frame_between{.flow = flow, .interval = 1.0F / 24.0F, .moment = 0.4F}},
         .given = {{.role = imaging_flow_role_first, .content = folds}, {.role = imaging_flow_role_second, .content = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
@@ -146,7 +141,7 @@ auto between(const benchmark::State& state) -> Work {
     };
 }
 
-auto followed(const benchmark::State& state) -> Work {
+auto followed(Extent extent, std::int64_t partitions) -> Work {
     constexpr auto border = 64U;
     const auto form = [](std::uint32_t x, std::uint32_t y) static {
         const auto angle = 1.2F * std::sin(0.03F * static_cast<float>(x)) + 0.8F * std::sin(0.021F * static_cast<float>(y));
@@ -154,7 +149,7 @@ auto followed(const benchmark::State& state) -> Work {
         const auto cosine = std::cos(angle);
         return Texel::of(sine * sine, -sine * cosine, cosine * cosine);
     };
-    const auto outlines = [width = extent_of(state).width](std::uint32_t x, std::uint32_t) {
+    const auto outlines = [width = extent.width](std::uint32_t x, std::uint32_t) {
         const bool edge = (x > 0U && x % border == 0U) || (x + 1U < width && (x + 1U) % border == 0U);
         const bool odd = x / border % 2U != 0U;
         return Texel::of(edge && odd ? 1.0F : 0.0F, edge && !odd ? 1.0F : 0.0F, 0.0F);
@@ -163,7 +158,7 @@ auto followed(const benchmark::State& state) -> Work {
     const Given parted{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_outlines, .content = outlines};
     return {
         .plan = {imaging_stripes_plan, imaging_stripes{.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F, .course = {.hand = 0.4F, .following = 1.0F}}},
-        .given = state.range(2) != 0 ? std::vector{guided, parted} : std::vector{guided},
+        .given = partitions != 0 ? std::vector{guided, parted} : std::vector{guided},
         .wanted = imaging_stripes_role_stripes,
         .expected = varied
     };
@@ -174,13 +169,13 @@ auto followed(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_analysis() -> void {
-    constexpr std::array<std::int64_t, 2> binary{0, 1};
+    const std::vector<std::int64_t> binary{0, 1};
     const Parameter ramped{.name = "ramped", .values = binary};
     register_plan("imaging/analysis/histogram", std::bind_back(counted, imaging_scope_kind_histogram), delivery, ramped);
     register_plan("imaging/analysis/waveform", std::bind_back(counted, imaging_scope_kind_waveform), delivery, ramped);
     register_plan("imaging/analysis/readings", measured, delivery);
-    register_plan("imaging/analysis/palette", clustered, frame, Parameter{.name = "colors", .values = palettes});
-    register_plan("imaging/analysis/tile_tones", tiled, frame, Parameter{.name = "margin", .values = margins});
+    register_plan("imaging/analysis/palette", clustered, frame, Parameter{.name = "colors", .values = {8, 32}});
+    register_plan("imaging/analysis/tile_tones", tiled, frame, Parameter{.name = "margin", .values = {0, 5}});
     register_plan("imaging/analysis/structure", formed, frame);
     register_plan("imaging/analysis/frame_between", between, frame, Parameter{.name = "halvings", .values = binary});
     register_plan("imaging/analysis/stripes", followed, frame, Parameter{.name = "parted", .values = binary});

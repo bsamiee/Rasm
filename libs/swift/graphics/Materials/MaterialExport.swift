@@ -4,7 +4,6 @@ internal import Concurrency
 public import Foundation
 internal import Imaging
 internal import MaterialsLayout
-@unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
 public import Rendering
 internal import ShadingLayout
@@ -144,19 +143,7 @@ extension MaterialBake {
     private func band(_ lines: Range<Int>, of properties: some Collection<material_property>) async throws(RenderingError) -> [material_property: [SIMD4<Float>]] {
         let textures = try Set(properties).map { property throws(RenderingError) in (property: property, texture: try texture(of: lines)) }
         try await write(Window(planes: textures.map { held in Plane(held.property, into: held.texture) }, first: .init(x: 0, y: UInt32(lines.lowerBound))))
-        return Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.texels(slice: 0)) })
-    }
-}
-
-extension MTLTexture {
-    func texels(slice: Int) -> [SIMD4<Float>] {
-        var texels = [SIMD4<Float>](repeating: .zero, count: width * height)
-        texels.withUnsafeMutableBytes { bytes in
-            unsafe bytes.baseAddress.map { first in
-                unsafe getBytes(first, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, bytesPerImage: 0, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, slice: slice)
-            }
-        }
-        return texels
+        return Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.rgba32FloatTexels()) })
     }
 }
 

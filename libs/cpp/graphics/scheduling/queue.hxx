@@ -1,9 +1,5 @@
 #pragma once
 
-#include <Foundation/Foundation.h>
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -24,9 +20,9 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/overloaded.hxx"
 #include "data/parameters/vectors.h"
 #include "errors.hxx"
+#include "objects.hxx"
 #include "pace.h"
 #include "plan.h"
 #include "queue.h"
@@ -195,7 +191,9 @@ struct Framework {
 struct Mapping {
     id<MTLTexture> texture;
     id<MTLHeap> _Nullable heap;
+#ifdef __OBJC__
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles;
+#endif
 
     static auto open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure>;
     static auto pages_of(id<MTLAllocation> allocation) -> id<MTLHeap> _Nullable;
@@ -205,13 +203,6 @@ struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawin
     using variant::variant;
 
     std::shared_ptr<const void> plan{};
-
-    auto drawing() [[clang::lifetimebound]] -> std::optional<Drawing&> {
-        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{
-            [](Drawing& draw [[clang::lifetimebound]]) static -> Drawing& { return draw; },
-            [](data::outcomes::One_of<Pass, Fill, Copy, Command, Framework, Mapping> auto&) static { return std::nullopt; }
-        });
-    }
 };
 
 // --- [PLANS]
@@ -441,8 +432,6 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
 }
 
 auto library_of(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure>;
-
-auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure>;
 
 }
 

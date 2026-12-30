@@ -1,5 +1,4 @@
 #include <inttypes.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,17 +9,18 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-static bool verify(uint64_t digest, rhino_status expected) {
+static bool verify(uint64_t change) {
+    const uint64_t digest = rhino_interface_digest ^ change;
+    const rhino_status expected = change == 0U ? rhino_status_done : rhino_status_unsupported;
     const rhino_status actual = rhino_interface_verify(digest);
     return actual == expected || ((void)fprintf(stderr, "interface digest 0x%016" PRIx64 " returned %" PRIu32 ", expected %" PRIu32 "\n", digest, +actual, +expected), false);
 }
 
-static bool reject_single_bit_changes(uint64_t digest, uint64_t bit) { return bit == 0 || (verify(digest ^ bit, rhino_status_unsupported) && reject_single_bit_changes(digest, bit >> 1U)); }
+static bool verify_changes(uint64_t bit) { return verify(bit) && (bit == 0U || verify_changes(bit >> 1U)); }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 int main(void) {
-    const uint64_t digest = rhino_interface_digest;
-    const uint64_t highest_bit = UINT64_MAX ^ (UINT64_MAX >> 1U);
-    return verify(digest, rhino_status_done) && reject_single_bit_changes(digest, highest_bit) && verify(digest, rhino_status_done) ? EXIT_SUCCESS : EXIT_FAILURE;
+    constexpr uint64_t highest_bit = UINT64_MAX ^ (UINT64_MAX >> 1U);
+    return verify(0U) && verify_changes(highest_bit) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

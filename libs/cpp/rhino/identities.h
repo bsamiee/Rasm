@@ -2,12 +2,6 @@
 
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef uint32_t rhino_object_type;
@@ -55,16 +49,9 @@ typedef struct rhino_handle {
     uint32_t index;
     uint32_t generation;
     uint32_t pool;
+#ifdef __cplusplus
+    constexpr auto operator==(const rhino_handle&) const noexcept -> bool = default;
+#endif
 } rhino_handle;
 
 typedef struct rhino_session rhino_session;
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto operator==(const rhino_handle& left, const rhino_handle& right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }
-#endif

@@ -64,8 +64,16 @@ impl Acquisition<'_, '_> {
         };
         let serves = |member: &Member| member.serves(&self.pool.requirements);
         let shared = self.lease.is_none_or(|lease| lease.shared);
+        let attached = |member: &Member| {
+            self.want.is_named()
+                || serves(member)
+                || member.out_of_memory
+                    && project.config.sandbox.oom_machine == Some(project.settings.machine)
+                    && self.lease.is_some_and(|lease| lease.shared)
+                    && member.environment.as_ref().is_none_or(|actual| actual.matches(project.config.sandbox.environment.as_deref(), None))
+        };
         match held {
-            Some(member) if member.is_usable(now) && !member.is_occupied(workspace, shared) && (self.want.is_named() || serves(member)) => Ok(Choice::Take(member, How::Own)),
+            Some(member) if member.is_usable(now) && !member.is_occupied(workspace, shared) && attached(member) => Ok(Choice::Take(member, How::Own)),
             Some(member) if self.want.is_named() => Ok(Choice::Wait(Some(member).filter(|item| item.is_usable(now)))),
             Some(member) if self.lease.is_none() && member.busy() => Ok(Choice::Wait(held)),
             _ => {
@@ -100,6 +108,7 @@ impl Acquisition<'_, '_> {
                 state.drop_own_leases();
                 state.members.iter_mut().filter(|member| owns && member.affinity.as_deref() == Some(workspace) && member.id.as_ref() != Some(&id)).for_each(|member| member.affinity = None);
                 let member = state.find_mut(&id).ok_or(PoolError::NoLease)?;
+                member.out_of_memory &= !owns || member.affinity.as_deref() == Some(workspace);
                 (owns || matches!(how, How::Spare)).then(|| member.affinity = owns.then(|| workspace.to_owned()));
                 self.lease.into_iter().for_each(|lease| member.hold(lease, Some(workspace), now));
                 member.last_used_at = now;

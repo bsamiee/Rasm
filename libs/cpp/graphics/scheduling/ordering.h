@@ -58,7 +58,7 @@ typedef struct scheduling_sort {
 } scheduling_sort;
 
 typedef struct scheduling_sum {
-    uint32_t capacity MEANING("Most counts. The sums hold one more place for the total, rounded up to 16 bytes");
+    uint32_t capacity MEANING("Most counts. The sums hold one more place for the total");
 } scheduling_sum;
 
 typedef struct scheduling_sort_round {

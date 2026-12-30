@@ -1,15 +1,16 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
+#include <utility>
 #include <vector>
 
 #include "bake.h"
@@ -20,6 +21,7 @@
 #include "graphics/materials/baking/steps.hxx"
 #include "graphics/materials/baking/surveys.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "library.hxx"
@@ -37,15 +39,15 @@ struct Unchanged {
 };
 
 struct Formation {
-    Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around);
+    Formation(Recorder& into [[clang::lifetimebound]], std::shared_ptr<const Program> stated, Domain over, Environment around);
 
     Formation(const Formation&) = delete;
 
-    std::shared_ptr<Recorder> recorder;
+    Recorder& recorder;
     Domain domain;
     Environment environment;
-    Surveys surveys MEANING("What is measured of the relief, and over what"){*recorder, domain, environment};
-    Stages stages MEANING("Which stage runs in which order, and which surfaces and heights are kept"){*recorder, domain, environment, surveys};
+    Surveys surveys MEANING("What is measured of the relief, and over what"){recorder, domain, environment};
+    Stages stages MEANING("Which stage runs in which order, and which surfaces and heights are kept"){recorder, domain, environment, surveys};
     Seams seams{stages};
     Delivery delivery{stages};
 
@@ -55,6 +57,18 @@ struct Formation {
 
     auto inputs() const -> std::vector<id<MTLTexture>>;
 
+    auto request(Wanted_measures more, std::invocable<const Surveys&> auto... replan) -> void {
+        auto& wanted = surveys.wanted;
+        const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
+        const bool changed = std::exchange(wanted, joined) != joined;
+        auto affected = surveys.held | std::views::take(changed ? surveys.held.size() : 0UZ) | std::views::filter(&Relief_survey::external);
+        std::ranges::for_each(affected, [this](Relief_survey& survey) {
+            survey.forget();
+            stages.drop(survey.source);
+        });
+        std::ranges::for_each(affected | std::views::take(1), [&](const Relief_survey&) { (replan(surveys), ...); });
+    }
+
     MEANING("Fields, guides and what lies on the domain before the first stage, where they are not there yet") auto laying_tasks() -> std::vector<Task>;
 
     MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) const -> std::expected<void, scheduling::Failure>;
@@ -62,7 +76,7 @@ struct Formation {
     auto change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged;
 
 private:
-    auto open(std::shared_ptr<const Program> stated) -> void;
+    auto open(std::shared_ptr<const Program> stated, std::size_t unchanged = 0U) -> void;
 };
 
 struct Memory_plan {
@@ -74,23 +88,21 @@ struct Memory_plan {
 
 class Bake : public Formation {
 public:
-    Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses = true);
+    Bake(Recorder& into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses = true);
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,
         const material_domain& over,
         std::optional<const material_environment&> outside,
         float memory,
-        scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, scheduling::Failure>;
+        scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake>, scheduling::Failure>;
 
     auto edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around = std::nullopt)
         -> std::expected<void, scheduling::Failure>;
 
     auto measure(std::uint64_t rows, Progress progress = {}) -> std::expected<std::optional<material_measure>, scheduling::Failure>;
 
-    auto write(const material_window& window, Progress progress = {}) -> std::expected<void, scheduling::Failure>;
-
-    auto record(const material_window& window, METAL_OBJECT(MTLCommandBuffer) commands) -> std::expected<void, scheduling::Failure>;
+    auto write(const material_window& window, Progress progress = {}, std::optional<scheduling_commands> commands = {}) -> std::expected<void, scheduling::Failure>;
 
     auto compare(const material_program& program, std::optional<const material_instance&> instance, const material_threshold& least, id<MTLTexture> _Nullable difference, Progress progress = {})
         -> std::expected<material_difference, scheduling::Failure>;
@@ -108,7 +120,7 @@ public:
     auto rest() -> void;
 
 private:
-    auto continues(const Output& wanted) const -> bool { return request_ == wanted && !recorder->tasks.empty(); }
+    auto record(scheduling_commands commands) -> std::expected<void, scheduling::Failure>;
 
     auto measuring_work(const Window& window, std::optional<std::size_t> reader = std::nullopt) const -> double;
     auto measuring_tasks(const Window& window, std::optional<std::size_t> reader = std::nullopt) -> std::vector<Task>;
@@ -128,9 +140,8 @@ private:
     auto begin(const Output& wanted) -> std::expected<void, scheduling::Failure>;
     auto advance(Progress progress) -> std::expected<void, scheduling::Failure>;
 
-    MEANING("Ends an unfinished window, with all its surveys had formed") auto abandon() -> void;
+    MEANING("Ends the window and all work it shares with its overviews") auto abandon(bool discard = false) -> void;
     auto undone(const scheduling::Failure& cause) -> std::expected<void, scheduling::Failure>;
-    auto forget() -> void;
 
     double budget_;
     Memory_plan plan_{};
@@ -155,8 +166,12 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
 
 }
 
-struct material_bake : graphics::materials::Bake {
-    using Bake::Bake;
+struct material_bake {
+    graphics::materials::Recorder recorder;
+    graphics::materials::Bake work;
+
+    material_bake(std::shared_ptr<const graphics::materials::Program> program, graphics::materials::Domain domain, graphics::materials::Environment environment, double bytes, scheduling_pace pace)
+        : recorder{program->library->queue, pace}, work{recorder, std::move(program), std::move(domain), std::move(environment), bytes} {}
 };
 
 #pragma clang assume_nonnull end

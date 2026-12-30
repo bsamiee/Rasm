@@ -62,6 +62,12 @@ struct Breakage {
     effect_transition_shatter settings;
     effect_transition_shard_grid grid;
     std::uint32_t struck;
+
+    auto at(std::uint32_t strike) const -> effect_transition_shard_grid {
+        auto placed = grid;
+        placed.stand = static_cast<float>(strike) * grid.duration / static_cast<float>(settings.steps);
+        return placed;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -175,38 +181,31 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
                                                                              : (settings.sites > 0U ? around_sites() : around_blow()).and_then(planned);
 }
 
-auto stand_at(const Breakage& breakage, std::uint32_t strikes) -> effect_transition_shard_grid {
-    auto grid = breakage.grid;
-    grid.stand = static_cast<float>(strikes) * grid.duration / static_cast<float>(breakage.settings.steps);
-    return grid;
-}
-
 auto shattered(Plan& plan, const Breakage& breakage, const Reads& reads, float cost) -> void {
     const auto& [still, settings, grid, struck] = breakage;
-    const auto shards = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard));
-    const auto poses = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard_pose));
-    const std::vector records{Record{still}, Record{settings}, Record{grid}};
+    const auto shards = buffer<effect_transition_shard>(grid.count);
+    const auto poses = buffer<effect_transition_shard_pose>(grid.count);
+    Reads frame{.records = {Record{still}, Record{settings}, Record{grid}}};
     const auto labeled = [&](Plan& made) {
         constexpr auto rows = std::uint32_t{shading_grid_longest_side};
-        const auto labels = made.required(effect_transition_role_labels, standing_whole(any_size(made.picture(scheduling_format_any))));
-        const auto bodies = made.scratch(buffer(std::uint64_t{grid.count} * sizeof(effect_transition_label), true));
+        const auto labels = made.required(effect_transition_role_labels, standing_whole(any_size(made.picture())));
+        const auto bodies = made.scratch(buffer<effect_transition_label>(grid.count, true));
         const auto lines = made.scratch(scheduling::counts(rows));
         made.update({.function = "effect_shatter_labels", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{bodies, lines}, {.resources = {labels}});
         const auto starts = scheduling::summed(made, lines, rows);
         const auto parts = made.scratch(buffer(shards.bytes, true));
         const auto motion = made.scratch(buffer(poses.bytes, true));
-        made.update(
-            {.function = "effect_shatter_outlines", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{parts, motion}, {.resources = {bodies, starts, labels}, .records = records});
+        frame.resources = {bodies, starts, labels};
+        made.update({.function = "effect_shatter_outlines", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{parts, motion}, frame);
         return std::array{parts, motion};
     };
     const auto scattered = [&](Plan& made) {
-        const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density, standing_whole(any_size(made.picture(scheduling_format_any)))) : Resource::none;
-        const auto counts = made.run(
-            {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
+        const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density, standing_whole(any_size(made.picture()))) : Resource::none;
+        frame.resources = {density};
+        const auto counts = made.run({.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), frame);
         const auto sums = scheduling::summed(made, counts, grid.pieces);
-        const auto parts = made.run({.function = "effect_shatter_pieces", .grid = {grid.count, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            std::array{shards, poses},
-            {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
+        frame.resources = {scheduling::kept(made, sums, grid.pieces), sums, density};
+        const auto parts = made.run({.function = "effect_shatter_pieces", .grid = {grid.count, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{shards, poses}, frame);
         return std::array{parts[0], parts[1]};
     };
     const auto fallen = [&](Plan& made) { return grid.pieces == 0U ? labeled(made) : scattered(made); };
@@ -216,22 +215,24 @@ auto shattered(Plan& plan, const Breakage& breakage, const Reads& reads, float c
     const auto standing = plan.prepared(effect_transition_role_poses, poses, [&](Plan& made) {
         const auto first = together ? shared : fallen(made);
         const auto step = scheduling_pass{.function = "effect_shatter_step", .grid = {grid.count, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = static_cast<float>(grid.count)};
-        return made.delivered(effect_transition_role_poses, std::ranges::fold_left(std::views::indices(struck), first[1], [&](Resource held, std::uint32_t strike) {
-            return made.run(step, poses, {.resources = {held, first[0]}, .records = {Record{still}, Record{settings}, Record{stand_at(breakage, strike)}}});
-        }));
+        frame.resources = {first[1], first[0]};
+        std::ranges::for_each(std::views::indices(struck), [&](std::uint32_t strike) {
+            frame.records.back() = Record{breakage.at(strike)};
+            frame.resources.front() = made.run(step, poses, frame);
+        });
+        return made.delivered(effect_transition_role_poses, frame.resources.front());
     });
 
     const auto words = (grid.count + effect_transition_limit_lanes - 1U) / effect_transition_limit_lanes;
-    const auto image = plan.picture(scheduling_format_any);
+    const auto image = plan.picture();
     const auto down = (image.extent[1] + effect_transition_limit_tile - 1U) / effect_transition_limit_tile;
-    const Reads frame{.resources = {standing, pieces}, .records = {reads.records.front(), Record{settings}, Record{stand_at(breakage, struck)}}};
-    const auto tiles = plan.run(
-        {.function = "effect_shatter_tiles", .grid = {grid.across, down, words}, .cut = scheduling_axis_flags_all}, buffer(std::uint64_t{grid.across} * down * words * sizeof(std::uint32_t)), frame);
-    std::vector<scheduling_argument> arguments{};
-    const auto bind = [&](scheduling_access access) { return [&, access](Resource resource) { arguments.push_back(plan.bound(arguments, resource, access)); }; };
-    bind(scheduling_access_written)(plan.result(effect_transition_role_picture, image));
-    std::ranges::for_each(reads.resources, bind(scheduling_access_read));
-    std::ranges::for_each(std::array{pieces, standing, tiles}, bind(scheduling_access_read));
+    frame.resources = {standing, pieces};
+    frame.records.front() = reads.records.front();
+    frame.records.back() = Record{breakage.at(struck)};
+    const auto tiles =
+        plan.run({.function = "effect_shatter_tiles", .grid = {grid.across, down, words}, .cut = scheduling_axis_flags_all}, buffer<std::uint32_t>(std::uint64_t{grid.across} * down * words), frame);
+    std::vector arguments{scheduling::texture(0U, plan.result(effect_transition_role_picture, image), scheduling_access_written)};
+    std::ranges::for_each(std::views::concat(reads.resources, std::array{pieces, standing, tiles}), [&](Resource resource) { arguments.push_back(plan.bound(arguments, resource)); });
     arguments.push_back(memory(0U, std::uint64_t{grid.count} * sizeof(effect_transition_shard_layer)));
     plan.add({.function = "effect_shatter_picture",
                  .grid = {image.extent[0], image.extent[1], 1U},
@@ -250,7 +251,7 @@ auto planned(effect_transition transition, const scheduling_request& request) ->
     const auto window = Window::of(scene.frame, request);
     scene.timing.seconds = effect_transition_duration(&scene, window.extent.x, window.extent.y);
     Plan plan{request, effect_transition_role_picture};
-    const auto image = plan.picture(scheduling_format_any);
+    const auto image = plan.picture();
     const auto source = standing_whole(any_size(image));
     Reads reads{.resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_shards}) | std::views::transform([&](std::uint32_t role) {
         return plan.supplied(role, source);

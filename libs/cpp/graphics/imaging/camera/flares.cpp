@@ -7,7 +7,6 @@
 #include <functional>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "glare.h"
@@ -48,15 +47,13 @@ constexpr auto widest_lamp = 16.0;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Seen {
-    scheduling_resource picture;
-    Resource source;
-    Resource depth;
-    imaging_flare_part part;
+    scheduling_resource picture{};
+    Resource source{};
+    Resource depth{};
+    Record part;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto rows_of(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 auto casts(const imaging_shafts& shafts) -> bool { return std::max({shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade}) > 0.0F; }
 
@@ -88,17 +85,17 @@ auto accepted(const imaging_flare_scene& scene, const scheduling_request& reques
         return every(within("glass.count", scene.glass.count, 2.0, imaging_lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
     };
     const auto shaded = [&] { return every(within_limits(scene, scene.shafts.samples, scene.shafts.falloff), within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp)); };
-    const std::expected<void, scheduling_refusal> none{};
     return every(within("lamps.count", scene.lamps.count, scene.ghosts.count > 0U || casts(scene.shafts) ? 0.0 : 1.0, imaging_lamp_limit),
         within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit),
         within("halvings", scene.halvings, 0.0, imaging_glare_halving_limit),
         inside_whole(scene, request),
         within_limits(scene, scene.ghosts.count, scene.size))
-        .and_then(
-            [&] { return each_row(rows_of(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return entry_within_limits<&imaging_flare_scene::lamps>(lamp, row, lamp.radius); }); })
-        .and_then([&] { return each_row(rows_of(scene.elements), element); })
-        .and_then([&] { return scene.glass.count > 0U ? traced() : none; })
-        .and_then([&] { return casts(scene.shafts) ? shaded() : none; });
+        .and_then([&] {
+            return each_row(borrowed(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return entry_within_limits<&imaging_flare_scene::lamps>(lamp, row, lamp.radius); });
+        })
+        .and_then([&] { return each_row(borrowed(scene.elements), element); })
+        .and_then([&] { return scene.glass.count > 0U ? traced() : std::expected<void, scheduling_refusal>{}; })
+        .and_then([&] { return casts(scene.shafts) ? shaded() : std::expected<void, scheduling_refusal>{}; });
 }
 
 // --- [PARTS]
@@ -128,10 +125,10 @@ auto shaded(Plan& plan, const imaging_shafts& shafts, const Seen& seen, Resource
                             ? plan.run({.function = "imaging_shafts_select"}, seen.picture, {.resources = {seen.source, seen.depth}, .records = {Record{shafts}}, .reach = {Reach{}}})
                             : seen.source;
     const auto widest = 0.5F * shafts.lamp.radius * static_cast<float>(std::min(seen.picture.extent[0], seen.picture.extent[1]));
-    const auto levels = 1U + static_cast<std::uint32_t>(std::min(std::ceil(imaging_downsample_level(widest)), static_cast<float>(most_levels(seen.picture) - 1U)));
+    const auto levels = std::min(1U + static_cast<std::uint32_t>(std::ceil(imaging_downsample_level(widest))), most_levels(seen.picture));
     return plan.run({.function = "imaging_shafts_gather", .weight = static_cast<float>(shafts.samples)},
         output,
-        {.resources = {before, levels > 1U ? downsampled(plan, behind, seen.picture, levels) : behind}, .records = {Record{shafts}, Record{seen.part}}, .reach = {Reach{}}});
+        {.resources = {before, levels > 1U ? downsampled(plan, behind, seen.picture, levels) : behind}, .records = {Record{shafts}, seen.part}, .reach = {Reach{}}});
 }
 
 auto planned(const imaging_flare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -140,9 +137,10 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto whole = whole_of(scene, request);
         const auto copy = standing_whole(plane(light.format, std::max(whole.x >> scene.halvings, 1U), std::max(whole.y >> scene.halvings, 1U)));
-        const auto given = standing_whole(plane(scheduling_format_any, copy.extent[0], copy.extent[1]));
+        auto given = copy;
+        given.format = scheduling_format_any;
         const auto picture = plan.supplied(imaging_flare_role_scene, given);
-        const auto lamps = rows_of(scene.lamps);
+        const auto lamps = borrowed(scene.lamps);
         const auto cast = casts(scene.shafts) ? std::max(scene.lamps.count, 1U) : 0U;
         const bool imaged = scene.ghosts.count > 0U;
         const bool sampled = cast > 0U || imaged;
@@ -150,11 +148,9 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
             .picture = copy,
             .source = sampled ? selected(plan, scene, picture, given, copy) : Resource::none,
             .depth = plan.supplied(imaging_flare_role_depth, given),
-            .part = {.origin = {static_cast<float>(scene.origin.x), static_cast<float>(scene.origin.y)}, .whole = {static_cast<float>(whole.x), static_cast<float>(whole.y)}}
+            .part = Record{imaging_flare_part{.origin = {static_cast<float>(scene.origin.x), static_cast<float>(scene.origin.y)}, .whole = {static_cast<float>(whole.x), static_cast<float>(whole.y)}}}
         };
-        const auto drawn = rows_of(scene.elements)
-                           | std::views::transform([size = scene.size](const imaging_flare_element& element) { return imaging_flare_element_scaled(element, size); })
-                           | std::ranges::to<std::vector>();
+        const auto drawn = borrowed(scene.elements);
         auto flare = scene.flare;
         flare.elements = static_cast<std::uint32_t>(drawn.size());
         flare.lens.focus.focal_length = focal_length(scene.glass, flare.lens.focus.focal_length);
@@ -162,21 +158,22 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const bool shaped = !drawn.empty() || scene.glass.count > 0U;
         const auto lit = shaped || !sampled ? scene.lamps.count : 0U;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, std::max(scene.lamps.count, 1U), 1U));
-        const Record part{seen.part};
+        const Record lens_flare{flare};
         const Record rows{lamps};
-        const auto elements = listed(drawn, imaging_flare_element{});
+        const auto scaled = [size = scene.size](const imaging_flare_element& element) { return imaging_flare_element_scaled(element, size); };
+        const auto elements = listed(drawn | std::views::transform(scaled), imaging_flare_element{});
         const auto measured = plan.holds(imaging_flare_role_lamps) || lit == 0U || (picture == Resource::none && seen.depth == Resource::none)
                                   ? plan.supplied(imaging_flare_role_lamps, strip)
-                                  : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {picture, seen.depth}, .records = {rows, part}, .reach = {Reach{}}});
+                                  : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {picture, seen.depth}, .records = {rows, seen.part}, .reach = {Reach{}}});
         const bool cylindrical = std::ranges::any_of(std::span{scene.glass.faces}.first(scene.glass.count), [](const imaging_lens_face& face) static { return face.cylinder != 0.0F; });
         const auto reflections = scene.glass.count > 0U ? reflections_of(plan, scene.glass, cylindrical) : Resource::none;
-        const auto opening = shaped ? prepared_opening(plan, flare.lens.pupil.iris, flare.lens.glass, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
+        const auto opening = shaped ? prepared_opening(plan, flare.lens, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
         const auto weight = std::ranges::fold_left(drawn | std::views::transform(&imaging_flare_element::copies), 1U + scene.glass.count, std::plus{});
         const auto flared = [&](Resource before, std::uint32_t lamp) {
             return plan.run({.function = "imaging_flare_draw", .weight = static_cast<float>(weight)},
                 light,
                 {.resources = {before, measured, reflections, opening},
-                    .records = {Record{flare}, rows, Record{lamp}, elements, part},
+                    .records = {lens_flare, rows, Record{lamp}, elements, seen.part},
                     .constants = {constant(imaging_flare_constant_cylindrical, cylindrical), constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F)},
                     .reach = {Reach{}}});
         };
@@ -190,7 +187,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto mirrored = [&] {
             return plan.run({.function = "imaging_ghost_draw", .weight = static_cast<float>(scene.ghosts.count)},
                 light,
-                {.resources = {shafts, downsampled(plan, seen.source, copy, most_levels(copy))}, .records = {Record{scene.ghosts}, part}, .reach = {Reach{}}});
+                {.resources = {shafts, downsampled(plan, seen.source, copy, most_levels(copy))}, .records = {Record{scene.ghosts}, seen.part}, .reach = {Reach{}}});
         };
         plan.deliver(imaging_flare_role_light, imaged ? mirrored() : shafts);
         return plan;

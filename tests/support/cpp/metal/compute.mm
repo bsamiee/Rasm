@@ -33,8 +33,6 @@ using data::outcomes::traverse;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr NSUInteger buffer_slots = 31U;
-constexpr NSUInteger texture_slots = 128U;
 constexpr std::chrono::seconds patience{10};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,7 +71,7 @@ struct Compute_program {
 struct Render_program {
     struct Attachment {
         MTLPixelFormat format;
-        Color_target color;
+        Color_target settings;
 
         auto operator<=>(const Attachment&) const = default;
     };
@@ -115,6 +113,12 @@ auto require(bool holds, Compute_failure kind, std::string_view detail, NSError*
     return holds ? std::expected<void, Compute_error>{} : failure(kind, detail, error);
 }
 
+auto residency(id<MTLDevice> _Nonnull device, Compute_failure kind) -> std::expected<id<MTLResidencySet>, Compute_error> {
+    NSError* error = nil;
+    const auto made = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
+    return present(made, kind, "Cannot create MTLResidencySet", error);
+}
+
 auto commit(
     id<MTL4CommandQueue> _Nonnull queue, const id<MTL4CommandBuffer> _Nonnull commands, id<MTL4CommandAllocator> _Nonnull allocator, NSArray<id>* _Nonnull retained, std::chrono::milliseconds timeout)
     -> std::expected<void, Compute_error> {
@@ -139,14 +143,6 @@ auto commit(
 
 namespace {
 
-auto recording(std::invocable auto work, std::invocable auto finish) -> std::invoke_result_t<decltype(work)> {
-    @try {
-        return std::invoke(std::move(work));
-    } @finally {
-        std::invoke(std::move(finish));
-    }
-}
-
 auto threads(MTLSize size) -> NSUInteger { return size.width * size.height * size.depth; }
 
 auto nonempty(MTLSize size) -> bool { return threads(size) != 0U; }
@@ -154,9 +150,7 @@ auto nonempty(MTLSize size) -> bool { return threads(size) != 0U; }
 // --- [SUBMISSION]
 
 auto resident_for(id<MTLDevice> _Nonnull device, std::span<const Command> commands, std::initializer_list<id<MTLAllocation>> allocations = {}) -> std::expected<Residency, Compute_error> {
-    NSError* error = nil;
-    const auto made = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-    return present(made, Compute_failure::buffer, "Cannot create MTLResidencySet", error).transform([&](id<MTLResidencySet> _Nonnull set) {
+    return residency(device, Compute_failure::buffer).transform([&](id<MTLResidencySet> _Nonnull set) {
         NSMutableArray<id>* const retained = [NSMutableArray arrayWithObject:set];
         const auto hold = [set](id<MTLAllocation> allocation) { [allocation != nil ? set : nil addAllocation:allocation]; };
         const auto bind = [&](const auto& buffers, std::span<const Texture_binding> textures) {
@@ -189,21 +183,12 @@ auto resident_for(id<MTLDevice> _Nonnull device, std::span<const Command> comman
     });
 }
 
-template <std::invocable<id<MTL4CommandBuffer>> Encode>
-auto landed(id<MTL4CommandQueue> _Nonnull queue, const Residency& resident, Encode encode) -> std::expected<void, Compute_error> {
+auto landed(id<MTL4CommandQueue> _Nonnull queue, const Residency& resident, std::invocable<id<MTL4CommandBuffer>> auto encode) -> std::expected<void, Compute_error> {
     const id<MTL4CommandAllocator> allocator = [queue.device newCommandAllocator];
     const id<MTL4CommandBuffer> commands = [queue.device newCommandBuffer];
-    const auto encoded = [&] {
-        [commands beginCommandBufferWithAllocator:allocator];
-        return recording(
-            [&] {
-                [commands useResidencySet:resident.set];
-                return std::invoke(std::move(encode), commands);
-            },
-            [commands] { [commands endCommandBuffer]; });
-    };
-    const auto committed = [&] { return commit(queue, commands, allocator, resident.retained, patience); };
-    return require(allocator != nil && commands != nil, Compute_failure::command, "Cannot create a Metal 4 command buffer").and_then(encoded).and_then(committed);
+    return require(allocator != nil && commands != nil, Compute_failure::command, "Cannot create a Metal 4 command buffer")
+        .and_then([&] { return record_commands(commands, allocator, resident.set, std::move(encode)); })
+        .and_then([&] { return commit(queue, commands, allocator, resident.retained, patience); });
 }
 
 }
@@ -281,12 +266,7 @@ auto Compute_harness::device() const noexcept -> id<MTLDevice> _Nonnull { return
 // --- [RESOURCES]
 
 auto Compute_harness::buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error> {
-    @autoreleasepool {
-        const auto owner = device();
-        return require(length != 0U && length <= owner.maxBufferLength, Compute_failure::buffer, "Shared buffer size is outside device limits").and_then([owner, length] {
-            return present([owner newBufferWithLength:length options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot allocate shared buffer");
-        });
-    }
+    return shared_buffer<std::byte>(length, [](id<MTLDevice> owner, NSUInteger bytes) static { return [owner newBufferWithLength:bytes options:MTLResourceStorageModeShared]; });
 }
 
 auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial, Texture_layout layout) const
@@ -300,12 +280,12 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
         descriptor.textureType = layout.volume ? MTLTextureType3D : layout.slices ? MTLTextureType2DArray : MTLTextureType2D;
         descriptor.depth = extent.depth;
         descriptor.arrayLength = slices;
-        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.storageMode = format == MTLPixelFormatDepth32Float && initial.empty() ? MTLStorageModePrivate : MTLStorageModeShared;
         descriptor.usage = usage;
         return require(initial.empty() || (source.required_bytes != 0U && source.required_bytes == initial.size()),
             Compute_failure::texture,
             std::format("{} by {} by {} texels take {} bytes, not {}", extent.width, extent.height, planes, source.required_bytes, initial.size()))
-            .and_then([&] { return present([device() newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture"); })
+            .and_then([&] { return present([device() newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate texture"); })
             .transform([&](id<MTLTexture> _Nonnull made) {
                 std::ranges::for_each(std::views::indices(initial.empty() ? 0U : planes), [&](NSUInteger plane) {
                     [made replaceRegion:MTLRegionMake3D(0U, 0U, layout.volume ? plane : 0U, extent.width, extent.height, 1U)
@@ -318,6 +298,13 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
                 return made;
             });
     }
+}
+
+auto Compute_harness::depth_state(MTLCompareFunction comparison, BOOL writes) const -> std::expected<id<MTLDepthStencilState>, Compute_error> {
+    MTLDepthStencilDescriptor* const descriptor = [MTLDepthStencilDescriptor new];
+    descriptor.depthCompareFunction = comparison;
+    descriptor.depthWriteEnabled = writes;
+    return present([device() newDepthStencilStateWithDescriptor:descriptor], Compute_failure::pipeline, "Cannot create depth stencil state");
 }
 
 // --- [BINDINGS]
@@ -356,8 +343,11 @@ auto filled(NSArray<id<MTLBinding>>* _Nullable slots, const auto& buffers, std::
 
 auto table_of(id<MTLDevice> _Nonnull device, const auto& buffers, std::span<const Texture_binding> textures) -> std::expected<id<MTL4ArgumentTable>, Compute_error> {
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
-    slots.maxBufferBindCount = buffer_slots;
-    slots.maxTextureBindCount = texture_slots;
+    const auto count = [](const auto& bindings) static {
+        return std::ranges::fold_left(bindings, NSUInteger{}, [](NSUInteger size, const auto& binding) static { return std::max(size, binding.index + 1U); });
+    };
+    slots.maxBufferBindCount = count(buffers);
+    slots.maxTextureBindCount = count(textures);
     slots.initializeBindings = YES;
     NSError* error = nil;
     const auto made = [device newArgumentTableWithDescriptor:slots error:&error];
@@ -396,9 +386,8 @@ auto program_of(const Dispatch& dispatch) -> Compute_program {
 }
 
 auto program_of(const Render_draw& draw, std::span<const Render_attachment> colors) -> Render_program {
-    auto targets = std::views::indices(colors.size()) | std::views::transform([&](std::size_t index) {
-        return Render_program::Attachment{.format = colors[index].texture.pixelFormat, .color = index < draw.targets.size() ? draw.targets[index] : Color_target{}};
-    });
+    const auto target = [](const Render_attachment& color, const Color_target& settings) static { return Render_program::Attachment{.format = color.texture.pixelFormat, .settings = settings}; };
+    auto targets = std::views::zip_transform(target, colors, std::views::concat(draw.targets, std::views::repeat(Color_target{}, colors.size())));
     return {.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .constants = draw.constants, .targets = targets | std::ranges::to<std::vector>()};
 }
 
@@ -444,10 +433,10 @@ auto reflected() -> MTL4PipelineOptions* _Nonnull {
     return options;
 }
 
-auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& program) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
+auto compiled(id<MTL4Compiler> _Nonnull compiler, id<MTLLibrary> _Nonnull library, const Compute_program& program) -> std::expected<id<MTLComputePipelineState>, Compute_error> {
     const auto link = [library](const Stitched_graph& graph) { return stitched_function(library, graph); };
     return library_function(library, program.entry, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull entry) {
-        return data::outcomes::decode_optional(program.stitched, link).transform([&](const auto& stitched) {
+        return data::outcomes::decode_optional(program.stitched, link).and_then([&](const auto& stitched) {
             MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
             descriptor.options = reflected();
             descriptor.computeFunctionDescriptor = entry;
@@ -456,14 +445,16 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& pro
                 linking.functionDescriptors = @[ function ];
                 descriptor.staticLinkingDescriptor = linking;
             });
-            return descriptor;
+            NSError* error = nil;
+            const auto pipeline = [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
+            return present(pipeline, Compute_failure::pipeline, "Cannot compile Metal 4 compute pipeline", error);
         });
     });
 }
 
-auto make_descriptor(id<MTLLibrary> _Nonnull library, const Render_program& program) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error> {
+auto compiled(id<MTL4Compiler> _Nonnull compiler, id<MTLLibrary> _Nonnull library, const Render_program& program) -> std::expected<id<MTLRenderPipelineState>, Compute_error> {
     return library_function(library, program.vertex, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
-        return library_function(library, program.fragment, program.constants).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
+        return library_function(library, program.fragment, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull fragment) {
             MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
             descriptor.options = reflected();
             descriptor.vertexFunctionDescriptor = vertex;
@@ -484,31 +475,18 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Render_program& prog
                     attachment.alphaBlendOperation = blending.alpha.operation;
                 });
             });
-            return descriptor;
+            NSError* error = nil;
+            const auto pipeline = [compiler newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
+            return present(pipeline, Compute_failure::pipeline, "Cannot compile Metal 4 render pipeline", error);
         });
     });
-}
-
-auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLComputePipelineState>, Compute_error> {
-    NSError* error = nil;
-    const auto pipeline = [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
-    return present(pipeline, Compute_failure::pipeline, "Cannot compile Metal 4 compute pipeline", error);
-}
-
-auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLRenderPipelineState>, Compute_error> {
-    NSError* error = nil;
-    const auto pipeline = [compiler newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
-    return present(pipeline, Compute_failure::pipeline, "Cannot compile Metal 4 render pipeline", error);
 }
 
 template <typename Program, typename Pipeline>
 auto cached(std::map<Program, Pipeline>& held, Program program, id<MTLLibrary> _Nonnull library, id<MTL4Compiler> _Nonnull compiler) -> std::expected<Pipeline, Compute_error> {
     std::ranges::stable_sort(program.constants, {}, &Function_constant::index);
-    return data::outcomes::present(data::outcomes::find(held, program), [&] {
-        return make_descriptor(library, program).and_then([compiler](auto descriptor) { return compiled(compiler, descriptor); }).transform([&](Pipeline pipeline) {
-            return held.try_emplace(std::move(program), pipeline).first->second;
-        });
-    });
+    return data::outcomes::present(data::outcomes::find(held, program),
+        [&] { return compiled(compiler, library, program).transform([&](Pipeline pipeline) { return held.try_emplace(std::move(program), pipeline).first->second; }); });
 }
 
 // --- [ENCODING]
@@ -517,7 +495,11 @@ template <typename Encoder>
 auto encode_pass(Encoder encoder, std::string_view detail, std::invocable<Encoder> auto encode) -> std::expected<void, Compute_error> {
     return present(encoder, Compute_failure::command, detail).and_then([&](Encoder opened) {
         const id<MTL4CommandEncoder> owner = opened;
-        return recording([&] { return std::invoke(std::move(encode), opened); }, [owner] { [owner endEncoding]; });
+        @try {
+            return std::invoke(std::move(encode), opened);
+        } @finally {
+            [owner endEncoding];
+        }
     });
 }
 
@@ -646,39 +628,22 @@ auto Compute_harness::download(id<MTLTexture> _Nonnull source, NSUInteger slice)
     }
 }
 
-auto Compute_harness::Texture_readback::copy_to(std::span<std::byte> destination) const -> void {
-    [texture getBytes:destination.data() bytesPerRow:row_bytes bytesPerImage:image_stride fromRegion:region mipmapLevel:level slice:slice];
-}
-
-auto Compute_harness::texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice) const -> std::expected<Texture_readback, Compute_error> {
+auto Compute_harness::texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice, imaging_pixel_block block) const
+    -> std::expected<imaging_pixel_transfer, Compute_error> {
     const bool readable = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && !texture.framebufferOnly && texture.sampleCount == 1U;
     const auto type = texture.textureType;
     const bool subresource = level < texture.mipmapLevelCount && (slice ? type == MTLTextureType2DArray && *slice < texture.arrayLength : type == MTLTextureType2D || type == MTLTextureType3D);
-    return require(readable && subresource, Compute_failure::readback, "Expected a CPU-readable mip or slice on the harness device").and_then([&] -> std::expected<Texture_readback, Compute_error> {
-        const auto layout = imaging_pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone);
-        const auto transfer = imaging_pixel_transfer_footprint(layout.block, region.size, 0U, {.packing = imaging_pixel_plane_packing_tight});
-        const auto fits = [level](NSUInteger origin, NSUInteger size, NSUInteger full, size_t block) {
+    return require(readable && subresource, Compute_failure::readback, "Expected a CPU-readable mip or slice on the harness device").and_then([&] {
+        const auto transfer = imaging_pixel_transfer_footprint(block, region.size, 0U, {.packing = imaging_pixel_plane_packing_tight});
+        const auto fits = [level](NSUInteger origin, NSUInteger size, NSUInteger full, std::size_t stride) {
             const auto limit = std::max(1UL, full >> level);
-            return origin <= limit && size <= limit - origin && origin % block == 0U && (size % block == 0U || size == limit - origin);
+            return origin <= limit && size <= limit - origin && origin % stride == 0U && (size % stride == 0U || size == limit - origin);
         };
-        return require(transfer.required_bytes != 0U && fits(region.origin.x, region.size.width, texture.width, layout.block.width)
-                           && fits(region.origin.y, region.size.height, texture.height, layout.block.height) && fits(region.origin.z, region.size.depth, texture.depth, 1U),
+        return require(transfer.required_bytes != 0U && fits(region.origin.x, region.size.width, texture.width, block.width) && fits(region.origin.y, region.size.height, texture.height, block.height)
+                           && fits(region.origin.z, region.size.depth, texture.depth, 1U),
             Compute_failure::readback,
             "Texture readback region exceeds its mip or cuts through a pixel block")
-            .transform([&] {
-                return Texture_readback{
-                    .texture = static_cast<id<MTLTexture> _Nonnull>(texture),
-                    .region = region,
-                    .level = level,
-                    .slice = slice.value_or(0U),
-                    .row_bytes = transfer.row_stride,
-                    .image_stride = region.size.depth > 1U ? transfer.image_stride : 0U,
-                    .required_bytes = transfer.required_bytes,
-                    .block_bytes = layout.block.bytes,
-                    .channels = layout.channels,
-                    .component = layout.component
-                };
-            });
+            .transform([&] { return transfer; });
     });
 }
 

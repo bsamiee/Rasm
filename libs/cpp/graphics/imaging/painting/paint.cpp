@@ -73,6 +73,7 @@ struct Scale {
     Resource paint;
     Resource passages;
     scheduling_resource content;
+    Resource flowed{paint};
 };
 
 struct Studio {
@@ -106,39 +107,38 @@ auto run(Plan& plan, const Studio& inputs, const Medium& medium, const Scale& fi
     const bool dries = lasting >= time;
     const auto loss = dries ? 1.0 - std::exp2(-0.5) : -std::expm1(std::log1p(-lasting / time) / count);
     const auto left = 1.0 - loss;
-    std::vector<Scale> levels{first};
-    std::ranges::for_each(std::views::indices(std::max(count, 2U) - 2U), [&](std::uint32_t) {
-        const auto& finer = levels.back();
-        const auto content = halved(finer.content);
-        const std::array outputs{content, plane(inputs.flat.format, content.extent[0], content.extent[1])};
-        const auto coarse = plan.run({.function = "imaging_paint_halve"}, outputs, {.resources = {finer.paint, finer.passages}});
-        levels.push_back({.paint = coarse[0], .passages = coarse[1], .content = content});
-    });
-    const auto refined = [&](std::uint32_t level, Resource coarse, float cell) {
-        const auto& fine = levels[level];
-        const auto& wider = levels[level + 1U];
+    const auto gather = [&](std::uint32_t scale, const Scale& finer) {
+        const auto halve = [&] {
+            const auto content = halved(finer.content);
+            const std::array outputs{content, plane(inputs.flat.format, content.extent[0], content.extent[1])};
+            const auto coarse = plan.run({.function = "imaging_paint_halve"}, outputs, {.resources = {finer.paint, finer.passages}});
+            return Scale{.paint = coarse[0], .passages = coarse[1], .content = content};
+        };
+        return scale == 1U ? finer : halve();
+    };
+    const auto refined = [&](const Scale& fine, const Scale& wider, float cell) {
         const auto rough = plan.run({.function = "imaging_paint_refine"},
             fine.content,
-            {.resources = {fine.paint, fine.passages, wider.paint, coarse, wider.passages, medium.optics}, .records = {Record{water}, Record{cell}}});
-        const auto shares = plan.run({.function = "imaging_paint_weigh"}, wider.content, {.resources = {rough, coarse}});
+            {.resources = {fine.paint, fine.passages, wider.paint, wider.flowed, wider.passages, medium.optics}, .records = {Record{water}, Record{cell}}});
+        const auto shares = plan.run({.function = "imaging_paint_weigh"}, wider.content, {.resources = {rough, wider.flowed}});
         return plan.run({.function = "imaging_paint_balance"}, fine.content, {.resources = {rough, shares}});
     };
     constexpr auto share = 1.0 / static_cast<double>(imaging_paint_limit_rounds);
     const auto kept = static_cast<float>(std::pow(left, share));
-    return std::ranges::fold_left(std::views::indices(count) | std::views::reverse, levels.back().paint, [&](Resource coarse, std::uint32_t scale) {
-        const auto index = std::max(scale, 1U) - 1U;
-        const auto& level = levels[index];
-        const auto cell = std::ldexp(pixel, static_cast<int>(index));
-        const auto start = scale > 0U && scale + 1U < count ? refined(index, coarse, cell) : coarse;
+    const auto join = [&](std::uint32_t scale, Scale level, const Scale& wider) {
+        const auto cell = std::ldexp(pixel, static_cast<int>(std::max(scale, 1U) - 1U));
+        const auto start = scale + 1U == count ? level.paint : scale == 0U ? wider.flowed : refined(level, wider, cell);
         const auto seconds = time * std::pow(left, static_cast<double>(count - 1U - scale)) * loss * share;
-        return std::ranges::fold_left(std::views::indices(std::uint32_t{imaging_paint_limit_rounds}), start, [&](Resource held, std::uint32_t turn) {
+        level.flowed = std::ranges::fold_left(std::views::indices(std::uint32_t{imaging_paint_limit_rounds}), start, [&](Resource held, std::uint32_t turn) {
             const bool last = scale == 0U && turn + 1U == imaging_paint_limit_rounds;
             const imaging_paint_round round{
                 .cell = cell, .seconds = static_cast<float>(std::min(seconds, greatest_finite)), .kept = last && dries ? 0.0F : kept, .stride = scale > 0U && turn % 2U == 0U ? 2U : 1U, .scale = scale
             };
             return plan.run({.function = "imaging_paint_run"}, level.content, {.resources = {held, level.passages, medium.optics, inputs.air}, .records = {Record{water}, Record{round}}});
         });
-    });
+        return level;
+    };
+    return spread_levels(first, count, gather, join, Scale{}).flowed;
 }
 
 // --- [STEPS]
@@ -225,7 +225,7 @@ auto placed(Plan& plan, const Studio& inputs, const Medium& medium, const imagin
         const auto halvings = static_cast<std::uint32_t>(std::clamp(std::log2(brush.width / (cells * sheet.pixel)), 0.0F, static_cast<float>(most)));
         const auto content = level_of(inputs.flat, halvings);
         const imaging_structure structure{.deviation = std::ldexp(brush.width / sheet.pixel, -static_cast<int>(halvings)), .faint = imaging_structure_faint};
-        return form(plan, {{.picture = reduced(plan, inputs.picture, inputs.flat, halvings, averages)}}, content, structure, inputs.outlines);
+        return form(plan, reduced(plan, inputs.picture, inputs.flat, halvings, averages), content, structure, inputs.outlines);
     };
     const auto across = [&](std::uint32_t pixels) {
         return static_cast<std::uint32_t>(std::min(float{brush_cells}, std::ceil(static_cast<float>(pixels) * sheet.pixel / side))) + 2U * imaging_paint_limit_margin;
@@ -234,9 +234,9 @@ auto placed(Plan& plan, const Studio& inputs, const Medium& medium, const imagin
     const auto role = imaging_paint_role_drawings + (2U * imaging_paint_limit_drawings) + held.brushes;
     const bool stays = held.brushes < imaging_paint_limit_brushes;
     const auto laid = [&] {
-        const auto strokes = stays ? plan.kept(role, as_role(role, content)) : scheduling::Kept{.previous = Resource::none, .next = plan.scratch(content)};
+        const auto strokes = stays ? plan.kept(as_role(role, content)) : scheduling::Kept{.previous = Resource::none, .next = plan.scratch(content)};
         const auto directions = inputs.form != Resource::none ? inputs.form : measured();
-        plan.update({.function = "imaging_paint_place", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+        plan.update({.function = "imaging_paint_place"},
             strokes.next,
             {.resources = {inputs.levels, directions, held.paint, held.ground, medium.mixtures, medium.optics, inputs.outlines, inputs.motion, strokes.previous},
                 .records = {Record{brush}, Record{sheet}, Record{work.motion}, Record{side}, Record{work.interval}},

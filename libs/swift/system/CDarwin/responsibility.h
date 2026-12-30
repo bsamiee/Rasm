@@ -1,12 +1,9 @@
 #pragma once
 
 #include <spawn.h>
+#include <sys/cdefs.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+__BEGIN_DECLS
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,8 +11,4 @@ extern "C" {
 
 [[clang::weak_import, gnu::nothrow]] int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t _Nullable* _Nonnull attributes, int disclaim);
 
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS

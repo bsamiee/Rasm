@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -11,6 +12,8 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/buffers.h"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 
@@ -18,21 +21,21 @@ namespace rhino::modeling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <std::derived_from<ON_Geometry> Geometry>
+template <typename Record, auto Geometry = std::identity{}>
 struct Geometry_output {
-    ON_SimpleArray<Geometry*> items{};
+    ON_SimpleArray<Record> items{};
 
     Geometry_output() = default;
     Geometry_output(const Geometry_output&) = delete;
     auto operator=(const Geometry_output&) -> Geometry_output& = delete;
 
-    ~Geometry_output() { std::ranges::for_each(items, std::default_delete<Geometry>{}); }
+    ~Geometry_output() { std::ranges::for_each(items, std::default_delete<ON_Geometry>{}, Geometry); }
 
-    auto take() -> std::vector<std::unique_ptr<Geometry>> {
-        std::vector<std::unique_ptr<Geometry>> owned;
-        owned.reserve(items.UnsignedCount());
-        std::ranges::for_each(items, [&owned](Geometry*& item) { owned.emplace_back(std::exchange(item, nullptr)); });
-        return owned;
+    template <typename Row = std::byte>
+    auto send(const rhino_rows& receiver, const std::vector<Row>& rows = {}) -> std::expected<void, values::Rhino_error> {
+        std::vector<ON_Geometry*> slots(items.UnsignedCount());
+        std::ranges::transform(items, slots.begin(), [](auto& item) static { return std::exchange(item, nullptr); }, Geometry);
+        return values::send(receiver, std::span<const Row>{rows}, std::span{slots});
     }
 };
 

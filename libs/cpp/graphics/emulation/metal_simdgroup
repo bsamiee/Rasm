@@ -1,5 +1,8 @@
 #pragma once
 
+#include <bit>
+#include <cstdint>
+#include <limits>
 #include <metal_stdlib>
 
 #include "groups.h"
@@ -129,7 +132,6 @@ using quad_vote = emulation::Lane_vote<ushort, emulation_scope_quadgroup>;
     template <typename T> \
     [[gnu::always_inline]] inline auto prefix##_shuffle_and_fill_##name(const T value, const T other, const uint delta, const uint modulo = 0U) -> T { \
         const auto seen = emulation::Lane_group<scope>::met(value); \
-        const auto& data = seen; \
         const auto filling = emulation::Lane_group<scope>::met(other); \
         const uint span = modulo != 0U ? modulo : seen.width; \
         const uint place = seen.own % span; \
@@ -163,8 +165,8 @@ using quad_vote = emulation::Lane_vote<ushort, emulation_scope_quadgroup>;
     LANE_READ(prefix, scope, shuffle_down, COMMA const uint delta, seen.lane(seen.own + delta)) \
     LANE_READ(prefix, scope, shuffle_rotate_up, COMMA const uint delta, seen.lane((seen.own + seen.width - delta % seen.width) % seen.width)) \
     LANE_READ(prefix, scope, shuffle_rotate_down, COMMA const uint delta, seen.lane((seen.own + delta) % seen.width)) \
-    LANE_FILL(prefix, scope, up, place >= delta ? data.lane(seen.own - delta) : filling.lane(seen.own + span - delta)) \
-    LANE_FILL(prefix, scope, down, place + delta < span ? data.lane(seen.own + delta) : filling.lane(seen.own + delta - span))
+    LANE_FILL(prefix, scope, up, place >= delta ? seen.lane(seen.own - delta) : filling.lane(seen.own + span - delta)) \
+    LANE_FILL(prefix, scope, down, place + delta < span ? seen.lane(seen.own + delta) : filling.lane(seen.own + delta - span))
 
 LANE_FUNCTIONS(simd, emulation_scope_simdgroup)
 LANE_FUNCTIONS(quad, emulation_scope_quadgroup)

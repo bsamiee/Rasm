@@ -136,6 +136,7 @@ public struct RecordLayout: Equatable, Sendable {
     let stride: Int
     let isRecord: Bool
     let fields: [Field]
+    let occupied: RangeSet<Int>
     private let parts: [Range<Int>]
 
     init(_ content: Content, stride: Int) {
@@ -153,6 +154,7 @@ public struct RecordLayout: Equatable, Sendable {
     private init(stride: Int, isRecord: Bool, _ entries: [(field: Field, part: Range<Int>?)]) {
         (self.stride, self.isRecord) = (stride, isRecord)
         (fields, parts) = (entries.map { entry in entry.field }, entries.map { entry in entry.part ?? entry.field.place })
+        occupied = RangeSet(fields.lazy.map(\.place))
     }
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <CoreText/CoreText.h>
+
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -170,6 +172,6 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
 
 // --- [COORDINATES]
 
-auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
+auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform;
 
 }

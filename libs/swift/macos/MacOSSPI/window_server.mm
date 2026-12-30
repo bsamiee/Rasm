@@ -145,13 +145,11 @@ template <std::invocable Operation>
 auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation> {
     @autoreleasepool {
         try {
-            @try {
-                return std::invoke(std::forward<Operation>(operation));
-            } @catch (id exception) {
-                os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
-            }
+            return std::invoke(std::forward<Operation>(operation));
+        } catch (id __unsafe_unretained exception) {
+            os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
         } catch (const std::exception& exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}@", [NSString stringWithUTF8String:exception.what()]);
+            os_log_fault(OS_LOG_DEFAULT, "%{public}s", exception.what());
         } catch (...) {
             os_log_fault(OS_LOG_DEFAULT, "Unknown window server exception");
         }
@@ -187,7 +185,7 @@ namespace {
 
 template <std::unsigned_integral Number>
 auto counted(const Number* const _Nullable items [[clang::lifetimebound]], const std::size_t count) noexcept -> std::optional<std::span<const Number>> {
-    return items != nullptr ? std::optional{std::span{items, count}} : count == 0 ? std::optional{std::span<const Number>{}} : std::nullopt;
+    return items != nullptr || count == 0 ? std::optional{std::span{items, count}} : std::nullopt;
 }
 
 #pragma clang unsafe_buffer_usage end
@@ -207,17 +205,16 @@ auto main_bridge() -> SLSWindowManagementFallbackBridge* _Nullable {
     return bridge;
 }
 
-template <typename Operation, typename Result = std::invoke_result_t<const Operation&, SLSWindowManagementFallbackBridge*>>
-auto with_bridge(const std::optional<std::int32_t> connection, const Operation& operation) -> Result {
+auto with_bridge(const std::optional<std::int32_t> connection, const auto& operation) {
     const auto main = &sls_main_connection_id != nullptr ? sls_main_connection_id() : 0;
     const bool is_main = main > 0 && connection.value_or(main) == main;
     SLSWindowManagementFallbackBridge* const bridge = is_main && SLSWindowManagementFallbackBridge.class != Nil ? main_bridge() : nil;
-    const auto invoke = [&] {
-        @synchronized(bridge) {
-            return operation(bridge);
+    const auto invoke = [&operation](SLSWindowManagementFallbackBridge* target) {
+        @synchronized(target) {
+            return operation(target);
         }
     };
-    return bridge != nil ? invoke() : Result{};
+    return bridge != nil ? invoke(bridge) : decltype(invoke(bridge)){};
 }
 
 template <typename Kind>
@@ -281,11 +278,12 @@ struct Spaces {
             NSObject* const operation = [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)] ? make_operation() : nil;
             return operation == nil ? Result{} : decode(extract([bridge performSynchronousBridgedWindowManagementOperation:operation]));
         };
-        const auto read_on_main = [&] { return with_bridge(std::nullopt, bridged); };
-        const auto direct = [&] -> Result { return native != nullptr ? Result{decode(native(connection, arguments...))} : Result{}; };
+        const auto attempt = [&](const bool use_bridge) -> Result {
+            return use_bridge ? with_bridge(std::nullopt, bridged) : native != nullptr ? Result{decode(native(connection, arguments...))} : Result{};
+        };
         const bool prefer_bridge = backend == skylight_space_backend_fallback;
-        const auto answer = prefer_bridge ? read_on_main() : direct();
-        return answer ? answer : prefer_bridge ? direct() : read_on_main();
+        const auto answer = attempt(prefer_bridge);
+        return answer ? answer : attempt(!prefer_bridge);
     }
 
     auto exists(const std::uint64_t space) const -> std::optional<bool> {
@@ -330,25 +328,6 @@ struct Spaces {
         return Spaces{.connection = connection, .backend = backend == skylight_space_backend_preferred ? available : backend}.submit(&SLSSpaceDestroy, operation, space);
     }
 
-    auto create(const std::uint32_t type, const pid_t dock, const CFDictionaryRef supplied, NSString* const _Nullable marker, NSNumber* const _Nullable reuse) const -> skylight_owned_space {
-        const bool unmanaged = type == skylight_space_unmanaged;
-        const auto options = static_cast<std::uint32_t>(unmanaged);
-        NSMutableDictionary* const values = [NSMutableDictionary dictionary];
-        values[@"uuid"] = marker != nil ? marker : NSUUID.UUID.UUIDString;
-        values[@"dockPID"] = unmanaged ? nil : @(dock);
-        values[@"canReuse"] = reuse;
-        [values addEntriesFromDictionary:(__bridge NSDictionary*)supplied];
-        values[@"type"] = @(type);
-        const auto bridged = [&](SLSWindowManagementFallbackBridge* bridge) {
-            NSObject* const operation = [SLS_OPERATION(SpaceCreate, initWithOptions:values:) initWithOptions:options values:values];
-            const id<SLSWindowManagementResult> result = operation == nil ? nil : [bridge performSynchronousBridgedWindowManagementOperation:operation];
-            return [result respondsToSelector:@selector(spaceID)] ? [result spaceID] : std::uint64_t{0};
-        };
-        const bool fallback = backend == skylight_space_backend_fallback;
-        const auto space = fallback ? with_bridge(connection, bridged) : SLSSpaceCreate(connection, options, (__bridge CFDictionaryRef)values);
-        return {.space_id = space, .connection = connection, .bridged = fallback};
-    }
-
     auto configure(const std::uint64_t space, const std::int32_t level, NSString* const _Nullable marker) const -> CGError {
         const auto writer = [&](const bool direct) {
             return Spaces{.connection = connection, .backend = direct && backend == skylight_space_backend_native ? backend : skylight_space_backend_preferred};
@@ -368,59 +347,75 @@ auto change_membership(const std::int32_t connection, const skylight_space_backe
     return targets ? contain(kCGErrorCannotComplete, invoke) : kCGErrorIllegalArgument;
 }
 
-enum class Space_use : std::uint8_t { managed, unmanaged, native, binding, parking };
-
-auto creator(const std::int32_t connection, const Space_use use) -> std::optional<Spaces> {
-    const auto [reads, writes] = with_bridge(connection, [](SLSWindowManagementFallbackBridge* bridge) {
-        return std::pair {
-            [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)], [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]
-        };
-    });
-    const bool can_observe = &SLSCopySpaces != nullptr || (reads && SLS_SUPPORTS(CopySpaces, initWithOptions:));
-    const bool can_configure = use == Space_use::managed || use == Space_use::native
-                               || ((&sls_space_set_absolute_level != nullptr || (writes && SLS_SUPPORTS(SpaceSetAbsoluteLevel, initWithSpaceID:level:)))
-                                   && (&SLSSpaceGetAbsoluteLevel != nullptr || (reads && SLS_SUPPORTS(SpaceGetAbsoluteLevel, initWithSpaceID:))));
-    const bool can_recover =
-        use != Space_use::parking
-        || ((&SLSSpaceSetName != nullptr || (writes && SLS_SUPPORTS(SpaceSetName, initWithSpaceID:name:))) && (&SLSSpaceCopyName != nullptr || (reads && SLS_SUPPORTS(SpaceCopyName, initWithSpaceID:)))
-            && (&SLSCopyWindowsWithOptionsAndTags != nullptr || (reads && SLS_SUPPORTS(CopyWindowsWithOptionsAndTags, initWithOwner:spaces:options:setTags:clearedTags:))));
-    const bool native_binding = &SLSSpaceAddWindowsAndRemoveFromSpaces != nullptr && &sls_get_window_owner != nullptr;
-    const bool bridged_binding = writes && SLS_SUPPORTS(SpaceAddWindowsAndRemoveFromSpaces, initWithSpaceID:windows:options:);
-    const bool can_bind = (use != Space_use::binding && use != Space_use::parking)
-                          || ((native_binding || bridged_binding) && (&SLSCopySpacesForWindows != nullptr || (reads && SLS_SUPPORTS(CopySpacesForWindows, initWithOptions:windows:))));
-    const bool native = &SLSSpaceCreate != nullptr && &SLSSpaceDestroy != nullptr && (use != Space_use::native || &sls_space_get_type != nullptr);
-    const bool bridged = use != Space_use::native && reads && writes && SLS_SUPPORTS(SpaceCreate, initWithOptions:values:) && SLS_SUPPORTS(SpaceDestroy, initWithSpaceID:);
-    const bool prefer_bridge = use == Space_use::managed || use == Space_use::parking || (use == Space_use::binding && !native_binding);
-    const auto backend = bridged && (prefer_bridge || !native) ? skylight_space_backend_fallback : skylight_space_backend_native;
-    return can_observe && can_configure && can_recover && can_bind && (native || bridged) ? std::optional{Spaces{.connection = connection, .backend = backend}} : std::nullopt;
-}
-
 struct Space_request {
-    Space_use use;
-    std::uint32_t type;
-    pid_t dock{};
+    std::optional<std::uint32_t> native_type{};
     std::optional<std::int32_t> level{};
     CFStringRef _Nullable recovery_name{};
+    pid_t dock{};
+    bool requires_binding{};
+
+    auto route(const std::int32_t connection) const -> std::optional<Spaces> {
+        const auto [reads, writes] = with_bridge(connection, [](SLSWindowManagementFallbackBridge* bridge) {
+            return std::pair {
+                [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)], [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]
+            };
+        });
+        const bool can_observe = &SLSCopySpaces != nullptr || (reads && SLS_SUPPORTS(CopySpaces, initWithOptions:));
+        const bool can_configure = !level
+                                   || ((&sls_space_set_absolute_level != nullptr || (writes && SLS_SUPPORTS(SpaceSetAbsoluteLevel, initWithSpaceID:level:)))
+                                       && (&SLSSpaceGetAbsoluteLevel != nullptr || (reads && SLS_SUPPORTS(SpaceGetAbsoluteLevel, initWithSpaceID:))));
+        const bool can_recover = recovery_name == nullptr
+                                 || ((&SLSSpaceSetName != nullptr || (writes && SLS_SUPPORTS(SpaceSetName, initWithSpaceID:name:)))
+                                     && (&SLSSpaceCopyName != nullptr || (reads && SLS_SUPPORTS(SpaceCopyName, initWithSpaceID:)))
+                                     && (&SLSCopyWindowsWithOptionsAndTags != nullptr || (reads && SLS_SUPPORTS(CopyWindowsWithOptionsAndTags, initWithOwner:spaces:options:setTags:clearedTags:))));
+        const bool native_binding = &SLSSpaceAddWindowsAndRemoveFromSpaces != nullptr && &sls_get_window_owner != nullptr;
+        const bool bridged_binding = writes && SLS_SUPPORTS(SpaceAddWindowsAndRemoveFromSpaces, initWithSpaceID:windows:options:);
+        const bool can_bind = (!requires_binding && recovery_name == nullptr)
+                              || ((native_binding || bridged_binding) && (&SLSCopySpacesForWindows != nullptr || (reads && SLS_SUPPORTS(CopySpacesForWindows, initWithOptions:windows:))));
+        const bool native = &SLSSpaceCreate != nullptr && &SLSSpaceDestroy != nullptr && (!native_type || &sls_space_get_type != nullptr);
+        const bool bridged = !native_type && reads && writes && SLS_SUPPORTS(SpaceCreate, initWithOptions:values:) && SLS_SUPPORTS(SpaceDestroy, initWithSpaceID:);
+        const bool prefer_bridge = !level || recovery_name != nullptr || (requires_binding && !native_binding);
+        const auto backend = bridged && (prefer_bridge || !native) ? skylight_space_backend_fallback : skylight_space_backend_native;
+        return can_observe && can_configure && can_recover && can_bind && (native || bridged) ? std::optional{Spaces{.connection = connection, .backend = backend}} : std::nullopt;
+    }
+
+    auto create(const Spaces& spaces, const CFDictionaryRef supplied, NSString* const _Nullable marker) const -> skylight_owned_space {
+        const auto type = native_type.value_or(level ? skylight_space_unmanaged : skylight_space_desktop);
+        const bool unmanaged = type == skylight_space_unmanaged;
+        const auto options = static_cast<std::uint32_t>(unmanaged);
+        NSMutableDictionary* const values = [NSMutableDictionary dictionary];
+        values[@"uuid"] = marker != nil ? marker : NSUUID.UUID.UUIDString;
+        values[@"dockPID"] = unmanaged ? nil : @(dock);
+        values[@"canReuse"] = native_type ? @YES : nil;
+        [values addEntriesFromDictionary:(__bridge NSDictionary*)supplied];
+        values[@"type"] = @(type);
+        const auto bridged = [&](SLSWindowManagementFallbackBridge* bridge) {
+            NSObject* const operation = [SLS_OPERATION(SpaceCreate, initWithOptions:values:) initWithOptions:options values:values];
+            const id<SLSWindowManagementResult> result = operation == nil ? nil : [bridge performSynchronousBridgedWindowManagementOperation:operation];
+            return [result respondsToSelector:@selector(spaceID)] ? [result spaceID] : std::uint64_t{0};
+        };
+        const auto space = spaces.backend == skylight_space_backend_fallback ? with_bridge(spaces.connection, bridged) : SLSSpaceCreate(spaces.connection, options, (__bridge CFDictionaryRef)values);
+        return {.space_id = space, .connection = spaces.connection, .backend = spaces.backend};
+    }
 
     auto acquire(const std::int32_t connection, const CFDictionaryRef values, skylight_owned_space& output) const noexcept -> CGError {
-        const auto create = [&](const Spaces spaces) {
+        const auto acquire_on = [&](const Spaces& spaces) {
             NSString* const marker = [(__bridge NSString*)recovery_name copy];
             struct Acquisition {
                 skylight_owned_space space;
                 ~Acquisition() noexcept { skylight_owned_space_destroy(space); }
-            } pending {
-                spaces.create(type, dock, values, marker, use == Space_use::native ? @YES : nil)
-            };
+            } pending{create(spaces, values, marker)};
             const auto publish = [&] {
                 output = std::exchange(pending.space, {});
                 return kCGErrorSuccess;
             };
             const auto space = pending.space.space_id;
-            const auto configured = space == 0 ? kCGErrorCannotComplete : level ? spaces.configure(space, *level, marker) : kCGErrorSuccess;
+            const auto configure = [&](const std::int32_t requested) { return spaces.configure(space, requested, marker); };
+            const auto configured = space == 0 ? kCGErrorCannotComplete : level.transform(configure).value_or(kCGErrorSuccess);
             return configured == kCGErrorSuccess ? publish() : configured;
         };
-        const bool invalid = output.space_id != 0 || connection <= 0 || (use == Space_use::managed && dock <= 0);
-        return invalid ? kCGErrorIllegalArgument : contain(kCGErrorCannotComplete, [&] { return creator(connection, use).transform(create).value_or(kCGErrorNotImplemented); });
+        const bool invalid = output.space_id != 0 || connection <= 0 || (!native_type && !level && dock <= 0);
+        return invalid ? kCGErrorIllegalArgument : contain(kCGErrorCannotComplete, [&] { return route(connection).transform(acquire_on).value_or(kCGErrorNotImplemented); });
     }
 };
 
@@ -437,7 +432,7 @@ auto space_property(const std::int32_t connection, const skylight_space_backend 
 }
 
 extern "C" bool skylight_unmanaged_space_is_available(const std::int32_t connection) noexcept {
-    return connection > 0 && contain(false, [&] { return creator(connection, Space_use::binding).has_value(); });
+    return connection > 0 && contain(false, [&] { return Space_request{.level = sls_space_default_absolute_level(), .requires_binding = true}.route(connection).has_value(); });
 }
 
 extern "C" CGError skylight_unmanaged_space_create(const std::int32_t connection,
@@ -446,22 +441,20 @@ extern "C" CGError skylight_unmanaged_space_create(const std::int32_t connection
     const CFStringRef _Nullable recovery_name,
     const bool requires_binding,
     skylight_owned_space* const out_space) noexcept {
-    const auto use = recovery_name != nullptr ? Space_use::parking : requires_binding ? Space_use::binding : Space_use::unmanaged;
-    return Space_request{.use = use, .type = skylight_space_unmanaged, .level = level, .recovery_name = recovery_name}.acquire(connection, values, *out_space);
+    return Space_request{.level = level, .recovery_name = recovery_name, .requires_binding = requires_binding}.acquire(connection, values, *out_space);
 }
 
 extern "C" CGError skylight_managed_space_create(const std::int32_t connection, const pid_t dock_pid, const CFDictionaryRef values, skylight_owned_space* const out_space) noexcept {
-    return Space_request{.use = Space_use::managed, .type = skylight_space_desktop, .dock = dock_pid}.acquire(connection, values, *out_space);
+    return Space_request{.dock = dock_pid}.acquire(connection, values, *out_space);
 }
 
 extern "C" CGError skylight_native_space_create(
     const std::int32_t connection, const std::uint32_t type, const pid_t dock_pid, const CFDictionaryRef values, skylight_owned_space* const out_space) noexcept {
-    return Space_request{.use = Space_use::native, .type = type, .dock = dock_pid}.acquire(connection, values, *out_space);
+    return Space_request{.native_type = type, .dock = dock_pid}.acquire(connection, values, *out_space);
 }
 
 extern "C" void skylight_owned_space_destroy(const skylight_owned_space space) noexcept {
-    const auto backend = space.bridged ? skylight_space_backend_fallback : skylight_space_backend_native;
-    const bool accepted = space.space_id == 0 || skylight_owned_space_remove(space.connection, space.space_id, backend) == kCGErrorSuccess;
+    const bool accepted = space.space_id == 0 || skylight_owned_space_remove(space.connection, space.space_id, space.backend) == kCGErrorSuccess;
     os_log_fault(accepted ? OS_LOG_DISABLED : OS_LOG_DEFAULT, "Could not submit Space removal %llu", space.space_id);
 }
 

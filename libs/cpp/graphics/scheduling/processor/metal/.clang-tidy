@@ -1,0 +1,4 @@
+InheritParentConfig: true
+CheckOptions:
+    readability-identifier-naming.MethodCase: camelBack
+    readability-identifier-naming.EnumConstantCase: CamelCase

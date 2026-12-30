@@ -1,10 +1,6 @@
 #include "atlas.h"
 
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
-
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,23 +8,34 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hxx"
+#include "bake.h"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
+#include "geometry/meshes/atlas.h"
+#include "geometry/meshes/body.h"
+#include "geometry/meshes/continuations.hxx"
 #include "geometry/meshes/scene.h"
+#include "graphics/imaging/relief/padding.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
+#include "graphics/scheduling/queue.h"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/textures.h"
+#include "library.h"
 #include "library.hxx"
 #include "records.hxx"
 
 using data::outcomes::each;
+using data::outcomes::require;
 using graphics::scheduling::Cause;
-using graphics::scheduling::contain;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Shape;
 
 #pragma clang assume_nonnull begin
 
@@ -47,7 +54,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto cause_of(mesh_status status) -> Cause {
+constexpr auto cause_of(mesh_status status) -> Cause {
     switch (status) {
     case mesh_status_invalid:
         return Cause::invalid;
@@ -66,8 +73,10 @@ auto cause_of(mesh_status status) -> Cause {
     __builtin_verbose_trap("graphics::materials", "a mesh status outside its cases");
 }
 
+auto mesh_failure(mesh_status status) -> Failure { return {.cause = cause_of(status), .message = std::format("the mesh cannot be laid flat: {}", mesh_status_describe(status))}; }
+
 auto settled(mesh_status status) -> std::expected<void, Failure> {
-    return status == mesh_status_done ? std::expected<void, Failure>{} : failure(cause_of(status), std::format("the mesh cannot be laid flat: {}", mesh_status_describe(status)));
+    return require(status == mesh_status_done, [status] { return std::unexpected{mesh_failure(status)}; });
 }
 
 auto filled(const mesh_atlas& atlas, const mesh_raster& raster, id<MTLTexture> positions, id<MTLTexture> charts) -> std::expected<void, Failure> {
@@ -87,52 +96,43 @@ auto filled(const mesh_atlas& atlas, const mesh_raster& raster, id<MTLTexture> p
     return each(std::views::indices(raster.height) | std::views::stride(lines), band);
 }
 
-auto continued(const mesh_atlas& atlas, const mesh_raster& raster) -> std::expected<std::vector<imaging_continuation>, Failure> {
-    const mesh_window whole{.x = 0U, .y = 0U, .width = raster.width, .height = raster.height};
-    std::vector<mesh_continuation> rows{};
-    std::size_t count{};
-    return settled(mesh_atlas_continue(&atlas, &whole, nullptr, nullptr, nullptr, nullptr, 0U, &count))
-        .and_then([&] {
-            rows.resize(count);
-            return settled(mesh_atlas_continue(&atlas, &whole, nullptr, nullptr, rows.data(), nullptr, rows.size(), &count));
-        })
-        .transform([&] { return rows | std::views::transform([](const mesh_continuation& row) static { return std::bit_cast<imaging_continuation>(row); }) | std::ranges::to<std::vector>(); });
-}
-
 auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& raster) -> std::expected<std::unique_ptr<material_atlas>, Failure> {
     std::unique_ptr<mesh_shape, std::constant_wrapper<mesh_shape_destroy>> shape{};
     std::unique_ptr<mesh_atlas, std::constant_wrapper<mesh_atlas_destroy>> atlas{};
     float pitch{};
     const auto side = library.longest_side();
-    const auto sized = [&](MTLPixelFormat format) {
-        return scheduling::texture(
-            library.queue->memory(), Shape{.format = format, .extent = MTLSizeMake(raster.width, raster.height, 1U), .usage = MTLTextureUsageShaderRead}, MTLResourceStorageModeShared);
-    };
-    const bool fits = raster.width > 0U && raster.height > 0U && std::max(raster.width, raster.height) <= side;
-    return (fits ? std::expected<void, Failure>{}
-                 : failure(Cause::invalid, std::format("an atlas of {} by {} texels has no place on this GPU, which takes 1 to {} a side", raster.width, raster.height, side)))
-        .and_then([&] {
-            return mesh.coordinates != nullptr ? settled(mesh_shapes_create(&mesh, 1U, nullptr, nullptr, nullptr, std::out_ptr(shape)))
-                                               : failure(Cause::invalid, "the mesh has no texture coordinates to lay it flat by");
-        })
-        .and_then([&] { return settled(mesh_atlas_create(shape.get(), &raster, nullptr, nullptr, &pitch, std::out_ptr(atlas))); })
-        .and_then([&] { return sized(MTLPixelFormatRGBA32Float); })
-        .and_then([&](id<MTLTexture> positions) {
-            return sized(MTLPixelFormatR32Uint).and_then([&](id<MTLTexture> charts) {
-                return filled(*atlas, raster, positions, charts).and_then([&] { return continued(*atlas, raster); }).transform([&](std::vector<imaging_continuation> rows) {
-                    return std::make_unique<material_atlas>(positions, charts, std::move(rows), pitch, raster.reach);
-                });
+    const auto laid = [&] {
+        scheduling::Storing storing{.memory = library.queue->memory()};
+        const auto plane = [&](MTLPixelFormat format) {
+            return storing.image({.format = format, .extent = {.width = raster.width, .height = raster.height, .depth = 1U}, .usage = MTLTextureUsageShaderRead}, MTLResourceStorageModeShared);
+        };
+        const auto positions = plane(MTLPixelFormatRGBA32Float);
+        const auto charts = plane(MTLPixelFormatR32Uint);
+        return std::move(storing.outcome)
+            .and_then([&] { return filled(*atlas, raster, positions, charts); })
+            .and_then([&] { return geometry::meshes::continuations(*atlas).transform_error(mesh_failure); })
+            .transform([&](const std::vector<mesh_continuation>& rows) {
+                const auto placed = [](const mesh_continuation& row) static {
+                    return imaging_continuation{.at = {.x = row.column, .y = row.row}, .texel = row.texel, .right = row.right, .down = row.down};
+                };
+                return std::make_unique<material_atlas>(positions, charts, rows | std::views::transform(placed) | std::ranges::to<std::vector>(), pitch, raster.reach);
             });
-        });
+    };
+    return require(raster.width > 0U && raster.height > 0U && std::max(raster.width, raster.height) <= side,
+        [&] { return failure(Cause::invalid, std::format("an atlas of {} by {} texels has no place on this device, which takes 1 to {} a side", raster.width, raster.height, side)); })
+        .and_then([&] { return require(mesh.coordinates != nullptr, [] static { return failure(Cause::invalid, "the mesh has no texture coordinates to lay it flat by"); }); })
+        .and_then([&] { return settled(mesh_shapes_create(&mesh, 1U, nullptr, nullptr, nullptr, std::out_ptr(shape))); })
+        .and_then([&] { return settled(mesh_atlas_create(shape.get(), &raster, nullptr, nullptr, &pitch, std::out_ptr(atlas))); })
+        .and_then(laid);
 }
 
 }
 
 extern "C" auto material_atlas_create(
     const material_library* library, const mesh_body* mesh, const mesh_raster* raster, material_atlas* _Nullable* _Nonnull atlas, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] {
+    return answer(error, [&] {
         return on_device(*library).and_then([&](const Library& held) { return opened(held, *mesh, *raster); }).transform([&](std::unique_ptr<material_atlas> made) { *atlas = made.release(); });
-    }));
+    });
 }
 
 extern "C" auto material_atlas_domain_read(const material_atlas* atlas) noexcept -> material_domain {
@@ -146,11 +146,11 @@ extern "C" auto material_atlas_domain_read(const material_atlas* atlas) noexcept
         .height = static_cast<std::uint32_t>(atlas->positions.height),
         .across = shading_texture_wrap_clamp,
         .down = shading_texture_wrap_clamp,
-        .padding = atlas->reach,
+        .padding = atlas->reach
     };
 }
 
-extern "C" auto material_atlas_destroy(material_atlas* _Nullable atlas) noexcept -> void { const std::unique_ptr<material_atlas> held{atlas}; }
+extern "C" auto material_atlas_destroy(material_atlas* _Nullable atlas) noexcept -> void { std::default_delete<material_atlas>{}(atlas); }
 
 }
 

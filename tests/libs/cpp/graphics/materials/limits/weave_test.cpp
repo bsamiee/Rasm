@@ -4,11 +4,13 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <ranges>
 #include <string>
 
 #include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
+#include "materials/answers.hxx"
 
 namespace {
 
@@ -26,7 +28,7 @@ constexpr auto color = [](std::size_t end) static { return end / stripe % 2U + 1
 
 auto written(const material_design& design) -> std::string {
     const char* text{};
-    finished([&](void** error) { return material_design_weave_read(&design, "formed[0]", &text, error); });
+    finished(test::material::answer(material_design_weave_read, &design, std::data("formed[0]"), &text));
     return text;
 }
 

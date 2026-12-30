@@ -1,7 +1,5 @@
 #include "spacings.h"
 
-#import <Metal/MTLBuffer.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,6 +27,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "following.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/repeats.h"
 #include "library.hxx"
@@ -36,7 +35,6 @@
 #include "stage.h"
 
 using data::outcomes::each;
-using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 
 #pragma clang assume_nonnull begin
@@ -284,7 +282,7 @@ auto pattern_records(const Program& program) -> std::vector<Pattern_record> {
             return program.library->queue->library(kernel) != nil ? std::optional<Pattern_record>{std::in_place, std::move(kernel), part.place, static_cast<std::size_t>(index), part.at, numbers()}
                                                                   : std::nullopt;
         };
-        records.append_range(parts_in(*program.library, node) | std::views::transform(record) | std::views::join | std::views::as_rvalue);
+        records.append_range(parts_of(node.stage(), node.made, {}, node.place) | std::views::transform(record) | std::views::join | std::views::as_rvalue);
     });
     return records;
 }
@@ -326,8 +324,8 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto vary = [&](const Pattern_record& record) {
         const auto& node = program.surfaces.nodes[record.node];
         return each(std::views::indices(record.variants()), [&](std::size_t variant) {
-            return with_made_lists(*library.catalog->record(node.stage), record.written(node.made, variant), node.place).transform([&](Record_bytes made) {
-                questions.push_back({.kernel = record.kernel, .record = variants.emplace_back(std::move(made)), .at = record.at});
+            return with_made_lists(node.stage(), record.written(node.made, variant), node.place).transform([&](Record_bytes made) {
+                questions.emplace_back(record.kernel, variants.emplace_back(std::move(made)), record.at);
             });
         });
     };
@@ -384,7 +382,7 @@ auto material_spacings_down_read(const shading_pattern_steps* _Nullable patterns
 auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value { return solved(steps, number, tile); }
 
 auto material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] {
+    return graphics::materials::answer(error, [&] {
         const auto& state = *program->state;
         const std::scoped_lock held{state.spacings_guard};
         const auto keep = [&] {
@@ -397,7 +395,7 @@ auto material_program_spacings_read(material_program* program, const material_sp
             *spacings = state.spacings->data();
             *count = state.spacings->size();
         });
-    }));
+    });
 }
 
 #pragma clang assume_nonnull end

@@ -123,7 +123,7 @@ auto across_of(const ON_Curve& curve, const rhino_ruler& ruler, const View& view
     ON_3dPoint point;
     ON_3dVector tangent;
     const bool sampled = ON_IsValid(parameter) && curve.EvTangent(parameter, point, tangent);
-    const bool admitted = sampled && (!view.projection.clip || clip_interval(*view.projection.clip, ON_Line{point, point}, clipping));
+    const bool admitted = sampled && clip_interval(view.projection.clip, ON_Line{point, point}, clipping);
     return (admitted ? projected(view.device, point) : std::nullopt).transform([&](const ON_3dPoint& screen) {
         auto direction = screen_rate(view.device, point, screen, tangent);
         const bool aligned = direction.Unitize();
@@ -148,22 +148,6 @@ auto frames_of(const Ruler_context& context, std::ranges::forward_range auto val
            | std::ranges::to<std::vector>();
 }
 
-auto viewport_span(const View& view, const ON_Line& line, std::span<const ON_PlaneEquation> clipping) -> std::optional<ON_Interval> {
-    const auto visible = [&](const ON_Xform& clip) {
-        const auto inset = [&](std::optional<ON_Interval> span, int axis) {
-            return span.and_then([&](ON_Interval kept) {
-                ON_Xform projection = clip;
-                const std::span rows{projection.m_xform};
-                std::swap(rows[2], rows[static_cast<std::size_t>(axis)]);
-                const auto along = clip_interval(projection, line);
-                return along && kept.Intersection(*along) && kept.IsIncreasing() ? std::optional{kept} : std::nullopt;
-            });
-        };
-        return std::ranges::fold_left(std::array{0, 1}, clip_interval(clip, line, clipping), inset);
-    };
-    return view.projection.clip.transform(visible).value_or(std::optional{ON_Interval::ZeroToOne});
-}
-
 auto sight_of(const Track& track, const ON_Curve& curve, const ON_Interval& drawn, const ON_Interval& fractions, const View& view, std::span<const ON_PlaneEquation> clipping) -> std::optional<Sight> {
     const auto sampled = polyline_of(curve, curve.Domain());
     const auto measure = [&](Sight sight, int chord) {
@@ -177,8 +161,7 @@ auto sight_of(const Track& track, const ON_Curve& curve, const ON_Interval& draw
             range.Union(sight.range);
             return Sight{.range = range, .length = sight.length + (first && last ? first->DistanceTo(*last) : 0.0)};
         };
-        const auto clipped = viewport_span(view, line, clipping);
-        return clipped ? visible(*clipped) : sight;
+        return clip_interval(view.projection.clip, line, clipping, true).transform(visible).value_or(sight);
     };
     const Sight sight = std::ranges::fold_left(std::views::indices(sampled ? sampled->m_pline.SegmentCount() : 0), Sight{.range = ON_Interval::EmptyInterval, .length = 0.0}, measure);
     const auto value_range = [&] -> std::optional<Sight> {
@@ -332,8 +315,7 @@ auto tick_end(const Ruler_context& context, const Ruler_frame& across, double si
     const View& view = context.view;
     return reach_of(view, across, side, length).and_then([&](const ON_3dPoint& end) {
         const ON_Line line{across.point, end};
-        const auto span = view.projection.clip.transform([&](const ON_Xform& clip) { return clip_interval(clip, line, context.clipping); }).value_or(std::optional{ON_Interval::ZeroToOne});
-        return span.transform([&](const ON_Interval& kept) { return line.PointAt(kept.Max()); });
+        return clip_interval(view.projection.clip, line, context.clipping).transform([&](const ON_Interval& kept) { return line.PointAt(kept.Max()); });
     });
 }
 
@@ -408,7 +390,9 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
             const bool grid = ruler.across.t0 < ruler.across.t1;
             const auto sides = std::array{1.0, -1.0};
             const auto clipped = [&](const ON_Line& line) {
-                return viewport_span(context.view, line, context.clipping).and_then([&](const ON_Interval& span) { return valid(ON_Line{line.PointAt(span.Min()), line.PointAt(span.Max())}); });
+                return clip_interval(context.view.get().projection.clip, line, context.clipping, true).and_then([&](const ON_Interval& span) {
+                    return valid(ON_Line{line.PointAt(span.Min()), line.PointAt(span.Max())});
+                });
             };
             const auto line_on = [&](double side) {
                 return grid ? clipped(ON_Line{crossing.point + ruler.across.t0 * crossing.facing, crossing.point + ruler.across.t1 * crossing.facing})
@@ -474,12 +458,11 @@ auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, 
     const bool rotated = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_aligned_labels) && across.aligned;
     const double angle = rotated ? std::remainder(std::atan2(-across.along.y, across.along.x), std::numbers::pi) : 0.0;
     const ON_BoundingBox plate = plate_of(run, lettering, context.dpi);
-    const ON_2dVector horizontal{shifted(ON_2dPoint::Origin, angle, ON_2dVector::XAxis)};
-    const ON_2dVector vertical{shifted(ON_2dPoint::Origin, angle, ON_2dVector::YAxis)};
-    const ON_3dVector support{horizontal * normal, vertical * normal, 0.0};
+    const ON_Xform rotation = text_xform_of(ON_2dPoint::Origin, angle);
+    const ON_3dVector support = rotation * ON_3dVector{normal};
     const double extent = ON_PlaneEquation::CreateFromPointAndNormal(plate.Center(), support).MaximumValueAt(plate);
     const ON_2dPoint on{across.screen};
-    const Anchor anchor = anchor_of(run, shifted(on + (normal * (tick + (lettering.gap * context.dpi) + extent)), angle, -ON_2dVector{plate.Center()}), angle, lettering, context.dpi);
+    const Anchor anchor = anchor_of(run, on + (normal * (tick + (lettering.gap * context.dpi) + extent)) - ON_2dVector{rotation * plate.Center()}, angle, lettering, context.dpi);
     return Mark{
         .anchor = anchor,
         .root = rooted(view, across.point),
@@ -564,9 +547,7 @@ auto marks_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t primi
     const Clock::time_point now = reader.evaluation().frame.transform(&Frame::at).value_or(reader.evaluation().at);
     const Resolved_style style = resolved_style_of(reader, ruler->label_style, reader.placement().state, now);
     const View placed = view_in(view, pipeline.ModelTransform());
-    const ON_Xform inverse = pipeline.ModelTransform().Inverse();
-    const auto stages = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));
-    const auto planes = std::ranges::contains(stages, viewport::Depth_test::Shown::always) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
+    const auto planes = sections_of(reader, pipeline, pipeline.ModelTransform());
     Primitive_cache& built = reader.cache(primitive);
     const Marks_key key{
         .ruler = built.key,

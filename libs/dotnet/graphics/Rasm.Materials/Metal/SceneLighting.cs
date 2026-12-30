@@ -204,14 +204,17 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     // --- [READING]
 
-    internal (shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) Environment
-        => Native.Retained(static address => {
+    internal Fin<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Environment
+        => Native.Retained<Fin<(shading_light_environment, shading_light, IMTLTexture, IMTLTexture)>>(static address => {
             void* radiance = null;
             void* filtered = null;
             shading_light sun = default;
             shading_light_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
-            return (environment, sun, Texture(radiance), Texture(filtered));
+            return (Texture(radiance), Texture(filtered)) switch {
+                ( { } sky, { } blurred) => (environment, sun, sky, blurred),
+                _ => Fault.Of(MetalReason.Missing, nameof(IMTLTexture)),
+            };
 
-            static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;
+            static IMTLTexture? Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false);
         });
 }

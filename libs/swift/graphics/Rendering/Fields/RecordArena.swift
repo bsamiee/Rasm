@@ -12,14 +12,24 @@ internal import ShadingLayout
 
     package init() {}
 
+    package static func with<Result, Failure: Error>(_ body: (RecordArena) throws(Failure) -> Result) throws(Failure) -> Result {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        return try body(arena)
+    }
+
     package func keep(_ object: AnyObject) { objects.append(object) }
 
     package static func aligned(_ count: Int, alignment: Int = RecordArena.alignment) -> Int { (count + alignment - 1) / alignment * alignment }
 
-    @unsafe package func room(_ count: Int) -> UnsafeMutableRawPointer {
-        let block = UnsafeMutableRawBufferPointer.allocate(byteCount: max(count, 1), alignment: Self.alignment)
+    @unsafe package func room(_ count: Int, alignment: Int = RecordArena.alignment) -> UnsafeMutableRawPointer {
+        let block = UnsafeMutableRawBufferPointer.allocate(byteCount: max(count, 1), alignment: max(alignment, Self.alignment))
         unsafe held.append(block)
         return unsafe block.baseAddress.unsafelyUnwrapped
+    }
+
+    @unsafe package func rows<Row: BitwiseCopyable>(_ count: Int, of _: Row.Type = Row.self) -> UnsafeMutablePointer<Row> {
+        unsafe room(count * MemoryLayout<Row>.stride, alignment: MemoryLayout<Row>.alignment).bindMemory(to: Row.self, capacity: count)
     }
 
     @unsafe package func copy(_ bytes: Data) -> UnsafeMutableRawPointer {
@@ -39,17 +49,27 @@ internal import ShadingLayout
         return unsafe UnsafePointer(first)
     }
 
+    @unsafe package func buffer<Element>(_ elements: some Collection<Element>) -> UnsafePointer<Element>? { unsafe elements.isEmpty ? nil : copy(elements) }
+
+    @unsafe package func value<Value>(_ value: Value) -> UnsafePointer<Value> { unsafe copy(CollectionOfOne(value)) }
+
+    @unsafe package func stored<Value>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe self.value(held) } }
+
+    @unsafe package func text(_ text: String) -> UnsafePointer<CChar> { unsafe copy(text.utf8CString) }
+
     @unsafe package func list<Element: BitwiseCopyable>(_ elements: [Element]) -> UnsafeMutablePointer<Element>? {
-        let first = unsafe elements.isEmpty ? nil : room(elements.count * MemoryLayout<Element>.stride)
-        return unsafe first.map { first in
-            elements.withUnsafeBytes { bytes in unsafe first.copyMemory(from: bytes.baseAddress.unsafelyUnwrapped, byteCount: bytes.count) }
-            return unsafe first.bindMemory(to: Element.self, capacity: elements.count)
+        switch elements.isEmpty {
+        case true: return nil
+        case false:
+            let first = unsafe rows(elements.count, of: Element.self)
+            unsafe first.initialize(from: elements, count: elements.count)
+            return unsafe first
         }
     }
 
     @unsafe package func list<Element: BitwiseCopyable>(_ value: Element?) -> UnsafeMutablePointer<Element>? {
         unsafe value.map { value in
-            let first = unsafe room(MemoryLayout<Element>.stride).bindMemory(to: Element.self, capacity: 1)
+            let first = unsafe rows(1, of: Element.self)
             unsafe first.initialize(to: value)
             return unsafe first
         }

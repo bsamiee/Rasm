@@ -4,9 +4,7 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSUUID.h>
 
-#include <algorithm>
 #include <cstdlib>
-#include <optional>
 
 #include "background.h"
 #include "geometry_kernel.hxx"
@@ -50,11 +48,11 @@ auto Headless_document::create() -> unsigned int {
 }
 
 auto Headless_document::Close::operator()(unsigned int serial) noexcept -> void {
-    const auto close = [serial] {
-        const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
-        return found != nullptr && !found->IsClosing() && !CRhinoDoc::CloseDocument(serial) ? std::optional{serial} : std::nullopt;
+    const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
+    const auto finish = found == nullptr || found->IsClosing() || CRhinoDoc::CloseDocument(serial) ? +[] static noexcept {} : +[] static noexcept {
+        __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document");
     };
-    std::ranges::for_each(close(), [](unsigned int) static noexcept { __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document"); });
+    finish();
 }
 
 }

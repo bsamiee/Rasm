@@ -11,7 +11,7 @@ import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { inheritProcess } from '@rasm/process/inherit';
 import { runProcess } from '@rasm/process/run';
-import { Array, type Cause, Duration, Effect, FileSystem, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Duration, Effect, FileSystem, MutableRef, Option, Pool, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -75,7 +75,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, data
     const workspace = new RegExp(`(?:${roots.map(RegExp.escape).join('|')})(?=[${RegExp.escape(sep + delimiter)}="']|$)`, 'gv');
     const normalized = (word: string) => word.split(workspace);
     const driver = [import.meta.url, import.meta.resolve('@rasm/compilation/includes')].map((url) => hashFile(fileURLToPath(url)));
-    const identity = [driver, stdout, [...Includes.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
+    const identity = [driver, stdout, [...Includes.environment, 'CLANGD_FLAGS', 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
     const entries = yield* UndefinedOr.match(database, {
         onUndefined: () => Effect.succeed([]),
         onDefined: (path) => {
@@ -97,7 +97,8 @@ const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, data
     const standalone = Effect.fnUntraced(function* (file: string, config?: string) {
         const text = yield* UndefinedOr.match(config, { onUndefined: () => Effect.succeed(''), onDefined: (path) => fs.readFileString(join(root, path)) });
         const flags = Array.fromIterable(String.linesIterator(text)).map(String.trim).filter(String.isNonEmpty);
-        return { directory: dirname(join(root, config ?? file)), flags: [yield* compiler, ...flags, '-c', join(root, file)] as const };
+        const fallback = config === undefined && (extname(file) === '' || extname(file) === '.h') ? ['-xobjective-c++-header'] : [];
+        return { directory: dirname(join(root, config ?? file)), flags: [yield* compiler, ...flags, ...fallback, '-c', join(root, file)] as const };
     });
     const scan = Effect.fnUntraced(function* (directory: string, flags: readonly string[]) {
         const result = yield* runProcess(['nice', 'clang-scan-deps', '-j', '1', '-format=experimental-full', '--', ...flags], { cwd: directory });
@@ -162,11 +163,12 @@ const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, data
             const configs = NxWorkspace.ancestors(file)
                 .flatMap((folder) => ['.clangd', '.clang-tidy', 'compile_flags.txt'].map((name) => posix.join(folder, name)))
                 .filter((at) => existsSync(join(root, at)));
-            const rows = commands.get(file);
+            const canonical = commands.has(file) ? file : located(yield* fs.realPath(join(root, file)));
+            const rows = commands.get(canonical);
             const config = UndefinedOr.match(rows, { onUndefined: () => configs.find((path) => basename(path) === 'compile_flags.txt'), onDefined: () => database });
             const invocation = yield* UndefinedOr.match(rows, {
                 onUndefined: () => Effect.when(standalone(file, config), Effect.succeed(config !== undefined || database === undefined)).pipe(Effect.orElseSucceed(() => Option.none())),
-                onDefined: (candidates) => (Predicate.isTupleOf(candidates, 1) ? invocationOf(candidates[0]) : Effect.succeedNone),
+                onDefined: (candidates) => Array.match(candidates, { onEmpty: () => Effect.succeedNone, onNonEmpty: ([first]) => invocationOf(first) }),
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {
@@ -177,8 +179,8 @@ const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, data
                             const text = yield* read;
                             const paths = yield* scan(directory, flags);
                             const files = paths.pipe(
-                                Option.filter((dependencies) => dependencies.includes(file)),
-                                Option.map((dependencies) => [...dependencies, ...configs]),
+                                Option.filter((dependencies) => dependencies.includes(file) || dependencies.includes(canonical)),
+                                Option.map((dependencies) => Array.dedupe([file, ...dependencies, ...configs])),
                             );
                             return { text, failed: text !== '', files };
                         }),

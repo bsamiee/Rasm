@@ -4,18 +4,18 @@
 
 #include <array>
 #include <bitset>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <ranges>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "answers.hxx"
 #include "appearance.hxx"
 #include "graphics/materials/interface.h"
 #include "graphics/scheduling/pace.h"
@@ -59,19 +59,19 @@ struct Baked {
     auto color_and_roughness(std::size_t index) const -> std::array<float, 4>;
 };
 
-struct Answer {
-    scheduling_status status;
-    std::string message;
-};
-
 class Library {
 public:
     static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Library, metal::Compute_error>;
 
     auto device() const -> id<MTLDevice> _Nonnull { return device_; }
 
-    auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
-    auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
+    auto stages() const [[clang::lifetimebound]] {
+        return listed(*library_, material_library_stages_read)
+               | std::views::filter([](const material_stage& stage) static { return stage.role != material_role_part && stage.role != material_role_field; });
+    }
+
+    auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel> { return listed(*library_, material_library_channels_read); }
+
     auto usage() const -> scheduling_usage;
     auto compile(std::string_view text) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
     auto program(std::string_view name) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
@@ -82,21 +82,14 @@ public:
     auto appearance(std::string_view name) const -> std::expected<appearance::Appearance, metal::Compute_error>;
 
 private:
-    Library(id<MTLDevice> _Nonnull device, std::shared_ptr<material_library> library);
+    Library(id<MTLDevice> _Nonnull device, std::shared_ptr<material_library> library)
+        : device_{device}, library_{std::move(library)} {}
 
     id<MTLDevice> _Nonnull device_;
     std::shared_ptr<material_library> library_;
-    std::vector<material_stage> stages_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename... Inputs>
-auto answer(std::invocable<Inputs..., void* _Nullable* _Nonnull> auto call, Inputs... inputs) -> Answer {
-    std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held;
-    const scheduling_status status = call(inputs..., std::out_ptr(held));
-    return {.status = status, .message = held ? material_error_read(held.get()).message : ""};
-}
 
 auto accepted(const Answer& given) -> std::expected<void, metal::Compute_error>;
 

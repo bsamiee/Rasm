@@ -1,6 +1,7 @@
 #include <IRhRdkRenderWindow.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <rhinoSdkDoc.h>
 
 #include <algorithm>
 #include <array>
@@ -12,12 +13,12 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.h"
 #include "rhino/pixels.h"
@@ -38,20 +39,19 @@ template <auto Transfer>
     const auto indices = std::views::indices(width * static_cast<std::size_t>(extent.cy));
     const auto sample = [count = indices.size()](std::size_t index) { return static_cast<float>(index + 1U) / static_cast<float>(count); };
     const auto at = [width](std::size_t index) { return ON_2iPoint{static_cast<int>(index % width), static_cast<int>(index / width)}; };
-    with_document(state, [&](CRhinoDoc& document, std::uint32_t) {
+    with_document(state, [&](CRhinoDoc& document) {
         const std::unique_ptr<IRhRdkRenderWindow> window{IRhRdkRenderWindow::New(document, ON_3dmView{})};
-        const std::string_view refusal = !window                                                    ? "RDK refused a standalone render window"
-                                         : !window->SetSize(extent)                                 ? "RDK refused the frame dimensions"
-                                         : !window->PreAllocateChannel(IRhRdkRenderWindow::chanRed) ? "RDK could not allocate the red channel"
-                                                                                                    : "";
+        const auto prepared = data::outcomes::require(window != nullptr, "RDK refused a standalone render window")
+                                  .and_then([&] { return data::outcomes::require(window->SetSize(extent), "RDK refused the frame dimensions"); })
+                                  .and_then([&] { return data::outcomes::require(window->PreAllocateChannel(IRhRdkRenderWindow::chanRed), "RDK could not allocate the red channel"); });
         const std::unique_ptr<IRhRdkRenderWindow::IChannel, decltype([](IRhRdkRenderWindow::IChannel* opened) static noexcept { rhino::values::contain([opened] { opened->Close(); }); })> held{
-            refusal.empty() ? window->OpenChannel(IRhRdkRenderWindow::chanRed) : nullptr
+            prepared ? window->OpenChannel(IRhRdkRenderWindow::chanRed) : nullptr
         };
         auto* const opened = dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get());
         const auto channel = opened && opened->PixelSize() == sizeof(float) ? std::optional<IRhRdkRenderWindow::IChannelEx&>{*opened} : std::nullopt;
-        verify(state, channel.has_value(), refusal.empty() ? "RDK did not open an extended float channel" : refusal);
+        verify(state, channel.has_value(), prepared.error_or("RDK did not open an extended float channel"));
         std::ranges::for_each(channel, [&](IRhRdkRenderWindow::IChannelEx& sdk) {
-            const rhino_channel_source source{.source = held.get(), .session = {}, .channel = {}, .kind = rhino_channel_source_kind_channel, .reserved = 0U};
+            const rhino_channel_source source{.source = held.get(), .kind = rhino_channel_source_kind_channel};
             const auto read_buffer = [&] {
                 std::ranges::for_each(indices, [&](std::size_t index) {
                     const auto point = at(index);
@@ -65,11 +65,9 @@ template <auto Transfer>
                 .data = data.data(),
                 .length = std::span{data}.size_bytes(),
                 .stride = width * sizeof(float),
-                .region = {.x = 0, .y = 0, .width = extent.cx, .height = extent.cy},
+                .region = {.width = extent.cx, .height = extent.cy},
                 .format = rhino_pixel_format_rgba32f,
-                .pixel_size = sizeof(float),
-                .bottom_up = false,
-                .reserved = {}
+                .pixel_size = sizeof(float)
             };
             auto status = rhino_status_done;
             verify(state, rhino_status_done, measure(state, [&] {

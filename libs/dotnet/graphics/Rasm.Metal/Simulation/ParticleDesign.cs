@@ -164,7 +164,7 @@ public sealed record ParticleView(Camera Camera) {
 
     internal static IO<(BoundFields Fields, Seq<FollowingRecord> Looks)> Bound(MetalRenderer renderer, Seq<ParticleLook> looks, Gamut working) {
         Seq<FollowingRecord> stated = looks.Map(look => FollowingRecord.Of(0u, look.Stated(working))).Strict();
-        return BoundFields.Of(renderer, [], stated).Map(fields => (fields, stated));
+        return BoundFields.Of(renderer, [], stated).Map(fields => (fields, stated)).BracketFail();
     }
 
     internal SpriteScene Seen((BoundFields Fields, Seq<FollowingRecord> Looks) bound, Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval)

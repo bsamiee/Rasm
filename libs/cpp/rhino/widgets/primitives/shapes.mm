@@ -42,8 +42,8 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.hxx"
 #include "rhino/viewport/displays.hxx"
-#include "rhino/viewport/frames.h"
 #include "rhino/viewport/passes.hxx"
+#include "rhino/views.h"
 #include "rhino/widgets/drawing/passes.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/drawing/uniforms.hxx"
@@ -236,7 +236,7 @@ auto needs_render_mesh(const ON_BrepFace& face) -> bool { return face.Mesh(ON::r
 auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> std::shared_ptr<const ON_Brep> {
     auto form = std::make_shared<ON_Brep>(source);
     ON_SimpleArray<ON_Mesh*> generated;
-    const boost::scope::scope_exit release{[&generated] noexcept { std::ranges::for_each(generated, [](ON_Mesh* raw) { const std::unique_ptr<ON_Mesh> owned{raw}; }); }};
+    const boost::scope::scope_exit release{[&generated] noexcept { std::ranges::for_each(generated, std::default_delete<ON_Mesh>{}); }};
     const int faces = form->m_F.Count();
     const bool complete = form->CreateMesh(parameters, generated) == faces && generated.Count() == faces;
     auto missing = std::views::indices(faces) | std::views::filter([&](int index) { return needs_render_mesh(form->m_F[index]); });
@@ -563,7 +563,7 @@ auto fills(const Primitive_cache& built, const Resolved_style& style) -> bool { 
 namespace {
 
 auto point_style(const Resolved_style& resolved, bool visible) -> std::optional<ERhinoPointStyle> {
-    const auto style = point_styles.decode(resolved.row.get().point_style);
+    const auto style = point_style_of(resolved.row.get().point_style);
     return visible && style ? std::optional{*style} : std::nullopt;
 }
 
@@ -580,7 +580,7 @@ auto pattern_lines(const ON_HatchPattern& pattern, const ON_Hatch& hatch) -> std
     ON_Brep* surface = nullptr;
     const boost::scope::scope_exit release{[&boundaries, &surface] noexcept {
         const std::unique_ptr<ON_Brep> plate{surface};
-        std::ranges::for_each(boundaries, [](ON_NurbsCurve* boundary) static { const std::unique_ptr<ON_NurbsCurve> owned{boundary}; });
+        std::ranges::for_each(boundaries, std::default_delete<ON_NurbsCurve>{});
     }};
     const bool displayed = CRhinoHatchPattern::CreateDisplay(&pattern, &hatch, boundaries, lines, surface);
     return displayed && lines.Count() > 0 ? std::optional{std::move(lines)} : std::nullopt;
@@ -655,9 +655,6 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
     const auto halo = halo_of(style);
     const auto ramp = ramp_of(built, style);
     const auto gradient = built.fill ? std::nullopt : ramp;
-    const auto tinted = [&](double along, const ON_3dPoint& point, const std::optional<ON_Color>& plain) {
-        return gradient.transform([&](const Gradient& held) { return sample_gradient(held, along, point, style.opacity); }).or_else([&] { return plain; });
-    };
     const auto first_stop = [&] {
         return gradient.and_then([&](const Gradient& held) {
             auto colors = held.stops | std::views::transform([&](const ON_ColorStop& stop) { return painted(stop.m_color, style.opacity); }) | std::views::join;
@@ -665,7 +662,7 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
             return first == colors.end() ? std::nullopt : std::optional{*first};
         });
     };
-    const Layer base{.spread = 0.0F, .stroke = painted(style.stroke, style.opacity).or_else(first_stop), .accent = painted(style.ink, style.opacity)};
+    const Layer base{.spread = 0.0F, .stroke = painted(style.stroke, style.opacity).or_else(first_stop), .accent = painted(style.ink, style.opacity), .gradient = gradient};
     const auto ruler = as<rhino_ruler>(row);
     const bool grid = ruler && ruler->across.t0 < ruler->across.t1;
     const bool placed = reader.source() == Source::current && reader.evaluation().labels_placed();
@@ -698,23 +695,22 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
         });
     };
     const auto draw_layer = [&](const Layer& layer) {
-        const auto shaded = layer.spread == 0.0F ? gradient : std::nullopt;
         const auto draw_ticks = [&](CRhinoDisplayEngine& held) {
             const float thickness = pixel_length(style, style.width) + layer.spread;
             const auto draw_shaded = [&] {
                 std::ranges::for_each(std::views::zip(marks->lines, marks->line_positions), [&](const auto& entry) {
                     const auto& [line, along] = entry;
-                    std::ranges::for_each(tinted(along, line.from, std::nullopt), [&](const ON_Color& tint) { held.DrawLinesNoClip(1, &line, tint, thickness); });
+                    std::ranges::for_each(layer.tint(along, line.from, style.opacity), [&](const ON_Color& tint) { held.DrawLinesNoClip(1, &line, tint, thickness); });
                 });
             };
             const auto draw_plain = [&] {
                 std::ranges::for_each(layer.stroke, [&](const ON_Color& color) { held.DrawLinesNoClip(static_cast<int>(marks->lines.size()), marks->lines.data(), color, thickness); });
             };
-            shaded ? draw_shaded() : draw_plain();
+            layer.gradient ? draw_shaded() : draw_plain();
         };
         const auto draw_stroke_layer = [&](Stroke& stroke) {
             std::ranges::for_each(stroke.inked ? layer.accent : layer.stroke, [&](const ON_Color& color) {
-                const Ink ink{.color = color, .spread = layer.spread, .halo = layered ? std::nullopt : halo, .gradient = shaded};
+                const Ink ink{.color = color, .spread = layer.spread, .halo = layered ? std::nullopt : halo, .gradient = layer.gradient};
                 draw_outline(target, stroke, ink, style);
             });
         };
@@ -730,14 +726,13 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
     const auto filled_marks = comparative ? std::nullopt : marks;
     std::ranges::for_each(filled_marks | std::views::transform([](const Marks& held) static { return std::span{held.cells}; }) | std::views::join, [&](const Ruler_cell& cell) {
         const ON_3dPoint center = 0.25 * (cell.corners[0] + cell.corners[1] + cell.corners[2] + cell.corners[3]);
-        std::ranges::for_each(tinted(cell.along, center, base.stroke), [&](const ON_Color& color) {
+        std::ranges::for_each(base.tint(cell.along, center, style.opacity), [&](const ON_Color& color) {
             const auto paint = [&] { pipeline.DrawPolygon(cell.corners.data(), static_cast<int>(cell.corners.size()), color, true); };
             color.Alpha() > 0 ? draw_translucent(pipeline, paint) : paint();
         });
     });
     draw_layers(pipeline, layered ? halo : std::nullopt, base, draw_layer);
-    std::ranges::for_each(
-        built.strokes, [&](Stroke& stroke) { draw_heads(target, stroke, style, [&](double end, const ON_3dPoint& point) { return tinted(end, point, stroke.inked ? base.accent : base.stroke); }); });
+    std::ranges::for_each(built.strokes, [&](Stroke& stroke) { draw_heads(target, stroke, style, base); });
 }
 
 auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_geometry_primitive& row, std::uint32_t primitive, const Resolved_style& style) -> void {
@@ -995,7 +990,7 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
     const ON_Plane plane = *values::plane_of(field.plane);
     const ON_Xform model = pipeline.ModelTransform();
     const std::array outline{ON_2dPoint{field.left, field.bottom}, ON_2dPoint{field.right, field.bottom}, ON_2dPoint{field.right, field.top}, ON_2dPoint{field.left, field.top}};
-    const auto clipping = clip_planes(pipeline);
+    const auto clipping = viewport::clip_planes(pipeline);
     const auto footprint = clipped_field(outline, model, plane, std::span{clipping});
     const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
         const auto encode = [&](const ON_Xform& projection) {
@@ -1015,7 +1010,7 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
             const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
             const auto corner = [&](const ON_2dPoint& at) {
                 const ON_3dPoint world = model * plane.PointAt(at.x, at.y);
-                return rhino_widget_surface_corner{.clip = viewport::metal_clip(projection * ON_4dPoint{world}), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
+                return Surface_corner{.clip = viewport::metal_clip(projection * ON_4dPoint{world}), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
             };
             const auto fan = [first = corner(footprint.front()), &corner](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
             const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
@@ -1047,7 +1042,7 @@ auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst
             const auto encode = [&](const ON_3dPoint& center) {
                 return shaders.bind(pass, shaders.burst())
                     .and_then([&] {
-                        const rhino_widget_burst_uniforms uniforms{
+                        const Burst_uniforms uniforms{
                             .color = color,
                             .center = {static_cast<float>(center.x), static_cast<float>(center.y)},
                             .extent = {static_cast<float>(diameter / port.width), static_cast<float>(diameter / port.height)},
@@ -1055,7 +1050,8 @@ auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst
                             .progress = elapsed,
                             .point_size = static_cast<float>(style.dpi),
                             .swelling = 3.0F,
-                            .solid = 0.3F
+                            .solid = 0.3F,
+                            .reserved = {}
                         };
                         return pass.bind(uniforms, MTLRenderStageVertex | MTLRenderStageFragment, 0U);
                     })
@@ -1080,31 +1076,26 @@ auto sheet_of(const rhino_picture& picture) -> ON_Xform {
     return ON_Xform{corner, at(picture.across.t1, picture.up.t1) - corner, at(picture.across.t0, picture.up.t0) - corner, camera.zaxis};
 }
 
-auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const ON_BoundingBox& area)
-    -> std::optional<rhino_picture_frame> {
-    const rhino_picture_request request{
-        .frame = &pass.frame.get(),
-        .pass = &pass.metadata.get(),
+namespace {
+
+auto picture_request(
+    const Reader& reader, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, std::optional<const viewport::Pass&> pass = {}, const ON_BoundingBox& area = ON_BoundingBox::EmptyBoundingBox)
+    -> rhino_picture_request {
+    return {
+        .frame = pass ? &pass->frame.get() : nullptr,
+        .pass = pass ? &pass->metadata.get() : nullptr,
         .pipeline = &pipeline,
         .area = std::bit_cast<rhino_bounding_box>(area),
         .definition = reader.list().defined,
         .primitive = primitive,
         .reserved = 0U
     };
-    rhino_picture_frame frame{};
-    return live.registration.ask(&rhino_display_callbacks::picture, &request, &frame) && frame.texture != nullptr ? std::optional{frame} : std::nullopt;
+}
+
 }
 
 auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void {
-    const rhino_picture_request request{
-        .frame = nullptr,
-        .pass = nullptr,
-        .pipeline = &pipeline,
-        .area = std::bit_cast<rhino_bounding_box>(ON_BoundingBox::EmptyBoundingBox),
-        .definition = reader.list().defined,
-        .primitive = primitive,
-        .reserved = 0U
-    };
+    const auto request = picture_request(reader, primitive, pipeline);
     rhino_picture_frame unread{};
     live.registration.notify(&rhino_display_callbacks::picture, &request, &unread);
 }
@@ -1180,7 +1171,7 @@ auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to
         const double most = held.MaximumCoordinate();
         return simd_float4{static_cast<float>(held.x / most), static_cast<float>(held.y / most), static_cast<float>(-2.0 * held.z / most), static_cast<float>((held.z + held.w) / most)};
     };
-    const auto planes = clip_planes(pipeline);
+    const auto planes = viewport::clip_planes(pipeline);
     return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
 }
 
@@ -1282,9 +1273,9 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
         return flat ? lay() : present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
     };
     const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
-        return ask_picture(reader, primitive, live, pipeline, pass, area)
-            .transform([&](const rhino_picture_frame& given) { return encode(shaders, pass, given); })
-            .value_or(all<values::Rhino_error>());
+        const auto request = picture_request(reader, primitive, pipeline, pass, area);
+        rhino_picture_frame given{};
+        return live.registration.ask(&rhino_display_callbacks::picture, &request, &given) && given.texture != nullptr ? encode(shaders, pass, given) : all<values::Rhino_error>();
     };
     const auto leave_out = [&] {
         leave_out_picture(reader, primitive, live, pipeline);
@@ -1318,7 +1309,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
                     const ON_2fPoint to{ON_2dPoint{box.ClosestPoint(ON_3dPoint{*candidate.origin})}};
                     pipeline.Draw2dLine(from.x, from.y, to.x, to.y, color, static_cast<float>(style.dpi), RhinoDashStyle::Solid, false);
                 });
-                backed ? write(target, run, candidate.anchor, style) : label(target, run, candidate.anchor, style, reader.list().interaction.focused == reader.part(), reader.rows());
+                backed ? write(target, run, candidate.anchor, style) : label(target, run, candidate.anchor, style, reader.list().interaction.focused.part == reader.part(), reader.rows());
             });
             return all<values::Rhino_error>();
         },

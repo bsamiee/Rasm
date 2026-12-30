@@ -1,9 +1,9 @@
 #pragma once
 
 #ifdef __OBJC__
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
 #include <MacTypes.h>
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 #endif
 
 #include <algorithm>
@@ -27,10 +27,11 @@
 #include <variant>
 #include <vector>
 
-#ifdef __OBJC__
 #include "data/outcomes/borrowed.hxx"
+#ifdef __OBJC__
 #include "data/outcomes/overloaded.hxx"
 #endif
+#include "plan.h"
 #include "queue.h"
 
 #pragma clang assume_nonnull begin
@@ -97,6 +98,30 @@ inline auto stopped(std::optional<const std::uint32_t&> cancelled) -> bool {
 // --- [FAILURES]
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
+
+inline auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
+    const auto& [control, value, least, most, row, _] = refusal;
+    const auto stated = [&](const char& first) {
+        const std::string place{&first};
+        const auto numbered = row != 0U ? std::optional{row - 1U} : std::nullopt;
+        const auto location = numbered.transform([](std::uint32_t index) static { return std::format(" of row {}", index); }).value_or(std::string{});
+        Failure reason{
+            .cause = Cause::invalid,
+            .message = std::format("{}{} is {}, outside {} to {}", place, location, value, least, most),
+            .place = place,
+            .details = {
+                {.key = SCHEDULING_ERROR_CONTROL_KEY, .value = place},
+                {.key = SCHEDULING_ERROR_VALUE_KEY, .value = value},
+                {.key = SCHEDULING_ERROR_LEAST_KEY, .value = least},
+                {.key = SCHEDULING_ERROR_MOST_KEY, .value = most}
+            }
+        };
+        std::ranges::for_each(numbered, [&](std::uint32_t index) { reason.details.emplace_back(SCHEDULING_ERROR_ROW_KEY, static_cast<double>(index)); });
+        return std::unexpected{std::move(reason)};
+    };
+    const auto name = data::outcomes::borrowed(control);
+    return name ? stated(*name) : failure(Cause::out_of_memory, "a plan does not fit in memory");
+}
 
 template <typename Object>
 auto required(Object _Nullable made, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
@@ -229,11 +254,18 @@ inline auto error_of(const Failure& refusal, NSMutableDictionary<NSErrorUserInfo
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
 }
 
+template <typename Value, std::invocable<const Failure&> Describe>
+auto reported(std::optional<void* _Nullable&> error, const std::expected<Value, Failure>& outcome, Describe describe) noexcept -> scheduling_status {
+    std::ranges::for_each(error, [&](void* _Nullable& into) {
+        const auto retained = [&] -> std::expected<void*, Failure> { return (__bridge_retained void*)std::invoke(describe, outcome.error()); };
+        into = outcome ? nullptr : contain(retained).value_or(nullptr);
+    });
+    return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
+}
+
 template <std::invocable Operation>
 auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept -> scheduling_status {
-    const auto outcome = contain(std::move(operation));
-    std::ranges::for_each(data::outcomes::borrowed(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
-    return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
+    return reported(data::outcomes::borrowed(error), contain(std::move(operation)), [](const Failure& refusal) static { return error_of(refusal); });
 }
 #endif
 

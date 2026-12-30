@@ -51,9 +51,9 @@ static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 
 
 #ifdef __METAL_VERSION__
 
-constant bool material_is_varied [[function_constant(0)]];
-constant bool material_is_carried [[function_constant(1)]];
-constant uint material_absent [[function_constant(2)]];
+constant bool material_is_varied [[function_constant(material_varied_constant)]];
+constant bool material_is_carried [[function_constant(material_carried_constant)]];
+constant uint material_absent [[function_constant(material_absent_constant)]];
 
 template <auto Part, typename Stage>
 static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Part = {})) {

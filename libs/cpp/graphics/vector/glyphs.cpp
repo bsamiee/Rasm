@@ -34,10 +34,7 @@ struct Glyph_set {
     std::vector<vector_glyph_band> bands{};
     std::vector<std::uint32_t> entries{};
 
-    auto add(std::span<const vector_curve> stated, std::span<const vector_contour> contours, double flatness) -> void {
-        const auto drawn = contours
-                           | std::views::transform([&](const vector_contour& contour) { return closed_pieces(stated.subspan(contour.first_curve, contour.curve_count), flatness); })
-                           | std::ranges::to<std::vector>();
+    auto add(const std::vector<std::vector<Quadratic>>& drawn) -> void {
         const auto wedge = [](simd_double2 one, simd_double2 other) static { return one.x * other.y - one.y * other.x; };
         const auto area = std::ranges::fold_left(drawn | std::views::join, 0.0, [&](double sum, const Quadratic& piece) {
             return sum + 2 * wedge(piece.start, piece.control) + 2 * wedge(piece.control, piece.end) + wedge(piece.start, piece.end);
@@ -84,16 +81,6 @@ struct Glyph_set {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lettered(const vector_paths& paths, float flatness) -> Glyph_set {
-    const auto [curves, contours, before] = outlined(paths);
-    Glyph_set set{};
-    std::ranges::for_each(before | std::views::adjacent<2>, [&](const auto& range) {
-        const auto [first, end] = range;
-        set.add(curves, std::span{contours}.subspan(first, end - first), double{flatness});
-    });
-    return set;
-}
-
 auto snapped(const Quadratic& piece) -> Quadratic {
     constexpr auto steps = double{vector_pixel_steps};
     const auto place = [](simd_double2 at) static { return simd_double2{std::rint(at.x * steps) / steps, std::rint(at.y * steps) / steps}; };
@@ -102,12 +89,9 @@ auto snapped(const Quadratic& piece) -> Quadratic {
     return made;
 }
 
-auto tiled(const vector_paths& paths, const vector_distance_atlas& atlas, float flatness, float corner, std::span<packed_float4> frame) -> std::expected<Outline_tree, scheduling_refusal> {
+auto tiled(const Outlined_paths& paths, const vector_distance_atlas& atlas, float flatness, float corner, std::span<packed_float4> frame) -> std::expected<Outline_tree, scheduling_refusal> {
     constexpr auto leaf_side = 4.0;
-    const auto [curves, contours, before] = outlined(paths);
-    const auto drawn = contours
-                       | std::views::transform([&](const vector_contour& contour) { return closed_pieces(std::span{curves}.subspan(contour.first_curve, contour.curve_count), double{flatness}); })
-                       | std::ranges::to<std::vector>();
+    const auto drawn = paths.closed(paths.contours, double{flatness}) | std::ranges::to<std::vector>();
     const auto around = std::ranges::fold_left(drawn | std::views::join, Box{}, [](const Box& held, const Quadratic& piece) static { return held.with(piece.start).with(piece.end); });
     const auto box = around.empty() ? Box{.low = {0, 0}, .high = {1, 1}} : around;
     const simd_double2 tile = simd_double(atlas.tile);
@@ -142,7 +126,12 @@ auto tiled(const vector_paths& paths, const vector_distance_atlas& atlas, float 
 
 extern "C" auto vector_glyph_set_write(const vector_paths* _Nonnull outlines, float flatness, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return scheduling::stated([&] { return traceable(*outlines, flatness).transform([&] { return lettered(*outlines, flatness); }); }, storage, size, refusal);
+    const auto lettered = [&](const Outlined_paths& paths) {
+        Glyph_set set{};
+        std::ranges::for_each(std::views::indices(outlines->path_count), [&](std::size_t index) { set.add(paths.closed(paths.path(index), double{flatness}) | std::ranges::to<std::vector>()); });
+        return set;
+    };
+    return scheduling::stated([&] { return Outlined_paths::trace(*outlines, flatness).transform(lettered); }, storage, size, refusal);
 }
 
 extern "C" auto vector_outline_tree_write(const vector_paths* _Nonnull letter,
@@ -156,8 +145,10 @@ extern "C" auto vector_outline_tree_write(const vector_paths* _Nonnull letter,
     return scheduling::stated(
         [&] {
             const auto margin = 2 * (std::ceil(static_cast<double>(atlas->reach)) + 1);
-            return scheduling::every(traceable(*letter, flatness), scheduling::within("atlas.tile", simd_reduce_min(atlas->tile), margin + 1, scheduling::greatest_finite)).and_then([&] {
-                return tiled(*letter, *atlas, flatness, corner, data::outcomes::borrowed(frame, 1UZ));
+            return Outlined_paths::trace(*letter, flatness).and_then([&](const Outlined_paths& paths) {
+                return scheduling::within("atlas.tile", simd_reduce_min(atlas->tile), margin + 1, scheduling::greatest_finite).and_then([&] {
+                    return tiled(paths, *atlas, flatness, corner, data::outcomes::borrowed(frame, 1UZ));
+                });
             });
         },
         storage,

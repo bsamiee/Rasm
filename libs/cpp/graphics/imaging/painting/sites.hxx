@@ -153,72 +153,93 @@ struct Site_table {
 
 namespace graphics::imaging {
 
+struct Laid_sites {
+    scheduling_resource content{};
+    scheduling::Resource table{};
+    scheduling::Resource contours{};
+
+    auto plane(scheduling_format format) const -> scheduling_resource { return scheduling::standing_whole(scheduling::plane(format, content.extent[0], content.extent[1])); }
+};
+
 struct Site_work {
     struct Roles {
         std::uint32_t table;
         std::uint32_t contours;
         std::uint32_t rows;
         std::uint32_t guides;
+        std::uint32_t detail;
     };
 
-    scheduling_resource whole;
-    imaging_rows rows;
-    imaging_course course;
-    packed_float4 detailed;
-    float height;
-    float proportion;
-    bool pointed;
     Roles roles;
+    imaging_stripes rows;
+    Site_ground ground;
+    scheduling_resource whole;
+    scheduling_resource stated;
+    float farthest;
 
-    auto stripes() const -> imaging_stripes {
+    static auto table(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_uint, width, height)); }
+
+    static auto of(const auto& work, float height, float proportion, Roles roles, packed_float4 detailed = {}, bool pointed = false) -> Site_work {
+        const auto& rows = work.rows;
+        const auto& weights = rows.weights;
         const auto middle = 1.0F / rows.finest;
         const auto weighed = [&](float weight) { return (1.0F - middle) * weight; };
+        const auto closer = [&](float crowding) { return std::pow(rows.finest, pointed ? 1.0F : crowding); };
+        const auto density = std::max(closer(rows.crowding.x), closer(rows.crowding.y) / proportion);
+        const auto plain = std::max(1.0F, 1.0F / proportion);
+        const bool refines = detailed.z > detailed.x && detailed.w > detailed.y && density > plain;
+        const auto over = Stripe_grid::over(work.whole.x, work.whole.y, height, refines ? plain : density);
+        const auto grid = refines ? over.refined(height / imaging_stripes_texels(density), detailed) : over;
+        constexpr auto uneven = 1.5F;
+        const bool spreads = pointed || std::min({weights.x, weights.y, weights.z, weights.w, rows.ground}) < 0.0F;
+        const auto farthest = 0.5F * height * std::hypot(proportion, 1.0F) * (spreads ? std::max(rows.finest, uneven) : uneven);
+        const auto left = shading_grid_longest_side - std::min<std::uint32_t>(std::max(grid.width, grid.height), shading_grid_longest_side);
+        const auto margin = std::min(static_cast<std::uint32_t>(std::ceil(farthest / std::min(grid.axes.coarse.x, grid.axes.coarse.y))), left / 2U);
         return {
-            .spacing = height,
-            .pitch = proportion,
-            .stagger = rows.stagger,
-            .angle = rows.turn,
-            .crowding = rows.crowding,
-            .middle = middle,
-            .reach = rows.finest,
-            .tone = {weighed(rows.weights.x), weighed(rows.weights.y), weighed(rows.weights.z), weighed(rows.weights.w)},
-            .ground = middle + weighed(rows.ground),
-            .course = course
+            .roles = roles,
+            .rows =
+                {.spacing = height,
+                    .pitch = proportion,
+                    .stagger = rows.stagger,
+                    .angle = rows.turn,
+                    .crowding = rows.crowding,
+                    .middle = middle,
+                    .reach = rows.finest,
+                    .tone = {weighed(weights.x), weighed(weights.y), weighed(weights.z), weighed(weights.w)},
+                    .ground = middle + weighed(rows.ground),
+                    .course = work.course},
+            .ground = {.axes = grid.axes, .columns = grid.width, .rows = grid.height, .margin = margin, .stride = 1U},
+            .whole = scheduling::plane(scheduling_format_any, work.whole.x, work.whole.y),
+            .stated = table(work.texels.x, work.texels.y),
+            .farthest = farthest
         };
     }
 
-    auto closest() const -> float {
-        const auto closer = [&](float crowding) { return std::pow(rows.finest, pointed ? 1.0F : crowding); };
-        return std::max(closer(rows.crowding.x), closer(rows.crowding.y) / proportion);
+    auto sites(scheduling::Plan& plan, scheduling::Resource picture, const auto& lay) const -> Laid_sites {
+        const auto held = [&] {
+            const auto contours = scheduling::standing_whole(scheduling::plane(scheduling_format_any, 0U, 0U));
+            return Laid_sites{.content = stated, .table = plan.required(roles.table, stated), .contours = plan.supplied(roles.contours, contours)};
+        };
+        const auto made = [&] {
+            auto lead = led(plan, rows, roles.guides, picture, whole.extent[0], whole.extent[1]);
+            lead.contours = plan.delivered(roles.contours, lead.contours);
+            const auto& [content, made_table, contours] = lay(lead);
+            return Laid_sites{.content = content, .table = plan.delivered(roles.table, made_table), .contours = contours};
+        };
+        return plan.holds(roles.table) ? held() : made();
     }
 
-    auto farthest() const -> float {
-        constexpr auto uneven = 1.5F;
-        const auto& weights = rows.weights;
-        const bool spreads = pointed || std::min({weights.x, weights.y, weights.z, weights.w, rows.ground}) < 0.0F;
-        return 0.5F * height * std::hypot(proportion, 1.0F) * (spreads ? std::max(rows.finest, uneven) : uneven);
+    auto along(scheduling::Plan& plan, const Rows_lead& lead) const -> Laid_sites {
+        const auto content = table(ground.columns, ground.rows);
+        const auto detail = plan.supplied(roles.detail, whole);
+        const Stripe_grid grid{.width = ground.columns, .height = ground.rows, .axes = ground.axes};
+        const auto [solved, waves] = stripes(plan, rows, grid, lead, detail, Stripe_pairs{.first = 0U, .stripes = roles.rows, .waves = roles.rows});
+        const auto laid =
+            plan.run({.function = "imaging_sites_along_rows"}, content, {.resources = {solved, waves}, .records = {scheduling::Record{Stripe_pass{.rows = rows, .axes = ground.axes, .level = 0U}}}});
+        return {.content = content, .table = laid, .contours = lead.contours};
     }
 
-    auto grid() const -> Stripe_grid {
-        const auto plain = std::max(1.0F, 1.0F / proportion);
-        const auto density = closest();
-        const bool refines = detailed.z > detailed.x && detailed.w > detailed.y && density > plain;
-        const auto over = Stripe_grid::over(whole.extent[0], whole.extent[1], height, refines ? plain : density);
-        return refines ? over.refined(height / imaging_stripes_texels(density), detailed) : over;
-    }
-
-    auto ground() const -> Site_ground {
-        const auto over = grid();
-        const auto left = shading_grid_longest_side - std::min<std::uint32_t>(std::max(over.width, over.height), shading_grid_longest_side);
-        const auto margin = std::min(static_cast<std::uint32_t>(std::ceil(farthest() / std::min(over.axes.coarse.x, over.axes.coarse.y))), left / 2U);
-        return {.axes = over.axes, .columns = over.width, .rows = over.height, .margin = margin, .stride = 1U};
-    }
-};
-
-struct Laid_sites {
-    scheduling_resource content{};
-    scheduling::Resource table{};
-    scheduling::Resource contours{};
+    auto owners(scheduling::Plan& plan, const Laid_sites& laid) const -> scheduling::Resource;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -248,39 +269,19 @@ inline auto counted_cells(const shading_kernel_origin& stated, const shading_ker
     return stated.x != 0U && stated.y != 0U ? stated : shading_kernel_origin{.x = fitted(whole.x, width), .y = fitted(whole.y, height)};
 }
 
-inline auto table_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_uint, width, height)); }
-
 // --- [SITES]
 
-inline auto lead_of(scheduling::Plan& plan, const Site_work& work, scheduling::Resource picture) -> Rows_lead {
-    auto lead = led(plan, work.stripes(), work.roles.guides, picture, work.whole.extent[0], work.whole.extent[1]);
-    lead.contours = plan.delivered(work.roles.contours, lead.contours);
-    return lead;
-}
-
-inline auto sites_along_rows(scheduling::Plan& plan, const Site_work& work, const Rows_lead& lead, scheduling::Resource detail, bool settled) -> Laid_sites {
-    const auto rows = work.stripes();
-    const auto grid = work.grid();
-    const auto table = table_of(grid.width, grid.height);
-    const auto [solved, waves] = stripes(plan, rows, grid, lead, detail, Stripe_pairs{.first = 0U, .stripes = work.roles.rows, .waves = work.roles.rows});
-    const auto laid = plan.run({.function = "imaging_sites_along_rows"},
-        settled ? scheduling::as_role(work.roles.table, table) : table,
-        {.resources = {solved, waves}, .records = {scheduling::Record{Stripe_pass{.rows = rows, .axes = grid.axes, .level = 0U}}}});
-    return {.content = table, .table = laid, .contours = lead.contours};
-}
-
-inline auto owners_of(scheduling::Plan& plan, Site_ground ground, float farthest, const Laid_sites& laid) -> scheduling::Resource {
+inline auto Site_work::owners(scheduling::Plan& plan, const Laid_sites& laid) const -> scheduling::Resource {
     const auto columns = ground.columns + 2U * ground.margin;
-    const auto rows = ground.rows + 2U * ground.margin;
-    const auto claims = plan.scratch(scheduling::buffer(std::uint64_t{columns} * rows * sizeof(std::uint32_t), true));
-    plan.update({.function = "imaging_site_claims", .grid = {laid.content.extent[0], laid.content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
-        claims,
-        {.resources = {laid.table}, .records = {scheduling::Record{ground}}});
-    const auto searched = [&](scheduling::Resource owners, std::uint32_t stride) {
-        ground.stride = stride;
+    const auto height = ground.rows + 2U * ground.margin;
+    const auto claims = plan.scratch(scheduling::buffer<std::uint32_t>(std::uint64_t{columns} * height, true));
+    plan.update(scheduling::Plan::spread_over({.function = "imaging_site_claims"}, laid.content), claims, {.resources = {laid.table}, .records = {scheduling::Record{ground}}});
+    const auto searched = [&](scheduling::Resource prior, std::uint32_t stride) {
+        auto step = ground;
+        step.stride = stride;
         return plan.run({.function = "imaging_site_owners"},
-            scheduling::standing_whole(scheduling::plane(scheduling_format_r32_uint, columns, rows)),
-            {.resources = {laid.table, owners, laid.contours, claims}, .records = {scheduling::Record{ground}}});
+            scheduling::standing_whole(scheduling::plane(scheduling_format_r32_uint, columns, height)),
+            {.resources = {laid.table, prior, laid.contours, claims}, .records = {scheduling::Record{step}}});
     };
     const auto finest = ground.axes.length.x > 0.0F ? ground.axes.fine.x : ground.axes.coarse.x;
     const auto halvings = std::bit_width(static_cast<std::uint32_t>(std::ceil(farthest / finest)));
@@ -298,7 +299,7 @@ inline auto pixels_of(const scheduling_resource& picture, std::uint32_t count) -
 }
 
 inline auto numbered_sums(scheduling::Plan& plan, scheduling::Resource values, scheduling::Resource numbers, const Site_ground& ground, bool moments) -> scheduling::Resource {
-    const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{ground.count} * sizeof(Numbered_sum), true));
+    const auto sums = plan.scratch(scheduling::buffer<Numbered_sum>(ground.count, true));
     plan.update({.function = "imaging_numbered_sums", .grid = {(ground.columns + sites_strip - 1U) / sites_strip, ground.rows, 1U}, .cut = scheduling_axis_flags_all},
         sums,
         {.resources = {values, numbers}, .records = {scheduling::Record{ground}}, .constants = {scheduling::constant(sites_constant_moments, moments)}});

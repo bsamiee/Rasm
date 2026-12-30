@@ -60,19 +60,19 @@ struct Enabler_slot final : CRhinoGripsEnabler {
     bool registered{};
 };
 
-struct Grips : std::enable_shared_from_this<Grips> {
+struct Grips {
     explicit Grips(const ON_UUID& product, std::stop_token closing = {});
     Grips(Grips&&) = delete("Rhino's grips enabler reads the open state by address");
     auto operator=(Grips&&) -> Grips& = delete("Rhino's grips enabler reads the open state by address");
     ~Grips() = default;
 
-    auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return slot_->m_grips_id; }
+    auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return slot_.m_grips_id; }
 
-    auto registered() const noexcept -> bool { return slot_->registered; }
+    auto registered() const noexcept -> bool { return slot_.registered; }
 
     auto closed() const noexcept -> bool { return closing_.stop_requested(); }
 
-    auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
+    auto allocate_token() noexcept -> std::uint64_t { return ++slot_.next_token; }
 
     auto reserve_owner() -> void;
 
@@ -87,7 +87,7 @@ struct Grips : std::enable_shared_from_this<Grips> {
     auto owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) const noexcept -> bool;
 
 private:
-    std::shared_ptr<Enabler_slot> slot_;
+    Enabler_slot& slot_;
     ankerl::unordered_dense::map<const CRhinoObjectGrips*, std::uint64_t> active_;
     values::Unfair_lock active_gate_{};
     const std::stop_token closing_;

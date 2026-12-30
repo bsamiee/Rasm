@@ -4,20 +4,20 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "geometry.hxx"
-#include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/modeling/subds.h"
+#include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
@@ -32,15 +32,15 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         struct Patches {
             std::vector<unsigned> faces{};
             std::vector<std::unique_ptr<ON_Geometry>> surfaces{};
+
+            auto take(const rhino_subd_patch_region& region, std::unique_ptr<ON_Geometry> surface) -> void {
+                faces.push_back(region.face.component);
+                surfaces.push_back(std::move(surface));
+            }
         };
 
         Patches patches;
-        const rhino_rows receiver{.context = &patches, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
-                                      auto& taken = *static_cast<Patches*>(context);
-                                      const auto regions = std::views::counted(static_cast<const rhino_subd_patch_region*>(rows), static_cast<std::ptrdiff_t>(count));
-                                      taken.faces.append_range(regions | std::views::transform([](const rhino_subd_patch_region& region) static { return region.face.component; }));
-                                      return test::taking_geometry(taken.surfaces).receive(&taken.surfaces, rows, count, geometry);
-                                  }};
+        const auto receiver = test::taking_geometry<rhino_subd_patch_region>(patches);
         REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), receiver) == rhino_status_done);
         CHECK(patches.surfaces.size() == patches.faces.size());
         const auto faces = patches.faces | std::ranges::to<std::set>();
@@ -71,10 +71,8 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         });
         selected.SetMark();
         const auto midpoint = ON_SubDComponentPtr::Create(subd.FirstEdge()).ControlNetCenterPoint();
-        const rhino_subd_component subject{.component = std::bit_cast<rhino_component_index>(subd.FirstEdge()->ComponentIndex()), .reversed = false, .reserved = {}};
-        const rhino_subd_edit edit{
-            .kind = rhino_subd_edit_kind_split_edge, .reserved = 0U, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &subject, .count = 1U
-        };
+        const rhino_subd_component subject{.component = std::bit_cast<rhino_component_index>(subd.FirstEdge()->ComponentIndex())};
+        const rhino_subd_edit edit{.kind = rhino_subd_edit_kind_split_edge, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &subject, .count = 1U};
         const auto vertices = subd.VertexCount();
         const auto edges = subd.EdgeCount();
         std::vector<rhino_subd_change> changes;

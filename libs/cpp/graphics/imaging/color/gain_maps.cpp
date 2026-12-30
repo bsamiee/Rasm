@@ -27,7 +27,7 @@ using scheduling::within_limits;
 auto planned(const imaging_gain_map& map, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(supplies(request, imaging_gain_map_role_standard, "standard"), supplies(request, imaging_gain_map_role_other, "other"), within_limits(map), inside_whole(map, request)).transform([&] {
         Plan plan{request, imaging_gain_map_role_mapped};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const bool applied = map.applied != 0U;
         const auto standard = plan.supplied(imaging_gain_map_role_standard, any_size(any));
         const auto other = plan.supplied(imaging_gain_map_role_other, applied ? standing_whole(any_size(any)) : any_size(any));

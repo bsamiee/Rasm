@@ -69,7 +69,7 @@ public:
             free_ = slot.next != position ? std::optional{slot.next} : std::nullopt;
             const auto generation = std::exchange(slot.generation, 0U);
             auto rollback = boost::scope::make_scope_exit([&] noexcept { recycle(slot, position, generation); });
-            const Key key = key_at(position, generation);
+            const Key key{.index = position, .generation = generation, .pool = serial_};
             return slot.construct([&] -> decltype(auto) { return std::invoke(std::forward<Make>(make), Key{key}); }).transform([&] noexcept {
                 slot.generation = generation;
                 ++count_;
@@ -122,14 +122,19 @@ public:
     // --- [ENUMERATION]
 
     auto entries(this auto& self [[clang::lifetimebound]]) noexcept {
-        return self.occupied_keys()
-               | std::views::transform([&self](Key key) noexcept { return std::pair<Key, decltype(self.find(key)->get())>{key, self.slots_[static_cast<std::size_t>(key.index)].stored->value}; });
+        const auto occupied = [&self](std::size_t index) noexcept { return self.slots_[index].occupied() ? std::optional{index} : std::nullopt; };
+        return std::views::indices(self.empty() ? 0UZ : self.slots_.size()) | std::views::transform(occupied) | std::views::join | std::views::transform([&self](std::size_t index) noexcept {
+            auto& slot = self.slots_[index];
+            auto& value = slot.stored->value;
+            const Key key{.index = static_cast<decltype(Key::index)>(index), .generation = slot.generation, .pool = self.serial_};
+            return std::pair<Key, decltype(value)>{key, value};
+        });
     }
 
     auto keys() const -> std::vector<Key> {
         std::vector<Key> occupied;
         occupied.reserve(count_);
-        std::ranges::copy(occupied_keys(), std::back_inserter(occupied));
+        std::ranges::copy(entries() | std::views::keys, std::back_inserter(occupied));
         return occupied;
     }
 
@@ -163,15 +168,6 @@ private:
     };
 
     // --- [GENERATIONS]
-
-    auto key_at(decltype(Key::index) index, decltype(Key::generation) generation) const noexcept -> Key { return {.index = index, .generation = generation, .pool = serial_}; }
-
-    auto occupied_keys() const& [[clang::lifetimebound]] {
-        return std::views::indices(empty() ? 0UZ : slots_.size()) | std::views::transform([this](std::size_t index) noexcept {
-            const auto& slot = slots_[index];
-            return slot.occupied() ? std::optional{key_at(static_cast<decltype(Key::index)>(index), slot.generation)} : std::nullopt;
-        }) | std::views::join;
-    }
 
     template <std::invocable<Value&> Work>
     auto extract(Key key, Work&& work) noexcept(std::is_nothrow_invocable_v<Work, Value&>) {

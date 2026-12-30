@@ -12,7 +12,7 @@ import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = ['**', `*{${[...Includes.headers].join(',')},.modulemap}`] as const;
+const HEADERS = ['**', `{*{${[...Includes.headers].join(',')},.modulemap,.apinotes},metal_*}`] as const;
 const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
@@ -128,6 +128,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const calls = Array.groupBy(declarations, Struct.get('root'));
         const suites = new Set(declarations.filter(({ name }) => TEST_COMMANDS.test(name)).map(Struct.get('root')));
         const shaderRoots = new Set(declarations.filter(({ words }) => words.some((word) => word.endsWith('.metal'))).map(Struct.get('root')));
+        const presetRoots = new Set(declarations.filter(({ name }) => name === 'target_presets' || name === 'target_listing').map(Struct.get('root')));
         const included = cmakeLists.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
         const keyed = ({ root, first }: (typeof declarations)[number]) => (first.includes('$') ? `${root} ${first}` : first);
@@ -142,14 +143,18 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             ),
             (group, target) => ({ root: group[0].root, executable: group.some(({ name }) => name === 'add_executable'), words: Array.dedupe((callsByTarget[target] ?? []).filter(({ root, name }) => root === group[0].root || TARGET_EDITS.test(name)).flatMap(Struct.get('references'))) }),
         );
+        const targetOf = (name: string) => {
+            const [namespace = '', local, extra] = name.split('::');
+            return targets[name] ?? (extra === undefined && local !== undefined && targets[local]?.root === rootsByName[namespace] ? targets[local] : undefined);
+        };
         const declared = Record.values(targets);
         const byRoot = Array.groupBy(declared, Struct.get('root'));
         const { reachable } = Traversal(
             declared,
-            declared.flatMap((target) => target.words.flatMap((word) => Array.fromNullishOr(targets[word])).map((linked) => [target, linked] as const)),
+            declared.flatMap((target) => target.words.flatMap((word) => Array.fromNullishOr(targetOf(word))).map((linked) => [target, linked] as const)),
         );
         const linking = members.flatMap(({ root, file }) => {
-            const linked = (words: readonly string[]) => Array.dedupe(words.flatMap((name) => Array.fromNullishOr(targets[name]?.root ?? rootsByName[name] ?? definers.get(name.toLowerCase())))).filter((target) => target !== root && roots.has(target));
+            const linked = (words: readonly string[]) => Array.dedupe(words.flatMap((name) => Array.fromNullishOr(targetOf(name)?.root ?? rootsByName[name] ?? definers.get(name.toLowerCase())))).filter((target) => target !== root && roots.has(target));
             const own = linked((calls[root] ?? []).flatMap(({ name, first, references }) => (TRAVERSAL_COMMANDS.has(name) ? [] : [name, first, ...references])));
             const elsewhere = linked((byRoot[root] ?? []).flatMap(Struct.get('words')));
             return [...own.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.static, sourceFile: file })), ...Array.difference(elsewhere, own).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit }))];
@@ -209,7 +214,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 const exclude = [...captures, ...archiveTargets];
                 const buildStep = (step: (typeof plans)[number]['step']) => (exclude.length === 0 ? step : { ...step, exclude });
                 const buildOptions = ({ step }: (typeof plans)[number]) => ({ tree, steps: [buildStep(step)] });
-                const listings = ownCalls.some(({ name: command }) => command === 'target_presets' || command === 'target_listing');
+                const listings = presetRoots.has(root);
                 const shared = ownCalls.some(({ name: command, words: [, kind] }) => command === 'add_library' && kind === 'SHARED');
                 const stagedSubdirs = options.outputPath === undefined ? [...(packed.length > 0 ? ['packages/**'] : []), ...(benched && releases.length > 0 ? ['bench/**'] : [])] : [];
                 const nested = members.filter((each) => NxWorkspace.ancestors(each.binaryDir).includes(binaryDir)).map((each) => `${escapeGlob(posix.relative(binaryDir, each.binaryDir))}/**`);
@@ -231,7 +236,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                                     ...reached
                                         .filter((projectRoot) => projectRoot !== root && projectRoot !== tree)
                                         .toSorted()
-                                        .map((projectRoot) => (ports.some((port) => port.root === projectRoot) ? NxWorkspace.fileset(projectRoot, '**/*') : NxWorkspace.fileset(projectRoot, ...HEADERS))),
+                                        .flatMap((projectRoot) => (ports.some((port) => port.root === projectRoot) ? [NxWorkspace.fileset(projectRoot, '**/*')] : [NxWorkspace.fileset(projectRoot, ...HEADERS), ...(presetRoots.has(projectRoot) ? [NxWorkspace.fileset(projectRoot, '**/*.{jq,json}')] : [])])),
                                     ...configs
                                         .filter(Predicate.isNotUndefined)
                                         .filter(NxWorkspace.isContained)
@@ -376,13 +381,14 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                         dependsOn: [{ target: targetName('configure'), configuration: configure }],
                         inputs: [
                             NxWorkspace.fileset(tree, ...HEADERS),
-                            NxWorkspace.fileset(tree, '**/*.{c,cc,cpp,cxx,m,mm,jq,sh}'),
-                            ...[...shaderRoots].map((root) => NxWorkspace.fileset(root, '**/*.{metal,json}')),
+                            NxWorkspace.fileset(tree, '**/*.{c,cc,cpp,cxx,m,mm,cfg,jq,rsp,sh}'),
+                            ...Array.dedupe([...shaderRoots, ...presetRoots]).map((root) => NxWorkspace.fileset(root, '**/*.{metal,json}')),
                             NxWorkspace.fileset(tree, '**/{.clangd,.clang-tidy,compile_flags.txt}'),
                             ...filesets(cmakeLists.files),
                             ...treeInputs,
                             ...toolchains(linting),
                             ...Includes.environment.map((env) => ({ env })),
+                            { env: 'CLANGD_FLAGS' },
                             { runtime: 'clangd --version' },
                         ],
                         options: declared.length === 0 ? {} : { database: posix.join(folder, 'compile_commands.json') },

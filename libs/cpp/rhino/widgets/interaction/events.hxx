@@ -43,20 +43,22 @@ struct Edit_sample {
     std::vector<std::uint32_t> components;
     std::vector<double> requested;
     std::vector<double> values;
-    std::optional<rhino_display_contact> contact;
+    rhino_display_contact contact;
+
+    static auto capture(const List& list, std::vector<std::uint32_t> columns, rhino_display_contact pointer) -> std::shared_ptr<const Edit_sample>;
+
+    auto apply(List& list) const noexcept -> void;
 };
 
 class Lowering {
 public:
-    Lowering(const std::shared_ptr<List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
+    Lowering(List& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
 
-    Lowering(Lowering&&) noexcept = default;
+    Lowering(Lowering&&) = delete;
     auto operator=(Lowering&&) -> Lowering& = delete;
     ~Lowering();
 
-    auto components() const noexcept [[clang::lifetimebound]] -> const std::flat_set<std::uint32_t>&;
-
-    auto mark(Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void;
+    auto mark(Clock::time_point at, const std::shared_ptr<const Edit_sample>& sample, const std::shared_ptr<Authority>& authority) -> void;
 
     auto stop() noexcept -> void;
 
@@ -67,6 +69,9 @@ private:
         auto operator()(dispatch_source_t source) const noexcept -> void { dispatch_source_cancel(source); }
     };
 
+    std::span<const std::uint32_t> components_;
+    std::optional<std::uint64_t> part_;
+    std::shared_ptr<Active_edit> edit_;
     std::shared_ptr<Loop> loop_;
     boost::scope::unique_resource<dispatch_source_t, Cancel_source> source_;
 };
@@ -115,11 +120,11 @@ struct Event {
     rhino_display_event_kind kind;
     ON_UUID viewport{};
     std::optional<const rhino_grip_replacement&> grip_replacement{};
-    std::optional<std::uint32_t> part{};
+    std::optional<std::uint32_t> held{};
     std::optional<rhino_display_contact> contact{};
     std::optional<std::uint64_t> definition{};
 
-    static auto in(rhino_display_event_kind kind, std::optional<const CRhinoViewport&> view, ON_3dPoint point = ON_3dPoint::Origin, std::uint32_t edit = {}, std::optional<std::uint32_t> part = {})
+    static auto in(rhino_display_event_kind kind, std::optional<const CRhinoViewport&> view, std::optional<std::uint32_t> part, ON_3dPoint point = ON_3dPoint::Origin, std::uint32_t edit = {})
         -> Event {
         return {
             .point = point,
@@ -127,7 +132,7 @@ struct Event {
             .edit = edit,
             .kind = kind,
             .viewport = view.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid),
-            .part = part
+            .held = part.value_or(no_part)
         };
     }
 };
@@ -164,17 +169,16 @@ auto interact(List& list, Clock::time_point now, Change change) -> void {
     std::invoke(change, proposed);
     const auto changed = data::outcomes::borrowed(proposed == prior ? nullptr : &proposed);
     std::ranges::for_each(changed, [&](const Interaction& next) {
-        const auto entered = [&](rhino_display_event_kind kind, auto part, auto viewport) -> std::optional<Event> {
-            const auto& current = list.interaction;
-            const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;
-            const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
-            const auto serial = next.*part ? next.*viewport : prior.*viewport;
-            return moved && retained ? std::optional{Event::in(kind, viewport::viewport_of(serial))} : std::nullopt;
+        const auto entered = [&](rhino_display_event_kind kind, Interaction::Target Interaction::* target) -> std::optional<Event> {
+            const auto& before = prior.*target;
+            const auto& after = next.*target;
+            const auto serial = after.part ? after.viewport : before.viewport;
+            return before != after && list.interaction.*target == after ? std::optional{Event::in(kind, viewport::viewport_of(serial), after.part)} : std::nullopt;
         };
         const auto announce = [&list](const Event& event) { notify(list, event); };
         enter(list, next, now);
-        std::ranges::for_each(entered(rhino_display_event_kind_hovered, &Interaction::hovered, &Interaction::hover_viewport), announce);
-        std::ranges::for_each(entered(rhino_display_event_kind_focused, &Interaction::focused, &Interaction::focus_viewport), announce);
+        std::ranges::for_each(entered(rhino_display_event_kind_hovered, &Interaction::hovered), announce);
+        std::ranges::for_each(entered(rhino_display_event_kind_focused, &Interaction::focused), announce);
         redraw(list);
     });
 }

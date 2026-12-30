@@ -5,21 +5,19 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <limits>
-#include <memory>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
-#include "atlas.h"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "scene.hxx"
@@ -32,34 +30,10 @@ inline constexpr std::uint32_t cell_side = 64U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Charts {
-    std::vector<std::uint32_t> numbers;
-    std::vector<std::uint32_t> regions;
-    std::vector<std::array<bool, 3>> joined;
-    std::vector<std::uint32_t> mirrored;
-
-    auto stated(std::uint32_t triangle) const -> std::uint32_t { return numbers[triangle] | mirrored[numbers[triangle]]; }
-};
-
-struct Crossing {
-    std::size_t from;
-    std::size_t to;
-
-    auto operator<=>(const Crossing&) const = default;
-};
-
 struct Cell_reach {
     Eigen::AlignedBox3f bounds;
     Eigen::Vector3f facing;
     float spread{};
-};
-
-struct Continued {
-    std::size_t place{};
-    std::uint32_t chart{};
-    mesh_site site{};
-    mesh_continuation row{};
-    Eigen::Matrix<float, 3, 2> ways;
 };
 
 struct Place {
@@ -68,18 +42,26 @@ struct Place {
     std::optional<Surface_point> point;
 };
 
+struct Way {
+    std::size_t place{};
+    std::uint32_t chart{};
+    Eigen::Matrix<float, 3, 2> axes;
+};
+
 struct Patch {
-    mesh_window window{};
     std::vector<mesh_site> sites;
+    std::vector<Way> ways;
     std::vector<std::uint64_t> regions;
-    std::vector<Continued> continued;
+    mesh_window window{};
+    mesh_window wanted{};
+    float pitch{};
 
     auto point(std::size_t texel, const Placed& body [[clang::lifetimebound]]) const -> std::optional<Surface_point>;
 };
 
 struct Accuracy {
-    float error;
-    float width;
+    float error{};
+    float width{};
 };
 
 struct Ball {
@@ -89,68 +71,8 @@ struct Ball {
 };
 
 struct Unsettled {
-    static constexpr auto operator()(std::size_t, const Shape&, const Ball&) -> std::nullopt_t { return std::nullopt; }
+    static constexpr auto operator()(std::size_t, const Shape&, const auto&) noexcept -> std::nullopt_t { return std::nullopt; }
 };
-
-struct Atlas {
-    std::shared_ptr<const Shape> shape;
-    std::shared_ptr<const Charts> charts;
-    mesh_raster raster{};
-    float pitch{};
-    Bins drawn;
-    Bins borders;
-    Deferred<std::vector<Crossing>> crossings;
-    Deferred<std::vector<std::uint8_t>> overlaid;
-    Deferred<std::vector<std::optional<Cell_reach>>> reaches;
-
-    auto columns() const -> std::uint32_t { return (raster.width - 1U) / cell_side + 1U; }
-
-    auto rows() const -> std::uint32_t { return (raster.height - 1U) / cell_side + 1U; }
-
-    auto whole() const -> mesh_window { return {.x = 0U, .y = 0U, .width = raster.width, .height = raster.height}; }
-
-    auto contains(const mesh_window& window) const -> bool {
-        return window.x <= raster.width && window.width <= raster.width - window.x && window.y <= raster.height && window.height <= raster.height - window.y;
-    }
-
-    auto lies_within(const Eigen::Vector2f& texel) const -> bool {
-        return texel.x() >= 0.0F && texel.x() < static_cast<float>(raster.width) && texel.y() >= 0.0F && texel.y() < static_cast<float>(raster.height);
-    }
-
-    auto lies_on(const Scene& scene, std::uint32_t body) const -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == shape; }
-
-    auto shows(std::uint32_t triangle) const -> bool { return raster.slot == absent || shape->slot(triangle) == raster.slot; }
-
-    auto texels(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3> {
-        const Eigen::Vector2f scale{static_cast<float>(raster.width), -static_cast<float>(raster.height)};
-        return scale.asDiagonal() * (shape->mapped(triangle).colwise() - Eigen::Vector2f{raster.corner.x, raster.corner.y + 1.0F});
-    }
-
-    auto steps(std::uint32_t triangle) const -> Eigen::Matrix<float, 3, 2> {
-        const auto [scaled, determinant] = shape->rates(triangle, texels(triangle));
-        return determinant != 0.0F ? Eigen::Matrix<float, 3, 2>{scaled / determinant} : Eigen::Matrix<float, 3, 2>::Zero();
-    }
-
-    auto cell(std::size_t index) const -> mesh_window {
-        const auto column = static_cast<std::uint32_t>(index % columns()) * cell_side;
-        const auto row = static_cast<std::uint32_t>(index / columns()) * cell_side;
-        return {.x = column, .y = row, .width = std::min(cell_side, raster.width - column), .height = std::min(cell_side, raster.height - row)};
-    }
-
-    auto cells(const mesh_window& window) const -> std::vector<std::size_t>;
-    auto draw(std::size_t index, const mesh_window& window, std::uint32_t body, std::span<mesh_site> sites) const -> void;
-    auto beyond(const mesh_window& window, std::uint32_t reach, std::uint32_t body, std::span<const mesh_site> sites) const -> std::vector<Continued>;
-    auto patch(const mesh_window& window, std::uint32_t body, std::uint32_t reach) const -> Patch;
-    auto place(const Patch& patch, std::size_t texel, const Placed& body [[clang::lifetimebound]]) const -> Place;
-    auto continued(const mesh_window& window, std::uint32_t reach, const Progress& progress) const -> std::expected<std::vector<mesh_continuation>, mesh_status>;
-    auto windows(const std::function<bool(std::size_t, const Cell_reach&)>& changed, const Progress& progress) const -> std::expected<std::vector<mesh_window>, mesh_status>;
-};
-
-}
-
-struct mesh_atlas : geometry::meshes::Atlas {};
-
-namespace geometry::meshes {
 
 struct Listed_places {
     std::reference_wrapper<const Scene> scene;
@@ -158,28 +80,31 @@ struct Listed_places {
 };
 
 struct Charted_places {
-    std::reference_wrapper<const Atlas> atlas;
+    std::reference_wrapper<const mesh_atlas> atlas;
     Placed body;
-    std::uint32_t index;
-    mesh_window window;
+    mesh_window window{};
+    std::uint32_t index{};
 };
 
 struct Places {
     std::variant<Listed_places, Charted_places> held;
-    std::size_t count;
+    std::size_t count{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto places_of(const mesh_places& places [[clang::lifetimebound]], bool surrounded, std::optional<const Scene&> around = {}) -> std::expected<Places, mesh_status>;
 
+auto lies_on(const mesh_atlas& atlas, const Scene& scene, std::uint32_t body) -> bool;
+
+auto changed_windows(const mesh_atlas& atlas, const std::function<bool(std::span<const std::uint32_t>, const Cell_reach&)>& changed, const Progress& progress)
+    -> std::expected<std::vector<mesh_window>, mesh_status>;
+
+auto each_patch(const Charted_places& held, bool bordered, const Progress& progress, const std::function<void(const Patch&)>& visit) -> std::expected<void, mesh_status>;
+
+auto atlas_place(const mesh_atlas& atlas, const Patch& patch, std::size_t texel, const Placed& body [[clang::lifetimebound]]) -> Place;
+
 // --- [WINDOWS]
-
-auto shared_part(const mesh_window& first, const mesh_window& second) -> mesh_window;
-
-inline auto holds(const mesh_window& window, std::uint32_t column, std::uint32_t row) -> bool {
-    return column >= window.x && column - window.x < window.width && row >= window.y && row - window.y < window.height;
-}
 
 inline auto index_in(const mesh_window& window, std::uint32_t column, std::uint32_t row) -> std::size_t { return std::size_t{row - window.y} * window.width + (column - window.x); }
 
@@ -191,37 +116,33 @@ auto each_texel(const mesh_window& window, const Visit& visit) -> void {
 
 // --- [REFINING]
 
-inline auto rays_for(float error) -> std::uint32_t {
-    constexpr auto least = 16.0F;
-    constexpr auto most = 65536.0F;
-    return static_cast<std::uint32_t>(std::clamp(std::ceil(std::pow(std::max(error, std::numeric_limits<float>::min()), -4.0F / 3.0F)), least, most));
-}
-
-inline auto stride_of(float width, float pitch) -> std::uint32_t {
-    constexpr auto most = static_cast<float>(cell_side);
-    return width > 0.0F && pitch > 0.0F ? std::bit_floor(static_cast<std::uint32_t>(std::clamp(width / pitch, 1.0F, most))) : cell_side;
-}
-
-template <int Lanes, std::invocable<const Surface_point&> Measure, std::invocable<const Shape&, const Ball&> Settle>
-auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, float error, std::uint32_t stride, const Measure& measure, const Settle& settle)
-    -> std::vector<Eigen::Vector<float, Lanes>> {
+template <int Lanes, std::invocable<const Surface_point&> Measure, typename Settle>
+auto refined(const Placed& body, const Patch& patch, const Accuracy& accuracy, std::size_t layer, const Measure& measure, const Settle& settle) -> std::vector<Eigen::Vector<float, Lanes>> {
     constexpr mesh_window cell{.x = 0U, .y = 0U, .width = cell_side, .height = cell_side};
     constexpr auto most_range = 8.0F;
     constexpr auto ridge = 1.0e-3F;
     const Shape& shape = *body.shape;
     const auto across = patch.window.width;
+    const auto stride =
+        accuracy.width > 0.0F && patch.pitch > 0.0F ? std::bit_floor(static_cast<std::uint32_t>(std::clamp(accuracy.width / patch.pitch, 1.0F, static_cast<float>(cell_side)))) : cell_side;
+    const mesh_window wanted{.x = patch.wanted.x - patch.window.x, .y = patch.wanted.y - patch.window.y, .width = patch.wanted.width, .height = patch.wanted.height};
     std::vector<std::optional<Eigen::Vector<float, Lanes>>> known(patch.sites.size());
     std::vector<Eigen::Vector<float, Lanes>> values(patch.sites.size(), Eigen::Vector<float, Lanes>::Zero());
     const auto region = [&](std::uint32_t place) { return patch.regions[place]; };
     const auto texel = [&](std::uint32_t place) -> Eigen::Vector2f { return Eigen::Vector2<std::uint32_t>{place % across, place / across}.cast<float>(); };
-    const auto inside = [&](const mesh_window& block) { return [&, block](std::uint32_t place) { return holds(block, place % across, place / across); }; };
-    const auto asked = [&](const auto& members) { return std::ranges::any_of(members, inside(wanted)); };
+    const auto asked = [&](const auto& members) {
+        return std::ranges::any_of(members, [&](std::uint32_t place) {
+            const auto column = place % across;
+            const auto row = place / across;
+            return column >= wanted.x && column - wanted.x < wanted.width && row >= wanted.y && row - wanted.y < wanted.height;
+        });
+    };
     const auto sampled = [&](std::uint32_t place) -> Eigen::Vector<float, Lanes> {
         const auto taken = [&] { return patch.point(place, body).transform([&](const Surface_point& at) -> Eigen::Vector<float, Lanes> { return std::invoke(measure, at); }); };
         known[place] = known[place].or_else(taken);
         return *known[place];
     };
-    const auto solve = [&](this const auto& self, const mesh_window& block, std::span<const std::uint32_t> members) -> void {
+    const auto solve = [&](this const auto& self, const mesh_window& block, std::span<std::uint32_t> members) -> void {
         const auto side = static_cast<float>(block.width);
         const Eigen::Vector2f origin{static_cast<float>(block.x), static_cast<float>(block.y)};
         const auto lattice = [&](std::uint32_t corner) -> Eigen::Vector2f { return origin + side * Eigen::Vector2<std::uint32_t>{corner % 2U, corner / 2U}.cast<float>(); };
@@ -231,22 +152,28 @@ auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, 
             const bool same = column < across && row < patch.window.height && region(row * across + column) == region(members.front());
             return same ? std::optional{row * across + column} : std::nullopt;
         };
-        const auto nearest = [&](const Eigen::Vector2f& target) { return *std::ranges::min_element(members, {}, [&](std::uint32_t place) { return (texel(place) - target).squaredNorm(); }); };
-        const auto probe = [&](std::uint32_t corner) {
-            const auto held = own(corner);
-            return held ? *held : nearest(lattice(corner));
+        const auto nearest = [&](const Eigen::Vector2f& target) {
+            return *std::ranges::min_element(members, {}, [&](std::uint32_t place) { return std::pair{(texel(place) - target).squaredNorm(), place}; });
         };
         const auto shares = [&](const Eigen::Vector2f& at) -> Eigen::Vector4f {
             const Eigen::Vector2f share = (at - origin) / side;
             return {(1.0F - share.x()) * (1.0F - share.y()), share.x() * (1.0F - share.y()), (1.0F - share.x()) * share.y(), share.x() * share.y()};
         };
-        const std::array probes{probe(0U), probe(1U), probe(2U), probe(3U), nearest(origin + Eigen::Vector2f::Constant(0.5F * side))};
+        std::optional<std::array<std::uint32_t, 5>> cached;
+        const auto probes = [&] -> const std::array<std::uint32_t, 5>& {
+            const auto probe = [&](std::uint32_t corner) {
+                const auto held = own(corner);
+                return held ? *held : nearest(lattice(corner));
+            };
+            return cached ? *cached : cached.emplace(std::array{probe(0U), probe(1U), probe(2U), probe(3U), nearest(origin + Eigen::Vector2f::Constant(0.5F * side))});
+        };
         const auto joined = [&] -> std::optional<Eigen::Matrix<float, Lanes, 4>> {
+            const auto& places_at = probes();
             Eigen::Matrix<float, Lanes, 5> found;
             Eigen::Matrix<float, 2, 5> places;
             Eigen::Matrix<float, 4, 5> weights;
             std::ranges::for_each(std::views::indices(5), [&](int index) {
-                const auto place = probes[static_cast<std::size_t>(index)];
+                const auto place = places_at[static_cast<std::size_t>(index)];
                 found.col(index) = sampled(place);
                 places.col(index) = texel(place);
                 weights.col(index) = shares(texel(place));
@@ -260,34 +187,45 @@ auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, 
             std::ranges::for_each(std::views::indices(4U), [&](std::uint32_t corner) {
                 corners.col(corner) = own(corner) ? Eigen::Vector<float, Lanes>{found.col(corner)} : Eigen::Vector<float, Lanes>{level + plane * (lattice(corner) - middle)};
             });
-            const bool fits = (corners * weights - found).cwiseAbs().maxCoeff() <= error && (found.rowwise().maxCoeff() - found.rowwise().minCoeff()).maxCoeff() <= most_range * error;
+            const bool fits =
+                (corners * weights - found).cwiseAbs().maxCoeff() <= accuracy.error && (found.rowwise().maxCoeff() - found.rowwise().minCoeff()).maxCoeff() <= most_range * accuracy.error;
             return fits ? std::optional{corners} : std::nullopt;
         };
         const auto level = [](const Eigen::Vector<float, Lanes>& value) static -> Eigen::Matrix<float, Lanes, 4> { return value.template replicate<1, 4>(); };
         const auto around = [&] {
+            const auto& places_at = probes();
             const auto place = [&](std::uint32_t at) -> Eigen::Vector3f { return shape.corners(patch.sites[at].triangle) * weights_of(patch.sites[at]); };
-            const auto box = std::ranges::fold_left(probes, Eigen::AlignedBox3f{}, [&](Eigen::AlignedBox3f held, std::uint32_t at) { return held.extend(place(at)); });
-            return Ball{.center = box.center(), .facing = shape.edges().normals[patch.sites[probes.back()].triangle], .radius = 0.625F * box.sizes().norm()};
+            const auto box = std::ranges::fold_left(places_at, Eigen::AlignedBox3f{}, [&](Eigen::AlignedBox3f held, std::uint32_t at) { return held.extend(place(at)); });
+            return Ball{.center = box.center(), .facing = shape.edges().normals[patch.sites[places_at.back()].triangle], .radius = 0.625F * box.sizes().norm()};
         };
-        const std::optional<Eigen::Vector<float, Lanes>> settled = std::invoke(settle, shape, around());
+        const std::optional<Eigen::Vector<float, Lanes>> settled = std::invoke(settle, layer, shape, around);
         const std::optional<Eigen::Matrix<float, Lanes, 4>> fit = settled                 ? settled.transform(level)
                                                                   : block.width == 1U     ? std::optional{level(sampled(members.front()))}
                                                                   : block.width <= stride ? joined()
                                                                                           : std::nullopt;
-        std::ranges::for_each(
-            fit, [&](const Eigen::Matrix<float, Lanes, 4>& corners) { std::ranges::for_each(members, [&](std::uint32_t place) { values[place] = corners * shares(texel(place)); }); });
-        const auto half = block.width / 2U;
-        const auto quarter = [&](std::uint32_t corner) { return mesh_window{.x = block.x + corner % 2U * half, .y = block.y + corner / 2U * half, .width = half, .height = half}; };
-        const auto needed = [&](const mesh_window& part) { return std::ranges::any_of(members, inside(shared_part(part, wanted))); };
-        std::ranges::for_each(std::views::indices(fit ? 0U : 4U) | std::views::transform(quarter) | std::views::filter(needed),
-            [&](const mesh_window& part) { self(part, members | std::views::filter(inside(part)) | std::ranges::to<std::vector>()); });
+        const auto fill = [&](const Eigen::Matrix<float, Lanes, 4>& corners) { std::ranges::for_each(members, [&](std::uint32_t place) { values[place] = corners * shares(texel(place)); }); };
+        const auto split = [&] {
+            const auto half = block.width / 2U;
+            const auto bisect = [](std::span<std::uint32_t> band, const auto& keep) static {
+                const auto cut = static_cast<std::size_t>(std::ranges::distance(band.begin(), std::ranges::partition(band, keep).begin()));
+                return std::array{band.first(cut), band.subspan(cut)};
+            };
+            const auto [top, bottom] = bisect(members, [&](std::uint32_t place) { return place / across < block.y + half; });
+            const auto left = [&](std::uint32_t place) { return place % across < block.x + half; };
+            const auto [top_left, top_right] = bisect(top, left);
+            const auto [low_left, low_right] = bisect(bottom, left);
+            const std::array parts{top_left, top_right, low_left, low_right};
+            std::ranges::for_each(std::views::indices(4U) | std::views::filter([&](std::uint32_t corner) { return !parts[corner].empty() && asked(parts[corner]); }),
+                [&](std::uint32_t corner) { self({.x = block.x + corner % 2U * half, .y = block.y + corner / 2U * half, .width = half, .height = half}, parts[corner]); });
+        };
+        fit ? fill(*fit) : split();
     };
-    auto drawn = std::views::indices(static_cast<std::uint32_t>(patch.sites.size())) | std::views::filter(inside(cell)) | std::views::filter([&](std::uint32_t place) {
-        return region(place) != 0U;
-    }) | std::ranges::to<std::vector>();
+    auto drawn = std::views::indices(static_cast<std::uint32_t>(patch.sites.size()))
+                 | std::views::filter([&](std::uint32_t place) { return place % across < cell_side && place / across < cell_side && region(place) != 0U; })
+                 | std::ranges::to<std::vector>();
     std::ranges::stable_sort(drawn, {}, region);
     std::ranges::for_each(drawn | std::views::chunk_by([&](std::uint32_t first, std::uint32_t second) { return region(first) == region(second); }) | std::views::filter(asked),
-        [&](const auto& members) { solve(cell, std::span<const std::uint32_t>{members}); });
+        [&](auto members) { solve(cell, std::span<std::uint32_t>{members}); });
     return values;
 }
 
@@ -316,18 +254,16 @@ auto each_place(const Places& places, const Progress& progress, const Visit& vis
             });
         },
         [&](const Charted_places& held) {
-            const Atlas& atlas = held.atlas;
-            const auto cells = atlas.cells(held.window);
-            return each(cells.size(), 1UZ, progress, [&](std::size_t index) {
-                const auto patch = atlas.patch(shared_part(atlas.cell(cells[index]), held.window), held.index, atlas.raster.reach);
-                each_texel(patch.window,
-                    [&](std::uint32_t column, std::uint32_t row) { std::invoke(visit, index_in(held.window, column, row), atlas.place(patch, index_in(patch.window, column, row), held.body)); });
+            return each_patch(held, false, progress, [&](const Patch& patch) {
+                each_texel(patch.wanted, [&](std::uint32_t column, std::uint32_t row) {
+                    std::invoke(visit, index_in(held.window, column, row), atlas_place(held.atlas, patch, index_in(patch.window, column, row), held.body));
+                });
             });
         }
     });
 }
 
-template <int Lanes, std::invocable<std::size_t, const Surface_point&> Measure, typename Write, std::invocable<std::size_t, const Shape&, const Ball&> Settle = Unsettled>
+template <int Lanes, std::invocable<std::size_t, const Surface_point&> Measure, typename Write, typename Settle = Unsettled>
 auto measured(const Places& places, std::span<const Accuracy> layers, const Progress& progress, const Measure& measure, const Write& write, const Settle& settle = {})
     -> std::expected<void, mesh_status> {
     const auto measured_at = [&](std::size_t layer) { return [&, layer](const Surface_point& at) -> Eigen::Vector<float, Lanes> { return std::invoke(measure, layer, at); }; };
@@ -338,21 +274,10 @@ auto measured(const Places& places, std::span<const Accuracy> layers, const Prog
             });
         },
         [&](const Charted_places& held) {
-            const Atlas& atlas = held.atlas;
-            const auto cells = atlas.cells(held.window);
-            return each(cells.size(), 1UZ, progress, [&](std::size_t index) {
-                const auto own = atlas.cell(cells[index]);
-                const auto wanted = shared_part(own, held.window);
-                const auto patch = atlas.patch(shared_part({.x = own.x, .y = own.y, .width = own.width + 1U, .height = own.height + 1U}, atlas.whole()), 0U, atlas.raster.reach);
+            return each_patch(held, true, progress, [&](const Patch& patch) {
                 std::ranges::for_each(std::views::indices(layers.size()), [&](std::size_t layer) {
-                    const auto values = refined<Lanes>(held.body,
-                        patch,
-                        {.x = wanted.x - own.x, .y = wanted.y - own.y, .width = wanted.width, .height = wanted.height},
-                        layers[layer].error,
-                        stride_of(layers[layer].width, atlas.pitch),
-                        measured_at(layer),
-                        [&](const Shape& shape, const Ball& ball) -> std::optional<Eigen::Vector<float, Lanes>> { return std::invoke(settle, layer, shape, ball); });
-                    each_texel(wanted, [&](std::uint32_t column, std::uint32_t row) {
+                    const auto values = refined<Lanes>(held.body, patch, layers[layer], layer, measured_at(layer), settle);
+                    each_texel(patch.wanted, [&](std::uint32_t column, std::uint32_t row) {
                         const auto texel = index_in(patch.window, column, row);
                         std::invoke(write, layer * places.count + index_in(held.window, column, row), patch.regions[texel] != 0U ? std::optional{values[texel]} : std::nullopt);
                     });
@@ -360,6 +285,18 @@ auto measured(const Places& places, std::span<const Accuracy> layers, const Prog
             });
         }
     });
+}
+
+template <std::invocable<const Surface_point&> Measure, typename Write>
+auto measured(const Places& places, const Accuracy& accuracy, const Progress& progress, const Measure& measure, const Write& write) -> std::expected<void, mesh_status> {
+    return measured<1>(
+        places,
+        std::span{&accuracy, 1UZ},
+        progress,
+        [&](std::size_t, const Surface_point& at) { return Eigen::Vector<float, 1>{std::invoke(measure, at)}; },
+        [&](std::size_t place, const std::optional<Eigen::Vector<float, 1>>& found) {
+            std::invoke(write, place, found.transform([](const Eigen::Vector<float, 1>& lane) static { return lane[0]; }));
+        });
 }
 
 }

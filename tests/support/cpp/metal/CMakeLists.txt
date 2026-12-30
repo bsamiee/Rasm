@@ -9,8 +9,9 @@ include(metallib)
 # --- [COMPUTE]
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
-target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hxx compute.hxx)
-target_link_libraries(rasm-test-metal-compute PUBLIC rasm-outcomes PRIVATE rasm-imaging rasm-scheduling-abi)
+target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES bindings.hxx buffer.hxx compute.hxx drawing.hxx)
+set_source_files_properties(drawing.hxx PROPERTIES LANGUAGE CXX)
+target_link_libraries(rasm-test-metal-compute PUBLIC rasm-graphics rasm-imaging rasm-outcomes rasm-scheduling-abi)
 target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]
@@ -29,8 +30,9 @@ set_source_files_properties(compute_harness.hxx image.hxx PROPERTIES LANGUAGE OB
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-parameters rasm-shading)
 
 add_library(rasm-test-operations INTERFACE)
-target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hxx pictures.hxx)
-set_source_files_properties(operation.hxx pictures.hxx PROPERTIES LANGUAGE OBJCXX)
+set(operations operation.hxx pictures.hxx)
+target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ${operations})
+set_source_files_properties(${operations} PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-operations INTERFACE rasm-test-metal rasm-graphics)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -108,7 +108,7 @@ public enum MaterialLanes: Sendable {
         let arena = RecordArena()
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
         let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
-        let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library, arena: arena)))
+        let grid = try unsafe arena.value(domain.record(in: library, arena: arena))
         (self.library, self.domain) = (library, domain)
         unsafe handle = try library.runtime.made { bake, error in unsafe library.runtime.bake_create(program.handle, given, grid, surroundings, memory, pace, bake, error) }
     }

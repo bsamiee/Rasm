@@ -6,16 +6,16 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <expected>
-#include <flat_set>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "drags.hxx"
@@ -24,6 +24,7 @@
 #include "rhino/geometry.h"
 #include "rhino/geometry.hxx"
 #include "rhino/identities.h"
+#include "rhino/registrations.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/hosts/scenes.hxx"
@@ -35,40 +36,44 @@ using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
+namespace {
+
+auto held_component(const List& list, std::optional<std::uint32_t> part, std::span<const std::uint32_t> columns) -> std::uint32_t {
+    const auto step = part.and_then([&list](std::uint32_t index) { return index < list.rows->parts.size() ? stepped_component(list, index) : std::nullopt; });
+    return step.value_or(columns.size() == 1U ? columns.front() : no_part);
+}
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lowering::Loop final {
     struct Feedback {
-        Edit_sample sample;
-        std::weak_ptr<Authority> capture;
+        std::shared_ptr<const Edit_sample> sample;
+        std::shared_ptr<Authority> capture;
         std::uint64_t version;
         Clock::time_point at;
 
-        auto target() const -> std::shared_ptr<List> {
-            const auto held = capture.lock();
-            return held && held->active() && held->sample_version == version ? held->list.lock() : nullptr;
-        }
+        auto target() const -> std::shared_ptr<List> { return capture->sample_version == version && capture->active() ? capture->list.lock() : nullptr; }
     };
 
-    std::flat_set<std::uint32_t> components;
-    std::shared_ptr<Active_edit> edit;
-    std::optional<std::uint32_t> part;
     std::optional<Feedback> pending{};
 
     auto lower() -> void {
         const auto marked = std::exchange(pending, std::nullopt);
         std::ranges::for_each(marked, [](const Feedback& feedback) static {
-            const auto capture = feedback.capture.lock();
+            const auto& capture = feedback.capture;
             const auto source = feedback.target();
             const auto delivery = source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? borrowed(source.get()) : std::nullopt;
             std::ranges::for_each(delivery, [&](List& held) {
-                const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved};
-                const auto outcome = raise(held, event, feedback.sample);
+                const auto& contact = feedback.sample->contact;
+                const auto part = [&] { return held.current(contact.definition) ? std::optional{contact.part} : held.rows->part_index(capture->editing); };
+                const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved, .held = held_component(held, part(), feedback.sample->components)};
+                const auto outcome = raise(held, event, *feedback.sample);
                 const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
                 const auto settled = disposition.and_then([&](bool faulted) -> std::optional<Press> {
-                    const auto& contact = feedback.sample.contact;
-                    const auto current = feedback.target() && !capture->superseded_press && contact ? held.interaction.held(contact->hold) : std::nullopt;
-                    const bool same = current && (held.current(contact->definition) ? *current == contact->part : held.rows->part_index(capture->editing) == current);
+                    const auto current = feedback.target() && !capture->superseded_press ? held.interaction.held(contact.hold) : std::nullopt;
+                    const bool same = current && current == part();
                     return same ? held.interaction.pressed.transform([faulted](const Press& pressed) { return Press{.part = pressed.part, .faulted = faulted, .hold = pressed.hold}; }) : std::nullopt;
                 });
                 std::ranges::for_each(settled, [&](const Press& pressed) { interact(held, feedback.at, [&pressed](Interaction& next) { next.pressed = pressed; }); });
@@ -81,6 +86,20 @@ struct Lowering::Loop final {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto Edit_sample::capture(const List& list, std::vector<std::uint32_t> columns, rhino_display_contact pointer) -> std::shared_ptr<const Edit_sample> {
+    const auto read = [&](double Value::* member) { return columns | std::views::transform([&](std::uint32_t column) { return list.values[column].*member; }) | std::ranges::to<std::vector>(); };
+    auto asked = read(&Value::requested);
+    auto current = read(&Value::current);
+    return std::make_shared<const Edit_sample>(std::move(columns), std::move(asked), std::move(current), pointer);
+}
+
+auto Edit_sample::apply(List& list) const noexcept -> void {
+    std::ranges::for_each(std::views::zip(components, requested, values), [&](const auto& cell) {
+        const auto [column, request, value] = cell;
+        track(list, column, value, request);
+    });
+}
+
 // --- [OUTCOMES]
 
 auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
@@ -91,41 +110,8 @@ auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept
 
 namespace {
 
-auto held_for(const List& list, const Event& event, std::optional<const rhino_display_contact&> contact) -> std::optional<std::uint32_t> {
-    const auto part = [&] {
-        const auto current = contact.transform([](const rhino_display_contact& held) static { return held.part; }).or_else([&] { return event.part.or_else([&] { return list.interaction.held(); }); });
-        return current.and_then([&](std::uint32_t ordinal) { return ordinal < list.rows->parts.size() ? stepped_component(list, ordinal) : std::nullopt; });
-    };
-    switch (event.kind) {
-    case rhino_display_event_kind_grip_replacement_finished:
-        return std::nullopt;
-    case rhino_display_event_kind_hovered:
-    case rhino_display_event_kind_adopted:
-        return list.interaction.hovered;
-    case rhino_display_event_kind_focused:
-        return list.interaction.focused;
-    case rhino_display_event_kind_ran:
-    case rhino_display_event_kind_scrub:
-        return event.part;
-    case rhino_display_event_kind_moved:
-    case rhino_display_event_kind_dropped:
-    case rhino_display_event_kind_canceled:
-    case rhino_display_event_kind_transformed:
-    case rhino_display_event_kind_removed:
-    case rhino_display_event_kind_detached:
-    case rhino_display_event_kind_transforming:
-    case rhino_display_event_kind_grips_deleted:
-    case rhino_display_event_kind_resolving:
-    case rhino_display_event_kind_acquired:
-    case rhino_display_event_kind_field_opened:
-    case rhino_display_event_kind_field_closed:
-        return part();
-    }
-    __builtin_verbose_trap("interaction", "unknown display event");
-}
-
 auto encode(const List& list, const Event& event, std::optional<const Edit_sample&> sample, std::span<double> resolved = {}) -> rhino_display_event {
-    const auto contact = borrowed(event.contact ? &*event.contact : sample && sample->contact ? &*sample->contact : nullptr);
+    const auto contact = borrowed(event.contact ? &*event.contact : sample ? &sample->contact : nullptr);
     const std::span<const std::uint32_t> columns = sample ? std::span{sample->components} : std::span<const std::uint32_t>{};
     const auto viewport = !ON_UuidIsNil(event.viewport) || !contact ? std::bit_cast<rhino_uuid>(event.viewport) : contact->sampled.viewport;
     return {
@@ -137,7 +123,9 @@ auto encode(const List& list, const Event& event, std::optional<const Edit_sampl
         .component = event.component,
         .edit = event.edit,
         .kind = event.kind,
-        .held = held_for(list, event, contact).value_or(columns.size() == 1U ? columns.front() : no_part),
+        .held = event.held
+                    ? *event.held
+                    : held_component(list, contact.transform([](const rhino_display_contact& pointer) static { return pointer.part; }).or_else([&] { return list.interaction.held(); }), columns),
         .parts = columns.data(),
         .part_count = columns.size(),
         .viewport = viewport,
@@ -159,35 +147,24 @@ auto raise(const List& list, const Event& event, std::optional<const Edit_sample
 auto scrub(const List& list, std::uint32_t part, double initial, const ON_2dVector& delta, const ON_2dVector& axis, const CRhinoViewport& viewport, const rhino_display_contact& contact)
     -> std::expected<double, values::Rhino_error> {
     double value = initial;
-    auto event = Event::in(rhino_display_event_kind_scrub, viewport, ON_3dPoint{initial, delta * axis, std::fabs(ON_WedgeProduct(delta, axis))}, {}, part);
+    auto event = Event::in(rhino_display_event_kind_scrub, viewport, part, ON_3dPoint{initial, delta * axis, std::fabs(ON_WedgeProduct(delta, axis))});
     event.contact = contact;
     return list.registration.ask(encode(list, event, {}, std::span{&value, 1UZ})).and_then([&value] { return values::valid(value); });
 }
 
 // --- [LOWERING]
 
-namespace {
-
-auto edit_of(List& list) -> std::shared_ptr<Active_edit> {
-    const auto opened = [&list] {
-        auto edit = std::make_shared<Active_edit>();
-        list.editing = edit;
-        return edit;
-    };
-    auto shared = list.editing.lock();
-    return shared ? std::move(shared) : opened();
-}
-
-}
-
-Lowering::Lowering(const std::shared_ptr<List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
-    : loop_{std::make_shared<Loop>(Loop{.components = components | std::ranges::to<std::flat_set<std::uint32_t>>(), .edit = edit_of(*list), .part = part})},
+Lowering::Lowering(List& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
+    : components_{components},
+      part_{part.transform([&](std::uint32_t index) { return list.rows->parts[index].id; })},
+      edit_{values::shared_while_held(list.editing, [] static { return std::make_shared<Active_edit>(); })},
+      loop_{std::make_shared<Loop>()},
       source_{dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue())} {
-    auto active = *loop_->edit;
-    active.parts.insert_range(part);
+    auto active = *edit_;
+    active.parts.insert_range(part_);
     active.components.insert_range(components);
-    *loop_->edit = std::move(active);
-    freeze(*list, components);
+    *edit_ = std::move(active);
+    freeze(list, components);
     const std::weak_ptr<Loop> loop = loop_;
     dispatch_source_set_event_handler(source_.get(), ^{
         values::contain([&loop] {
@@ -200,27 +177,18 @@ Lowering::Lowering(const std::shared_ptr<List>& list, std::span<const std::uint3
 
 Lowering::~Lowering() { stop(); }
 
-auto Lowering::components() const noexcept -> const std::flat_set<std::uint32_t>& { return loop_->components; }
-
-auto Lowering::mark(Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void {
-    std::ranges::for_each(borrowed(authority.get()), [&](const Authority& held) {
-        loop_->pending = Loop::Feedback{.sample = sample, .capture = authority, .version = held.sample_version, .at = at};
-        dispatch_source_merge_data(source_.get(), 1U);
-    });
+auto Lowering::mark(Clock::time_point at, const std::shared_ptr<const Edit_sample>& sample, const std::shared_ptr<Authority>& authority) -> void {
+    loop_->pending = Loop::Feedback{.sample = sample, .capture = authority, .version = authority->sample_version, .at = at};
+    dispatch_source_merge_data(source_.get(), 1U);
 }
 
 auto Lowering::stop() noexcept -> void {
-    const auto stopped = std::exchange(loop_, nullptr);
-    std::ranges::for_each(borrowed(stopped.get()), [](Loop& loop) {
-        loop.pending.reset();
-        const auto remove = [](auto& entries, std::uint32_t index) {
-            const auto found = entries.find(index);
-            entries.erase(found, std::ranges::next(found, 1, entries.end()));
-        };
-        std::ranges::for_each(loop.components, [&](std::uint32_t component) { remove(loop.edit->components, component); });
-        std::ranges::for_each(loop.part, [&](std::uint32_t part) { remove(loop.edit->parts, part); });
-        loop.edit.reset();
+    const auto stopped = std::exchange(edit_, {});
+    std::ranges::for_each(borrowed(stopped.get()), [this](Active_edit& edit) {
+        std::ranges::for_each(components_, [&](std::uint32_t component) { edit.components.erase(edit.components.find(component)); });
+        std::ranges::for_each(part_, [&](std::uint64_t part) { edit.parts.erase(edit.parts.find(part)); });
     });
+    loop_.reset();
     source_.reset();
 }
 

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <simd/simd.h>
@@ -10,8 +11,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <filesystem>
+#include <flat_set>
 #include <format>
 #include <functional>
 #include <latch>
@@ -26,7 +27,11 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/materials/interface_digest.h"
+#include "data/parameters/vectors.h"
+#include "graphics/materials/interface.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/shading/kernel.h"
+#include "materials/answers.hxx"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
 
@@ -201,10 +206,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NS_VALID_UNTIL_END_OF_SCOPE NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_source shaders{.shaders = {.path = path.c_str()}, .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> made;
-        const auto given = answer([&](void** error) {
-            const auto verified = material_interface_verify(materials_interface_digest);
-            return verified == scheduling_status_done ? material_library_open(queue, &shaders, 1U, nullptr, std::out_ptr(made), error) : verified;
-        });
+        const auto given = answer(test::material::open_library, queue, std::span{&shaders, 1UZ}, std::out_ptr(made));
         const bool opened = made != nullptr;
         CAPTURE(reason, given.message);
         CHECK(given.status == status);
@@ -224,10 +226,11 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
 }
 
 TEST_CASE("every stage is listed once", "[refusals][materials]") {
-    const auto listed = library().stages();
+    auto listed = library().stages();
+    const auto names = listed | std::views::transform(&material_stage::name) | std::ranges::to<std::flat_multiset<std::string_view>>();
     std::ranges::for_each(listed, [&](const material_stage& stage) {
         CAPTURE(stage.name);
-        CHECK(std::ranges::count(listed, std::string_view{stage.name}, &material_stage::name) == 1);
+        CHECK(names.count(stage.name) == 1U);
     });
 }
 
@@ -243,7 +246,7 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[nativ
                | std::ranges::to<std::vector>();
     };
     const auto shared = checked(Library::open(std::array{test::metal::companion_library()}));
-    std::array<std::vector<std::expected<Baked, test::metal::Compute_error>>, 2> together;
+    std::array<decltype(work(shared)), 2> together;
     {
         std::latch start{std::ssize(together)};
         std::array<std::jthread, together.size()> workers;
@@ -254,31 +257,30 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[nativ
             }};
         });
     }
-    const auto alone = work(library());
+    auto alone = work(library());
     std::ranges::for_each(std::views::indices(tried.size()), [&](std::size_t at) {
         CAPTURE(tried[at].name);
-        const auto wanted = checked(alone[at]);
+        const auto wanted = checked(std::move(alone[at]));
         REQUIRE_FALSE(wanted.values.empty());
-        std::ranges::for_each(together, [&](const auto& run) {
-            const auto made = checked(run[at]);
+        std::ranges::for_each(together, [&](auto& run) {
+            const auto made = checked(std::move(run[at]));
             CHECK(std::ranges::equal(std::as_bytes(std::span{made.values}), std::as_bytes(std::span{wanted.values})));
         });
     });
 }
 
 TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu][materials]") {
-    constexpr std::uint32_t across = 120U;
-    constexpr std::uint32_t down = 7U;
+    constexpr shading_kernel_origin split{.x = 120U, .y = 7U};
     constexpr float texel = 0x1p-10F;
-    constexpr Region whole{.origin = {across * texel, down * texel}, .texel = texel, .width = 160U, .height = 24U};
-    constexpr Region part{.origin = whole.origin, .texel = whole.texel, .width = whole.width - across, .height = whole.height - down, .first = {.x = across, .y = down}};
+    constexpr Region whole{.origin = {split.x * texel, split.y * texel}, .texel = texel, .width = 160U, .height = 24U};
+    constexpr Region part{.origin = whole.origin, .texel = whole.texel, .width = whole.width - split.x, .height = whole.height - split.y, .first = split};
     each_case([&](const Case& tried, material_program& program) {
         const auto first = baked(program, whole);
         const auto second = baked(program, part);
         const auto moved = std::ranges::count_if(std::views::indices(second.values.size()), [&](std::size_t at) {
             const std::size_t property = at % Baked::lanes;
             const std::size_t index = at / Baked::lanes;
-            return std::bit_cast<std::uint32_t>(second.at(property, index)) != std::bit_cast<std::uint32_t>(first.at(property, index % part.width + across, index / part.width + down));
+            return std::bit_cast<std::uint32_t>(second.at(property, index)) != std::bit_cast<std::uint32_t>(first.at(property, index % part.width + part.first.x, index / part.width + part.first.y));
         });
         CAPTURE(tried.name);
         CHECK(moved == 0);
@@ -421,8 +423,9 @@ TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     const auto iron = grid("specimen_ground/iron", step);
     tiled(mineral, 16U);
     tiled(iron, 8U);
-    const auto mixture = std::ranges::find(library().stages(), std::string_view{"material_mixture"}, &material_stage::name);
-    REQUIRE(mixture != library().stages().end());
+    auto stages = library().stages();
+    const auto mixture = std::ranges::find(stages, std::string_view{"material_mixture"}, &material_stage::name);
+    REQUIRE(mixture != stages.end());
     std::ranges::for_each(cases_of(*mixture), [&](const Case& tried) {
         CAPTURE(tried.name);
         const auto mixed = units(*checked(library().compile(tried.design)), step);

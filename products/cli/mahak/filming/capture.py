@@ -153,8 +153,8 @@ def _start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcom
         found = playback.field(moment, field, progress=progress)
         if isinstance(found, Error):
             return found
-        box, values = found.ok.native, found.ok.read()
-        first = math.floor((trigger.height - box.place.origin.y) / box.extent.y * values.shape[1])
+        volume, values = found.ok, found.ok.read()
+        first = math.floor((trigger.height - volume.origin[1]) / volume.extent[1] * values.shape[1])
         if numpy.any(values[:, max(first, 0) :] > trigger.level):
             return Ok(moment)
     return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))

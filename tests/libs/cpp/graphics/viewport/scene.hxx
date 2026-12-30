@@ -10,6 +10,7 @@
 #include <concepts>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <ranges>
 
 #include "data/parameters/vectors.h"
@@ -17,23 +18,15 @@
 #include "graphics/viewport/model.h"
 #include "graphics/viewport/view.h"
 #include "meshes/solids.hxx"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 
 namespace graphics::viewport {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto facing_plane(packed_float3 origin = {}) -> viewport_plane { return {.origin = origin, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}}; }
-
-inline auto unit_normal(simd_float3 vector) -> std::array<float, 4> {
-    const auto unit = simd_normalize(vector);
-    return {unit.x, unit.y, unit.z, 0.0F};
-}
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::uint32_t cut_material = 2U;
-inline constexpr viewport_cut cut_toward_eye{.planes = {facing_plane({.x = 0, .y = 0, .z = -3})}, .count = 1U};
+inline constexpr float endless = std::numeric_limits<float>::infinity();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -98,13 +91,13 @@ struct Scene : test::metal::Operation_stage {
     auto body(const test::meshes::Solid& mesh, viewport_fill fill = viewport_fill_solid) const -> Placed_body {
         const auto positions = buffer(mesh.positions);
         const auto triangles = buffer(mesh.triangles);
-        const auto count = static_cast<std::uint32_t>(mesh.triangles.size() / 3U);
+        const auto count = static_cast<std::uint32_t>(mesh.triangles.size() / 3UZ);
         const viewport_body row{
             .positions = positions.gpuAddress,
             .triangles = triangles.gpuAddress,
-            .x = {.x = 1, .y = 0, .z = 0},
-            .y = {.x = 0, .y = 1, .z = 0},
-            .z = {.x = 0, .y = 0, .z = 1},
+            .x = {.x = 1},
+            .y = {.y = 1},
+            .z = {.z = 1},
             .object = 1U,
             .material = 1U,
             .cut_material = cut_material,
@@ -114,5 +107,16 @@ struct Scene : test::metal::Operation_stage {
         return {.table = buffer(std::array{row}), .triangles = count, .reached = {positions, triangles}};
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto facing_plane(packed_float3 origin = {}) -> viewport_plane { return {.origin = origin, .across = {.x = 1}, .up = {.y = 1}}; }
+
+inline constexpr viewport_cut cut_toward_eye{.planes = {facing_plane({.z = -3})}, .count = 1U};
+
+inline auto unit_normal(simd_float3 vector) -> std::array<float, 4> {
+    const auto unit = simd_normalize(vector);
+    return {unit.x, unit.y, unit.z, 0.0F};
+}
 
 }

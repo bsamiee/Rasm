@@ -223,7 +223,7 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
         std::vector reach{around(reads_near ? 3U : 0U), Reach{}, Reach{}, Reach{}, around(1U)};
         reach.resize(reads.size(), around(2U));
         plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (reads_near ? 6.0F : 0.0F)},
-            as_role(imaging_local_tone_role_picture, plan.picture(scheduling_format_any)),
+            as_role(imaging_local_tone_role_picture, plan.picture()),
             {.resources = std::move(reads), .records = {Record{pass}, Record{std::span{gains}.first(pass.levels + 1U)}}, .reach = std::move(reach)});
         return plan;
     });

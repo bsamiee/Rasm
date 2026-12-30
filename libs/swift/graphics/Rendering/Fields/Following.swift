@@ -22,7 +22,7 @@ public import ShadingLayout
 
     @unsafe package func record(in arena: RecordArena) -> field_response {
         let entries = knots.lazy.map { knot in field_knot(at: knot.at, value: knot.value) }.sorted { first, second in first.at < second.at }
-        let rows = unsafe field_knot_rows(first: arena.list(entries).map { first in unsafe UnsafePointer(first) }, count: UInt32(entries.count), offset: 0)
+        let rows = unsafe field_knot_rows(first: arena.buffer(entries), count: UInt32(entries.count), offset: 0)
         return unsafe field_response(knots: rows, blend: blend, measure: measure)
     }
 }

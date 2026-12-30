@@ -67,7 +67,7 @@ auto planned(const imaging_region_search& asked, const scheduling_request& reque
         const auto lines = rule.diagonal != 0U ? 3U : 1U;
         const bool repeats = sides > 0U;
         const auto gated = [](bool active, Resource resource) static { return active ? resource : Resource::none; };
-        const auto scratch = [&](bool active, std::uint64_t words, bool zeroed = false) { return active ? plan.scratch(buffer(words * sizeof(std::uint32_t), zeroed)) : Resource::none; };
+        const auto scratch = [&](bool active, std::uint64_t words, bool zeroed = false) { return active ? plan.scratch(buffer<std::uint32_t>(words, zeroed)) : Resource::none; };
         const auto over = [](const char* function, std::uint32_t across, std::uint32_t down = 1U) static {
             return scheduling_pass{.function = function, .grid = {across, down, 1U}, .cut = scheduling_axis_flags_all, .weight = 1.0F};
         };
@@ -75,8 +75,8 @@ auto planned(const imaging_region_search& asked, const scheduling_request& reque
             return scheduling_pass{.function = function, .grid = {height, 1U, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(width)};
         };
 
-        const auto shaped = buffer(rule.capacity * sizeof(imaging_region));
-        const auto picture = plan.required(imaging_region_role_values, plan.picture(scheduling_format_any));
+        const auto shaped = buffer<imaging_region>(rule.capacity);
+        const auto picture = plan.required(imaging_region_role_values, plan.picture());
         const auto elements = texture(1U, plan.supplied(imaging_region_role_elements));
         const auto labels = plan.scratch(plan.picture(scheduling_format_r32_uint));
         const auto counts = plan.result(imaging_region_role_counts, scheduling::counts(height));
@@ -145,7 +145,7 @@ auto planned(const imaging_region_search& asked, const scheduling_request& reque
         // --- [TEXELS]
 
         const auto output = [&](std::uint32_t slot, imaging_region_role role, scheduling_format format = scheduling_format_rgba32_float) {
-            return texture(slot, plan.wants(role) && !plan.holds(role) ? plan.result(role, plan.picture(format)) : Resource::none, scheduling_access_written);
+            return texture(slot, plan.holds(role) ? Resource::none : plan.wanted(role, plan.picture(format)), scheduling_access_written);
         };
         const auto supplied = plan.supplied(imaging_region_role_numbers);
         const bool searched = supplied == Resource::none;

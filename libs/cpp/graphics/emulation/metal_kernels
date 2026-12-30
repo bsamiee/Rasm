@@ -1,8 +1,13 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <metal_stdlib>
+#include <utility>
 
 #include "groups.h"
+#include "kernel.hxx"
 
 namespace metal::emulation {
 

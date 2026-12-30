@@ -8,7 +8,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
@@ -114,28 +113,13 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
         const double turned = std::atan2(double{aab.z}, double{aab.y}) * (hues / (2.0 * std::numbers::pi));
         return static_cast<float>(turned < 0.0 ? turned + hues : turned);
     };
+    const double achromatic = std::pow(brightest / reference, 1.0 / gamma);
     const auto reached = [&](const packed_float3& corner) {
         constexpr auto halvings = 48U;
-        const double achromatic = std::pow(brightest / reference, 1.0 / gamma);
         const auto span = graphics::shading::bisected<halvings>(
             graphics::shading::Bisection{.before = 0.0, .after = 8.0 * hit}, [&](double light) { return double{opponent(reach_cones, scaled(corner, static_cast<float>(light))).x} < achromatic; });
         return scaled(corner, static_cast<float>(span.after));
     };
-    constexpr std::array<packed_float3, 6> corners{
-        {{.x = 1.0F, .y = 0.0F, .z = 0.0F},
-            {.x = 1.0F, .y = 1.0F, .z = 0.0F},
-            {.x = 0.0F, .y = 1.0F, .z = 0.0F},
-            {.x = 0.0F, .y = 1.0F, .z = 1.0F},
-            {.x = 0.0F, .y = 0.0F, .z = 1.0F},
-            {.x = 1.0F, .y = 0.0F, .z = 1.0F}}
-    };
-    std::vector<float> knots;
-    knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(reach_cones, reached(corner)); }));
-    knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(limit_cones, scaled(corner, static_cast<float>(ceiling))); }));
-    std::ranges::sort(knots);
-    const auto repeated = std::ranges::unique(knots);
-    knots.erase(repeated.begin(), repeated.end());
-
     imaging_aces_rendering rendering{
         .aab_from_cone = opponents,
         .cone_from_aab =
@@ -161,16 +145,20 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
         .compression = static_cast<float>(2.4 + (2.4 * 3.3 * decades)),
         .chroma_scale = static_cast<float>(std::pow(0.03379 * peak, 0.30596) - 0.45135),
         .focus_distance = static_cast<float>(1.35 + (1.35 * 1.75 * decades)),
-        .lower_hull_gamma_inverse = static_cast<float>(1.0 / (1.14 + (0.07 * decades))),
-        .nominal_hues = {},
-        .nominal_counts = {},
-        .nominal_length = static_cast<std::uint32_t>(knots.size())
+        .lower_hull_gamma_inverse = static_cast<float>(1.0 / (1.14 + (0.07 * decades)))
     };
-    std::ranges::copy(knots, std::ranges::begin(rendering.nominal_hues));
+    constexpr std::array<packed_float3, 6> corners{{{.x = 1.0F}, {.x = 1.0F, .y = 1.0F}, {.y = 1.0F}, {.y = 1.0F, .z = 1.0F}, {.z = 1.0F}, {.x = 1.0F, .z = 1.0F}}};
+    const std::span knots{rendering.nominal_hues};
+    const auto limit_start = std::ranges::transform(corners, knots.begin(), [&](const packed_float3& corner) { return hue(reach_cones, reached(corner)); }).out;
+    std::ranges::transform(corners, limit_start, [&](const packed_float3& corner) { return hue(limit_cones, scaled(corner, rendering.ceiling)); });
+    std::ranges::sort(knots);
+    const auto tail = std::ranges::unique(knots);
+    std::ranges::fill(tail, 0.0F);
+    rendering.nominal_length = static_cast<std::uint32_t>(knots.size() - tail.size());
     const std::span<std::int32_t> counts{rendering.nominal_counts};
-    std::ranges::for_each(std::views::indices(knots.size()), [&](std::size_t at) {
+    std::ranges::for_each(std::views::indices(rendering.nominal_length), [&](std::uint32_t at) {
         const auto least = at > 0UZ ? counts[at - 1UZ] + 1 : knots[at] > 0.0F ? 1 : 0;
-        const auto most = static_cast<std::int32_t>(hues) - static_cast<std::int32_t>(knots.size() - at);
+        const auto most = static_cast<std::int32_t>(hues) - static_cast<std::int32_t>(rendering.nominal_length - at);
         counts[at] = std::clamp(static_cast<std::int32_t>(std::lround(knots[at])), least, most);
     });
     return rendering;

@@ -1,4 +1,5 @@
-#include "flow.hxx"
+#include "flow.h"
+#include "frame.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"

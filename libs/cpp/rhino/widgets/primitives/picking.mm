@@ -62,6 +62,7 @@ struct Pick_sample {
 };
 
 struct Pickbox {
+    std::reference_wrapper<const CRhinoPickContext> above;
     ON_2dPoint at;
     double radius;
     std::uint32_t copy;
@@ -271,17 +272,6 @@ auto box_hit(const CRhinoPickContext& context, ON_BoundingBox box, const ON_Xfor
     return box.IsValid() && box.Transform(placed) && context.PickBox(box, &inside) ? std::optional{inside} : std::nullopt;
 }
 
-auto is_near(const Reader& reader, std::uint32_t primitive, const CRhinoPickContext& context, const ON_Xform& placed) -> bool {
-    const Rows& rows = reader.rows();
-    const auto boxed = [&] { return box_hit(context, reader.cache(primitive).bounds, placed).has_value(); };
-    return rows.primitives[primitive].shape.visit(Overloaded{
-        [&](const rhino_geometry_primitive& row) { return as<ON_Light>(rows.geometries[row.geometry]) || boxed(); },
-        [&](const One_of<rhino_path, rhino_sector, rhino_ruler, rhino_shape> auto&) { return boxed(); },
-        [&](const One_of<rhino_place, rhino_burst> auto&) { return point_hit(context, reader.cache(primitive).anchor, placed).has_value(); },
-        [](const One_of<rhino_label, rhino_field, rhino_inset, rhino_image, rhino_uuid, rhino_picture> auto&) static { return true; }
-    });
-}
-
 auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy, const Resolved_style& style, std::optional<Pickbox> pointer = std::nullopt) -> std::optional<Pick_sample> {
     const CRhinoPickContext& world = copy.world;
     const ON_Xform& placed = copy.placed;
@@ -311,8 +301,8 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         };
         return built.fill ? filled() : outline();
     };
-    const auto reached = [&](const ON_BoundingBox& box) {
-        return box.IsValid() ? screen_hit(world, built.anchor, placed, box.MinimumDistanceTo(ON_3dPoint{pointer->at}) / pointer->radius) : std::nullopt;
+    const auto reached = [&](const CRhinoPickContext& context, const ON_BoundingBox& box) {
+        return box.IsValid() ? screen_hit(context, built.anchor, placed, box.MinimumDistanceTo(ON_3dPoint{pointer->at}) / pointer->radius) : std::nullopt;
     };
     const auto sampled = [&] {
         return reader.rows().primitives[primitive].shape.visit(Overloaded{
@@ -351,7 +341,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
             [&](const One_of<rhino_place, rhino_burst> auto&) { return point_hit(world, built.anchor, placed); },
             [&](const rhino_label&) {
                 return pointer.and_then([&](const Pickbox& location) { return reader.accepted(primitive, Claim::label, location.copy); }).and_then([&](const Candidate& candidate) {
-                    return reached(candidate.anchor.box);
+                    return reached(pointer->above, candidate.anchor.box);
                 });
             },
             [&](const rhino_field& field) {
@@ -378,7 +368,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                     const auto& evaluation = reader.evaluation();
                     const ON_Xform model = world.m_bModelXformIsIdentity ? placed : world.m_model_xform * placed;
                     const ON_BoundingBox box = built.image_box(evaluation.view.device * model, evaluation.dpi);
-                    return reached(box).transform([&](Pick_sample hit) {
+                    return reached(world, box).transform([&](Pick_sample hit) {
                         hit.surface =
                             ON_2dPoint{ON_Interval{box.m_min.x, box.m_max.x}.NormalizedParameterAt(pointer->at.x), ON_Interval{box.m_min.y, box.m_max.y}.NormalizedParameterAt(pointer->at.y)};
                         return hit;
@@ -508,20 +498,25 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
         const auto near_copy = [&](std::uint32_t copy) {
             const ON_Xform placed = placement.frame.placed(copy);
             Copy_pick tested{.world = front ? above : context, .placed = placed};
-            Copy_pick foremost{.world = above, .placed = placed};
             return nearest_of(reader.rows().facts[reader.part()].primitives_on(copy), [&](std::uint32_t primitive) {
                 const Primitive& shape = reader.rows().primitives[primitive];
                 const bool label = is_shape<rhino_label>(shape);
                 const auto sample = [&](bool interiors, const Resolved_style& ink) {
-                    return pick_sample(reader, primitive, label ? foremost : tested, ink, Pickbox{.at = pointer, .radius = pixels, .copy = copy, .interiors = interiors})
-                        .transform([&](const Pick_sample& picked) { return hit_on(copy, placed, picked); });
+                    return pick_sample(reader, primitive, tested, ink, Pickbox{.above = above, .at = pointer, .radius = pixels, .copy = copy, .interiors = interiors});
                 };
-                const auto reached = [&](Hit hit) -> std::optional<Hit> {
-                    const bool revealed = hidden && !is_shape<rhino_field, rhino_burst, rhino_inset, rhino_picture>(shape);
-                    const bool visible = front || label || !live_depth || (!comparative && revealed) || rhino::viewport::seen(*pipeline, depth_space * hit.selection_point);
-                    return visible ? std::optional{hit} : comparative && revealed ? sample(false, fade(style(), row.occluded_opacity)) : std::nullopt;
+                const bool point = is_shape<rhino_place, rhino_burst>(shape);
+                const auto measure = [&] {
+                    const auto geometry = as<rhino_geometry_primitive>(shape);
+                    const bool boxed = geometry ? !as<ON_Light>(reader.rows().geometries[geometry->geometry]) : is_shape<rhino_path, rhino_sector, rhino_ruler, rhino_shape>(shape);
+                    return !boxed || box_hit(tested.world, reader.cache(primitive).bounds, placed) ? sample(true, style()) : std::nullopt;
                 };
-                return is_near(reader, primitive, tested.world, placed) ? sample(true, style()).and_then(reached) : std::nullopt;
+                const auto hit = [&](const Pick_sample& picked) { return hit_on(copy, placed, picked); };
+                const auto reached = [&](Hit found) -> std::optional<Hit> {
+                    const bool revealed = hidden && draws_behind(shape);
+                    const bool visible = front || label || !live_depth || ((point || !comparative) && revealed) || rhino::viewport::seen(*pipeline, depth_space * found.selection_point);
+                    return visible ? std::optional{found} : comparative && revealed ? sample(false, fade(style(), row.occluded_opacity)).transform(hit) : std::nullopt;
+                };
+                return (point ? point_hit(tested.world, reader.cache(primitive).anchor, placed) : measure()).transform(hit).and_then(reached);
             });
         };
         const auto read = [&] {

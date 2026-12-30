@@ -1,5 +1,9 @@
-#include <CoreFoundation/CoreFoundation.h>
-#import <Foundation/Foundation.h>
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFString.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSString.h>
 #include <IOKit/ps/IOPSKeys.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <benchmark/benchmark_api.h>
@@ -92,8 +96,9 @@ auto thread_counters() -> std::function<Counters()> {
         constexpr std::uint32_t time_energy_cpi_per_level = 6U;
         const bool counted = !usage.empty() && thread_selfcounts(time_energy_cpi_per_level, usage.data(), std::span{usage}.size_bytes()) == 0;
         const auto total = [&usage](std::uint64_t Level_counts::* field) { return static_cast<double>(std::ranges::fold_left(usage | std::views::transform(field), std::uint64_t{}, std::plus{})); };
-        return counted && total(&Level_counts::cycles) > 0.0
-                   ? Counters{.instructions = total(&Level_counts::instructions), .cycles = total(&Level_counts::cycles), .performance_cycles = static_cast<double>(usage.front().cycles), .energy_nj = total(&Level_counts::energy_nj)}
+        const double cycles = counted ? total(&Level_counts::cycles) : 0.0;
+        return cycles > 0.0
+                   ? Counters{.instructions = total(&Level_counts::instructions), .cycles = cycles, .performance_cycles = static_cast<double>(usage.front().cycles), .energy_nj = total(&Level_counts::energy_nj)}
                    : Counters{};
     };
 }

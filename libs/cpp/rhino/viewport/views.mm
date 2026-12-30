@@ -93,7 +93,7 @@ struct Settings {
 
     auto apply(rhino_viewport_flags field, auto& target, auto saved, auto write, const auto& value) -> std::expected<void, values::Rhino_error> {
         remember(field, target, std::bind_back(write, std::move(saved)));
-        return std::invoke(write, target, value);
+        return build_from<values::Rhino_error>([&] { return std::invoke(write, target, value); });
     }
 };
 
@@ -214,11 +214,10 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
                 });
             });
         case rhino_viewport_flags_model_xform:
-            return values::check(std::bit_cast<ON_Xform>(request.model_xform)).transform([&](const ON_Xform& xform) {
+            return values::check(std::bit_cast<ON_Xform>(request.model_xform)).and_then([&](const ON_Xform& xform) {
                 ON_Xform prior;
                 viewport.GetModelXform(prior);
-                held.remember(field, viewport, [prior](CRhinoViewport& host) { host.SetModelXform(prior); });
-                viewport.SetModelXform(xform);
+                return held.apply(field, viewport, prior, &CRhinoViewport::SetModelXform, xform);
             });
         case rhino_viewport_flags_marked_object_xform:
             return values::check(std::bit_cast<ON_Xform>(request.marked_object_xform)).transform([&](const ON_Xform& xform) {
@@ -237,9 +236,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
             });
         case rhino_viewport_flags_downgrade:
             return pipeline([&](CRhinoDisplayPipeline& target) {
-                held.remember(field, target, [enabled = target.DynamicDisplayDowngradeEnabled()](CRhinoDisplayPipeline& host) { host.EnableDynamicDisplayDowngrade(enabled); });
-                target.EnableDynamicDisplayDowngrade(request.downgrade);
-                return all<values::Rhino_error>();
+                return held.apply(field, target, target.DynamicDisplayDowngradeEnabled(), &CRhinoDisplayPipeline::EnableDynamicDisplayDowngrade, request.downgrade);
             });
         case rhino_viewport_flags_none:
             return {};

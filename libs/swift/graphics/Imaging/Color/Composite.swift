@@ -84,17 +84,9 @@ public import ShadingLayout
         try RenderingError.requireDisjoint(pictures, from: target)
         let reading = try imaging_layers_role.laid.resources(following: pictures, beside: [.ground: isOnto ? nil : ground])
         let bytes = chains.map { chain in chain.record.chain }
-        return Pass.Plan(reading: reading, writing: [.picture: .texture(target)], library: .imaging) { request, storage, size, refusal in
-            let arena = RecordArena()
-            defer { withExtendedLifetime(arena) {} }
+        return unsafe Pass.Plan(imaging_layers_plan, reading: reading, writing: [.picture: .texture(target)], library: .imaging) { arena in
             let fields = unsafe bytes.map { chain in unsafe UnsafeRawPointer(arena.copy(chain)) }
-            return records.withUnsafeBufferPointer { records in
-                fields.withUnsafeBufferPointer { fields in
-                    let stack = unsafe imaging_layers(
-                        layers: records.baseAddress, layer_count: records.count, fields: fields.baseAddress, field_count: fields.count, canvas: canvas, onto: isOnto ? 1 : 0)
-                    return withUnsafePointer(to: stack) { stack in unsafe imaging_layers_plan(stack, request, storage, size, refusal) }
-                }
-            }
+            return unsafe imaging_layers(layers: arena.buffer(records), layer_count: records.count, fields: arena.buffer(fields), field_count: fields.count, canvas: canvas, onto: isOnto ? 1 : 0)
         }
     }
 }

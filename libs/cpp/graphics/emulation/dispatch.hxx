@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <metal_stdlib>
+#include <ranges>
 
 #include "groups.h"
 
@@ -8,28 +10,21 @@ namespace graphics::emulation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Step>
-auto each(const uint count, const Step step) -> void {
-    for (uint at = 0U; at < count; ++at) {
-        step(at);
-    }
-}
-
 template <typename Kernel>
 auto dispatch(const uint3 extent, const Kernel& kernel, const uint workers = 0U) -> void {
     struct Grid {
-        uint3 extent;
+        std::ranges::iota_view<uint, uint> columns;
         const Kernel& kernel;
     };
 
-    const Grid grid{extent, kernel};
+    const Grid grid{.columns = {0U, extent.x}, .kernel = kernel};
     emulation_rows_dispatch(
         extent.y,
         extent.z,
         workers,
         [](const void* const shared, const uint row, const uint layer) {
             const Grid& held = *static_cast<const Grid*>(shared);
-            each(held.extent.x, [&](const uint column) { held.kernel(uint3(column, row, layer)); });
+            std::ranges::for_each(held.columns, [&](uint column) { held.kernel(uint3(column, row, layer)); });
         },
         &grid);
 }

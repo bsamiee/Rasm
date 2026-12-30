@@ -2,7 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <objc/objc.h>
+#import <objc/objc.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -49,15 +50,19 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/presets.h"
+#include "graphics/shading/vectors.hxx"
 #include "library.hxx"
+#include "records.hxx"
 #include "sampler.hxx"
 #include "scene.hxx"
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
-using graphics::materials::answered;
+using graphics::materials::answer;
+using graphics::materials::Bake;
 using graphics::materials::Environment;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
@@ -72,7 +77,6 @@ using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Command;
-using graphics::scheduling::contain;
 using graphics::scheduling::Digest;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
@@ -94,6 +98,8 @@ using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
 using graphics::scheduling::valid;
+using graphics::shading::packed;
+using graphics::shading::unpacked;
 
 namespace {
 
@@ -130,9 +136,9 @@ constexpr auto sun_apart = std::numbers::pi_v<float> / 30.0F;
 constexpr auto sun_contrast = 20.0F;
 constexpr auto sun_margin = 3.0F;
 constexpr auto least_cut = 8UZ;
-constexpr auto plane_count = offsetof(material_picture, follows) / sizeof(void*);
-constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(void*);
-constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(void*);
+constexpr auto plane_count = offsetof(material_picture, follows) / sizeof(id<MTLTexture>);
+constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(id<MTLTexture>);
+constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(id<MTLTexture>);
 constexpr auto seen_planes = 4UZ;
 constexpr auto rays_at_surface = 3U;
 constexpr auto most_samples = 65536U;
@@ -140,7 +146,7 @@ constexpr auto usual_settled = 256U;
 constexpr auto depth_span = 100.0F;
 constexpr auto least_radius = 1.0e-6F;
 constexpr auto least_distance = 1.01F;
-constexpr auto guide_count = offsetof(material_picture, identities) / sizeof(void*) - first_guide;
+constexpr auto guide_count = plane_count - first_guide - 1U;
 constexpr material_bounds nowhere{
     .least = {.x = std::numeric_limits<float>::infinity(), .y = std::numeric_limits<float>::infinity(), .z = std::numeric_limits<float>::infinity()},
     .most = {.x = -std::numeric_limits<float>::infinity(), .y = -std::numeric_limits<float>::infinity(), .z = -std::numeric_limits<float>::infinity()}
@@ -256,7 +262,7 @@ struct Bake_place {
 struct Held_bake {
     Bake_place place{};
     std::uint64_t around{};
-    std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> bake;
+    std::unique_ptr<material_bake> bake;
 };
 
 struct Formed_picture {
@@ -518,10 +524,6 @@ constexpr std::array frame_planes{
 
 // --- [RECORDS]
 
-auto stored(simd_float3 value) -> packed_float3 { return {.x = value.x, .y = value.y, .z = value.z}; }
-
-auto loaded(packed_float3 value) -> simd_float3 { return {value.x, value.y, value.z}; }
-
 auto whole(float length) -> std::uint32_t { return static_cast<std::uint32_t>(std::max(std::rint(length), 1.0F)); }
 
 auto square(std::size_t side) -> MTLSize { return MTLSizeMake(side, side, 1U); }
@@ -612,7 +614,7 @@ auto particular(const material_instance& instance) -> std::uint64_t {
             .add(std::uint64_t{node.control_count});
         std::ranges::for_each(data::outcomes::borrowed(node.controls, node.control_count), [&](field_control control) {
             const auto& knots = control.response.knots;
-            const auto points = data::outcomes::borrowed(knots.first, knots.count);
+            const auto points = borrowed(knots);
             control.response.knots.first = nullptr;
             key.add(std::as_bytes(std::span{&control, 1UZ})).add(std::as_bytes(points));
         });
@@ -673,26 +675,25 @@ auto finest_of(material_domain domain) -> material_domain {
 auto with_bake(const material_surface& surface, const material_domain& domain, const std::optional<Bake_place>& place, std::uint64_t around, std::vector<Held_bake>& bakes, const auto& render) {
     const auto instance = data::outcomes::borrowed(surface.instance);
     const auto found = std::ranges::find_if(bakes, [&](const Held_bake& held) { return place == held.place; });
+    const auto kept = [&](auto bake) {
+        const auto& held = place ? bakes.insert(bakes.begin(), Held_bake{.place = *place, .around = around, .bake = std::move(bake)})->bake : bake;
+        return render(held->work);
+    };
     const auto edited = [&] {
-        std::ranges::rotate(bakes.begin(), found, std::ranges::next(found));
-        auto& held = bakes.front();
+        auto held = std::move(*found);
+        bakes.erase(found);
         const auto surroundings = data::outcomes::borrowed(surface.environment).value_or(material_environment{});
-        return held.bake->edit(*surface.program, instance, held.around != around ? std::optional<const material_environment&>{surroundings} : std::nullopt).and_then([&] {
-            held.around = around;
-            return render(*held.bake);
+        return held.bake->work.edit(*surface.program, instance, held.around != around ? std::optional<const material_environment&>{surroundings} : std::nullopt).and_then([&] {
+            return kept(std::move(held.bake));
         });
     };
     const auto created = [&] {
-        return material_bake::create(*surface.program, instance, domain, data::outcomes::borrowed(surface.environment), place ? held_share : whole_share, scheduling_pace_shared)
-            .and_then([&](auto bake) {
-                const auto& held = place ? bakes.insert(bakes.begin(), Held_bake{.place = *place, .around = around, .bake = std::move(bake)})->bake : bake;
-                return render(*held);
-            });
+        return Bake::create(*surface.program, instance, domain, data::outcomes::borrowed(surface.environment), place ? held_share : whole_share, scheduling_pace_shared).and_then(kept);
     };
     return found != bakes.end() ? edited() : created();
 }
 
-auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, const material_domain& domain, const Progress& progress) -> std::expected<Surface_rows, Failure> {
+auto delivered(const graphics::scheduling::Memory& memory, Bake& bake, const material_domain& domain, const Progress& progress) -> std::expected<Surface_rows, Failure> {
     const auto texel = domain.placement.texel;
     return bake.measure(wanted_rows, progress).and_then([&](const std::optional<material_measure>& measure) -> std::expected<Surface_rows, Failure> {
         const auto visible = measure->most.surface.transmission.w > 0.0F ? measure->varying : measure->varying & ~material_wall_rows;
@@ -767,7 +768,7 @@ auto form_surface(const Library& library,
     const auto baked = [&] {
         const auto& program = *surface.program;
         const auto domain = domain_of(program, surface, extent, repeats);
-        const auto rendered = [&](material_bake& bake) {
+        const auto rendered = [&](Bake& bake) {
             const auto finished = [&](Surface_rows rows) { return measured(library, surface, std::move(rows)); };
             return delivered(library.queue->memory(), bake, domain, progress).and_then(finished).transform([&](Surface_rows rows) {
                 rows.program = program.state;
@@ -826,28 +827,28 @@ auto frame_of(const material_shape& shape) -> Affine {
     const auto turn = simd_float4{shape.turn.x, shape.turn.y, shape.turn.z, shape.turn.w};
     const auto rotation = simd_length_squared(turn) > 0.0F ? simd_matrix3x3(simd_normalize(simd_quaternion(turn))) : matrix_identity_float3x3;
     const auto standing = [&](const mesh_frame& frame) {
-        return Affine{.axes = simd_mul(rotation, simd_matrix(loaded(frame.x), loaded(frame.y), loaded(frame.z))), .origin = simd_mul(rotation, loaded(frame.origin)) + loaded(shape.center)};
+        return Affine{.axes = simd_mul(rotation, simd_matrix(unpacked(frame.x), unpacked(frame.y), unpacked(frame.z))), .origin = simd_mul(rotation, unpacked(frame.origin)) + unpacked(shape.center)};
     };
     const auto* const body = shape.form == material_form_mesh && shape.mesh != nullptr ? shape.mesh->frame : nullptr;
-    return data::outcomes::borrowed(body).transform(standing).value_or(Affine{.axes = rotation, .origin = loaded(shape.center)});
+    return data::outcomes::borrowed(body).transform(standing).value_or(Affine{.axes = rotation, .origin = unpacked(shape.center)});
 }
 
 auto unit_lengths(const material_shape& shape) -> packed_float3 {
-    const auto lengths = [](const mesh_frame& frame) static { return packed_float3{.x = simd_length(loaded(frame.x)), .y = simd_length(loaded(frame.y)), .z = simd_length(loaded(frame.z))}; };
-    return data::outcomes::borrowed(shape.mesh->frame).transform(lengths).value_or(stored(simd_float3(1.0F)));
+    const auto lengths = [](const mesh_frame& frame) static { return packed_float3{.x = simd_length(unpacked(frame.x)), .y = simd_length(unpacked(frame.y)), .z = simd_length(unpacked(frame.z))}; };
+    return data::outcomes::borrowed(shape.mesh->frame).transform(lengths).value_or(packed(simd_float3(1.0F)));
 }
 
 auto described(const Affine& frame) -> material_frame {
-    return {.axes = {.c0 = stored(frame.axes.columns[0]), .c1 = stored(frame.axes.columns[1]), .c2 = stored(frame.axes.columns[2])}, .origin = stored(frame.origin)};
+    return {.axes = {.c0 = packed(frame.axes.columns[0]), .c1 = packed(frame.axes.columns[1]), .c2 = packed(frame.axes.columns[2])}, .origin = packed(frame.origin)};
 }
 
 auto joined(const material_bounds& first, const material_bounds& second) -> material_bounds {
-    return {.least = stored(simd_min(loaded(first.least), loaded(second.least))), .most = stored(simd_max(loaded(first.most), loaded(second.most)))};
+    return {.least = packed(simd_min(unpacked(first.least), unpacked(second.least))), .most = packed(simd_max(unpacked(first.most), unpacked(second.most)))};
 }
 
 auto around(packed_float3 point, float radius) -> material_bounds {
-    const auto at = loaded(point);
-    return simd_all(simd_abs(at) < std::numeric_limits<float>::infinity()) ? material_bounds{.least = stored(at - radius), .most = stored(at + radius)} : nowhere;
+    const auto at = unpacked(point);
+    return simd_all(simd_abs(at) < std::numeric_limits<float>::infinity()) ? material_bounds{.least = packed(at - radius), .most = packed(at + radius)} : nowhere;
 }
 
 auto corner_of(const material_bounds& held, std::uint32_t at) -> simd_float3 {
@@ -855,8 +856,8 @@ auto corner_of(const material_bounds& held, std::uint32_t at) -> simd_float3 {
 }
 
 auto placed_bounds(const material_bounds& held, const material_frame& frame) -> material_bounds {
-    const auto axes = simd_matrix(loaded(frame.axes.c0), loaded(frame.axes.c1), loaded(frame.axes.c2));
-    const auto corner = [&](std::uint32_t at) { return around(stored(simd_mul(axes, corner_of(held, at)) + loaded(frame.origin)), 0.0F); };
+    const auto axes = simd_matrix(unpacked(frame.axes.c0), unpacked(frame.axes.c1), unpacked(frame.axes.c2));
+    const auto corner = [&](std::uint32_t at) { return around(packed(simd_mul(axes, corner_of(held, at)) + unpacked(frame.origin)), 0.0F); };
     return std::ranges::fold_left(std::views::indices(8U) | std::views::transform(corner), nowhere, joined);
 }
 
@@ -1087,8 +1088,8 @@ auto pend_plane(const Library& library, const Placed_shape& placed) -> std::expe
     const auto corner = [&](const Body_side& side, std::size_t at) {
         const auto point = side.corners[at];
         return material_vertex{
-            .position = stored(point),
-            .outward = stored(side.outward),
+            .position = packed(point),
+            .outward = packed(side.outward),
             .place = packed_float2{grid.origin.x + x + point.x, grid.origin.y + y - point.y},
             .rise = (side.flags & material_rim_flags_plain) != 0U ? 0.0F : 1.0F
         };
@@ -1112,10 +1113,10 @@ auto body_corners(const mesh_body& mesh, simd_float3 scale, std::span<const std:
     const auto normals = data::outcomes::borrowed(mesh.normals, corners.size());
     const auto cornered = [&](std::uint32_t triangle) {
         const auto first = triangle_corners * triangle;
-        const auto point = [&](std::size_t at) { return simd_float3{scale * loaded(positions[corners[first + at]])}; };
+        const auto point = [&](std::size_t at) { return simd_float3{scale * unpacked(positions[corners[first + at]])}; };
         const auto facing = simd_cross(point(1U) - point(0U), point(2U) - point(0U));
         const auto corner = [&](std::size_t at) {
-            const simd_float3 outward = normals.empty() ? facing : simd_float3{loaded(normals[first + at]) / scale};
+            const simd_float3 outward = normals.empty() ? facing : simd_float3{unpacked(normals[first + at]) / scale};
             return Body_corner{.point = point(at), .outward = simd_length_squared(outward) > 0.0F ? simd_normalize(outward) : outward, .raised = raised(triangle)};
         };
         return std::array{corner(0U), corner(1U), corner(2U)};
@@ -1135,7 +1136,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     const auto order = groups | std::views::join | std::ranges::to<std::vector>();
     const auto named = parts.empty() ? std::vector<std::uint32_t>{} : order | std::views::transform([&](std::uint32_t triangle) { return parts[triangle]; }) | std::ranges::to<std::vector>();
     const auto scale = unit_lengths(shape);
-    const auto ended = [&] { return rims_of(body_corners(mesh, loaded(scale), order, [&](std::uint32_t triangle) { return placed.surfaces[slot_of(triangle)]->is_raised(); })); };
+    const auto ended = [&] { return rims_of(body_corners(mesh, unpacked(scale), order, [&](std::uint32_t triangle) { return placed.surfaces[slot_of(triangle)]->is_raised(); })); };
     Storing storing{.memory = library.queue->memory()};
     const auto supply = [&](const auto* _Nullable first, std::size_t count) { return first != nullptr ? storing.copy(data::outcomes::borrowed(first, count)) : nil; };
     const id<MTLBuffer> positions = supply(mesh.positions, mesh.vertex_count);
@@ -1203,7 +1204,7 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
 
     constexpr float radii_per_cell = 16.0F;
     constexpr float cells_across = 64.0F;
-    const auto extent = loaded(bounds.most) - loaded(bounds.least);
+    const auto extent = unpacked(bounds.most) - unpacked(bounds.least);
     const auto radius = std::ranges::max(controls | std::views::transform(&material_strand_point::radius));
     const auto pitch = std::max({radii_per_cell * radius, simd_reduce_max(extent) / cells_across, std::numeric_limits<float>::min()});
     const auto count = [&](float length) { return whole(std::ceil(length / pitch)); };
@@ -1217,7 +1218,7 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
     std::ranges::for_each(starts, [&](std::uint32_t first) {
         const auto point = [&](std::size_t offset) {
             const auto& at = controls[first + offset];
-            const auto place = (loaded(at.position) - loaded(bounds.least)) / pitch;
+            const auto place = (unpacked(at.position) - unpacked(bounds.least)) / pitch;
             return simd_float4{place.x, place.y, place.z, at.radius / pitch};
         };
         const auto from = point(1U);
@@ -1268,9 +1269,9 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
             through[at] = beyond + crossed;
             const auto share = weight * std::log1p(beyond + 0.5F * crossed);
             auto& depth = depths[at];
-            depth.c0 = stored(loaded(depth.c0) + share * (7.5F * way * way - 1.5F));
-            depth.c1 = stored(loaded(depth.c1) + share * 15.0F * way * way.yzx);
-            depth.c2 = stored(loaded(depth.c2) + share * 3.0F * way);
+            depth.c0 = packed(unpacked(depth.c0) + share * (7.5F * way * way - 1.5F));
+            depth.c1 = packed(unpacked(depth.c1) + share * 15.0F * way * way.yzx);
+            depth.c2 = packed(unpacked(depth.c2) + share * 3.0F * way);
         });
     });
 
@@ -1329,7 +1330,7 @@ auto pend(const Library& library, const material_shape& shape, const Placed_shap
 
 auto outlined(Form form, packed_float2 heights) -> Form {
     const auto reach = [&](const material_vertex& at) {
-        const auto raised = [&](float height) { return around(stored(loaded(at.position) + at.rise * height * loaded(at.outward)), 0.0F); };
+        const auto raised = [&](float height) { return around(packed(unpacked(at.position) + at.rise * height * unpacked(at.outward)), 0.0F); };
         return joined(raised(heights.x), raised(heights.y));
     };
     const auto bounded = [&](id<MTLBuffer> vertices) {
@@ -1652,7 +1653,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
         std::erase_if(bakes, [&](const Held_bake& bake) { return shapes && bake.place.ordinal >= objects[bake.place.object].count; });
         const auto room = static_cast<double>(held_share) * static_cast<double>(library.room());
         const auto prefix = std::ranges::fold_left(bakes, std::pair{0.0, 0UZ}, [&](auto kept, const Held_bake& next) {
-            const auto used = kept.first + static_cast<double>(next.bake->cost().bytes);
+            const auto used = kept.first + static_cast<double>(next.bake->work.cost().bytes);
             return std::pair{used, kept.second + std::size_t{kept.second == 0U || used <= room}};
         });
         bakes.resize(prefix.second);
@@ -1685,8 +1686,6 @@ auto leveled(const Library& library, Schedule& schedule, id<MTLTexture> image) -
     return image.mipmapLevelCount > 1U || longest == 1U ? std::expected<id<MTLTexture>, Failure>{image} : texture(library.queue->memory(), shape).and_then(copied);
 }
 
-auto rows_of(const auto& list) { return data::outcomes::borrowed(list.first, list.count); }
-
 auto usual_rig(const Library& library) -> Placed_rig {
     return Placed_rig{library.catalog->record("shading_light_rig")
             .transform([](const graphics::materials::Definition& listed) static {
@@ -1699,16 +1698,16 @@ auto usual_rig(const Library& library) -> Placed_rig {
 auto rig_key(const material_light_sources& rig) -> std::uint64_t {
     const std::array counts{rig.lights.count, rig.masks.count, rig.emitters.count};
     return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.reflection, rig.background, rig.sun, rig.size, rig.side, rig.filtered_side, counts)
-        .add(std::as_bytes(rows_of(rig.lights)))
-        .add(std::as_bytes(rows_of(rig.masks)))
-        .add(std::as_bytes(rows_of(rig.emitters)))
+        .add(std::as_bytes(borrowed(rig.lights)))
+        .add(std::as_bytes(borrowed(rig.masks)))
+        .add(std::as_bytes(borrowed(rig.emitters)))
         .value();
 }
 
 auto accepted(const Library& library, const material_light_sources& rig) -> std::expected<void, Failure> {
-    const auto lights = rows_of(rig.lights);
-    const auto masks = rows_of(rig.masks);
-    const auto emitters = rows_of(rig.emitters);
+    const auto lights = borrowed(rig.lights);
+    const auto masks = borrowed(rig.masks);
+    const auto emitters = borrowed(rig.emitters);
     const auto largest = std::bit_floor(library.longest_side());
     const auto most = std::to_underlying(shading_most_lamps) - static_cast<std::uint32_t>(rig.panorama != nullptr);
     const auto limited = [](std::uint32_t length) static { return std::format("takes a list of up to {}", length); };
@@ -1762,19 +1761,19 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
     const auto& around = rings[cut];
     const auto weight = [&](std::size_t at) { return 2.0F * std::numbers::pi_v<float> * std::sin(ring(at)) * ring_breadth; };
     const auto within = std::views::indices(cut);
-    const auto irradiance = summed(within, [&](std::size_t at) { return simd_float3{weight(at) * simd_max(loaded(rings[at].radiance) - loaded(around.radiance), simd_float3(0.0F))}; });
+    const auto irradiance = summed(within, [&](std::size_t at) { return simd_float3{weight(at) * simd_max(unpacked(rings[at].radiance) - unpacked(around.radiance), simd_float3(0.0F))}; });
     const auto light = summed(within, [&](std::size_t at) { return weight(at) * std::max(rings[at].brightness - around.brightness, 0.0F); });
-    const auto lean = summed(within, [&](std::size_t at) { return simd_float3{weight(at) * std::sin(ring(at)) * loaded(rings[at].lean)}; });
-    const auto toward = simd_normalize(loaded(rings.front().toward) + lean / std::max(light, std::numeric_limits<float>::min()));
+    const auto lean = summed(within, [&](std::size_t at) { return simd_float3{weight(at) * std::sin(ring(at)) * unpacked(rings[at].lean)}; });
+    const auto toward = simd_normalize(unpacked(rings.front().toward) + lean / std::max(light, std::numeric_limits<float>::min()));
     const auto height = std::asin(std::clamp(toward.z, -1.0F, 1.0F));
-    const auto rivals = [&](const material_sky_cell& at) { return at.toward.z > 0.0F && simd_dot(loaded(at.toward), toward) < std::cos(sun_apart) && at.brightest > whole_share * peak; };
+    const auto rivals = [&](const material_sky_cell& at) { return at.toward.z > 0.0F && simd_dot(unpacked(at.toward), toward) < std::cos(sun_apart) && at.brightest > whole_share * peak; };
     const auto alone = [&] { return std::ranges::none_of(cells, rivals); };
     const auto clear = [&] {
         const auto open = [&](const material_sky_cell& at) { return std::abs(std::asin(std::clamp(at.toward.z, -1.0F, 1.0F)) - height) > sun_apart; };
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
         const auto day = shading_light_daylight_read(&shading_light_daylight_measured, height, shading_light_sky_clear.haze, shading_light_sky_clear.altitude);
-        return simd_float3{loaded(day.sun) * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / shading_luminance(day.sky))};
+        return simd_float3{unpacked(day.sun) * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / shading_luminance(day.sky))};
     };
     const auto found = [&] {
         return Panorama_sun{
@@ -1782,7 +1781,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
             .irradiance = irradiance,
             .clear = clear(),
             .radius = std::max(radius, sun_radius),
-            .patch = {.toward = stored(toward), .radius = ring_breadth * static_cast<float>(cut), .radiance = around.radiance}
+            .patch = {.toward = packed(toward), .radius = ring_breadth * static_cast<float>(cut), .radiance = around.radiance}
         };
     };
     return toward.z > 0.0F && radius <= widest_sun && peak > sun_contrast * around.brightness && alone() ? std::optional{found()} : std::nullopt;
@@ -1792,8 +1791,8 @@ auto sun_lamp(const Panorama_sun& sun, const material_light_sources& rig) -> sha
     const auto turn = simd_float4{rig.turn.x, rig.turn.y, rig.turn.z, rig.turn.w};
     const auto toward = simd_length_squared(turn) > 0.0F ? simd_act(simd_inverse(simd_normalize(simd_quaternion(turn))), sun.toward) : sun.toward;
     const auto radius = rig.sun > 0.0F ? sun.radius : sun_radius;
-    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(shading_color_gamut_rec709.to_xyz, rig.gain).y * sun.clear};
-    return shading_light_facing(shading_light_shape_distant, stored(toward), radius, stored(light));
+    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * unpacked(rig.gain) * sun.irradiance : shading_transformed(shading_color_gamut_rec709.to_xyz, rig.gain).y * sun.clear};
+    return shading_light_facing(shading_light_shape_distant, packed(toward), radius, packed(light));
 }
 
 auto read_panorama(const Library& library, id<MTLTexture> image) -> std::expected<Panorama, Failure> {
@@ -1911,11 +1910,11 @@ auto make_lighting(const Library& library, material_light_sources rig, const std
             .reflection = reflection,
             .background = background,
             .key = key,
-            .lights = rows_of(rig.lights) | std::ranges::to<std::vector>(),
+            .lights = borrowed(rig.lights) | std::ranges::to<std::vector>(),
             .sun = maps.sun.transform([&](const Panorama_sun& sun) { return sun_lamp(sun, rig); }),
-            .masks = rows_of(rig.masks) | std::ranges::to<std::vector>(),
-            .emitters = rows_of(rig.emitters) | std::ranges::to<std::vector>(),
-            .sources = rows_of(rig.emitters) | std::views::transform([](const shading_lamp& emitter) static {
+            .masks = borrowed(rig.masks) | std::ranges::to<std::vector>(),
+            .emitters = borrowed(rig.emitters) | std::ranges::to<std::vector>(),
+            .sources = borrowed(rig.emitters) | std::views::transform([](const shading_lamp& emitter) static {
                 return shading_lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
             .reached = {maps.radiance, maps.filtered},
@@ -1980,16 +1979,16 @@ auto sized(shading_camera_view view, MTLSize size) -> shading_camera_view {
 
 auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> shading_camera_view {
     constexpr packed_float3 upright{.z = 1.0F};
-    const auto given = [=](packed_float3 heading) { return simd_length_squared(loaded(heading)) > 0.0F ? heading : upright; };
-    const auto low = loaded(bounds.least);
-    const auto high = loaded(bounds.most);
+    const auto given = [=](packed_float3 heading) { return simd_length_squared(unpacked(heading)) > 0.0F ? heading : upright; };
+    const auto low = unpacked(bounds.least);
+    const auto high = unpacked(bounds.most);
     const auto middle = simd_mix(low, high, simd_float3(0.5F));
     const auto radius = std::max(0.5F * simd_distance(low, high), least_radius);
-    const auto toward = simd_normalize(loaded(given(view.toward)));
+    const auto toward = simd_normalize(unpacked(given(view.toward)));
     const bool parallel = !(view.distance > 0.0F);
     const auto away = radius * (parallel ? 2.0F : std::max(view.distance, least_distance));
     const auto eye = middle + away * toward;
-    auto camera = shading_camera_look_at(stored(eye), stored(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
+    auto camera = shading_camera_look_at(packed(eye), packed(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
     const auto axis = [&](std::size_t at) {
         const auto& row = std::span{camera.view_to_world.rows}[at];
         return simd_float3{row.x, row.y, row.z};
@@ -2006,18 +2005,18 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
 // --- [LAMPS]
 
 auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const graphics::scheduling::Memory& memory) -> std::expected<Lamps, Failure> {
-    const auto low = loaded(bounds.least);
-    const auto high = loaded(bounds.most);
+    const auto low = unpacked(bounds.least);
+    const auto high = unpacked(bounds.most);
     const bool stands = lighting.rig.size > 0.0F;
     const auto size = stands ? lighting.rig.size : std::max(simd_reduce_max(high - low), least_radius);
     const auto middle = stands ? simd_float3(0.0F) : simd_mix(low, high, simd_float3(0.5F));
     const auto readied = [&](shading_texture_picture map) { return shading_texture_picture{.handle = data::outcomes::find(lighting.leveled, supplied(map)).transform(handle).value_or(0U)}; };
-    const auto center = [&](packed_float3 point) { return stored(size * loaded(point) + middle); };
+    const auto center = [&](packed_float3 point) { return packed(size * unpacked(point) + middle); };
     const auto placed = [&](auto held, packed_float3 at) {
         held.picture = readied(held.picture);
         held.center = at;
-        held.across = stored(size * loaded(held.across));
-        held.up = stored(size * loaded(held.up));
+        held.across = packed(size * unpacked(held.across));
+        held.up = packed(size * unpacked(held.up));
         return held;
     };
     const auto masks = lighting.masks | std::views::transform([&](const shading_light_mask& mask) { return placed(mask, center(mask.center)); }) | std::ranges::to<std::vector>();
@@ -2040,20 +2039,9 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
 
 // --- [PASSES]
 
-auto planes_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nullable, plane_count> {
-    return {
-        picture.radiance,
-        picture.reflected,
-        picture.normals,
-        picture.diffuse,
-        picture.specular,
-        picture.depths,
-        picture.motions,
-        picture.roughness,
-        picture.reflections,
-        picture.changes,
-        picture.identities
-    };
+auto planes_of(const std::same_as<material_picture> auto& picture) {
+    const auto& [... planes, _] = picture;
+    return std::array<id<MTLTexture> _Nullable, sizeof...(planes)>{planes...};
 }
 
 auto scene_kernel(material_method method, bool linked) -> Kernel {
@@ -2171,12 +2159,11 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
 
 auto sampler_for(material_scene& scene, const std::shared_ptr<const Surface_rows>& surface, std::size_t count, std::vector<std::shared_ptr<const Surface_rows>>& idle)
     -> std::expected<std::reference_wrapper<material_sampler>, Failure> {
-    constexpr auto most = std::uint64_t{1U} << 28U;
     auto& held = scene.samplers;
     const auto known = held.find(surface);
     const auto opened = [&] {
         const auto room = static_cast<std::uint64_t>(static_cast<double>(held_share) * static_cast<double>(scene.library->room())) / count;
-        return graphics::materials::open_sampler(*surface->source, std::min(room, most), scheduling_pace_shared).transform([&](auto made) {
+        return graphics::materials::open_sampler(*surface->source, std::min(room, Sampled_surface::usual_memory), scheduling_pace_shared).transform([&](auto made) {
             return std::ref(*held.emplace(surface, std::move(made)).first->second);
         });
     };
@@ -2184,15 +2171,18 @@ auto sampler_for(material_scene& scene, const std::shared_ptr<const Surface_rows
         const auto fits = [&](const auto& prior) {
             return prior->key.domain == surface->key.domain && prior->source->spatial == surface->source->spatial && std::is_eq(prior->extent.x <=> surface->extent.x);
         };
-        const auto own = std::ranges::find_if(idle, [&](const auto& prior) { return fits(prior) && prior->source->owner == surface->source->owner; });
-        const auto chosen = own != idle.end() ? own : std::ranges::find_if(idle, fits);
-        const auto prior = chosen != idle.end() ? held.find(*chosen) : held.end();
-        return prior == held.end() ? opened() : graphics::materials::edit_sampler(*prior->second, *surface->source, prior->first->key.around != surface->key.around).transform([&] {
-            auto node = held.extract(prior);
+        const auto own = [&](const auto& prior) { return prior->source->owner == surface->source->owner; };
+        auto candidates = idle | std::views::filter(fits);
+        const auto match = std::ranges::find_if(candidates, own);
+        const auto changed_sampler = [&](auto chosen) {
+            auto node = held.extract(*chosen);
             idle.erase(chosen);
-            node.key() = surface;
-            return std::ref(*held.insert(std::move(node)).position->second);
-        });
+            return graphics::materials::edit_sampler(*node.mapped(), *surface->source, node.key()->key.around != surface->key.around).transform([&] {
+                node.key() = surface;
+                return std::ref(*held.insert(std::move(node)).position->second);
+            });
+        };
+        return candidates.empty() ? opened() : changed_sampler((match == candidates.end() ? candidates.begin() : match).base());
     };
     return known == held.end() ? changed() : std::expected<std::reference_wrapper<material_sampler>, Failure>{std::ref(*known->second)};
 }
@@ -2414,7 +2404,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                      {.holds = reflected == nil || !takes(shots, material_method_denoised), .cause = Cause::unsupported, .reason = "a denoised picture keeps no mirrored light apart"},
                      {.holds = (gathers ? holds_light(radiance) : written(radiance)) && (reflected == nil || holds_light(reflected)),
                          .reason = "light gathers in a readable and writable RGBA texture, of 32-bit floats for traced light and 16 or 32 for any other"},
-                     {.holds = identified && std::ranges::all_of(planes.subspan(first_guide, plane_count - first_guide - 1U), written) && std::ranges::all_of(planes, matches),
+                     {.holds = identified && std::ranges::all_of(planes.subspan(first_guide, guide_count), written) && std::ranges::all_of(planes, matches),
                          .reason = "the planes beside the light must be writable at its size, floating point but for the RG32Uint identities"}})
         .and_then([&] { return each(std::views::enumerate(shots), stated); });
 }
@@ -2634,16 +2624,16 @@ auto material_lighting::edit(std::optional<const material_light_sources&> rig) -
 
 auto material_lighting_create(material_library* library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] {
+    return answer(error, [&] {
         return graphics::materials::on_device(*library).and_then([&](const Library& opened) {
             auto made = std::make_unique<material_lighting>(opened.shared_from_this());
             return made->edit(data::outcomes::borrowed(sources)).transform([&] { *lighting = made.release(); });
         });
-    }));
+    });
 }
 
 auto material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(data::outcomes::borrowed(sources)); }));
+    return answer(error, [&] { return lighting->edit(data::outcomes::borrowed(sources)); });
 }
 
 auto material_lighting_sources_read(const material_lighting* lighting) noexcept -> material_light_sources { return lighting->standing()->rig; }
@@ -2669,22 +2659,22 @@ auto material_scene_supported(const material_library* library) noexcept -> bool 
 auto material_scene_create(
     material_library* library, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, material_scene* _Nullable* _Nonnull scene, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] {
+    return answer(error, [&] {
         std::vector<Held_bake> bakes{};
         return graphics::materials::on_device(*library)
             .and_then([&](const Library& opened) { return formed_shapes(opened, data::outcomes::borrowed(shapes, count), nullptr, bakes, {.cancelled = cancelled}); })
             .transform([&](std::shared_ptr<const Shapes> formed) { *scene = std::make_unique<material_scene>(library->state, std::move(formed)).release(); });
-    }));
+    });
 }
 
 auto material_scene_edit(material_scene* scene, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] {
+    return answer(error, [&] {
         const std::unique_lock editing{scene->editing};
         return formed_shapes(*scene->library, data::outcomes::borrowed(shapes, count), scene->standing(), scene->bakes, {.cancelled = cancelled}).transform([&](std::shared_ptr<const Shapes> formed) {
             const std::unique_lock turn{scene->turn};
             scene->shapes = std::move(formed);
         });
-    }));
+    });
 }
 
 auto material_scene_bounds_read(const material_scene* scene) noexcept -> material_bounds { return scene->standing()->bounds; }
@@ -2701,7 +2691,7 @@ auto material_scene_render(material_scene* scene,
     scheduling_pace pace,
     const uint32_t* _Nullable cancelled,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answer(error, [&] -> std::expected<void, Failure> {
         const auto stated = data::outcomes::borrowed(shots, count);
         const auto planes = planes_of(*picture);
         const auto lit = [&] -> std::expected<std::shared_ptr<const Lighting>, Failure> {
@@ -2728,7 +2718,7 @@ auto material_scene_render(material_scene* scene,
         return accepted(*scene->library, stated, planes).and_then(lit).and_then([&](const std::shared_ptr<const Lighting>& used) {
             return standing().and_then([&](const std::shared_ptr<const Shapes>& shapes) { return render(*scene, shapes, used, stated, planes, picture->follows, pace, {.cancelled = cancelled}); });
         });
-    }));
+    });
 }
 
 auto material_scene_samples_read(const material_scene* scene, METAL_OBJECT(MTLTexture) radiance) noexcept -> std::uint32_t {

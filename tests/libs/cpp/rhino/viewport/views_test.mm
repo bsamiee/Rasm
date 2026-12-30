@@ -27,11 +27,6 @@ namespace {
 constexpr auto whole = test::nul_split_text(1UZ);
 constexpr auto truncated = test::nul_split_text(3UZ);
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-template <typename Callbacks>
-constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -80,8 +75,8 @@ TEST_CASE("A pipeline name refuses an embedded NUL Rhino would cut", "[rhino][vi
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
     const rhino_pipeline pipeline{.id = test::new_uuid(), .name = truncated, .wireframe = true};
-    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
-    CHECK(rhino_pipeline_register(library.ownership.get(), &pipeline, ignored<rhino_pipeline_callbacks>, &handle) == rhino_status_invalid);
+    auto handle = test::populated_handle;
+    CHECK(rhino_pipeline_register(library.ownership.get(), &pipeline, test::ignored_callbacks<rhino_pipeline_callbacks>, &handle) == rhino_status_invalid);
     CHECK(handle == rhino_handle{});
 }
 
@@ -95,8 +90,8 @@ TEST_CASE("Without RDK a channel watch publishes no handle", "[rhino][viewport]"
         .headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents),
         .delivery = rhino_event_delivery_posted
     };
-    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
-    CHECK(rhino_watch_register(library.ownership.get(), &watch, ignored<rhino_watch_callbacks>, &handle) == rhino_status_missing);
+    auto handle = test::populated_handle;
+    CHECK(rhino_watch_register(library.ownership.get(), &watch, test::ignored_callbacks<rhino_watch_callbacks>, &handle) == rhino_status_missing);
     CHECK(handle == rhino_handle{});
 }
 
@@ -147,10 +142,7 @@ TEST_CASE("An embedded NUL in a section, key, or value refuses a whole mode edit
     settings.ssao_radius_multiplier = original + 1.0;
     rhino_mode_row row{.section = whole, .key = whole, .value = whole};
     row.*field = truncated;
-    rhino_mode_edit edit{};
-    edit.settings = &settings;
-    edit.rows = &row;
-    edit.row_count = 1UZ;
+    const rhino_mode_edit edit{.settings = &settings, .rows = &row, .row_count = 1UZ};
     CHECK(rhino_display_mode_edit_apply(&description, &edit) == rhino_status_invalid);
     REQUIRE(rhino_display_mode_read(&description, &settings, {}, {}) == rhino_status_done);
     CHECK_THAT(settings.ssao_radius_multiplier, Catch::Matchers::WithinAbs(original, 0.0));

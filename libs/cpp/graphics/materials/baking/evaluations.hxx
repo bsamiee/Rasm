@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +15,7 @@
 #include "graphics/materials/following.hxx"
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/slots.h"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/preparation.h"
 #include "region.h"
@@ -39,14 +37,14 @@ struct Field_maps {
 struct Evaluations {
     static constexpr auto longest_plane = 2048.0F;
 
-    Evaluations(Recorder& into, const Domain& over)
+    Evaluations(Recorder& into [[clang::lifetimebound]], const Domain& over [[clang::lifetimebound]])
         : recorder_{into}, domain_{over} {}
 
     Evaluations(const Evaluations&) = delete;
 
-    auto plan() const -> const Field_plan& { return plan_; }
+    auto plan() const [[clang::lifetimebound]] -> const Field_plan& { return plan_; }
 
-    auto open(std::shared_ptr<const Program> stated) -> void;
+    auto open(std::shared_ptr<const Program> stated, std::uint32_t across) -> void;
 
     auto prepared() const -> bool { return prepared_; }
 
@@ -54,11 +52,11 @@ struct Evaluations {
 
     MEANING("Measures the shares fields are ranked by, then lowers each chain and prepares the guides") auto prepare() -> void;
 
-    auto forget() -> void;
+    auto forget(bool release = false) -> void;
 
     auto resize(std::uint32_t across) -> void;
 
-    auto supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void;
+    auto supply(std::size_t evaluation, const std::map<std::uint32_t, Field_maps>& maps) -> void;
 
     auto texel_bytes() const -> std::size_t {
         const auto count = [](std::size_t held, const Field_evaluation& stated) static { return held + (stated.reach == field_reach_surface ? 0UZ : stated.results.size()); };
@@ -67,9 +65,9 @@ struct Evaluations {
 
     MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
 
-    auto evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer> _Nullable(std::size_t)>& state) const -> scheduling::Pass;
+    auto evaluating(const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer> _Nullable(std::size_t)>& state) const -> scheduling::Pass;
 
-    auto needed(std::size_t stage) const -> std::span<const std::size_t> { return stage < stages_.size() ? std::span{stages_[stage].needed} : std::span<const std::size_t>{}; }
+    auto needed(std::size_t stage) const [[clang::lifetimebound]] -> std::span<const std::size_t> { return stage < stages_.size() ? std::span{stages_[stage].needed} : std::span<const std::size_t>{}; }
 
     auto bind(scheduling::Pass& pass, std::size_t stage) const -> void;
 
@@ -130,7 +128,7 @@ private:
 
     auto counted(std::size_t share) -> id<MTLBuffer>;
 
-    auto lower(std::size_t evaluation) -> void;
+    auto lower(std::size_t evaluation, const Chain& made) -> void;
 
     auto follow() -> void;
 

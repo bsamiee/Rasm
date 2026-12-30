@@ -430,8 +430,10 @@ internal static class MaterialPath {
 
     internal static Fin<MaterialPlace> Of<TStage, TControl>(MaterialListing listing, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged {
         TStage stage = default;
-        int offset = (int)Unsafe.ByteOffset(ref Unsafe.As<TStage, byte>(ref stage), ref Unsafe.As<TControl, byte>(ref member(ref stage)));
-        return listing.Record(typeof(TStage).Name).Bind(record => listing.Place(record, offset, Unsafe.SizeOf<TControl>()))
+        nint offset = Unsafe.ByteOffset(ref Unsafe.As<TStage, byte>(ref stage), ref Unsafe.As<TControl, byte>(ref member(ref stage)));
+        int size = Unsafe.SizeOf<TControl>();
+        return listing.Record(typeof(TStage).Name).Filter(record => offset >= 0 && offset <= record.Size - size)
+            .Bind(record => listing.Place(record, (int)offset, size))
             .ToFin(Fault.Of(MaterialReason.Unknown, new MaterialRefusal(typeof(TStage).Name)));
     }
 }

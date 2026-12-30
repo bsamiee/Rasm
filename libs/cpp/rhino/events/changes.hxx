@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
+#include <expected>
+#include <functional>
+
+#include "rhino/errors.hxx"
 
 namespace rhino::events {
 
@@ -15,6 +18,6 @@ struct Document_changes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto watch_documents() -> std::shared_ptr<const Document_changes>;
+auto watch_documents() -> std::expected<std::reference_wrapper<const Document_changes>, values::Rhino_error>;
 
 }

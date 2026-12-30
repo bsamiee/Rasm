@@ -1,3 +1,5 @@
+#include "print.hxx"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -5,11 +7,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
-#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/emulation/image.hxx"
@@ -32,7 +33,9 @@
 #include "graphics/imaging/print/proof.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "graphics/materials/texel.h"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/processor/plans.hxx"
 
 using data::outcomes::borrowed;
@@ -43,39 +46,19 @@ using graphics::emulation::Image;
 using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
 using graphics::emulation::Raster_shape;
+using graphics::scheduling::Cause;
+using graphics::scheduling::failure;
+using graphics::scheduling::Failure;
 using graphics::scheduling::includes;
 using graphics::scheduling::role_mask;
 using graphics::scheduling::run;
 using graphics::scheduling::Supplied;
 using graphics::scheduling::with_plan;
+using printing::sheets;
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [DESIGN]
-
-struct Print_image {
-    imaging_print_role role;
-    const char* file;
-    std::uint32_t columns;
-    std::uint32_t rows;
-};
-
-struct Print_sheet {
-    const imaging_print_proof* proof;
-    std::vector<Print_image> pictures{};
-    std::vector<imaging_warp_stroke> strokes{};
-    packed_float2 size{};
-    packed_float2 place{};
-    std::uint32_t impression{};
-    std::size_t beneath{};
-    std::size_t back{};
-};
-
-#include "job.h"
-
-// --- [PLANES]
 
 struct Image_set {
     std::deque<Raster> rasters{};
@@ -87,12 +70,20 @@ struct Image_set {
         return image;
     }
 
-    auto operator[](std::uint32_t role) const -> const Image& { return *std::ranges::find(supplied, role, &Supplied::role)->image; }
-};
+    auto operator[](std::uint32_t role) const -> std::expected<Supplied, Failure> {
+        const auto found = data::outcomes::find(supplied, role, &Supplied::role);
+        return found && found->image != nullptr ? std::expected<Supplied, Failure>{*found} : failure(Cause::missing, std::format("missing print plane {}", role));
+    }
 
-struct Plane_transfer {
-    imaging_print_role source_role;
-    imaging_print_role target_role;
+    auto execute(const imaging_print_proof& proof, scheduling_request request, auto action) -> std::expected<void, Failure> {
+        request.held = role_mask(supplied | std::views::transform(&Supplied::role));
+        return with_plan(proof, request, imaging_print_plan, [&](const scheduling_plan& plan) {
+            const auto missing = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(supplied, resource.role, &Supplied::role); };
+            std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(missing),
+                [&](const scheduling_resource& resource) { allocate(resource.role, graphics::scheduling::shape_of(resource)); });
+            return action(plan, supplied);
+        });
+    }
 };
 
 struct Prepared_sheet {
@@ -104,108 +95,89 @@ struct Prepared_sheet {
 
 // --- [FILES]
 
-auto image_bytes(const Image& image) -> std::span<char> {
-    const auto bytes = std::ranges::fold_left(borrowed(image.level, image.levels), 0UZ, [](std::size_t size, const auto& level) static { return size + level.bytes(); });
-    return borrowed(static_cast<char*>(image.level->first), bytes);
-}
-
-auto read_image(const std::filesystem::path& file, const Image& image) -> bool {
-    const auto pixels = image_bytes(image);
-    return std::ifstream{file, std::ios::binary}.read(pixels.data(), std::ssize(pixels)).good();
-}
-
-auto write_image(const std::filesystem::path& file, const Image& image) -> std::expected<void, std::string> {
-    const auto pixels = image_bytes(image);
-    std::ofstream output{file, std::ios::binary};
-    output.write(pixels.data(), std::ssize(pixels));
-    output.close();
-    return output ? std::expected<void, std::string>{} : std::unexpected{std::format("could not write print table {}", file.string())};
-}
-
-// --- [PLANS]
-
-auto refusal_message(const scheduling_refusal& refusal) -> std::string {
-    const auto place = refusal.row > 0U ? std::format(" of row {}", refusal.row - 1U) : std::string{};
-    return refusal.control == nullptr ? std::string{"memory ran out for the plan of the print"}
-                                      : std::format("{}{} is {:g}, outside {:g} to {:g}", refusal.control, place, refusal.value, refusal.least, refusal.most);
-}
-
-auto execute_print_plan(const imaging_print_proof& proof, scheduling_request request, Image_set& images, auto action) -> std::expected<void, std::string> {
-    request.held = role_mask(images.supplied | std::views::transform(&Supplied::role));
-    return with_plan(proof, request, imaging_print_plan, refusal_message, [&](const scheduling_plan& plan) {
-        const auto missing = [&](const scheduling_resource& resource) {
-            return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role);
-        };
-        std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(missing),
-            [&](const scheduling_resource& resource) { images.allocate(resource.role, graphics::scheduling::shape_of(resource)); });
-        return action(plan, images.supplied);
-    });
+auto transfer(const std::filesystem::path& file, const Image& image, const std::string& mode, auto operation) -> bool {
+    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> stream{std::fopen(file.string().c_str(), mode.c_str())};
+    const auto transferred = [&](const auto& level) { return operation(level.first, 1UZ, level.bytes(), stream.get()) == level.bytes(); };
+    return stream && std::ranges::all_of(borrowed(image.level, image.levels), transferred) && std::fclose(stream.release()) == 0;
 }
 
 // --- [SHEETS]
 
-auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> std::expected<Prepared_sheet, std::string> {
+auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> std::expected<Prepared_sheet, Failure> {
     const auto& sheet = sheets[at];
-    const auto face = std::ranges::find(sheets, at + 1U, &Print_sheet::back);
-    auto proof = *sheet.proof;
+    const auto face = data::outcomes::find(sheets, at + 1U, &printing::Sheet::back);
+    auto proof = sheet.proof;
     proof.impression = sheet.impression;
-    const imaging_warp_brushing drawing{.work = {.count = static_cast<std::uint32_t>(sheet.strokes.size())}, .strokes = sheet.strokes.data()};
+    const imaging_warp_brushing drawing{.work = {.width = 0U, .height = 0U, .count = static_cast<std::uint32_t>(sheet.strokes.size()), .kept = 0.0F}, .strokes = sheet.strokes.begin()};
     const auto stroke_extent = [&] {
         const auto detail = drawing.work.count > 0U ? imaging_warp_strokes_detail(&drawing) : 0.0F;
         const auto extent = [&](float length) { return detail > 0.0F ? static_cast<std::uint32_t>(std::ceil(detail * length / std::min(sheet.size.x, sheet.size.y))) : 1U; };
         return std::pair{extent(sheet.size.x), extent(sheet.size.y)};
     };
-    std::tie(proof.columns, proof.rows) = sheet.pictures.empty() ? stroke_extent() : std::pair{sheet.pictures.front().columns, sheet.pictures.front().rows};
+    const auto first = borrowed(sheet.pictures.begin(), sheet.pictures.end());
+    std::tie(proof.columns, proof.rows) = first ? std::pair{first->columns, first->rows} : stroke_extent();
     proof.process.size = sheet.size;
     proof.process.place = sheet.place;
-    proof.process.stock = face != std::ranges::end(sheets) ? face->proof->process.stock : proof.process.stock;
+    std::ranges::for_each(face, [&](const printing::Sheet& base) { proof.process.stock = base.proof.process.stock; });
 
     constexpr auto wanted = role_mask(imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds)
                             | role_mask(std::views::iota(std::to_underlying(imaging_print_role_rows), std::to_underlying(imaging_print_role_followed)));
     Image_set pictures{};
-    const auto load_input = [&](const Print_image& picture) -> std::expected<void, std::string> {
+    const auto load_input = [&](const printing::Picture& picture) -> std::expected<void, Failure> {
         const auto& image = pictures.allocate(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
-        return read_image(folder / picture.file, image) ? std::expected<void, std::string>{}
-                                                        : std::unexpected{std::format("{} holds less than {} by {} pixels", picture.file, picture.columns, picture.rows)};
+        return transfer(folder / picture.file, image, "rb", std::fread) ? std::expected<void, Failure>{}
+                                                                        : failure(Cause::invalid, std::format("could not read {} by {} pixels from {}", picture.columns, picture.rows, picture.file));
     };
     const auto load_or_cache = [&](const scheduling_plan& plan, std::span<const Supplied> images) {
         auto tables = images | std::views::filter([&](const Supplied& table) { return includes(wanted, table.role); });
         const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
-        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return read_image(file(table), *table.image); });
-        return cached ? std::expected<void, std::string>{} : run(plan, images).and_then([&] { return each(tables, [&](const Supplied& table) { return write_image(file(table), *table.image); }); });
+        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return transfer(file(table), *table.image, "rb", std::fread); });
+        const auto save = [&](const Supplied& table) -> std::expected<void, Failure> {
+            const auto path = file(table);
+            return transfer(path, *table.image, "wb", std::fwrite) ? std::expected<void, Failure>{} : failure(Cause::failed, std::format("could not write print table {}", path.string()));
+        };
+        return cached ? std::expected<void, Failure>{} : run(plan, images).and_then([&] { return each(tables, save); });
     };
     const auto render_strokes = [&] {
-        const scheduling_request request{.width = proof.columns, .height = proof.rows, .wanted = role_mask(imaging_warp_strokes_role_offsets)};
-        return with_plan(drawing, request, imaging_warp_strokes_plan, refusal_message, [&](const scheduling_plan& plan) {
+        const scheduling_request request{.width = proof.columns, .height = proof.rows, .kept = 0U, .held = 0U, .wanted = role_mask(imaging_warp_strokes_role_offsets)};
+        return with_plan(drawing, request, imaging_warp_strokes_plan, [&](const scheduling_plan& plan) {
             const auto& plane = pictures.allocate(imaging_print_role_strokes, {.lanes = 2U, .width = proof.columns, .height = proof.rows});
             return run(plan, std::array{Supplied{.role = imaging_warp_strokes_role_offsets, .image = &plane}});
         });
     };
     return each(sheet.pictures, load_input)
-        .and_then([&] { return drawing.work.count == 0U ? std::expected<void, std::string>{} : render_strokes(); })
-        .and_then([&] { return execute_print_plan(proof, {.width = 1U, .height = 1U, .wanted = wanted}, pictures, load_or_cache); })
-        .transform([&] { return Prepared_sheet{proof, std::move(pictures)}; });
+        .and_then([&] { return drawing.work.count == 0U ? std::expected<void, Failure>{} : render_strokes(); })
+        .and_then([&] { return pictures.execute(proof, {.width = 1U, .height = 1U, .kept = 0U, .held = 0U, .wanted = wanted}, load_or_cache); })
+        .transform([&] { return Prepared_sheet{.proof = proof, .inputs = std::move(pictures)}; });
 }
 
-auto evaluate_sheet(std::span<const Prepared_sheet> given, std::size_t at, const surface_window& window, packed_float2 center, std::uint64_t wanted) -> std::expected<Image_set, std::string> {
+auto evaluate_sheet(std::span<const Prepared_sheet> given, std::size_t at, const surface_window& window, packed_float2 center, std::uint64_t wanted) -> std::expected<Image_set, Failure> {
+    struct Plane_transfer {
+        imaging_print_role source_role;
+        imaging_print_role target_role;
+    };
+
     const auto& sheet = sheets[at];
     std::deque<Image_set> neighbors{};
     Image_set images{.supplied = given[at].inputs.supplied};
-    const auto bind = [&](std::size_t index, packed_float2 origin, std::initializer_list<Plane_transfer> planes) -> std::expected<void, std::string> {
-        return index == 0U ? std::expected<void, std::string>{}
-                           : evaluate_sheet(given, index - 1U, window, origin, role_mask(planes | std::views::transform(&Plane_transfer::source_role))).transform([&](Image_set made) {
+    const auto bind = [&](std::size_t index, packed_float2 origin, std::initializer_list<Plane_transfer> planes) -> std::expected<void, Failure> {
+        return index == 0U ? std::expected<void, Failure>{}
+                           : evaluate_sheet(given, index - 1U, window, origin, role_mask(planes | std::views::transform(&Plane_transfer::source_role))).and_then([&](Image_set made) {
                                  const auto& held = neighbors.emplace_back(std::move(made));
-                                 std::ranges::transform(
-                                     planes, std::back_inserter(images.supplied), [&](const Plane_transfer& plane) { return Supplied{.role = plane.target_role, .image = &held[plane.source_role]}; });
+                                 return each(planes, [&](const Plane_transfer& plane) {
+                                     return held[plane.source_role].transform([&](const Supplied& source) { images.supplied.push_back({.role = plane.target_role, .image = source.image}); });
+                                 });
                              });
     };
     auto proof = given[at].proof;
     proof.process.texel_size = static_cast<float>(window.texel);
     proof.process.center = center;
-    return bind(sheet.beneath, center, {{imaging_print_role_reflectance, imaging_print_role_beneath}, {imaging_print_role_surface, imaging_print_role_beneath_relief}})
-        .and_then([&] { return bind(sheet.back, {-center.x, center.y}, {{imaging_print_role_passed, imaging_print_role_back}}); })
+    return bind(sheet.beneath,
+        center,
+        {{.source_role = imaging_print_role_reflectance, .target_role = imaging_print_role_beneath}, {.source_role = imaging_print_role_surface, .target_role = imaging_print_role_beneath_relief}})
+        .and_then([&] { return bind(sheet.back, packed_float2{-center.x, center.y}, {{.source_role = imaging_print_role_passed, .target_role = imaging_print_role_back}}); })
         .and_then([&] {
-            return execute_print_plan(proof, {.width = window.columns, .height = window.rows, .wanted = wanted}, images, std::bind_back(run, 0U)).transform([&] {
+            return images.execute(proof, {.width = window.columns, .height = window.rows, .kept = 0U, .held = 0U, .wanted = wanted}, std::bind_back(run, 0U)).transform([&] {
                 std::erase_if(images.supplied, [wanted](const Supplied& image) { return !includes(wanted, image.role); });
                 return std::move(images);
             });
@@ -214,17 +186,16 @@ auto evaluate_sheet(std::span<const Prepared_sheet> given, std::size_t at, const
 
 // --- [ANSWERS]
 
-auto write_error(std::span<char> reason, std::string_view text) -> std::uint32_t {
-    std::snprintf(reason.data(), reason.size(), "%.*s", static_cast<int>(text.size()), text.data());
-    return 1U;
-}
-
-template <typename Work>
-auto handle_call(std::span<char> reason, Work work) noexcept -> std::uint32_t try {
-    const auto outcome = work();
-    return outcome ? 0U : write_error(reason, outcome.error());
-} catch (const std::exception& caught) {
-    return write_error(reason, caught.what());
+auto handle_call(std::span<char> reason, auto work) noexcept -> std::uint32_t {
+    const auto outcome = graphics::scheduling::contain(std::move(work));
+    const auto report = [&](const Failure& error) {
+        const std::string_view fallback = error.cause == Cause::out_of_memory ? "out of memory" : "print failed";
+        const auto message = error.message.empty() ? fallback : std::string_view{error.message};
+        const auto end = std::ranges::copy(message | std::views::take(std::max(0Z, std::ssize(reason) - 1)), reason.begin()).out;
+        std::ranges::fill(end, reason.end(), '\0');
+        return 1U;
+    };
+    return outcome ? 0U : report(outcome.error());
 }
 
 }
@@ -252,15 +223,19 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
         const auto& paper = proof.sheet.paper;
         const auto middle = [window](double first, std::uint32_t texels, float length) { return static_cast<float>(first + (0.5 * ((texels * window->texel) - double{length}))); };
         const packed_float2 center{middle(window->x, window->columns, paper.size.x), middle(window->y, window->rows, paper.size.y)};
-        return evaluate_sheet(held->given, top, *window, center, role_mask(planes)).and_then([&](const Image_set& images) -> std::expected<void, std::string> {
+        return evaluate_sheet(held->given, top, *window, center, role_mask(planes)).and_then([&](const Image_set& images) -> std::expected<void, Failure> {
             float caliper = proof.process.stock.grade.weight / proof.process.stock.grade.density;
             std::vector asked(std::from_range, borrowed(lanes, count));
             constexpr auto width = material_property_capacity();
             const auto batches = count / width + std::uint32_t{count % width != 0U};
             Bindings bindings{.buffers = {&caliper, &count, asked.data(), values}, .grid = {window->columns, window->rows, batches}};
-            std::ranges::transform(planes, bindings.textures.begin(), [&](imaging_print_role plane) { return &images[plane]; });
-            const auto kernel = graphics::emulation::kernel_named("print_texels");
-            return kernel ? graphics::emulation::dispatch(*kernel, bindings) : std::unexpected{std::string{"the print_texels kernel is missing"}};
+            const auto bind = [&](std::size_t index) { return images[planes[index]].transform([&](const Supplied& plane) { bindings.textures[index] = plane.image; }); };
+            return each(std::views::indices(planes.size()), bind).and_then([&] {
+                const auto kernel = graphics::emulation::kernel_named("print_texels");
+                return kernel
+                           ? graphics::emulation::dispatch(*kernel, bindings).transform_error([](std::string message) static { return Failure{.cause = Cause::failed, .message = std::move(message)}; })
+                           : failure(Cause::missing, "the print_texels kernel is missing");
+            });
         });
     });
 }

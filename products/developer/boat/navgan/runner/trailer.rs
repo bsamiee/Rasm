@@ -14,7 +14,7 @@ use tokio_util::codec::Decoder;
 pub(crate) struct Resources {
     pub memory_peak_bytes: Option<u64>,
     pub memory_total_bytes: Option<u64>,
-    pub oom_kills_since_last_run: Option<u64>,
+    pub oom_kills: Option<u64>,
     pub disk_free_bytes: Option<u64>,
     pub cpu_usage_usec: Option<u64>,
 }
@@ -51,7 +51,7 @@ impl Trailer {
                     exit_code,
                     tree,
                     patch_bytes: patch.unwrap_or(0),
-                    resources: Resources { memory_peak_bytes: peak, memory_total_bytes: total, oom_kills_since_last_run: kills, disk_free_bytes: free, cpu_usage_usec: cpu },
+                    resources: Resources { memory_peak_bytes: peak, memory_total_bytes: total, oom_kills: kills, disk_free_bytes: free, cpu_usage_usec: cpu },
                     cpu_steal_percent: steal.and_then(|percent| u8::try_from(percent).ok()),
                 }))
             }

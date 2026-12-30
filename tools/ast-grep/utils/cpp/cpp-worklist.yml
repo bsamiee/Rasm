@@ -1,7 +1,7 @@
 id: cpp-worklist
 language: cpp
 rule:
-    kind: while_statement, do_statement, for_statement
+    kind: while_statement, do_statement, for_statement, for_range_loop
     has:
         stopBy: end
         kind: identifier

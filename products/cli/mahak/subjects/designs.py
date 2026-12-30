@@ -9,6 +9,7 @@ from typing import Final
 from expression import Error, Ok
 import msgspec
 
+from rasm.bindings.library import library_base, library_file
 from rasm.mahak.rendering.drawings import Drawing, LIBRARY_STEM
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
@@ -92,18 +93,19 @@ def open_materials(home: Path, source: Path | None, revision: str, materials: st
     if source is None or source.is_dir():
         library = MaterialLibrary.open().map_error(lambda faults: Fault.of(Reason.UNMET, "a material", f"{faults[0].message}. {build}", member="a built material library"))
     else:
-        path = source.with_suffix("") if source.suffix in {".so", ".dylib", ".dll", ".json", ".metallib"} else source
-        library = MaterialLibrary.open(path=path.with_name(path.name.removeprefix("lib")))
+        library = MaterialLibrary.open(path=library_base(source))
     return library.bind(_library_files).bind(retain)
 
 
 @cache
 def _library_files(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
     binary, *shaders = library.native.files
-    base, meshes = binary.stem.removeprefix("lib"), "rasm-meshes"
-    measuring = next((folder for folder in (binary.parent, binary.parent.with_name(meshes)) if (folder / f"{meshes}.json").is_file()), binary.parent)
+    base, meshes = library.native.base, "rasm-meshes"
+    measuring = next((folder for folder in (base.parent, base.parent.with_name(meshes)) if (folder / f"{meshes}.json").is_file()), base.parent)
     files = {
-        **{file.name.replace(base, LIBRARY_STEM): file for file in (binary, *shaders, binary.with_name(f"{base}.json"))},
-        **{name: measuring / name for name in (binary.name.replace(base, meshes), f"{meshes}.json")},
+        library_file(base.with_name(LIBRARY_STEM)).name: binary,
+        f"{LIBRARY_STEM}.json": base.with_name(f"{base.name}.json"),
+        **{file.name.replace(base.name, LIBRARY_STEM, 1): file for file in shaders},
+        **{file.name: file for file in (library_file(measuring / meshes), measuring / f"{meshes}.json")},
     }
     return keyed((name, file_hash(file)) for name, file in files.items()).map(lambda held: (content_hash(MaterialLibrary, held).hex(), files))

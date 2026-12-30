@@ -270,7 +270,7 @@ MEANING("Water that melts out of lying snow in m/s, by the enhanced temperature 
 static inline float shading_weather_extinction(const shading_weather_precipitation fall) {
     const shading_weather_drops rain = shading_weather_drops_of(fall, shading_weather_form_rain);
     const shading_weather_drops snow = shading_weather_drops_of(fall, shading_weather_form_snow);
-    const float dropped = 3.1415927F * rain.crowding / (rain.slope * rain.slope * rain.slope);
+    const float dropped = 0.5F * math_tau * rain.crowding / (rain.slope * rain.slope * rain.slope);
     const float drifted = 1.9833e4F * snow.crowding * PRECISE(exp)(-3.8874F * PRECISE(log)(snow.slope));
     return fall.mist + dropped + drifted;
 }

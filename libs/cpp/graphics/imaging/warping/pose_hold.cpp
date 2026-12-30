@@ -23,22 +23,14 @@ using scheduling::as_role;
 using scheduling::every;
 using scheduling::forgetting;
 using scheduling::Plan;
-using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto ground(Plan& plan, Resource picture, Resource timing) -> Resource {
-    const auto content = plan.picture(scheduling_format_rgba32_float);
-    const auto first = plan.run({.function = "imaging_pose_ground"}, content, {.resources = {picture, timing}});
-    return spread_light(plan, first, content).front().joined;
-}
-
 auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto poses = data::outcomes::borrowed(hold.poses, hold.count);
-    const bool stated = hold.camera.span != 0.0F;
-    const bool moving = stated && scheduling::includes(request.held, imaging_pose_role_camera);
+    const bool moving = hold.camera.span != 0.0F && scheduling::includes(request.held, imaging_pose_role_camera);
     return every(scheduling::sized(request),
         scheduling::supplies(request, imaging_pose_role_picture, "picture"),
         scheduling::supplies(request, imaging_pose_role_objects, "objects"),
@@ -51,9 +43,9 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
             Plan plan{request, imaging_pose_role_shown};
             const auto picture = plan.supplied(imaging_pose_role_picture);
             const auto objects = plan.supplied(imaging_pose_role_objects);
-            const auto camera = plan.supplied(imaging_pose_role_camera, scheduling::any_size(plan.picture(scheduling_format_any)));
+            const auto camera = plan.supplied(imaging_pose_role_camera, scheduling::any_size(plan.picture()));
             const auto plate = plan.supplied(imaging_pose_role_plate);
-            const auto last = poses.empty() ? 0U : std::ranges::max(poses | std::views::transform(&imaging_pose::object));
+            const auto last = std::ranges::fold_left(poses | std::views::transform(&imaging_pose::object), 0U, std::ranges::max);
             std::vector<std::uint32_t> table(last + 1U, 1U);
             std::array<bool, imaging_pose_longest + 1UZ> active{};
             std::ranges::for_each(std::views::zip(std::views::iota(1U), poses), [&](const auto& numbered) {
@@ -76,19 +68,22 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
                 };
                 const auto color = kept(2U * index, scheduling_format_rgba16_float);
                 const auto label = kept(2U * index + 1U, camera == Resource::none ? scheduling_format_r32_float : scheduling_format_rgba32_float);
-                plan.update({.function = "imaging_pose_kept", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+                plan.update({.function = "imaging_pose_kept"},
                     std::array{color.next, label.next},
                     {.resources = {picture, timing, camera, age > 0U ? color.previous : Resource::none, age > 0U ? label.previous : Resource::none}, .records = {Record{field}, Record{seconds}}},
                     scheduling_access_written);
                 light[index] = color.next;
                 labels[index] = label.next;
             });
-            const auto fill =
-                plate == Resource::none && std::ranges::any_of(durations, [&](std::uint32_t frames) { return hold.frame % frames != 0U; }) ? ground(plan, picture, timing) : Resource::none;
-            Reads reads{.resources = {picture, timing, plate, fill}, .records = {Record{hold.frame}}};
-            reads.resources.append_range(light);
-            reads.resources.append_range(labels);
-            plan.output({.function = "imaging_pose_shown"}, as_role(imaging_pose_role_shown, plan.picture(scheduling_format_any)), reads);
+            const auto ground = [&] {
+                const auto content = plan.picture(scheduling_format_rgba32_float);
+                return spread_light(plan, plan.run({.function = "imaging_pose_ground"}, content, {.resources = {picture, timing}}), content);
+            };
+            const auto fill = plate == Resource::none && std::ranges::any_of(durations, [&](std::uint32_t frames) { return hold.frame % frames != 0U; }) ? ground() : Resource::none;
+            const std::array scene{picture, timing, plate, fill};
+            plan.output({.function = "imaging_pose_shown"},
+                as_role(imaging_pose_role_shown, plan.picture()),
+                {.resources = std::views::concat(scene, light, labels) | std::ranges::to<std::vector>(), .records = {Record{hold.frame}}});
             return plan;
         });
 }

@@ -1,6 +1,3 @@
-#include <benchmark/state.h>
-
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -19,17 +16,11 @@ namespace bench::imaging {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array<std::int64_t, 3> palette_sizes{0, 16, 64};
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto laid(const benchmark::State& state, const imaging_mosaic& mosaic) -> Work {
-    return redrawn(extent_of(state), {imaging_mosaic_plan, mosaic}, imaging_mosaic_role_picture, imaging_mosaic_role_shown);
-}
+auto laid(Extent extent, const imaging_mosaic& mosaic) -> Work { return redrawn(extent, {imaging_mosaic_plan, mosaic}, imaging_mosaic_role_picture, imaging_mosaic_role_shown); }
 
-auto typeset(const benchmark::State& state) -> Work {
+auto typeset(Extent extent) -> Work {
     constexpr auto side = 16U;
     auto page = imaging_glyph_page_typeset;
     page.luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
@@ -39,18 +30,18 @@ auto typeset(const benchmark::State& state) -> Work {
         const auto held = ((x * (y / side + 3U)) ^ (y * (x / side + 5U))) % side;
         return Texel{{0, 0, 0, held < (x / side + y / side) % side ? _Float16{1} : _Float16{0}}};
     };
-    return redrawn(extent_of(state), {imaging_glyph_plan, page}, imaging_glyph_role_picture, imaging_glyph_role_shown, Given{.role = imaging_glyph_role_sheet, .content = characters});
+    return redrawn(extent, {imaging_glyph_plan, page}, imaging_glyph_role_picture, imaging_glyph_role_shown, Given{.role = imaging_glyph_role_sheet, .content = characters});
 }
 
-auto brushed(const benchmark::State& state, float radius) -> Work {
+auto brushed(Extent extent, float radius) -> Work {
     auto brush = imaging_kuwahara_anisotropic;
     brush.radius = radius;
-    return redrawn(extent_of(state), {imaging_kuwahara_plan, brush}, imaging_kuwahara_role_picture, imaging_kuwahara_role_finished);
+    return redrawn(extent, {imaging_kuwahara_plan, brush}, imaging_kuwahara_role_picture, imaging_kuwahara_role_finished);
 }
 
-auto rounded(const benchmark::State& state, const imaging_error_diffusion& errors) -> Work {
+auto rounded(Extent, std::int64_t palette_size, const imaging_error_diffusion& errors) -> Work {
     constexpr auto level = 0.3125F;
-    const auto colors = static_cast<std::uint32_t>(state.range(2));
+    const auto colors = static_cast<std::uint32_t>(palette_size);
     const Given scene{.role = imaging_dither_role_scene, .content = evenly(level)};
     const auto ramp = [colors](std::uint32_t x, std::uint32_t) { return gray(static_cast<float>(x) / static_cast<float>(colors - 1U)); };
     return {
@@ -68,7 +59,7 @@ auto rounded(const benchmark::State& state, const imaging_error_diffusion& error
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_painting() -> void {
-    const Parameter colors{.name = "colors", .values = palette_sizes};
+    const Parameter colors{.name = "colors", .values = {0, 16, 64}};
     register_plan("imaging/painting/mosaic", std::bind_back(laid, imaging_mosaic_palladianum), frame);
     register_plan("imaging/painting/tesserae", std::bind_back(laid, imaging_mosaic_vermiculatum), frame);
     register_plan("imaging/painting/glyphs", typeset, frame);

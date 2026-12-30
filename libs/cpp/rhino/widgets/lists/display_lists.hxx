@@ -57,13 +57,24 @@ struct Interaction {
         auto operator==(const Pointer&) const -> bool = default;
     };
 
+    struct Target {
+        std::optional<std::uint32_t> part{};
+        unsigned int viewport{};
+
+        static auto at(std::optional<std::uint32_t> index, unsigned int serial) noexcept -> Target { return {.part = index, .viewport = index ? serial : 0U}; }
+
+        auto visible_in(unsigned int serial) const noexcept [[clang::nonallocating]] -> bool { return viewport == 0U || viewport == serial; }
+
+        auto leaving(std::optional<unsigned int> serial) const noexcept -> Target { return serial == viewport ? Target{} : *this; }
+
+        auto operator==(const Target&) const -> bool = default;
+    };
+
     std::optional<Pointer> pointer{};
     std::optional<ON_3dPoint> station{};
     std::uint32_t modifiers{};
-    std::optional<std::uint32_t> hovered{};
-    unsigned int hover_viewport{};
-    std::optional<std::uint32_t> focused{};
-    unsigned int focus_viewport{};
+    Target hovered{};
+    Target focused{};
     std::optional<Press> pressed{};
 
     auto held(std::uint64_t hold = 0U) const noexcept -> std::optional<std::uint32_t> {
@@ -113,7 +124,7 @@ struct Value {
 };
 
 struct Active_edit {
-    std::flat_multiset<std::uint32_t> parts;
+    std::flat_multiset<std::uint64_t> parts;
     std::flat_multiset<std::uint32_t> components;
 };
 

@@ -49,49 +49,29 @@ constexpr std::size_t unmated = std::numeric_limits<std::size_t>::max();
 
 // --- [LISTS]
 
-template <std::ranges::viewable_range Rows, typename Make>
-auto mapped(Rows&& rows, Make make) {
-    return std::forward<Rows>(rows) | std::views::transform(std::move(make)) | std::ranges::to<std::vector>();
+auto mapped(std::ranges::viewable_range auto&& rows, auto make) { return std::forward<decltype(rows)>(rows) | std::views::transform(std::move(make)) | std::ranges::to<std::vector>(); }
+
+auto gathered(std::ranges::viewable_range auto&& rows, auto make) {
+    return std::forward<decltype(rows)>(rows) | std::views::transform(std::move(make)) | std::views::join | std::ranges::to<std::vector>();
 }
 
-template <std::ranges::viewable_range Rows, typename Make>
-auto gathered(Rows&& rows, Make make) {
-    return std::forward<Rows>(rows) | std::views::transform(std::move(make)) | std::views::join | std::ranges::to<std::vector>();
+auto greatest(std::ranges::viewable_range auto&& rows, double least, auto measure) -> double {
+    return std::ranges::fold_left(std::forward<decltype(rows)>(rows) | std::views::transform(std::move(measure)), least, std::ranges::max);
 }
 
-template <std::ranges::viewable_range Rows, typename Measure>
-auto greatest(Rows&& rows, double least, Measure measure) -> double {
-    return std::ranges::fold_left(std::forward<Rows>(rows) | std::views::transform(std::move(measure)), least, std::ranges::max);
+auto summed(std::ranges::viewable_range auto&& rows, auto measure) -> double {
+    return std::ranges::fold_left(std::forward<decltype(rows)>(rows) | std::views::transform(std::move(measure)), 0.0, std::plus{});
 }
 
-template <std::ranges::viewable_range Rows, typename Measure>
-auto summed(Rows&& rows, Measure measure) -> double {
-    return std::ranges::fold_left(std::forward<Rows>(rows) | std::views::transform(std::move(measure)), 0.0, std::plus{});
+template <std::ranges::input_range Rows>
+auto firsts(Rows&& rows, auto alike) -> std::vector<std::ranges::range_value_t<Rows>> {
+    std::vector<std::ranges::range_value_t<Rows>> held;
+    const auto fresh = [&](const auto& next) { return std::ranges::none_of(held, [&](const auto& other) { return alike(other, next); }); };
+    std::ranges::copy_if(std::forward<Rows>(rows), std::back_inserter(held), fresh);
+    return held;
 }
-
-template <std::ranges::input_range Rows, typename Alike>
-auto firsts(Rows&& rows, Alike alike) {
-    return std::ranges::fold_left(std::forward<Rows>(rows), std::vector<std::ranges::range_value_t<Rows>>{}, [&]<typename Row>(std::vector<Row> held, const Row& next) {
-        held.append_range(std::views::repeat(next, std::ranges::any_of(held, [&](const Row& other) { return alike(other, next); }) ? 0 : 1));
-        return held;
-    });
-}
-
-template <typename T, std::size_t N>
-struct Bounded {
-    std::array<T, N> items{};
-    std::size_t count{};
-
-    static auto of(const auto&... values) -> Bounded { return {.items = {values...}, .count = sizeof...(values)}; }
-
-    auto span() const -> std::span<const T> { return std::span{items}.first(count); }
-};
 
 // --- [PLANE]
-
-auto placed(packed_float2 held) -> simd_double2 { return simd_make_double2(double{held.x}, double{held.y}); }
-
-auto packed(simd_double2 held) -> packed_float2 { return {static_cast<float>(held.x), static_cast<float>(held.y)}; }
 
 auto bearing(double angle) -> simd_double2 { return simd_make_double2(std::cos(angle), std::sin(angle)); }
 
@@ -143,10 +123,20 @@ struct Lattice {
 
     auto height(std::size_t axis) const -> double { return std::abs(area()) / simd_length(axis == 0UZ ? up : along); }
 
-    auto window(double reach) const -> std::vector<simd_int2> {
+    struct Shift {
+        simd_int2 step;
+        simd_double2 offset;
+    };
+
+    auto window(double reach) const {
         const auto times = [&](std::size_t axis) { return open[axis] ? 0 : static_cast<int>(std::clamp(std::ceil(reach / height(axis)), 1.0, 100.0)); };
-        const std::array most{times(0UZ), times(1UZ)};
-        return gathered(std::views::iota(-most[1], most[1] + 1), [&](int y) { return std::views::iota(-most[0], most[0] + 1) | std::views::transform([=](int x) { return simd_make_int2(x, y); }); });
+        const auto axis = [](int count) static { return std::views::iota(-count, count + 1); };
+        return gathered(axis(times(1UZ)), [&, columns = axis(times(0UZ))](int y) {
+            return columns | std::views::transform([this, y](int x) {
+                const auto step = simd_make_int2(x, y);
+                return Shift{.step = step, .offset = offset(step)};
+            });
+        });
     }
 };
 
@@ -213,18 +203,20 @@ struct Curve {
     auto moved(simd_double2 offset) const -> Curve { return {.from = from + offset, .to = to + offset, .bulge = bulge}; }
 };
 
-auto enclosed(std::span<const Curve> ring) -> double {
+constexpr auto enclosed = [](const auto& ring) static -> double {
     return summed(ring, [](const Curve& side) static {
         const double square = side.bulge * side.bulge;
         const double sum = 1.0 + square;
         return 0.5 * wedge(side.from, side.to) + (square == 0.0 ? 0.0 : simd_length_squared(side.way()) * (sum * sum * std::atan(side.bulge) - side.bulge * (1.0 - square)) / (8.0 * square));
     });
-}
+};
 
-auto middle_of(std::span<const Curve> ring) -> simd_double2 {
-    const double plain = summed(ring, [](const Curve& side) static { return 0.5 * wedge(side.from, side.to); });
-    const simd_double2 weighed = std::ranges::fold_left(ring, simd_double2{}, [](simd_double2 sum, const Curve& side) static { return sum + wedge(side.from, side.to) / 6.0 * (side.from + side.to); });
-    return std::abs(plain) > seam ? weighed / plain : ring.front().from;
+auto middle_of(const auto& ring) -> simd_double2 {
+    const auto total = std::ranges::fold_left(ring, Vector3{}, [](const Vector3& sum, const Curve& side) static {
+        const double cross = wedge(side.from, side.to);
+        return sum + Vector3::of(cross / 6.0 * (side.from + side.to), 0.5 * cross);
+    });
+    return std::abs(total.z) > seam ? total.xy() / total.z : ring.front().from;
 }
 
 struct Crossed {
@@ -248,12 +240,14 @@ struct Spots {
     template <std::ranges::random_access_range Places>
     static auto of(Places&& places, const Lattice& lattice, double reach) -> Spots {
         const auto steps = lattice.window(reach);
-        const auto origins = std::views::all(std::forward<Places>(places));
-        auto rows = mapped(std::views::indices(std::ranges::size(origins) * steps.size()), [&](std::size_t index) {
-            const simd_int2 step = steps[index % steps.size()];
-            const auto item = index / steps.size();
-            const simd_double2 place = origins[static_cast<std::ranges::range_difference_t<Places>>(item)] + lattice.offset(step);
-            return Spot{.line = projected(place), .item = item, .step = step, .place = place};
+        std::vector<Spot> rows;
+        rows.reserve(std::ranges::size(places) * steps.size());
+        std::ranges::for_each(std::views::enumerate(std::forward<Places>(places)), [&](const auto& entry) {
+            const auto& [item, origin] = entry;
+            rows.append_range(steps | std::views::transform([&](const auto& shift) {
+                const simd_double2 place = origin + shift.offset;
+                return Spot{.line = projected(place), .item = static_cast<std::size_t>(item), .step = shift.step, .place = place};
+            }));
         });
         std::ranges::sort(rows, {}, &Spot::line);
         return {std::move(rows)};
@@ -293,15 +287,16 @@ struct Band {
     std::array<std::optional<std::uint32_t>, 2> kinds{};
 
     auto curve(simd_double2 angle) const -> Curve {
-        return {.from = placed(shading_ornament_place(row.from, packed(angle))), .to = placed(shading_ornament_place(row.to, packed(angle))), .bulge = double{row.bulge}};
+        const auto place = [contact = simd_float(angle)](const shading_ornament_end& end) { return simd_double(shading_ornament_place(end, contact)); };
+        return {.from = place(row.from), .to = place(row.to), .bulge = double{row.bulge}};
     }
 
-    auto rim() const -> double { return side.sense != 0.0 ? simd_length(side.contact) : std::min(simd_length(placed(row.from.middle)), simd_length(placed(row.to.middle))); }
+    auto rim() const -> double { return side.sense != 0.0 ? simd_length(side.contact) : std::min(simd_length(simd_double(row.from.middle)), simd_length(simd_double(row.to.middle))); }
 
     auto moved(const Move& move) const -> Band {
         Band next = *this;
-        next.row.from.middle = packed(move(placed(row.from.middle)));
-        next.row.to.middle = packed(move(placed(row.to.middle)));
+        next.row.from.middle = simd_float(move(simd_double(row.from.middle)));
+        next.row.to.middle = simd_float(move(simd_double(row.to.middle)));
         next.row.bulge = move.mirrored ? -row.bulge : row.bulge;
         next.side.contact = move(side.contact);
         next.stated = move.reversed ? -stated : stated;
@@ -312,8 +307,8 @@ struct Band {
         const Curve flat = curve({});
         const Curve round = Curve::through(bending(flat.from), bending(flat.middle()), bending(flat.to));
         Band next = *this;
-        next.row.from.middle = packed(round.from);
-        next.row.to.middle = packed(round.to);
+        next.row.from.middle = simd_float(round.from);
+        next.row.to.middle = simd_float(round.to);
         next.row.bulge = static_cast<float>(round.bulge);
         return next;
     }
@@ -328,8 +323,8 @@ struct Tile {
 
     auto side(std::size_t index) const -> Curve { return {.from = corners[index % count()], .to = corners[(index + 1UZ) % count()]}; }
 
-    auto ring() const -> std::vector<Curve> {
-        return mapped(std::views::indices(count()), [this](std::size_t index) { return side(index); });
+    auto ring() const [[clang::lifetimebound]] {
+        return std::views::indices(count()) | std::views::transform([this](std::size_t index) { return side(index); });
     }
 
     auto convex() const -> bool {
@@ -364,9 +359,10 @@ struct Net {
 
     auto tips() const { return std::views::indices(2UZ * bands.size()); }
 
-    auto end(std::size_t tip) [[clang::lifetimebound]] -> shading_ornament_end& { return tip % 2UZ == 0UZ ? bands[tip / 2UZ].row.from : bands[tip / 2UZ].row.to; }
-
-    auto end(std::size_t tip) const [[clang::lifetimebound]] -> const shading_ornament_end& { return tip % 2UZ == 0UZ ? bands[tip / 2UZ].row.from : bands[tip / 2UZ].row.to; }
+    auto end(this auto& net [[clang::lifetimebound]], std::size_t tip) -> auto& {
+        auto& band = net.bands[tip / 2UZ].row;
+        return tip % 2UZ == 0UZ ? band.from : band.to;
+    }
 
     auto curve(std::size_t tip, simd_double2 at) const -> Curve {
         const Curve held = bands[tip / 2UZ].curve(at);
@@ -414,18 +410,18 @@ auto holds(const Piece& piece, simd_double2 place) -> bool {
 
 // --- [CROSSINGS]
 
-auto crossings(const Curve& first, const Curve& second) -> Bounded<Crossed, 2> {
+auto crossings(const Curve& first, const Curve& second) {
     const auto bent = [](const Curve& curve) static { return curve.bulge == 0.0 ? endless : curve.radius(); };
     const double touching = seam * std::min(bent(first), bent(second));
-    const auto seen = [&](simd_double2 place) { return Crossed{.first = first.share(place), .second = second.share(place), .place = place}; };
-    const auto both = [&](simd_double2 foot, simd_double2 way, double square) -> Bounded<Crossed, 2> {
+    const auto seen = [&](auto... places) { return std::array<std::optional<Crossed>, 2>{Crossed{.first = first.share(places), .second = second.share(places), .place = places}...}; };
+    const auto both = [&](simd_double2 foot, simd_double2 way, double square) {
         const double reach = std::sqrt(std::max(square, 0.0));
-        return square < -touching ? Bounded<Crossed, 2>{} : square <= touching ? Bounded<Crossed, 2>::of(seen(foot)) : Bounded<Crossed, 2>::of(seen(foot + reach * way), seen(foot - reach * way));
+        return square < -touching ? seen() : square <= touching ? seen(foot) : seen(foot + reach * way, foot - reach * way);
     };
-    const auto lines = [&] -> Bounded<Crossed, 2> {
+    const auto lines = [&] {
         const double turn = wedge(first.way(), second.way());
         const bool parallel = std::abs(turn) <= 1e-9 * simd_length(first.way()) * simd_length(second.way());
-        return parallel ? Bounded<Crossed, 2>{} : Bounded<Crossed, 2>::of(seen(first.from + wedge(second.from - first.from, second.way()) / turn * first.way()));
+        return parallel ? seen() : seen(first.from + wedge(second.from - first.from, second.way()) / turn * first.way());
     };
     const auto mixed = [&](const Curve& line, const Curve& bend) {
         const simd_double2 way = unit(line.way());
@@ -439,14 +435,14 @@ auto crossings(const Curve& first, const Curve& second) -> Bounded<Crossed, 2> {
         const double radius = first.radius();
         const double reach = (radius * radius - second.radius() * second.radius() + span * span) / (2.0 * span);
         const simd_double2 way = unit(between);
-        return span < seam ? Bounded<Crossed, 2>{} : both(origin + reach * way, beside(way), radius * radius - reach * reach);
+        return span < seam ? seen() : both(origin + reach * way, beside(way), radius * radius - reach * reach);
     };
     return first.bulge == 0.0 ? (second.bulge == 0.0 ? lines() : mixed(first, second)) : second.bulge == 0.0 ? mixed(second, first) : arcs();
 }
 
 // --- [ENDS]
 
-auto still(simd_double2 place, float width = 1.0F) -> shading_ornament_end { return {.middle = packed(place), .side = {1.0F, 0.0F}, .width = width, .joint = shading_ornament_joint_straight}; }
+auto still(simd_double2 place, float width = 1.0F) -> shading_ornament_end { return {.middle = simd_float(place), .side = {1.0F, 0.0F}, .width = width, .joint = shading_ornament_joint_straight}; }
 
 auto met(const Side& leaving, const Side& reaching) -> shading_ornament_end {
     const simd_double2 sum = reaching.heading + leaving.heading;
@@ -455,8 +451,8 @@ auto met(const Side& leaving, const Side& reaching) -> shading_ornament_end {
     const simd_double2 half = 0.5 * (reaching.contact - leaving.contact);
     const double along = simd_dot(half, inward);
     shading_ornament_end end = still(leaving.contact + half);
-    end.inward = packed(inward);
-    end.side = packed(simd_make_double2(simd_dot(inward, leaving.heading), wedge(inward, leaving.heading)));
+    end.inward = simd_float(inward);
+    end.side = simd_float(simd_make_double2(simd_dot(inward, leaving.heading), wedge(inward, leaving.heading)));
     end.across = static_cast<float>(wedge(inward, half));
     end.along = std::abs(along) > 1e-6 ? static_cast<float>(along) : 0.0F;
     return end;
@@ -472,6 +468,7 @@ auto banded(shading_ornament_end from, shading_ornament_end to, float bulge = 0.
 
 struct Panel {
     shading_ornament_design design;
+    std::vector<Tile> tiles;
     simd_double2 along;
     simd_double2 up;
 
@@ -509,13 +506,8 @@ struct Panel {
     }
 };
 
-struct Listed {
-    std::vector<Tile> tiles;
-    simd_double2 along;
-    simd_double2 up;
-};
-
-auto coursed(const shading_ornament_courses& courses) -> Listed {
+auto coursed(const shading_ornament_design& design) -> Panel {
+    const auto& courses = design.courses;
     constexpr std::uint32_t most_tiles = 64U;
     const std::uint32_t pair = courses.alternating != 0U ? 2U : 1U;
     const std::uint32_t shifted = std::min(courses.offset_every, 16U);
@@ -531,18 +523,18 @@ auto coursed(const shading_ornament_courses& courses) -> Listed {
         const std::uint32_t count = pair * (squashed > 1U && row % squashed == 0U ? static_cast<std::uint32_t>(fitted(across)) : across);
         const double span = length / count;
         const double start = shifted > 0U && row % shifted == 0U ? -double{courses.offset} * span : 0.0;
-        return mapped(std::views::indices(count), [=](std::uint32_t place) {
+        return std::views::indices(count) | std::views::transform([=](std::uint32_t place) {
             const simd_double2 low = simd_make_double2(start + place * span, row);
             const simd_double2 high = low + simd_make_double2(span, 1.0);
             return Tile{.corners = {low, simd_make_double2(high.x, low.y), high, simd_make_double2(low.x, high.y)}, .kind = pair == 2U ? (place + row) % 2U : 0U, .skip = 0U};
         });
     };
-    return {.tiles = gathered(std::views::indices(rows), course), .along = simd_make_double2(length, 0.0), .up = simd_make_double2(0.0, rows)};
+    return {.design = design, .tiles = gathered(std::views::indices(rows), course), .along = simd_make_double2(length, 0.0), .up = simd_make_double2(0.0, rows)};
 }
 
-auto listed_tiles(const shading_ornament_design& design) -> std::expected<Listed, field_made> {
-    const auto corners = borrowed(design.corners.first, design.corners.count);
-    Listed listed{.tiles = {}, .along = placed(design.along), .up = placed(design.up)};
+auto listed_tiles(const shading_ornament_design& design) -> std::expected<Panel, field_made> {
+    const auto corners = borrowed(design.corners);
+    Panel listed{.design = design, .tiles = {}, .along = simd_double(design.along), .up = simd_double(design.up)};
     std::size_t taken = 0UZ;
     const auto read = [&](const shading_ornament_tile& row) {
         const std::size_t count = std::max(row.count, 1U);
@@ -550,30 +542,29 @@ auto listed_tiles(const shading_ornament_design& design) -> std::expected<Listed
         return require(row.corners != 1U && row.corners != 2U && taken <= corners.size(), refusal(shading_ornament_reason_corners)).transform([&] {
             listed.tiles.append_range(std::views::indices(count) | std::views::transform([&](std::size_t number) {
                 const auto own = corners.subspan(first + number * row.corners, row.corners);
-                return Tile{.corners = mapped(own, [](const shading_ornament_corner& corner) static { return placed(corner.place); }), .kind = row.kind, .skip = row.skip};
+                return Tile{.corners = mapped(own, [](const shading_ornament_corner& corner) static { return simd_double(corner.place); }), .kind = row.kind, .skip = row.skip};
             }));
         });
     };
-    return each(borrowed(design.tiles.first, design.tiles.count), read, at_entry).transform([&] { return std::move(listed); });
+    return each(borrowed(design.tiles), read, at_entry).transform([&] { return std::move(listed); });
 }
 
-template <typename Item, typename Alike, typename Drawn>
-auto laid_out(const std::vector<Item>& listed, const Panel& panel, Alike alike, Drawn drawn) -> std::vector<Item> {
+auto laid_out(std::ranges::input_range auto&& listed, const Panel& panel, auto alike, auto drawn) {
     const shading_symmetry& symmetry = panel.design.symmetry;
     const std::uint32_t turns = std::clamp(symmetry.turns, 1U, static_cast<std::uint32_t>(shading_symmetry_turns));
     const simd_double2 glide = double{symmetry.glide.x} * panel.along + double{symmetry.glide.y} * panel.up;
-    const auto turned_out = [&](const Item& item) {
-        return mapped(std::views::indices(symmetry.mirrored != 0U ? 2U * turns : turns), [&](std::uint32_t index) {
-            const bool mirrored = index >= turns;
-            return item.moved(
-                {.turn = bearing(whole_turn * (index % turns) / turns),
-                    .line = bearing(2.0 * double{symmetry.axis}),
-                    .glide = mirrored ? glide : simd_double2{},
-                    .mirrored = mirrored,
-                    .reversed = panel.reverses(shading_reversing_flags_turn, index % turns) != panel.reverses(shading_reversing_flags_mirror, index / turns)});
-        });
-    };
-    const auto own = firsts(gathered(listed, turned_out), alike);
+    const auto moves = mapped(std::views::indices(symmetry.mirrored != 0U ? 2U * turns : turns), [&](std::uint32_t index) {
+        const bool mirrored = index >= turns;
+        return Move{
+            .turn = bearing(whole_turn * (index % turns) / turns),
+            .line = bearing(2.0 * double{symmetry.axis}),
+            .glide = mirrored ? glide : simd_double2{},
+            .mirrored = mirrored,
+            .reversed = panel.reverses(shading_reversing_flags_turn, index % turns) != panel.reverses(shading_reversing_flags_mirror, index / turns)
+        };
+    });
+    const auto turned_out = [&](const auto& item [[clang::lifetimebound]]) { return moves | std::views::transform([&](const Move& move) { return item.moved(move); }); };
+    const auto own = firsts(std::forward<decltype(listed)>(listed) | std::views::transform(turned_out) | std::views::join, alike);
     const auto [columns, rows] = panel.size();
     return gathered(std::views::indices(columns * rows), [&](std::size_t index) {
         const std::size_t column = index % columns;
@@ -582,13 +573,14 @@ auto laid_out(const std::vector<Item>& listed, const Panel& panel, Alike alike, 
             .glide = static_cast<double>(column) * panel.along + static_cast<double>(row) * panel.up,
             .reversed = panel.reverses(shading_reversing_flags_along, column) != panel.reverses(shading_reversing_flags_up, row)
         };
-        return gathered(own, [&](const Item& item) { return drawn(item.moved(by), panel.choice(column, row)); });
+        return own | std::views::transform([&, by, choice = panel.choice(column, row)](const auto& item) { return drawn(item.moved(by), choice); }) | std::views::join | std::views::as_rvalue;
     });
 }
 
-auto spread_tiles(const std::vector<Tile>& listed, const Panel& panel) -> std::vector<Tile> {
+auto spread_tiles(const Panel& panel) -> std::vector<Tile> {
     const auto alike = [repeat = panel.step()](const Tile& held, const Tile& next) { return held.count() == next.count() && repeat.apart(middle_of(held.ring()), middle_of(next.ring())); };
-    return laid_out(listed, panel, alike, [](Tile tile, std::uint32_t choice) static {
+    const auto drawn = [](const Tile& tile) static { return !tile.corners.empty(); };
+    return laid_out(panel.tiles | std::views::filter(drawn), panel, alike, [](Tile tile, std::uint32_t choice) static {
         tile.kind += std::max(choice, 1U) - 1U;
         return choice > 0U ? std::optional{std::move(tile)} : std::nullopt;
     });
@@ -633,16 +625,17 @@ auto open_sides(const std::vector<Tile>& tiles, const Lattice& lattice) -> std::
 
 auto opening(const std::vector<Tile_side>& rim) -> std::vector<simd_double2> {
     const Curve first = std::ranges::min_element(rim, {}, [](const Tile_side& side) static { return simd_length(side.line.middle()); })->line;
-    return iterate(std::vector{first.to, first.from}, [&](std::vector<simd_double2> held) -> std::optional<std::vector<simd_double2>> {
-        const auto next = std::ranges::find_if(rim, [&](const Tile_side& side) { return simd_distance(side.line.to, held.back()) < seam; });
-        const bool closed = next == rim.end() || held.size() > rim.size() || simd_distance(next->line.from, held.front()) < seam;
-        held.append_range(std::views::repeat(closed ? simd_double2{} : next->line.from, closed ? 0 : 1));
-        return closed ? std::nullopt : std::optional{std::move(held)};
+    std::vector corners{first.to};
+    data::outcomes::walk(first.from, [&](simd_double2 place) {
+        corners.push_back(place);
+        const auto next = std::ranges::find_if(rim, [&](const Tile_side& side) { return simd_distance(side.line.to, place) < seam; });
+        return next == rim.end() || corners.size() > rim.size() || simd_distance(next->line.from, first.to) < seam ? std::nullopt : std::optional{next->line.from};
     });
+    return corners;
 }
 
-auto rounded(const std::vector<Tile>& spread, const std::vector<Tile>& listed, const Bending& bending) -> std::vector<Tile> {
-    auto tiles = mapped(spread, [&](const Tile& tile) { return Tile{.corners = mapped(tile.corners, bending), .kind = tile.kind, .skip = tile.skip}; });
+auto rounded(std::vector<Tile> tiles, const std::vector<Tile>& listed, const Bending& bending) -> std::vector<Tile> {
+    std::ranges::for_each(tiles, [&](Tile& tile) { std::ranges::transform(tile.corners, tile.corners.begin(), bending); });
     const auto rim = open_sides(tiles, Lattice::of({}, {}));
     const auto eye = std::ranges::find_if(listed, [](const Tile& tile) static { return tile.corners.empty(); });
     tiles.append_range(std::ranges::subrange(eye, listed.end()) | std::views::take(rim.empty() ? 0 : 1) | std::views::transform([&](const Tile& tile) {
@@ -669,7 +662,7 @@ auto pairs_of(const Tile& tile, simd_double2 angle, double split) -> std::vector
         const Side leaving = touched(from, 1.0);
         const Side reaching = touched(onto, -1.0);
         const shading_ornament_end tip = met(leaving, reaching);
-        const simd_double2 out = placed(shading_ornament_place(tip, packed(angle))) - leaving.contact;
+        const simd_double2 out = simd_double(shading_ornament_place(tip, simd_float(angle))) - leaving.contact;
         const double first = simd_dot(out, leaving.way(angle));
         const double second = simd_dot(reaching.contact - leaving.contact - out, reaching.way(angle));
         const bool leaning = std::abs(wedge(leaving.way(angle), out)) > 0.1 * first;
@@ -690,17 +683,18 @@ auto pairs_of(const Tile& tile, simd_double2 angle, double split) -> std::vector
 }
 
 auto strap_bands(const std::vector<Tile>& tiles, simd_double2 angle, double split) -> std::expected<std::vector<Band>, field_made> {
+    std::vector<Band> bands;
     const auto strapped = [&](const Tile& tile) {
         const auto pairs = pairs_of(tile, angle, split);
-        const auto sides = std::views::indices(tile.count());
+        const auto sides = std::views::indices(pairs.size() == tile.count() ? 0UZ : tile.count());
         const auto lone = std::ranges::find_if(sides, [&](std::size_t side) { return std::ranges::none_of(pairs, [&](const Paired& pair) { return pair.sides[0] == side; }); });
         return require(lone == sides.end(), refusal(shading_ornament_reason_contact, 0UZ, static_cast<std::size_t>(std::ranges::distance(sides.begin(), lone)))).transform([&] {
-            return gathered(pairs, [](const Paired& pair) static {
+            bands.append_range(pairs | std::views::transform([](const Paired& pair) static {
                 return std::array{Band{.row = banded(still(pair.leaving.contact), pair.tip), .side = pair.leaving}, Band{.row = banded(pair.tip, still(pair.reaching.contact)), .side = pair.reaching}};
-            });
+            }) | std::views::join);
         });
     };
-    return traverse(tiles, strapped, at_entry).transform([](const auto& parts) static { return gathered(parts, std::identity{}); });
+    return each(tiles, strapped, at_entry).transform([&] { return std::move(bands); });
 }
 
 auto side_bands(const std::vector<Tile>& tiles, std::span<const shading_ornament_choice> levels = {}) -> std::expected<std::vector<Band>, field_made> {
@@ -729,21 +723,21 @@ auto side_bands(const std::vector<Tile>& tiles, std::span<const shading_ornament
     });
 }
 
-auto join_bands(const std::vector<Tile>& tiles, const Panel& panel) -> std::expected<std::vector<Band>, field_made> {
-    const auto sides = sides_of(tiles);
+auto join_bands(const Panel& panel) -> std::expected<std::vector<Band>, field_made> {
+    const auto sides = sides_of(panel.tiles);
     const auto drawn = [&](const shading_ornament_join& join) {
         const bool sound = join.from < sides.size() && join.to < sides.size() && join.from != join.to && sides[join.from].tile == sides[join.to].tile;
         return require(sound, refusal(shading_ornament_reason_join)).transform([&] {
             return Band{.row = banded(still(sides[join.from].line.middle()), still(sides[join.to].line.middle()), join.bulge, join.choice), .stated = double{join.level}};
         });
     };
-    return traverse(borrowed(panel.design.joins.first, panel.design.joins.count), drawn, at_entry).transform([&](const auto& bands) { return spread_bands(bands, panel); });
+    return traverse(borrowed(panel.design.joins), drawn, at_entry).transform([&](const auto& bands) { return spread_bands(bands, panel); });
 }
 
 auto arc_bands(const Panel& panel) -> std::vector<Band> {
-    const auto drawn = mapped(borrowed(panel.design.arcs.first, panel.design.arcs.count), [](const shading_ornament_arc& arc) static {
+    const auto drawn = mapped(borrowed(panel.design.arcs), [](const shading_ornament_arc& arc) static {
         const bool own = arc.widths.x == 0.0F && arc.widths.y == 0.0F;
-        return Band{.row = banded(still(placed(arc.from), own ? 1.0F : arc.widths.x), still(placed(arc.to), own ? 1.0F : arc.widths.y), arc.bulge)};
+        return Band{.row = banded(still(simd_double(arc.from), own ? 1.0F : arc.widths.x), still(simd_double(arc.to), own ? 1.0F : arc.widths.y), arc.bulge)};
     });
     return spread_bands(drawn, panel);
 }
@@ -756,7 +750,7 @@ auto dots(const std::vector<Tile>& tiles) -> std::vector<Band> {
     });
 }
 
-auto bands_of(const std::vector<Tile>& listed, const std::vector<Tile>& spread, const Panel& panel, simd_double2 angle) -> std::expected<std::vector<Band>, field_made> {
+auto bands_of(const std::vector<Tile>& spread, const Panel& panel, simd_double2 angle) -> std::expected<std::vector<Band>, field_made> {
     const auto strapped = [&] {
         const auto rim = panel.lattice().repeats() && panel.choices().empty() ? open_sides(spread, panel.lattice()) : std::vector<Tile_side>{};
         return rim.empty() ? strap_bands(spread, angle, double{panel.design.split}) : std::unexpected{refusal(shading_ornament_reason_open, rim.front().tile, rim.front().index)};
@@ -765,11 +759,11 @@ auto bands_of(const std::vector<Tile>& listed, const std::vector<Tile>& spread, 
     case shading_ornament_form_sides:
         return side_bands(spread);
     case shading_ornament_form_midpoints:
-        return side_bands(spread, borrowed(panel.design.choices.first, panel.design.choices.count));
+        return side_bands(spread, borrowed(panel.design.choices));
     case shading_ornament_form_contact:
         return strapped();
     case shading_ornament_form_joins:
-        return join_bands(listed, panel);
+        return join_bands(panel);
     case shading_ornament_form_drawn:
         return panel.design.arcs.count > 0U ? arc_bands(panel) : dots(spread);
     }
@@ -801,12 +795,13 @@ auto parted(const std::vector<Band>& bands, const Lattice& lattice, simd_double2
             const Band other = homed[spot.item].moved({.glide = lattice.offset(spot.step)});
             const auto sliding = [&](simd_double2 place) {
                 const shading_ornament_end held = band.side.sense > 0.0 ? met(band.side, other.side) : met(other.side, band.side);
-                const bool slid = band.side.sense * other.side.sense < 0.0 && simd_distance(placed(shading_ornament_place(held, packed(angle))), place) < seam;
+                const bool slid = band.side.sense * other.side.sense < 0.0 && simd_distance(simd_double(shading_ornament_place(held, simd_float(angle))), place) < seam;
                 return slid ? held : still(place);
             };
             const auto within = [](const Crossed& at) static { return at.first > seam && at.first < 1.0 - seam && at.second > -seam && at.second < 1.0 + seam; };
-            cuts.append_range(
-                crossings(curve, other.curve(angle)).span() | std::views::filter(within) | std::views::transform([&](const Crossed& at) { return Cut{.share = at.first, .end = sliding(at.place)}; }));
+            cuts.append_range(crossings(curve, other.curve(angle)) | std::views::join | std::views::filter(within) | std::views::transform([&](const Crossed& at) {
+                return Cut{.share = at.first, .end = sliding(at.place)};
+            }));
         });
         std::ranges::stable_sort(cuts, {}, &Cut::share);
         parts.append_range(
@@ -883,19 +878,11 @@ auto joined(std::vector<Band> bands, const Lattice& lattice, simd_double2 angle)
             const std::size_t mate = net.mates[tip];
             const simd_double2 halving = mate == unmated ? simd_double2{} : net.away(tip) + net.away(mate);
             shading_ornament_end& end = net.end(tip);
-            end.inward = slides(end) ? end.inward : packed(unit(halving));
+            end.inward = slides(end) ? end.inward : simd_float(unit(halving));
             end.joint = simd_length(halving) > 1e-3 ? shading_ornament_joint_mitered : mate != unmated ? shading_ornament_joint_straight : shading_ornament_joint_round;
         });
     });
     return net;
-}
-
-template <typename State, typename Next>
-auto follow(State first, Next next) -> void {
-    std::optional<State> current{std::move(first)};
-    while (current) {
-        current = std::invoke(next, *current);
-    }
 }
 
 auto stranded(Net net) -> Net {
@@ -907,13 +894,14 @@ auto stranded(Net net) -> Net {
             return mate == unmated || mate / 2UZ == first || walk.second > net.bands.size() ? std::nullopt : std::optional{std::pair{mate ^ 1UZ, walk.second + 1UZ}};
         }).first;
         const std::uint32_t strand = strands++;
-        follow(std::pair{net.mates[start] == unmated ? start : 2UZ * first, 0UZ}, [&](std::pair<std::size_t, std::size_t> walk) -> std::optional<std::pair<std::size_t, std::size_t>> {
-            net.bands[walk.first / 2UZ].row.strand = strand;
-            net.end(walk.first).passed = static_cast<float>(walk.second);
-            net.end(walk.first ^ 1UZ).passed = static_cast<float>(walk.second + 1UZ);
-            passed[walk.first / 2UZ] = true;
-            const std::size_t mate = net.mates[walk.first ^ 1UZ];
-            return mate == unmated || passed[mate / 2UZ] ? std::nullopt : std::optional{std::pair{mate, walk.second + 1UZ}};
+        data::outcomes::walk(std::pair{net.mates[start] == unmated ? start : 2UZ * first, 0UZ}, [&](const auto& step) {
+            const auto [tip, distance] = step;
+            net.bands[tip / 2UZ].row.strand = strand;
+            net.end(tip).passed = static_cast<float>(distance);
+            net.end(tip ^ 1UZ).passed = static_cast<float>(distance + 1UZ);
+            passed[tip / 2UZ] = true;
+            const auto mate = net.mates[tip ^ 1UZ];
+            return mate == unmated || passed[mate / 2UZ] ? std::nullopt : std::optional{std::pair{mate, distance + 1UZ}};
         });
     });
     return net;
@@ -921,7 +909,7 @@ auto stranded(Net net) -> Net {
 
 auto leveled(Net net) -> Net {
     std::vector<double> levels(net.mates.size());
-    const auto crossed = [&](const auto& node) { return net.crosses(node); };
+    auto crossing_nodes = net.nodes | std::views::filter([&](const auto& node) { return net.crosses(node); });
     const auto stated = [&](std::size_t tip) { return net.bands[tip / 2UZ].stated; };
     const auto next = [&](std::size_t tip) -> std::optional<std::size_t> {
         const std::size_t reached = iterate(tip ^ 1UZ, [&](std::size_t far) -> std::optional<std::size_t> {
@@ -932,21 +920,18 @@ auto leveled(Net net) -> Net {
     };
     const auto raised = [&](std::size_t start) {
         std::vector<std::pair<std::size_t, double>> waiting{{start, 1.0}};
-        follow(0UZ, [&](std::size_t place) -> std::optional<std::size_t> {
-            const auto visited = [&] {
-                const auto [tip, level] = waiting[place];
-                net.clashes += levels[tip] * level < 0.0 && stated(tip) == 0.0 ? 1UZ : 0UZ;
-                std::ranges::for_each(net.nodes[net.node_of[tip]] | std::views::take(levels[tip] == 0.0 ? 4 : 0), [&](std::size_t end) {
-                    levels[end] = end == tip || end == net.mates[tip] ? level : -level;
-                    waiting.append_range(next(end).transform([&](std::size_t far) { return std::pair{far, -levels[end]}; }));
-                });
-                return place + 1UZ;
-            };
-            return place == waiting.size() ? std::nullopt : std::optional{visited()};
+        data::outcomes::walk(0UZ, [&](std::size_t place) {
+            const auto [tip, level] = waiting[place];
+            net.clashes += levels[tip] * level < 0.0 && stated(tip) == 0.0 ? 1UZ : 0UZ;
+            std::ranges::for_each(net.nodes[net.node_of[tip]] | std::views::take(levels[tip] == 0.0 ? 4 : 0), [&](std::size_t end) {
+                levels[end] = end == tip || end == net.mates[tip] ? level : -level;
+                waiting.append_range(next(end).transform([&](std::size_t far) { return std::pair{far, -levels[end]}; }));
+            });
+            return place + 1UZ == waiting.size() ? std::nullopt : std::optional{place + 1UZ};
         });
     };
-    std::ranges::for_each(net.nodes | std::views::filter(crossed) | std::views::join, [&](std::size_t tip) { levels[tip] = stated(tip); });
-    std::ranges::for_each(net.nodes | std::views::filter(crossed), [&](const auto& node) {
+    std::ranges::for_each(crossing_nodes | std::views::join, [&](std::size_t tip) { levels[tip] = stated(tip); });
+    std::ranges::for_each(crossing_nodes, [&](const auto& node) {
         const auto lead = std::ranges::find_if(node, [&](std::size_t tip) { return tip % 2UZ == 0UZ && net.bands[tip / 2UZ].side.sense > 0.0 && !slides(net.end(tip)); });
         const std::size_t first = lead == node.end() ? node.front() : *lead;
         std::ranges::for_each(std::views::repeat(first, levels[first] == 0.0 ? 1 : 0), raised);
@@ -959,7 +944,7 @@ auto freed(Net net) -> Net {
     const auto lengths = mapped(net.curves, &Curve::length);
     auto ways = mapped(net.tips(), [&](std::size_t tip) { return net.nodes[net.node_of[tip]].size() > 2UZ ? 0.0 : endless; });
     std::ranges::for_each(net.tips() | std::views::filter([&](std::size_t tip) { return ways[tip] == 0.0; }), [&](std::size_t start) {
-        follow(std::pair{start, 0.0}, [&](std::pair<std::size_t, double> state) -> std::optional<std::pair<std::size_t, double>> {
+        data::outcomes::walk(std::pair{start, 0.0}, [&](const auto& state) {
             const std::size_t far = state.first ^ 1UZ;
             const double next = state.second + lengths[state.first / 2UZ];
             const std::size_t mate = net.mates[far];
@@ -968,9 +953,9 @@ auto freed(Net net) -> Net {
             return mate != unmated && next < ways[mate] ? std::optional{std::pair{mate, next}} : std::nullopt;
         });
     });
-    const auto free = mapped(net.tips(), [&](std::size_t tip) { return ways[tip] / net.bending.scale(net.curve(tip).from); });
-    const double longest = greatest(free, seam, [](double way) static { return std::isfinite(way) ? way : 0.0; });
-    std::ranges::for_each(net.tips(), [&](std::size_t tip) { net.end(tip).freedom = static_cast<float>(std::min(free[tip] / longest, 1.0)); });
+    std::ranges::for_each(net.tips(), [&](std::size_t tip) { ways[tip] /= net.bending.scale(net.curve(tip).from); });
+    const double longest = greatest(ways, seam, [](double way) static { return std::isfinite(way) ? way : 0.0; });
+    std::ranges::for_each(net.tips(), [&](std::size_t tip) { net.end(tip).freedom = static_cast<float>(std::min(ways[tip] / longest, 1.0)); });
     return net;
 }
 
@@ -978,22 +963,17 @@ auto woven(const std::vector<Band>& bands, const Lattice& lattice, simd_double2 
     const simd_double2 along = lattice.step(0UZ);
     const simd_double2 up = lattice.step(1UZ);
     const std::array offsets{simd_double2{}, along, up, along + up};
-    const std::array own{along, up};
-    const std::array doubled{2.0 * along, 2.0 * up};
-    const std::vector tried = lattice.repeats() ? std::vector{own, std::array{along + up, up - along}, std::array{doubled[0], up}, std::array{along, doubled[1]}, doubled} : std::vector{own, doubled};
-    const auto made = [&](std::size_t index) {
-        const Lattice wide = Lattice::of(tried[index][0], tried[index][1]);
+    const std::array wider{Lattice::of(along + up, up - along), Lattice::of(2.0 * along, up), Lattice::of(along, 2.0 * up), Lattice::of(2.0 * along, 2.0 * up)};
+    const auto made = [&](const Lattice& wide) {
         const auto copies = firsts(offsets, [&](simd_double2 held, simd_double2 next) { return wide.apart(held, next).has_value(); });
         const auto copied = gathered(copies, [&](simd_double2 offset) { return bands | std::views::transform([=](const Band& band) { return band.moved({.glide = offset}); }); });
         return leveled(stranded(joined(distinct(parted(copied, wide, angle), wide, angle, merged), wide, angle)));
     };
-    Net first = made(0UZ);
-    const std::size_t most = first.clashes == 0UZ || (lattice.open[0] && lattice.open[1]) ? 1UZ : tried.size();
-    auto best = iterate(std::pair{1UZ, std::optional<Net>{}}, [&](std::pair<std::size_t, std::optional<Net>> state) -> std::optional<std::pair<std::size_t, std::optional<Net>>> {
-        const auto [index, held] = std::move(state);
-        return index >= most || (held && held->clashes == 0UZ) ? std::nullopt : std::optional{std::pair{index + 1UZ, std::optional{made(index)}}};
-    }).second;
-    return best && best->clashes == 0UZ ? std::move(*best) : std::move(first);
+    const auto choices = std::span{wider}.last(lattice.repeats() ? wider.size() : lattice.open[0] && lattice.open[1] ? 0UZ : 1UZ);
+    return std::ranges::fold_left(choices, made(lattice), [&](Net best, const Lattice& wide) {
+        const auto choose = [&](Net candidate) { return candidate.clashes == 0UZ ? std::move(candidate) : std::move(best); };
+        return best.clashes == 0UZ ? std::move(best) : choose(made(wide));
+    });
 }
 
 // --- [PIECES]
@@ -1040,19 +1020,23 @@ auto walks(const Net& net) -> std::vector<Walked> {
 
 auto pieced(Net net) -> Net {
     constexpr double least = 1e-9;
-    const auto found = walks(net);
+    auto found = walks(net);
     const auto encloses = [](const Walked& walk) static { return walk.area > least; };
     const auto owned = [&](const Edge_walked& edge, std::size_t piece, simd_int2 step) {
         shading_ornament_band& row = net.bands[edge.tip / 2UZ].row;
         (edge.tip % 2UZ == 0UZ ? row.left : row.right) = worded(piece, step);
     };
-    const auto shifted = [](const std::vector<Curve>& ring, simd_double2 offset) static { return mapped(ring, [=](const Curve& side) { return side.moved(offset); }); };
-    std::ranges::for_each(found | std::views::filter(encloses), [&](const Walked& walk) {
+    const auto add_ring = [](Piece& piece, Walked& walk, simd_double2 offset) static {
+        std::ranges::transform(walk.ring, walk.ring.begin(), [=](const Curve& side) { return side.moved(offset); });
+        piece.rings.push_back(std::move(walk.ring));
+    };
+    std::ranges::for_each(found | std::views::filter(encloses), [&](Walked& walk) {
         const simd_double2 home = net.lattice.homed(walk.middle) - walk.middle;
         std::ranges::for_each(walk.edges, [&](const Edge_walked& edge) { owned(edge, net.pieces.size(), net.lattice.apart(-home - edge.shift, {}).value_or(simd_int2{})); });
         const auto told = walk.edges | std::views::transform([&](const Edge_walked& edge) { return net.bands[edge.tip / 2UZ].kinds[edge.tip % 2UZ]; });
         const auto kind = std::ranges::find_if(told, [](const auto& held) static { return held.has_value(); });
-        net.pieces.push_back({.rings = {shifted(walk.ring, home)}, .area = walk.area, .middle = walk.middle + home, .kind = kind == told.end() ? std::nullopt : *kind});
+        net.pieces.push_back({.rings = {}, .area = walk.area, .middle = walk.middle + home, .kind = kind == told.end() ? std::nullopt : *kind});
+        add_ring(net.pieces.back(), walk, home);
     });
     const std::size_t closed = net.pieces.size();
     const double ground = std::abs(net.lattice.area()) - summed(net.pieces, &Piece::area);
@@ -1060,12 +1044,10 @@ auto pieced(Net net) -> Net {
         net.pieces, 0.0, [](const Piece& piece) static { return greatest(piece.rings.front(), 0.0, [&](const Curve& side) { return simd_distance(side.from, piece.middle) + 0.5 * side.length(); }); });
     const auto middles =
         Spots::of(net.pieces | std::views::take(closed) | std::views::transform(&Piece::middle), net.lattice, 2.0 * widest + simd_length(net.lattice.along) + simd_length(net.lattice.up));
-    std::ranges::for_each(found | std::views::filter(std::not_fn(encloses)), [&](const Walked& walk) {
+    std::ranges::for_each(found | std::views::filter(std::not_fn(encloses)), [&](Walked& walk) {
         const Curve& edge = walk.ring.front();
         const simd_double2 inside = edge.middle() + 10.0 * seam * beside(unit(edge.way()));
-        const auto held = middles.near(inside, widest + seam)
-                          | std::views::filter([&](const Spot& spot) { return holds(net.pieces[spot.item], inside - net.lattice.offset(spot.step)); })
-                          | std::ranges::to<std::vector>();
+        auto held = middles.near(inside, widest + seam) | std::views::filter([&](const Spot& spot) { return holds(net.pieces[spot.item], inside - net.lattice.offset(spot.step)); });
         const auto around = std::ranges::min_element(held, {}, [&](const Spot& spot) { return net.pieces[spot.item].area; });
         const bool enclosed_by = around != held.end();
         const bool running = !enclosed_by && net.lattice.repeats();
@@ -1074,8 +1056,7 @@ auto pieced(Net net) -> Net {
             const simd_int2 apart = net.lattice.apart({}, own.shift).value_or(simd_int2{});
             owned(own, enclosed_by ? around->item : running ? closed : std::size_t{shading_ornament_no_piece}, enclosed_by ? around->step + apart : simd_int2{});
         });
-        std::ranges::for_each(
-            std::ranges::subrange(around, held.end()) | std::views::take(1), [&](const Spot& own) { net.pieces[own.item].rings.push_back(shifted(walk.ring, -net.lattice.offset(own.step))); });
+        std::ranges::for_each(borrowed(around, held.end()), [&](const Spot& own) { add_ring(net.pieces[own.item], walk, -net.lattice.offset(own.step)); });
     });
 
     struct Shape {
@@ -1089,13 +1070,14 @@ auto pieced(Net net) -> Net {
     };
     const auto alike = [](const Shape& first, const Shape& second) static { return first.corners == second.corners && std::abs(first.area - second.area) < 1e-3; };
     std::ranges::for_each(net.pieces | std::views::filter([](const Piece& piece) static { return !piece.rings.empty(); }), [](Piece& piece) static { piece.area = summed(piece.rings, enclosed); });
-    const auto every = mapped(net.pieces, shape_of);
-    auto sorted = every;
+    auto sorted = mapped(net.pieces, shape_of);
     std::ranges::stable_sort(sorted, std::ranges::greater{}, &Shape::area);
     const auto shapes = firsts(sorted, alike);
-    std::ranges::for_each(std::views::indices(net.pieces.size()), [&](std::size_t index) {
-        const auto shape = std::ranges::find_if(shapes, [&](const Shape& held) { return alike(held, every[index]); });
-        net.pieces[index].kind = net.pieces[index].kind.value_or(static_cast<std::uint32_t>(std::ranges::distance(shapes.begin(), shape)));
+    std::ranges::for_each(net.pieces, [&](Piece& piece) {
+        piece.kind = piece.kind.or_else([&] {
+            const auto shape = std::ranges::find_if(shapes, [&, wanted = shape_of(piece)](const Shape& held) { return alike(held, wanted); });
+            return std::optional{static_cast<std::uint32_t>(std::ranges::distance(shapes.begin(), shape))};
+        });
     });
     return net;
 }
@@ -1110,42 +1092,36 @@ struct Buckets {
     std::vector<std::uint32_t> entries;
 };
 
-auto angles_of(const Made& made) -> Bounded<simd_double2, 5> {
-    const double own = std::atan2(made.net.angle.y, made.net.angle.x);
-    const auto [least, most] = made.contact;
-    return most > least ? Bounded<simd_double2, 5>::of(bearing(least), bearing(0.5 * (least + own)), bearing(own), bearing(0.5 * (own + most)), bearing(most))
-                        : Bounded<simd_double2, 5>::of(bearing(own));
-}
-
 auto pointed(const Net& net, std::span<const simd_double2> angles) -> double {
     constexpr double bluntest = 0.125;
     const auto sharp = [&](std::size_t tip) { return net.end(tip).joint == shading_ornament_joint_mitered; };
     return greatest(net.tips() | std::views::filter(sharp), 1.0, [&](std::size_t tip) {
-        return greatest(angles, 1.0, [&](simd_double2 angle) { return 1.0 / std::max(std::abs(wedge(net.curve(tip, angle).leaving(), placed(net.end(tip).inward))), bluntest); });
+        return greatest(angles, 1.0, [&](simd_double2 angle) { return 1.0 / std::max(std::abs(wedge(net.curve(tip, angle).leaving(), simd_double(net.end(tip).inward))), bluntest); });
     });
 }
 
-auto bucketed(const Net& net, std::span<const simd_double2> angles, double reach, double strayed) -> Buckets {
+template <std::size_t N>
+auto bucketed(const Net& net, const std::array<simd_double2, N>& angles, double reach, double strayed) -> Buckets {
     struct Held {
-        Bounded<Curve, 5> curves;
+        std::array<Curve, N> curves;
         double slack;
         double reach;
     };
 
     const Lattice& lattice = net.lattice;
     const auto held = mapped(net.bands, [&](const Band& band) {
-        Bounded<Curve, 5> curves{.count = angles.size()};
-        std::ranges::transform(angles, curves.items.begin(), [&](simd_double2 angle) { return band.curve(angle); });
+        std::array<Curve, N> curves{};
+        std::ranges::transform(angles, curves.begin(), [&](simd_double2 angle) { return band.curve(angle); });
         const auto moved = [](const Curve& first, const Curve& second) static { return 0.5 * std::max(simd_distance(first.from, second.from), simd_distance(first.to, second.to)); };
-        const double slack = std::ranges::fold_left(curves.span() | std::views::pairwise_transform(moved), 0.0, std::ranges::max);
-        const Curve& own = curves.items[angles.size() / 2UZ];
+        const double slack = std::ranges::fold_left(curves | std::views::pairwise_transform(moved), 0.0, std::ranges::max);
+        const Curve& own = curves[N / 2UZ];
         return Held{.curves = curves, .slack = slack, .reach = reach * std::max(net.bending.scale(own.from), net.bending.scale(own.to))};
     });
-    const auto middles = mapped(held, [&](const Held& band) { return band.curves.items[angles.size() / 2UZ].middle(); });
+    const auto middles = mapped(held, [](const Held& band) static { return band.curves[N / 2UZ].middle(); });
     const double wide = greatest(std::views::indices(held.size()), 0.0, [&](std::size_t band) {
-        return held[band].slack + greatest(held[band].curves.span(), 0.0, [&](const Curve& curve) { return simd_distance(curve.middle(), middles[band]) + 0.5 * curve.length(); });
+        return held[band].slack + greatest(held[band].curves, 0.0, [&](const Curve& curve) { return simd_distance(curve.middle(), middles[band]) + 0.5 * curve.length(); });
     });
-    const auto bounds = std::ranges::fold_left(held | std::views::transform([](const Held& band) static { return band.curves.span(); }) | std::views::join,
+    const auto bounds = std::ranges::fold_left(held | std::views::transform(&Held::curves) | std::views::join,
         std::array{simd_make_double2(endless, endless), simd_make_double2(-endless, -endless)},
         [&](std::array<simd_double2, 2> limits, const Curve& curve) {
             return std::ranges::fold_left(std::array{curve.from, curve.middle(), curve.to}, limits, [&](std::array<simd_double2, 2> kept, simd_double2 place) {
@@ -1163,12 +1139,14 @@ auto bucketed(const Net& net, std::span<const simd_double2> angles, double reach
     const auto spots = Spots::of(middles, lattice, reach + wide + 2.0 * radius + simd_length(lattice.along) + simd_length(lattice.up));
     const auto distances = [&](const Spot& spot, simd_double2 middle) {
         const Held& band = held[spot.item];
-        const auto [nearest, farthest] =
-            std::ranges::minmax(band.curves.span() | std::views::transform([&](const Curve& curve) { return curve.distance(middle - (spot.place - middles[spot.item])); }));
+        const auto place = middle - (spot.place - middles[spot.item]);
+        const auto [nearest, farthest] = std::ranges::minmax(band.curves | std::views::transform([&](const Curve& curve) { return curve.distance(place); }));
         return std::pair{nearest - band.slack, farthest + band.slack};
     };
     Buckets made{.low = low, .span = span, .side = side, .buckets = {}, .entries = {}};
-    std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t bucket) {
+    const auto buckets = std::views::indices(side * side);
+    made.buckets.reserve(buckets.size());
+    std::ranges::for_each(buckets, [&](std::uint32_t bucket) {
         const simd_double2 share = low + (simd_double(simd_make_uint2(bucket % side, bucket / side)) + 0.5) * span / side;
         const simd_double2 middle = share.x * lattice.along + share.y * lattice.up;
         const auto nearest = [&](double held_within) {
@@ -1206,7 +1184,9 @@ auto meeting(const Net& net, const std::vector<std::size_t>& node) -> simd_doubl
         blunt || count > 2UZ ? std::ranges::fold_left(std::views::indices(count), 0.0, shared) : 0.0, net.crosses(node) ? width(node[0]) / std::max(std::abs(std::sin(turn(0UZ))), flattest) : 0.0);
 }
 
-auto written(const Made& made, const shading_ornament_design& design, const shading_ornament_strap& strap) -> std::vector<std::byte> {
+auto written(const Made& made, const field_ornament& ornament, std::optional<std::byte&> block) -> field_made {
+    const auto& design = ornament.design;
+    const auto& strap = ornament.strap;
     const Net& net = made.net;
     const auto eased = [](double share) static { return share * share * (3.0 - 2.0 * share); };
     const simd_double2 lengths = std::ranges::fold_left(std::views::indices(net.bands.size()), simd_double2{}, [&](simd_double2 sum, std::size_t index) {
@@ -1214,9 +1194,7 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
         const auto weight = [&](const shading_ornament_end& end) { return simd_make_double2(double{end.width}, double{end.width} * eased(double{end.freedom})); };
         return sum + 0.5 * net.curves[index].length() * (weight(band.row.from) + weight(band.row.to));
     }) / static_cast<double>(made.choices);
-    const simd_double2 meetings = std::ranges::fold_left(net.nodes, simd_double2{}, [&](simd_double2 sum, const auto& node) { return sum + meeting(net, node); });
     const double widest = greatest(net.tips(), 1.0, [&](std::size_t tip) { return double{net.end(tip).width}; });
-    const auto angles = angles_of(made);
     const double strayed = std::numbers::sqrt2 * double{shading_ornament_farthest_stray} * double{strap.stray};
     const double half_step = 0.5 * (simd_length(net.lattice.along) + simd_length(net.lattice.up));
     const bool closed = !net.pieces.empty() && made.contact[1] <= made.contact[0] && std::ranges::none_of(net.pieces, [](const Piece& piece) static { return piece.area < 0.0; });
@@ -1227,63 +1205,81 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
     const bool round = net.bending.radius > 0.0;
     const double spread = round ? over_scale(std::identity{}) : std::abs(net.lattice.area());
     const double finest = 0.5 * spread / std::max(lengths.x, seam);
-    const Buckets held = bucketed(net, angles.span(), half_width * pointed(net, angles.span()) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0), strayed);
-    const double area = round ? spread : spread * held.span.x * held.span.y;
-    const double met_area = round ? over_scale([](double share) static { return share * share; }) : area;
-    const auto pieces =
-        mapped(net.pieces, [](const Piece& piece) static { return shading_ornament_piece{.middle = packed(piece.middle), .area = static_cast<float>(piece.area), .kind = piece.kind.value_or(0U)}; });
-    const auto kinds = std::ranges::fold_left(pieces, Vector3{}, [](Vector3 sum, const shading_ornament_piece& piece) static {
-        const double kind = piece.kind;
-        return sum + std::abs(double{piece.area}) * Vector3{.x = kind, .y = kind * kind, .z = 1.0};
+    const auto buckets = [&](const auto& angles) {
+        return bucketed(net, angles, half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0), strayed);
+    };
+    const double own = std::atan2(net.angle.y, net.angle.x);
+    const auto [least, most] = made.contact;
+    const Buckets held = most > least ? buckets(std::array{bearing(least), bearing(0.5 * (least + own)), bearing(own), bearing(0.5 * (own + most)), bearing(most)}) : buckets(std::array{bearing(own)});
+    const auto entries = sizeof(shading_ornament_rows) + std::span{held.buckets}.size_bytes();
+    const auto bands = entries + std::span{held.entries}.size_bytes();
+    const auto first_piece = bands + net.bands.size() * sizeof(shading_ornament_band);
+    const auto length = first_piece + net.pieces.size() * sizeof(shading_ornament_piece);
+    std::ranges::for_each(block, [&](std::byte& first) {
+        const auto room = borrowed(&first, length);
+        const simd_double2 meetings = std::ranges::fold_left(net.nodes, simd_double2{}, [&](simd_double2 sum, const auto& node) { return sum + meeting(net, node); });
+        const double area = round ? spread : spread * held.span.x * held.span.y;
+        const double met_area = round ? over_scale([](double share) static { return share * share; }) : area;
+        const auto pieces = net.pieces | std::views::transform([](const Piece& piece) static {
+            return shading_ornament_piece{.middle = simd_float(piece.middle), .area = static_cast<float>(piece.area), .kind = piece.kind.value_or(0U)};
+        });
+        const auto kinds = std::ranges::fold_left(pieces, Vector3{}, [](Vector3 sum, const shading_ornament_piece& piece) static {
+            const double kind = piece.kind;
+            return sum + std::abs(double{piece.area}) * Vector3{.x = kind, .y = kind * kind, .z = 1.0};
+        });
+        const shading_ornament_rows rows{
+            .along = simd_float(net.lattice.along),
+            .up = simd_float(net.lattice.up),
+            .low = simd_float(held.low),
+            .span = simd_float(held.span),
+            .open = (net.lattice.open[0] ? 1U : 0U) | (net.lattice.open[1] ? 2U : 0U),
+            .side = held.side,
+            .entries = static_cast<std::uint32_t>(entries),
+            .bands = static_cast<std::uint32_t>(bands),
+            .pieces = static_cast<std::uint32_t>(first_piece),
+            .choices = made.choices,
+            .second = made.choices > 1U ? design.second : 0U,
+            .choosing = design.choosing,
+            .contact = {static_cast<float>(made.contact[0]), static_cast<float>(made.contact[1])},
+            .length = static_cast<float>(lengths.x / area),
+            .freed = static_cast<float>(lengths.y / area),
+            .overlap = static_cast<float>(meetings.x / made.choices / met_area),
+            .crossings = static_cast<float>(meetings.y / made.choices / met_area),
+            .kinds = simd_float(kinds.xy() / std::max(kinds.z, std::numeric_limits<double>::min())),
+            .farthest = static_cast<float>(farthest),
+            .radius = static_cast<float>(net.bending.radius),
+            .least = static_cast<float>(net.bending.least)
+        };
+        const auto store = [&](std::size_t offset, const auto& list) {
+            std::ranges::for_each(std::views::enumerate(list), [&](const auto& entry) {
+                const auto& [index, row] = entry;
+                const auto at = offset + static_cast<std::size_t>(index) * sizeof(row);
+                std::ranges::copy(std::as_bytes(std::span{&row, 1UZ}), room.subspan(at).begin());
+            });
+        };
+        std::ranges::copy(std::as_bytes(std::span{&rows, 1UZ}), room.begin());
+        std::ranges::copy(std::as_bytes(std::span{held.buckets}), room.subspan(sizeof(rows)).begin());
+        std::ranges::copy(std::as_bytes(std::span{held.entries}), room.subspan(entries).begin());
+        store(bands, net.bands | std::views::transform(&Band::row));
+        store(first_piece, pieces);
     });
-    std::vector<std::byte> bytes(sizeof(shading_ornament_rows));
-    bytes.append_range(std::as_bytes(std::span{held.buckets}));
-    const auto stored = [&](const auto& list) {
-        const std::size_t first = bytes.size();
-        bytes.append_range(std::as_bytes(std::span{list}));
-        return static_cast<std::uint32_t>(first);
-    };
-    const shading_ornament_rows rows{
-        .along = packed(net.lattice.along),
-        .up = packed(net.lattice.up),
-        .low = packed(held.low),
-        .span = packed(held.span),
-        .open = (net.lattice.open[0] ? 1U : 0U) | (net.lattice.open[1] ? 2U : 0U),
-        .side = held.side,
-        .entries = stored(held.entries),
-        .bands = stored(mapped(net.bands, &Band::row)),
-        .pieces = stored(pieces),
-        .choices = made.choices,
-        .second = made.choices > 1U ? design.second : 0U,
-        .choosing = design.choosing,
-        .contact = {static_cast<float>(made.contact[0]), static_cast<float>(made.contact[1])},
-        .length = static_cast<float>(lengths.x / area),
-        .freed = static_cast<float>(lengths.y / area),
-        .overlap = static_cast<float>(meetings.x / made.choices / met_area),
-        .crossings = static_cast<float>(meetings.y / made.choices / met_area),
-        .kinds = packed(kinds.xy() / std::max(kinds.z, std::numeric_limits<double>::min())),
-        .farthest = static_cast<float>(farthest),
-        .radius = static_cast<float>(net.bending.radius),
-        .least = static_cast<float>(net.bending.least)
-    };
-    std::ranges::copy(std::as_bytes(std::span{&rows, 1UZ}), bytes.begin());
-    return bytes;
+    return made_in(length, 1U);
 }
 
 auto outlined(const Net& net, shading_ornament_cell& cell) -> field_made {
     const auto ringed = [&](std::size_t piece, std::size_t number) {
         const std::vector<Curve>& ring = net.pieces[piece].rings[number];
-        const auto turning = [&](std::size_t index) {
+        const auto turning = [&ring](std::size_t index) {
             const Curve& before = ring[(index + ring.size() - 1UZ) % ring.size()];
             return before.bulge != 0.0 || ring[index].bulge != 0.0 || simd_dot(unit(before.way()), unit(ring[index].way())) < 1.0 - 1e-8;
         };
-        return mapped(std::views::indices(ring.size()) | std::views::filter(turning), [&](std::size_t index) {
+        return std::views::indices(ring.size()) | std::views::filter(turning) | std::views::transform([&ring, piece, number, kind = net.pieces[piece].kind.value_or(0U)](std::size_t index) {
             return shading_ornament_cell_corner{
-                .place = packed(ring[index].from),
+                .place = simd_float(ring[index].from),
                 .bulge = static_cast<float>(ring[index].bulge),
                 .piece = static_cast<std::uint32_t>(piece),
                 .ring = static_cast<std::uint32_t>(number),
-                .kind = net.pieces[piece].kind.value_or(0U)
+                .kind = kind
             };
         });
     };
@@ -1294,8 +1290,8 @@ auto outlined(const Net& net, shading_ornament_cell& cell) -> field_made {
     const bool fits = room.size() >= corners.size();
     std::ranges::copy(corners | std::views::take(fits ? std::ranges::ssize(corners) : 0), room.begin());
     cell.count = corners.size();
-    cell.along = packed(net.lattice.step(0UZ));
-    cell.up = packed(net.lattice.step(1UZ));
+    cell.along = simd_float(net.lattice.step(0UZ));
+    cell.up = simd_float(net.lattice.step(1UZ));
     return fits || cell.corners == nullptr ? made_in(corners.size() * sizeof(shading_ornament_cell_corner), static_cast<std::uint32_t>(corners.size())) : refusal(shading_ornament_reason_space);
 }
 
@@ -1304,11 +1300,12 @@ auto outlined(const Net& net, shading_ornament_cell& cell) -> field_made {
 auto reached(const std::vector<Tile>& tiles, const Lattice& lattice, const shading_ornament_design& design, const Net& net, double contact) -> std::array<double, 2> {
     constexpr double parts = 8.0;
     const auto count = [&](double angle) {
-        return strap_bands(tiles, bearing(angle), double{design.split}).transform([&](const std::vector<Band>& bands) { return parted(bands, lattice, bearing(angle)).size(); }).value_or(0UZ);
+        const auto direction = bearing(angle);
+        return strap_bands(tiles, direction, double{design.split}).transform([&](const std::vector<Band>& bands) { return parted(bands, lattice, direction).size(); }).value_or(0UZ);
     };
     const bool stuck = std::ranges::any_of(net.tips(), [&](std::size_t tip) {
         const shading_ornament_end& end = net.end(tip);
-        return !slides(end) && simd_distance(placed(end.middle), net.bands[tip / 2UZ].side.contact) > seam;
+        return !slides(end) && simd_distance(simd_double(end.middle), net.bands[tip / 2UZ].side.contact) > seam;
     });
     const std::size_t own = stuck ? 0UZ : count(contact);
     const auto far = [&](double give) {
@@ -1325,46 +1322,40 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
     const simd_double2 angle = bearing(contact);
     const bool sliding = design.form == shading_ornament_form_contact;
     const bool joining = design.form == shading_ornament_form_joins;
-    const auto joins = borrowed(design.joins.first, design.joins.count);
+    const auto joins = borrowed(design.joins);
     const std::uint32_t choices = std::ranges::fold_left(joins, 1U, [](std::uint32_t most, const shading_ornament_join& join) static { return std::max(most, join.choice + 1U); });
     const bool varied = joining && design.choosing != shading_ornament_choosing_listed && choices > 1U;
 
-    const auto formed = [&](const Panel& panel, const std::vector<Tile>& listed) {
+    const auto formed = [&](const Panel& panel) {
         const Lattice lattice = panel.lattice();
-        const auto drawn = std::ranges::to<std::vector>(listed | std::views::filter([](const Tile& tile) static { return !tile.corners.empty(); }));
-        const auto spread = spread_tiles(drawn, panel);
-        const auto tiles = panel.round() && sliding ? rounded(spread, listed, panel.bending()) : spread;
-        const auto netted = [&](const std::vector<Band>& held, const Lattice& own) {
-            const auto bands = mapped(held, [&](const Band& band) { return panel.round() && !sliding ? band.bent(panel.bending()) : band; });
-            Net net = woven(bands, own, angle, design.merged != 0U);
-            net.bending = panel.bending();
-            net.bending.least = std::ranges::fold_left(bands | std::views::transform(&Band::rim), endless, std::ranges::min);
-            return freed(std::move(net));
-        };
-        const auto chosen = [&](const std::vector<Band>& held) {
-            Net net = netted(held, Lattice::of({}, {}));
-            std::ranges::for_each(net.nodes | std::views::filter([](const auto& node) static { return node.size() == 1UZ; }) | std::views::join,
-                [&](std::size_t tip) { net.end(tip).joint = shading_ornament_joint_straight; });
-            net.lattice = lattice;
-            return Made{.net = std::move(net), .choices = choices, .contact = {contact, contact}};
-        };
-        const auto fixed = [&](const std::vector<Band>& held) {
-            Net net = pieced(netted(held, lattice));
+        const bool tiled = !joining && !(design.form == shading_ornament_form_drawn && design.arcs.count > 0U);
+        auto spread = tiled ? spread_tiles(panel) : std::vector<Tile>{};
+        const auto bending = panel.bending();
+        const auto tiles = panel.round() && sliding ? rounded(std::move(spread), panel.tiles, bending) : std::move(spread);
+        const auto netted = [&](const std::vector<Band>& bands) {
+            const auto chosen = [&](Net net) {
+                std::ranges::for_each(net.nodes | std::views::filter([](const auto& node) static { return node.size() == 1UZ; }) | std::views::join,
+                    [&](std::size_t tip) { net.end(tip).joint = shading_ornament_joint_straight; });
+                net.lattice = lattice;
+                return net;
+            };
+            Net woven_bands = woven(bands, varied ? Lattice::of({}, {}) : lattice, angle, design.merged != 0U);
+            woven_bands.bending = bending;
+            woven_bands.bending.least = std::ranges::fold_left(bands | std::views::transform(&Band::rim), endless, std::ranges::min);
+            auto free = freed(std::move(woven_bands));
+            auto net = varied ? chosen(std::move(free)) : pieced(std::move(free));
             const std::array<double, 2> range = sliding && design.give.x > 0.0F ? reached(tiles, lattice, design, net, contact) : std::array{contact, contact};
-            return Made{.net = std::move(net), .choices = 1U, .contact = range};
+            return require(!net.bands.empty(), refusal(shading_ornament_reason_empty))
+                .and_then([&] { return require(std::max(net.bands.size(), net.pieces.size()) < shading_ornament_no_piece, refusal(shading_ornament_reason_size)); })
+                .transform([&] { return Made{.net = std::move(net), .choices = varied ? choices : 1U, .contact = range}; });
         };
-        const auto fitted = [](Made made) static {
-            return require(!made.net.bands.empty(), refusal(shading_ornament_reason_empty))
-                .and_then([&] { return require(std::max(made.net.bands.size(), made.net.pieces.size()) < shading_ornament_no_piece, refusal(shading_ornament_reason_size)); })
-                .transform([&] { return std::move(made); });
-        };
-        return bands_of(drawn, tiles, panel, angle).and_then([&](const std::vector<Band>& held) {
-            return require(!held.empty(), refusal(shading_ornament_reason_empty)).and_then([&] { return fitted(varied ? chosen(held) : fixed(held)); });
+        return bands_of(tiles, panel, angle).and_then([&](std::vector<Band> held) {
+            std::ranges::for_each(std::span{held}.first(panel.round() && !sliding ? held.size() : 0UZ), [&](Band& band) { band = band.bent(bending); });
+            return require(!held.empty(), refusal(shading_ornament_reason_empty)).and_then([&] { return netted(held); });
         });
     };
 
-    return (design.courses.length > 0.0F ? std::expected<Listed, field_made>{coursed(design.courses)} : listed_tiles(design)).and_then([&](const Listed& listed) {
-        const Panel panel{.design = design, .along = listed.along, .up = listed.up};
+    return (design.courses.length > 0.0F ? std::expected<Panel, field_made>{coursed(design)} : listed_tiles(design)).and_then([&](const Panel& panel) {
         const auto entries = panel.choices();
         const std::size_t columns = panel.stated()[0];
         const auto unknown = std::ranges::find_if(entries, [&](const shading_ornament_choice& entry) { return joining && entry.choice > choices; });
@@ -1373,7 +1364,7 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
         return require(!aligned && !open, refusal(shading_ornament_reason_steps))
             .and_then([&] { return require(entries.size() % columns == 0UZ, refusal(shading_ornament_reason_choice, entries.size())); })
             .and_then([&] { return require(unknown == entries.end(), refusal(shading_ornament_reason_choice, static_cast<std::size_t>(std::ranges::distance(entries.begin(), unknown)))); })
-            .and_then([&] { return formed(panel, listed.tiles); });
+            .and_then([&] { return formed(panel); });
     });
 }
 
@@ -1396,12 +1387,7 @@ auto shading_ornament_cell_build(const shading_ornament_design* const design, co
 auto field_ornament_made(const void* const record, void* _Nullable const block) noexcept -> field_made {
     field_ornament held{};
     std::ranges::copy(borrowed(static_cast<const std::byte*>(record), sizeof(held)), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
-    return built(held.design, held.strap, [&](const Made& made) {
-        const auto bytes = written(made, held.design, held.strap);
-        const auto room = borrowed(static_cast<std::byte*>(block), bytes.size());
-        std::ranges::copy(bytes | std::views::take(std::ranges::ssize(room)), room.begin());
-        return made_in(bytes.size(), 1U);
-    });
+    return built(held.design, held.strap, [&](const Made& made) { return written(made, held, borrowed(static_cast<std::byte*>(block))); });
 }
 
 #pragma clang assume_nonnull end

@@ -30,7 +30,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -38,9 +37,11 @@
 #include "bench/metric.hxx"
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
+#include "bindings.hxx"
 #include "buffer.hxx"
 #include "compute.hxx"
 #include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.hxx"
@@ -68,7 +69,6 @@ using graphics::scheduling::Group_memory;
 using graphics::scheduling::Mapping;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Queue;
-using graphics::scheduling::role_mask;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Step;
 
@@ -97,32 +97,39 @@ auto settled(const std::invocable auto& submit) -> std::expected<void, std::stri
 
 // --- [RESOURCES]
 
-auto resource_of(id<MTLDevice> device, Extent extent, const Given& given) -> id<MTLResource> _Nullable {
-    return given.content.visit(Overloaded{
-        [&](const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLResource> { return picture_of(device, given.size.value_or(extent), texel); },
-        [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
-            return [device newBufferWithBytes:words.data() length:words.size() * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
-        }
-    });
-}
-
-auto room_for(id<MTLDevice> device, Extent extent, const Work& work) -> id<MTLResource> _Nullable {
+auto with_resources(id<MTLDevice> device, Extent extent, const Work& work, auto run) -> std::expected<bool, std::string> {
+    const std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{work.followed ? graphics_stream_create() : nullptr};
+    const graphics_operation operation{.planner = work.plan.planner, .record = work.plan.record.get(), .stream = stream.get()};
+    const auto allocated = [&](std::uint32_t role, id<MTLResource> object) {
+        return data::outcomes::require(object != nil && (!work.followed || stream), [] static { return std::unexpected{std::string{"Cannot allocate the operation's resources"}}; }).transform([&] {
+            return test::metal::Supplied{.role = role, .object = object};
+        });
+    };
+    const auto input = [&](const Given& given) {
+        return given.content.visit(Overloaded{
+            [&](const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) { return allocated(given.role, picture_of(device, given.size.value_or(extent), texel)); },
+            [&](const std::vector<std::uint32_t>& words) {
+                return allocated(given.role, [device newBufferWithBytes:words.data() length:std::span{words}.size_bytes() options:MTLResourceStorageModeShared]);
+            }
+        });
+    };
+    auto inputs = data::outcomes::traverse(work.given, input);
+    const auto output = [&](auto object, auto accepts) {
+        const auto bind = [&](const std::vector<test::metal::Supplied>& held, const test::metal::Supplied& target) {
+            return test::metal::with_bindings(operation, extent, held, std::span{&target, 1UZ}, [&](const graphics_operation& bound) { return run(bound, std::bind_front(accepts, object)); });
+        };
+        return data::outcomes::build_from<std::string>(bind, std::move(inputs), allocated(work.wanted, object));
+    };
     return work.expected.visit(Overloaded{
-        [&](const std::function<bool(std::span<const Texel>)>&) -> id<MTLResource> { return work.size.value_or(extent).texture(device); },
-        [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
-            const auto count = [](const Given& given) static {
-                return given.content.visit(Overloaded{[](const std::vector<std::uint32_t>& items) static { return items.size(); }, [](const auto&) static { return 0UZ; }});
-            };
+        [&](const std::function<bool(std::span<const Texel>)>& accepts) {
+            return output(work.size.value_or(extent).texture(device), [&](id<MTLTexture> picture) { return accepts(test::metal::texels<Texel>(picture)); });
+        },
+        [&](const std::vector<std::uint32_t>& words) {
+            const auto count = [](const Given& given) static { return data::outcomes::alternative<std::vector<std::uint32_t>>(given.content).transform(std::ranges::size).value_or(0UZ); };
             const auto most = std::ranges::fold_left(work.given | std::views::transform(count), words.size(), std::ranges::max);
-            return [device newBufferWithLength:most * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
+            return output([device newBufferWithLength:most * sizeof(std::uint32_t) options:MTLResourceStorageModeShared],
+                [&](id<MTLBuffer> buffer) { return std::ranges::equal(test::metal::buffer_span<const std::uint32_t>(buffer).first(words.size()), words); });
         }
-    });
-}
-
-auto holds(const Work& work, id<MTLResource> made) -> bool {
-    return work.expected.visit(Overloaded{
-        [&](const std::function<bool(std::span<const Texel>)>& accepts) { return accepts(test::metal::texels<Texel>(static_cast<id<MTLTexture>>(made))); },
-        [&](const std::vector<std::uint32_t>& words) { return std::ranges::equal(test::metal::buffer_span<const std::uint32_t>(static_cast<id<MTLBuffer>>(made)).first(words.size()), words); }
     });
 }
 
@@ -138,17 +145,15 @@ auto passes_of(const Step& step [[clang::lifetimebound]]) {
 }
 
 auto record_pipelines(benchmark::State& state, const Queue& queue, std::ranges::input_range auto&& passes) -> void {
-    const auto built = [&](const Pass& pass) -> Built {
-        auto limits = queue.built(pass.kernel).value_or(Built{});
-        limits.group_bytes = std::ranges::fold_left(pass.memory | std::views::transform(&Group_memory::bytes), limits.group_bytes, std::plus{});
-        return limits;
-    };
-    const auto all = passes | std::views::transform(built) | std::ranges::to<std::vector>();
-    const auto most = [&](std::size_t Built::* field) { return static_cast<double>(std::ranges::fold_left(all | std::views::transform(field), 0UZ, std::ranges::max)); };
-    const auto threads = std::ranges::fold_left_first(all | std::views::transform(&Built::group_threads) | std::views::filter([](std::size_t limit) static { return limit != 0UZ; }), std::ranges::min);
-    state.counters["threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(threads.value_or(0UZ))};
-    state.counters["threadgroup_bytes"] = benchmark::Counter{most(&Built::group_bytes)};
-    state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{most(&Built::sample_bytes)};
+    const auto limits = std::ranges::fold_left(passes, Built{}, [&](const Built& held, const Pass& pass) {
+        const auto built = queue.built(pass.kernel).value_or(Built{});
+        const auto [least, most] = std::minmax(held.group_threads, built.group_threads);
+        const auto bytes = std::ranges::fold_left(pass.memory | std::views::transform(&Group_memory::bytes), built.group_bytes, std::plus{});
+        return Built{.group_threads = least == 0UZ ? most : least, .group_bytes = std::max(held.group_bytes, bytes), .sample_bytes = std::max(held.sample_bytes, built.sample_bytes)};
+    });
+    state.counters["threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(limits.group_threads)};
+    state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(limits.group_bytes)};
+    state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{static_cast<double>(limits.sample_bytes)};
 }
 
 auto record_passes(benchmark::State& state, const Queue& queue, std::span<const Step> steps) -> std::expected<void, Failure> {
@@ -269,30 +274,14 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
         const auto opened =
             commands != nil ? call<graphics_session_open>(commands, &opening, std::out_ptr(session)) : std::expected<void, std::string>{std::unexpect, "Cannot create a Metal command queue"};
-        const auto measured = opened.and_then([&] {
-            const std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{work.followed ? graphics_stream_create() : nullptr};
-            const auto held = work.given | std::views::transform([&](const Given& given) { return resource_of(device, extent, given); }) | std::ranges::to<std::vector>();
-            NS_VALID_UNTIL_END_OF_SCOPE const id<MTLResource> made = room_for(device, extent, work);
-            std::vector<graphics_resource> resources(std::ranges::fold_left(work.given | std::views::transform(&Given::role), work.wanted, std::ranges::max) + 1UZ);
-            std::ranges::for_each(std::views::zip(work.given, held), [&](const auto& row) { resources[std::get<0>(row).role].object = std::get<1>(row); });
-            resources[work.wanted].object = made;
-            const auto bits = std::ranges::fold_left(work.given, std::uint64_t{}, [](std::uint64_t among, const Given& given) static { return among | role_mask(given.role); });
-            const graphics_operation operation{
-                .planner = work.plan.planner,
-                .record = work.plan.record.get(),
-                .request = {.width = extent.width, .height = extent.height, .held = bits, .wanted = role_mask(work.wanted)},
-                .resources = resources.data(),
-                .resource_count = resources.size(),
-                .stream = stream.get()
-            };
+        const auto measure = [&](const graphics_operation& operation, const auto& accepts) {
             const auto submit = [&](std::span<const graphics_operation> operations) {
                 const auto before = graphics_session_usage_read(session.get()).seconds;
                 return call<graphics_session_run>(session.get(), operations.data(), operations.size(), nullptr).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
             };
             const std::span once{&operation, 1UZ};
-            const bool ready = (!work.followed || stream) && made != nil && std::ranges::all_of(held, [](id<MTLResource> resource) static { return resource != nil; });
-            const auto started = ready ? submit(once) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the operation's resources"};
-            return started.and_then([&](double) { return submit(once); })
+            return submit(once)
+                .and_then([&](double) { return submit(once); })
                 .and_then([&](double seconds) {
                     const auto least = timed_ticks / static_cast<double>([device queryTimestampFrequency]);
                     const std::vector operations(static_cast<std::size_t>(std::clamp(std::ceil(least / seconds), 1.0, most_repeats)), operation);
@@ -300,10 +289,11 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
                 })
                 .transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(graphics_session_usage_read(session.get()).peak)};
-                    return holds(work, made);
+                    return accepts();
                 })
                 .and_then([&](bool right) { return inspected(state, commands, operation, temporary()).transform([right] { return right; }); });
-        });
+        };
+        const auto measured = opened.and_then([&] { return with_resources(device, extent, work, measure); });
         verify(state, measured.value_or(false), measured.error_or("The operation made another result than its record states"));
     }
 }

@@ -67,7 +67,7 @@ typedef struct viewport_terrain {
 } viewport_terrain;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_terrain_role : uint32_t {
-    viewport_terrain_role_positions MEANING("Point of the ground at each pixel in meters. A surface supplied here stands on the ground and takes its shadow"),
+    viewport_terrain_role_positions MEANING("Point of the ground at each pixel in meters. A surface supplied here stands on the ground and takes its shadow") = viewport_surface_role_positions,
     viewport_terrain_role_normals MEANING("Unit directions the ground faces"),
     viewport_terrain_role_identities MEANING("Name of the ground, as viewport_identity_packed holds it"),
     viewport_terrain_role_heights MEANING("Heights in units of the rise, not a number or infinite where none is known"),

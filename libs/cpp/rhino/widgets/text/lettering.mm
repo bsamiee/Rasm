@@ -1,6 +1,8 @@
 #include "lettering.hxx"
 
 #include <Accelerate/Accelerate.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
 #import <Metal/Metal.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -68,16 +70,11 @@ struct Glyph_atlas {
 
 // --- [COORDINATES]
 
-namespace {
-
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
-    return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
-           * ON_Xform::DiagonalTransformation(1.0, -1.0, 1.0);
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+    return ON_Xform{ON_3dPoint{at}, ON_3dVector{cosine, -sine, 0.0}, ON_3dVector{-sine, -cosine, 0.0}, ON_3dVector::ZAxis};
 }
-
-}
-
-auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint { return text_xform_of(at, angle) * ON_2dPoint{shift}; }
 
 // --- [GLYPHS]
 
@@ -112,9 +109,7 @@ auto glyphs_of(CTLineRef shape) -> std::vector<Glyph> {
     return glyphs;
 }
 
-auto raster_box(const CRhinoDisplayPipeline& pipeline, const ON_2dPoint& origin, const ON_BoundingBox& box) -> std::optional<ON_4iRect> {
-    ON_4iRect port{};
-    const bool positioned = pipeline.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+auto raster_box(const ON_4iRect& port, const ON_2dPoint& origin, const ON_BoundingBox& box) -> std::optional<ON_4iRect> {
     const auto clipped = [&] {
         const auto [left, right] = std::ranges::minmax({port.left - origin.x, port.right - origin.x});
         const auto [top, bottom] = std::ranges::minmax({port.top - origin.y, port.bottom - origin.y});
@@ -124,7 +119,7 @@ auto raster_box(const CRhinoDisplayPipeline& pipeline, const ON_2dPoint& origin,
         const double end_y = std::min(bottom, std::ceil(box.m_max.y - ON_ZERO_TOLERANCE) + 1.0);
         return end_x > x && end_y > y ? pixels_of(std::array{x, y, end_x, end_y}) : std::nullopt;
     };
-    return positioned && box.IsValid() ? clipped() : std::nullopt;
+    return box.IsValid() ? clipped() : std::nullopt;
 }
 
 auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key& key) -> std::shared_ptr<const std::vector<std::uint8_t>> {
@@ -149,8 +144,9 @@ auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key
         CGContextRestoreGState(context.get());
     };
     const auto straight = [&] {
+        const ON_Xform placed = text_xform_of(ON_2dPoint::Origin, key.angle);
         std::ranges::for_each(lines | std::views::filter([](const Line& line) static { return line.shape != nullptr; }), [&](const Line& line) {
-            paint({.at = shifted(ON_2dPoint::Origin, key.angle, line.origin), .angle = key.angle}, line, [&] {
+            paint({.at = placed * ON_2dPoint{line.origin}, .angle = key.angle}, line, [&] {
                 CGContextSetTextPosition(context.get(), 0.0, 0.0);
                 CTLineDraw(line.shape.get(), context.get());
             });
@@ -190,24 +186,23 @@ auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color&
             const auto& rect = *bounds;
             const int column = key.region.right;
             atlas->cells.push_back({.box = rect, .column = column});
-            key.region.right += rect.Width();
-            key.region.bottom = std::max(key.region.bottom, rect.Height());
-            key.glyphs.push_back({.at = ON_2dPoint{static_cast<double>(column) - rect.left, -static_cast<double>(rect.top)}, .angle = 0.0});
+            key.region = curved ? ON_4iRect{0, 0, column + rect.Width(), std::max(key.region.bottom, rect.Height())} : rect;
         });
     };
     const auto line = [&](const Line& row) { return row.glyphs.empty() ? place(ON_BoundingBox::EmptyBoundingBox) : each(row.glyphs, [&](const Glyph& glyph) { return place(glyph.ink); }); };
-    const auto straight = [&] {
-        const bool fits = place(ON_BoundingBox{ON_3dPoint{run.min}, ON_3dPoint{run.max}}).has_value();
-        key.glyphs.clear();
-        key.region = fits ? atlas->cells.front().box : ON_4iRect::Zero;
-        return fits;
+    const auto along = [&] {
+        return each(run.lines, line).transform([&] {
+            key.glyphs = atlas->cells | std::views::transform([](const auto& cell) static {
+                return Placed_glyph{.at = ON_2dPoint{static_cast<double>(cell.column) - cell.box.left, -static_cast<double>(cell.box.top)}, .angle = 0.0};
+            }) | std::ranges::to<std::vector>();
+        });
     };
-    const bool fits = curved ? each(run.lines, line).has_value() : straight();
+    const bool fits = (curved ? along() : place(ON_BoundingBox{ON_3dPoint{run.min}, ON_3dPoint{run.max}})).has_value();
     const auto upload = [&] {
         const auto width = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Width());
         const auto height = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Height());
         const auto pixels = rasterized(run.lines, Glyph_atlas::scale, key);
-        atlas->texture = pixels ? shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height, width * sizeof(Pixel_8888), std::as_bytes(std::span{*pixels})) : nil;
+        atlas->texture = pixels ? shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height, width * sizeof(Pixel_8888), std::as_bytes(std::span{*pixels})).value_or(nil) : nil;
         return atlas->texture != nil;
     };
     return fits && key.region.Width() > 0 && key.region.Height() > 0 && upload() ? atlas : nullptr;
@@ -228,7 +223,7 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                     const ON_Xform placed = text_xform_of(glyph.at, glyph.angle);
                     const auto vertex = [&](int x, int y) {
                         const auto at = clipped(target.view, placed * ON_2dPoint{static_cast<double>(x), -static_cast<double>(y)});
-                        return rhino_widget_surface_corner{
+                        return Surface_corner{
                             .clip = {at.x, at.y, 0.0F, 1.0F},
                             .plane = {static_cast<float>(Glyph_atlas::scale) * static_cast<float>(column + (x - box.left)), static_cast<float>(Glyph_atlas::scale) * static_cast<float>(y - box.top)}
                         };
@@ -239,9 +234,9 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                     const auto bottom_right = vertex(box.right, box.bottom);
                     return std::array{top_left, top_right, bottom_left, bottom_left, top_right, bottom_right};
                 };
-                const auto corners = std::views::indices(atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>();
                 [pass.encoder setFragmentTexture:atlas->texture atIndex:0U];
-                return draw_surface(pass, MTLPrimitiveTypeTriangle, corners);
+                const auto paint = [&](std::span<const Surface_corner> corners) { return draw_surface(pass, MTLPrimitiveTypeTriangle, corners); };
+                return curved ? paint(std::views::indices(atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>()) : paint(quad(0UZ));
             });
     };
     return draw_shaded(target, draw).has_value();
@@ -314,17 +309,17 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
         const bool turned = !anchor.glyphs.empty() || !equal(anchor.angle, 0.0);
         const auto plain_underline = [&](const Line& line) {
             const double below = line.box.m_min.y + style.dpi;
-            const auto at = [&](double across) { return ON_3dPoint{shifted(turned ? anchor.at : origin, anchor.angle, ON_2dVector{across, below})}; };
+            const ON_Xform placed = text_xform_of(turned ? anchor.at : origin, anchor.angle);
+            const auto at = [&](double across) { return placed * ON_3dPoint{across, below, 0.0}; };
             return ON_Line{at(line.box.m_min.x), at(line.box.m_max.x)};
         };
-        auto underlines = run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline);
         const auto underline = [&](const ON_Line& line) {
             const ON_2fPoint from{line.from};
             const ON_2fPoint to{line.to};
             pipeline.Draw2dLine(from.x, from.y, to.x, to.y, accent, pixel_length(style, 2.0), RhinoDashStyle::Solid, false);
         };
         const ON_3dVector offset{ON_2dVector{anchor.at}};
-        const auto visible = raster_box(pipeline, origin, ON_BoundingBox{anchor.box.m_min - offset, anchor.box.m_max - offset});
+        const auto visible = raster_box(target.view.get().drawn, origin, ON_BoundingBox{anchor.box.m_min - offset, anchor.box.m_max - offset});
         const auto bitmap = [&](const ON_4iRect& region) {
             const auto relative = [&anchor](const Placed_glyph& glyph) { return Placed_glyph{.at = ON_2dPoint{glyph.at - anchor.at}, .angle = glyph.angle}; };
             const Raster_key key{.ink = ink, .accent = accent, .angle = anchor.angle, .region = region, .glyphs = anchor.glyphs | std::views::transform(relative) | std::ranges::to<std::vector>()};
@@ -338,15 +333,16 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
                 region.Width(),
                 region.Height(),
                 CRhinoDisplayEngine::PixelFormat::RGBA8,
-                region.left + static_cast<int>(origin.x),
-                region.top + static_cast<int>(origin.y),
+                static_cast<int>(region.left + origin.x),
+                static_cast<int>(region.top + origin.y),
                 region.Width(),
                 region.Height(),
                 0,
                 false,
                 &drawn.cache);
         });
-        anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
+        const auto underlines = [&](auto&& lines) { std::ranges::for_each(lines, underline); };
+        anchor.glyphs.empty() ? underlines(run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline)) : underlines(anchor.underlines);
     };
     std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }

@@ -29,7 +29,12 @@ public struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
         let token: UUID
         let bridged: Bool
 
-        var backend: skylight_space_backend { .init(bridged: bridged) }
+        var backend: skylight_space_backend {
+            switch bridged {
+            case true: .fallback
+            case false: .native
+            }
+        }
     }
 
     public enum Placement: Codable, Hashable, Sendable {

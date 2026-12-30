@@ -9,9 +9,10 @@
 #include <cstdlib>
 #include <format>
 #include <ranges>
+#include <string>
 
-#include "data/outcomes/borrowed.hxx"
-#include "graphics/materials/interface_digest.h"
+#include "answers.hxx"
+#include "data/outcomes/traversal.hxx"
 
 namespace test::material {
 
@@ -22,10 +23,11 @@ using metal::Compute_failure;
 
 namespace {
 
-template <typename Made, auto Destroy, typename... Inputs>
-auto made(std::invocable<Inputs..., Made**, void**> auto create, Inputs... inputs) -> std::expected<std::shared_ptr<Made>, Compute_error> {
+template <typename Made, typename... Inputs>
+auto made(void (*destroy)(Made*), std::invocable<Inputs..., Made**, void**> auto create, Inputs... inputs) -> std::expected<std::shared_ptr<Made>, Compute_error> {
     std::shared_ptr<Made> value;
-    return accepted(answer([&](void** error) { return create(inputs..., std::out_ptr(value, Destroy), error); })).transform([&] { return std::move(value); });
+    const auto given = answer(create, inputs..., std::out_ptr(value, destroy));
+    return accepted(given).transform([&] { return std::move(value); });
 }
 
 }
@@ -48,28 +50,9 @@ auto Library::open(std::span<const std::filesystem::path> beside) -> std::expect
         std::vector<material_source> shaders{{.shaders = {.path = MATERIAL_SHADERS}}};
         shaders.append_range(beside | std::views::transform([](const std::filesystem::path& path) static { return material_source{.shaders = {.path = path.c_str()}}; }));
         return metal::present([device newMTL4CommandQueue], Compute_failure::queue, "Cannot create MTL4CommandQueue").and_then([&](id<MTL4CommandQueue> queue) {
-            return made<material_library, material_library_destroy>([&](auto into, auto error) {
-                const auto status = material_interface_verify(materials_interface_digest);
-                return status == scheduling_status_done ? material_library_open(queue, shaders.data(), shaders.size(), nullptr, into, error) : status;
-            }).transform([&](std::shared_ptr<material_library> library) { return Library{device, std::move(library)}; });
+            return made(material_library_destroy, open_library, queue, std::span{shaders}).transform([&](std::shared_ptr<material_library> library) { return Library{device, std::move(library)}; });
         });
     });
-}
-
-Library::Library(id<MTLDevice> device, std::shared_ptr<material_library> library)
-    : device_{device}, library_{std::move(library)} {
-    const material_stage* listed = nullptr;
-    const std::size_t count = material_library_stages_read(library_.get(), &listed);
-    stages_.assign_range(
-        data::outcomes::borrowed(listed, count) | std::views::filter([](const material_stage& held) static { return held.role != material_role_part && held.role != material_role_field; }));
-}
-
-auto Library::stages() const -> std::span<const material_stage> { return stages_; }
-
-auto Library::channels() const -> std::span<const material_channel> {
-    const material_channel* listed = nullptr;
-    const std::size_t count = material_library_channels_read(library_.get(), &listed);
-    return data::outcomes::borrowed(listed, count);
 }
 
 auto Library::usage() const -> scheduling_usage { return material_library_usage_read(library_.get()); }
@@ -87,17 +70,17 @@ auto Library::program(std::string_view name) const -> std::expected<std::shared_
 }
 
 auto Library::compile(std::string_view text) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
-    return made<material_design, material_design_destroy>(material_design_read, library_.get(), text.data(), text.size()).and_then([](const auto& held) static {
-        return made<material_program, material_program_destroy>(material_design_compile, held.get(), nullptr, 0UZ, nullptr);
+    return made(material_design_destroy, material_design_read, library_.get(), text.data(), text.size()).and_then([](const auto& held) static {
+        return made(material_program_destroy, material_design_compile, held.get(), nullptr, 0UZ, nullptr);
     });
 }
 
 auto Library::lighting(const material_light_sources& rig) const -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
-    return made<material_lighting, material_lighting_destroy>(material_lighting_create, library_.get(), &rig);
+    return made(material_lighting_destroy, material_lighting_create, library_.get(), &rig);
 }
 
 auto Library::scene(std::span<const material_shape> shapes) const -> std::expected<std::shared_ptr<material_scene>, Compute_error> {
-    return made<material_scene, material_scene_destroy>(material_scene_create, library_.get(), shapes.data(), shapes.size(), nullptr);
+    return made(material_scene_destroy, material_scene_create, library_.get(), shapes.data(), shapes.size(), nullptr);
 }
 
 // --- [BAKING]
@@ -124,7 +107,7 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
         .stretch = 1.0F
     };
     const material_window window{.rows = output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
-    return made<material_bake, material_bake_destroy>(material_bake_create, &program, nullptr, &domain, &environment, 0.0F, region.pace).and_then([&](const auto& planned) {
+    return made(material_bake_destroy, material_bake_create, &program, nullptr, &domain, &environment, 0.0F, region.pace).and_then([&](const auto& planned) {
         return accepted(answer(material_bake_write, planned.get(), &window, nullptr, 0U, nullptr, nullptr));
     });
 }
@@ -175,11 +158,8 @@ auto Library::appearance(std::string_view name) const -> std::expected<appearanc
                              std::format("At ({}, {}) with 2^{} m texels, color and roughness are {} and coat height is {}", *bad % side, *bad / side, texel, made.color[*bad], made.height[*bad]));
         });
     };
-    return program(name).and_then([&](const auto& made) {
-        return window(*made, -12).and_then([&](appearance::Window grain) {
-            return window(*made, -9).transform([&](appearance::Window wall) { return appearance::measured(std::array{std::move(grain), std::move(wall)}); });
-        });
-    });
+    return program(name).and_then(
+        [&](const auto& made) { return data::outcomes::traverse(appearance::texel_scales, [&](int texel) { return window(*made, texel); }).transform(appearance::measured); });
 }
 
 // --- [READING]

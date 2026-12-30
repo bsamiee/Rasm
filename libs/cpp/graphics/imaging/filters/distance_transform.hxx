@@ -61,7 +61,7 @@ struct Nearest_sites {
             .height = height,
             .charts = charts,
             .mask = mask,
-            .offsets = plan.scratch(scheduling::buffer(std::uint64_t{sets} * width * height * sizeof(std::int16_t))),
+            .offsets = plan.scratch(scheduling::buffer<std::int16_t>(std::uint64_t{sets} * width * height)),
             .storage = plan.scratch(room_for_sites(transform, width, height)),
             .within = within
         };
@@ -83,7 +83,7 @@ struct Nearest_sites {
     auto field(scheduling::Plan& plan, const scheduling_resource& content) const -> scheduling::Resource {
         const auto shapes = transform.second == transform.first ? 1U : 2U;
         const bool antialiased = transform.antialiased != 0U;
-        const auto edges = antialiased ? plan.scratch(scheduling::buffer(std::uint64_t{shapes} * width * height * sizeof(std::uint32_t))) : scheduling::Resource::none;
+        const auto edges = antialiased ? plan.scratch(scheduling::buffer<std::uint32_t>(std::uint64_t{shapes} * width * height)) : scheduling::Resource::none;
         const auto written = plan.result(content);
         std::ranges::for_each(std::views::indices(antialiased ? 1U : 0U), [&](std::uint32_t) {
             add(plan, {.function = "imaging_distance_edges"}, {width, height, shapes}, 1U, {scheduling::texture(0U, mask), scheduling::storage(0U, edges, scheduling_access_written)}, false);
@@ -103,7 +103,7 @@ struct Nearest_sites {
 
 private:
     static auto room_for_sites(const imaging_distance_transform& transform, std::uint32_t width, std::uint32_t height) -> scheduling_resource {
-        return scheduling::buffer(std::uint64_t{imaging_distance_sets(transform)} * imaging_distance_laps(transform.down) * width * height * sizeof(std::uint32_t));
+        return scheduling::buffer<std::uint32_t>(std::uint64_t{imaging_distance_sets(transform)} * imaging_distance_laps(transform.down) * width * height);
     }
 
     auto add(scheduling::Plan& plan, scheduling_pass pass, const std::array<std::uint32_t, 3>& grid, std::uint32_t steps, std::vector<scheduling_argument> arguments, bool down) const -> void {
@@ -134,7 +134,7 @@ inline auto charted(scheduling::Plan& plan, const Chart_roles& roles, std::uint3
     constexpr auto opacity = 3U;
     const auto positions = plan.supplied(roles.positions);
     const auto coverage = plan.holds(roles.coverage) ? plan.supplied(roles.coverage) : positions;
-    const auto rows = count > 0U ? plan.required(roles.continuations, scheduling::buffer(std::uint64_t{count} * sizeof(imaging_continuation))) : scheduling::Resource::none;
+    const auto rows = count > 0U ? plan.required(roles.continuations, scheduling::buffer<imaging_continuation>(count)) : scheduling::Resource::none;
     const auto sites = coverage != scheduling::Resource::none ? Nearest_sites::of(plan, texels_above(opacity), coverage, request.width, request.height).storage : scheduling::Resource::none;
     std::ranges::for_each(std::views::indices(count > 0U ? 1U : 0U), [&](std::uint32_t) {
         plan.update({.function = "imaging_chart_sites", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_all},

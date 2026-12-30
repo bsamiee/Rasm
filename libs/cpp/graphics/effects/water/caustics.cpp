@@ -87,7 +87,7 @@ auto planned(const effect_light_net_scene& scene, const scheduling_request& requ
         Plan plan{request, effect_light_net_role_picture};
         draw(plan,
             effect_light_net_role_picture,
-            {.kernels = {.even = "effect_caustics", .varied = "effect_caustics_varied"},
+            {.function = "effect_caustics",
                 .placement = placement,
                 .record = Record{thrown(scene.net, scene.seconds, side)},
                 .colors = colors,

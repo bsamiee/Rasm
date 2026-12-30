@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/weathering/damp.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
 
@@ -10,30 +12,10 @@ namespace functions {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Surface {
-    std::array<float, sizeof(shading_surface_properties) / sizeof(float)> lanes;
-};
-
 struct Plane {
     std::array<float, 3> across;
     std::array<float, 3> down;
     std::array<float, 3> outward;
-};
-
-struct Wall {
-    float thickness;
-    float suction;
-    float water_content;
-    float evaporation;
-};
-
-struct Marks {
-    float share;
-    float easing;
-    float stretch;
-    float contrast;
-    std::uint32_t halvings;
-    float evenness;
 };
 
 struct Pressed {
@@ -49,15 +31,15 @@ auto rounds(float wanted) -> std::uint32_t;
 
 auto octaves(const shading_octaves& spectrum) -> std::uint32_t;
 
-auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
+auto mixed(const shading_surface_properties& first, const shading_surface_properties& second, float share) -> shading_surface_properties;
 
-auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> Pressed;
+auto pressed(const material_marks& marks, std::array<float, 2> at, float texel) -> Pressed;
 
 auto stony(float cut, std::array<float, 2> at, float texel) -> float;
 
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 
-auto damp_height(Wall wall, float years) -> float;
+auto damp_height(const material_capillary_rise& wall, float years) -> float;
 
 auto fading_dose(float lightfastness, float filtered) -> float;
 

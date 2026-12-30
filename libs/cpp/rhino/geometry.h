@@ -1,11 +1,5 @@
 #pragma once
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_point {
@@ -78,9 +72,3 @@ typedef struct rhino_cylinder {
     double height1;
     double height2;
 } rhino_cylinder;
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif

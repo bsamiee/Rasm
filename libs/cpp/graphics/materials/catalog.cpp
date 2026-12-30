@@ -79,7 +79,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     const auto kept = [&](std::string_view held) -> const std::string& { return made.texts.emplace_back(held); };
     const auto text = [&](std::string_view key) -> const std::string& { return kept(text_in(row, key)); };
     const auto kind = case_of<material_parameter_kind>(text_in(row, "kind"));
-    const auto scalar = case_of<parameter_scalar>(member(row, "scalar") ? text_in(row, "scalar") : std::string_view{"float32"});
+    const auto scalar = member(row, "scalar") ? case_of<parameter_scalar>(text_in(row, "scalar")) : std::optional{parameter_scalar_float32};
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
     const auto build = [&] {
         const auto bound = [&](std::string_view key, double absent) { return stored(*scalar, number_in(row, key, absent)); };
@@ -144,16 +144,22 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
                              : each(rows_in(row, "parameters") | std::views::filter(listed), keep).transform([&] { return std::move(made); });
 }
 
+template <typename Number, std::size_t Count>
+auto lanes_of(const glz::generic& value) -> std::array<Number, Count> {
+    std::array<Number, Count> lanes{};
+    const auto rows = data::outcomes::borrowed(value.get_if<glz::generic::array_t>());
+    std::ranges::transform(rows | std::views::join | std::views::take(Count), lanes.begin(), [](const glz::generic& lane) static {
+        return Number{static_cast<float>(data::outcomes::borrowed(lane.get_if<double>()).value_or(0.0))};
+    });
+    return lanes;
+}
+
 auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> material_channel {
     const auto text = [&](std::string_view key) -> const std::string& { return texts.emplace_back(text_in(row, key)); };
     const auto whole = [&](std::string_view key) { return static_cast<std::uint32_t>(number_in(row, key)); };
     const auto color = member(row, "color");
     const auto property = static_cast<material_property>(whole("property"));
-    std::array<float, 4U> unformed{};
-    std::ranges::transform(rows_in(row, "unformed") | std::views::take(unformed.size()), unformed.begin(), [](const glz::generic& lane) static {
-        const auto held = as<double>(std::optional<const glz::generic&>{lane});
-        return held ? static_cast<float>(*held) : 0.0F;
-    });
+    const auto unformed = member(row, "unformed").transform(lanes_of<float, 4U>).value_or(std::array<float, 4U>{});
     return {
         .name = text("name").c_str(),
         .exchange = text("exchange").c_str(),
@@ -195,17 +201,20 @@ auto Record_bytes::linked() -> void {
     };
     std::ranges::for_each(links, [&](const List_link& link) {
         const void* const first = lists[link.target - 1U].data();
-        put(at({.list = link.block, .offset = link.offset}), first);
+        put(at(link.at), first);
     });
     std::ranges::for_each(pictures, [&](const Picture_slot& slot) { put(at(slot.at).subspan(offsetof(field_picture_slot, path)), slot.path.c_str()); });
     follow(controls, control_lists);
     follow(held, held_lists);
 }
 
-auto Record_bytes::list_at(const Address& place) const -> std::size_t {
-    const auto found = std::ranges::find_if(links, [&](const List_link& link) { return link.block == place.list && link.offset == place.offset; });
-    return found != links.end() ? found->target : 0U;
+auto Record_bytes::list(const Address& place, std::vector<std::byte> bytes) -> std::size_t {
+    lists.push_back(std::move(bytes));
+    links.push_back({.at = place, .target = lists.size()});
+    return lists.size();
 }
+
+auto Record_bytes::list_at(const Address& place) const -> std::size_t { return find(links, place, &List_link::at).transform(&List_link::target).value_or(0UZ); }
 
 Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved, std::uint32_t seed)
     : nodes{std::move(stages)}, fields{std::move(drivers)}, graph{} {
@@ -220,17 +229,12 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
             };
         }) | std::ranges::to<std::vector>();
     }));
-    stated.assign_range(every | std::views::transform([](const Node& node) static {
-        std::vector<const char*> names{};
-        names.reserve(node.stated.size());
-        std::ranges::for_each(node.stated, [&](const std::string& place) { names.push_back(place.c_str()); });
-        return names;
-    }));
+    stated.assign_range(every | std::views::transform([](const Node& node) static { return node.stated | std::views::transform(&std::string::c_str) | std::ranges::to<std::vector>(); }));
     static constexpr const char* unstated = "";
     described.assign_range(std::views::zip(every, entries, stated) | std::views::transform([](const auto& row) static {
         const auto& [node, named, set] = row;
         return material_node{
-            .stage = node.stage.c_str(),
+            .stage = node.stage().name.c_str(),
             .place = node.place.empty() ? nullptr : node.place.c_str(),
             .record = node.made.record.data(),
             .standard = node.standard ? node.standard->record.data() : nullptr,
@@ -268,19 +272,19 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     };
 }
 
-auto alike(const Node& one, const Node& other) -> bool {
-    const auto same = [](std::span<const std::byte> held, std::span<const std::byte> wanted) static { return std::ranges::equal(held, wanted); };
-    const auto bare = [](Record_bytes held) static {
-        std::ranges::for_each(held.links, [&](const List_link& link) { put(held.at({.list = link.block, .offset = link.offset}), std::uint64_t{}); });
-        std::ranges::for_each(
-            held.pictures, [&](const Picture_slot& slot) { put(held.at({.list = slot.at.list, .offset = slot.at.offset + __builtin_offsetof(field_picture_slot, path)}), std::uint64_t{}); });
-        std::ranges::for_each(held.controls, [](field_control& control) static { control.response.knots.first = nullptr; });
-        return held;
+auto Node::repeats(const Node& earlier) const -> bool {
+    const auto control = [](const field_control& row [[clang::lifetimebound]]) static { return std::as_bytes(std::span{&row, 1UZ}).subspan(offsetof(field_control, response.knots.count)); };
+    const auto direct = [](const Record_bytes& held) static { return held.links.empty() && held.pictures.empty(); };
+    const auto bare = [](const Record_bytes& held) static {
+        auto data = std::pair{held.record, held.lists};
+        const auto clear = [&](const Address& at, std::size_t offset) { put(std::span{at.list == 0UZ ? data.first : data.second[at.list - 1UZ]}.subspan(at.offset + offset), std::uintptr_t{}); };
+        std::ranges::for_each(held.links, [&](const List_link& link) { clear(link.at, 0UZ); });
+        std::ranges::for_each(held.pictures, [&](const Picture_slot& slot) { clear(slot.at, offsetof(field_picture_slot, path)); });
+        return data;
     };
-    const auto mine = bare(one.made);
-    const auto theirs = bare(other.made);
-    return one.stage == other.stage && one.before == other.before && one.second == other.second && same(mine.record, theirs.record) && std::ranges::equal(mine.lists, theirs.lists)
-           && same(std::as_bytes(std::span{mine.controls}), std::as_bytes(std::span{theirs.controls}));
+    const auto& other = earlier.made;
+    return stage().name == earlier.stage().name && second == earlier.second && std::ranges::equal(made.controls, other.controls, std::ranges::equal, control, control)
+           && (direct(made) && direct(other) ? made.record == other.record && made.lists == other.lists : bare(made) == bare(other));
 }
 
 // --- [PLACES]
@@ -289,7 +293,7 @@ auto joined(const std::string& path, std::string_view key) -> std::string { retu
 
 auto indexed(const std::string& path, std::size_t index) -> std::string { return std::format("{}[{}]", path, index); }
 
-auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, const std::string& place) -> std::vector<Part> {
+auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, std::optional<const std::string&> place) -> std::vector<Part> {
     std::vector<Part> made{};
     const auto nested = [](const auto& row) static { return std::get<1>(row) != nullptr; };
     const auto visit = [&](this const auto& self, const Definition& of, const Address& start, const std::string& path) -> void {
@@ -300,12 +304,12 @@ auto parts_of(const Definition& definition, const Record_bytes& record, const Ad
             const Address own{.list = start.list, .offset = start.offset + parameter.offset};
             const auto first = rows ? Address{.list = record.list_at(own)} : own;
             const auto count = !rows ? std::max(1UZ, std::size_t{parameter.count}) : first.list != 0U ? record.lists[first.list - 1U].size() / part->size : 0UZ;
-            const auto spot = joined(path, parameter.name);
+            const auto spot = place ? joined(path, parameter.name) : std::string{};
             std::ranges::for_each(std::views::indices(count),
-                [&](std::size_t index) { self(*part, {.list = first.list, .offset = first.offset + index * part->size}, is_list(parameter) ? indexed(spot, index) : spot); });
+                [&](std::size_t index) { self(*part, {.list = first.list, .offset = first.offset + index * part->size}, place && is_list(parameter) ? indexed(spot, index) : spot); });
         });
     };
-    visit(definition, at, place);
+    visit(definition, at, place.value_or(std::string{}));
     return made;
 }
 
@@ -379,44 +383,35 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
         };
         return rows.empty() || channel_rows == rows ? std::expected<void, Failure>{} : channel_rows ? failure(Cause::unsupported, "two listings describe different surface properties") : keep();
     };
-    const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
-    const auto ship = [&] {
-        const auto keep = [&](const auto& row) -> std::expected<void, Failure> {
-            const auto [held, fresh] = chains.try_emplace(row.first, row.second);
-            return fresh || written(held->second) == written(row.second) ? std::expected<void, Failure>{}
-                                                                         : failure(Cause::invalid, std::format("two listings ship the chain {} with different stages", row.first));
-        };
-        return shipped ? each(*shipped, keep) : std::expected<void, Failure>{};
+    const auto ship = [&](const auto& row) -> std::expected<void, Failure> {
+        const auto [held, fresh] = chains.try_emplace(row.first, row.second);
+        return fresh || written(held->second) == written(row.second) ? std::expected<void, Failure>{}
+                                                                     : failure(Cause::invalid, std::format("two listings ship the chain {} with different stages", row.first));
     };
-    const auto each_color = [&](std::string_view group, auto keep) {
-        const auto table = member(document, group);
-        const auto rows = as<glz::generic::object_t>(table);
-        const auto read_color = [&](const auto& row) {
-            std::array<double, 3U> lanes{};
-            std::ranges::transform(rows_in(*table, row.first) | std::views::take(lanes.size()), lanes.begin(), [](const glz::generic& lane) static {
-                const auto number = as<double>(std::optional<const glz::generic&>{lane});
-                return number ? double{static_cast<float>(*number)} : 0.0;
-            });
-            return keep(row.first, lanes);
-        };
-        return rows ? each(*rows, read_color) : std::expected<void, Failure>{};
+    const auto table = [&](std::string_view group, auto keep) {
+        const auto rows = as<glz::generic::object_t>(member(document, group));
+        return each(rows | std::views::join, keep);
     };
-    const auto keep_color = [&](const std::string& name, const std::array<double, 3U>& mean) -> std::expected<void, Failure> {
+    const auto keep_color = [&](const auto& row) -> std::expected<void, Failure> {
+        const auto& [name, value] = row;
+        const auto mean = lanes_of<double, 3U>(value);
         const auto [held, fresh] = colors.try_emplace(name, mean);
         return fresh || held->second == mean ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings measure the color {} differently", name));
     };
-    const auto keep_spread = [&](const std::string& name, const std::array<double, 3U>& deviation) -> std::expected<void, Failure> {
-        const auto mean = find(colors, name).transform([](const std::array<double, 3U>& held) static { return held; }).value_or(std::array<double, 3U>{});
+    const auto keep_spread = [&](const auto& row) -> std::expected<void, Failure> {
+        const auto& [name, value] = row;
+        const auto mean = find(colors, name).value_or(std::array<double, 3U>{});
         std::array<double, 3U> spread{};
-        std::ranges::transform(deviation, mean, spread.begin(), [](double strayed, double middle) static { return middle > 0.0 ? std::sqrt(std::log1p(strayed / middle * (strayed / middle))) : 0.0; });
+        std::ranges::transform(
+            lanes_of<double, 3U>(value), mean, spread.begin(), [](double strayed, double middle) static { return middle > 0.0 ? std::sqrt(std::log1p(strayed / middle * (strayed / middle))) : 0.0; });
         spreads.insert_or_assign(name, spread);
         return {};
     };
     return fault ? failure(Cause::invalid, std::format("the listing is no JSON: {}", glz::format_error(fault, listing)))
                  : describe_channels()
-                       .and_then(ship)
-                       .and_then([&] { return each_color("colors", keep_color); })
-                       .and_then([&] { return each_color("deviations", keep_spread); })
+                       .and_then([&] { return table("chains", ship); })
+                       .and_then([&] { return table("colors", keep_color); })
+                       .and_then([&] { return table("deviations", keep_spread); })
                        .and_then([&] { return each(definitions | std::views::join, remember); })
                        .transform([&] { return std::move(found); });
 }
@@ -531,22 +526,20 @@ auto Catalog::kept(std::string text) const -> const std::string& {
 
 // --- [INTERFACE]
 
-using graphics::materials::catalog_of;
-
 auto material_library_stages_read(const material_library* library, const material_stage* _Nullable* _Nonnull stages) noexcept -> size_t {
-    const auto& held = catalog_of(*library)->stages;
+    const auto& held = library->catalog->stages;
     *stages = held.data();
     return held.size();
 }
 
 auto material_library_chains_read(const material_library* library, const material_chain* _Nullable* _Nonnull chains) noexcept -> size_t {
-    const auto& held = catalog_of(*library)->histories;
+    const auto& held = library->catalog->histories;
     *chains = held.data();
     return held.size();
 }
 
 auto material_library_channels_read(const material_library* library, const material_channel* _Nullable* _Nonnull channels) noexcept -> size_t {
-    const auto& held = catalog_of(*library)->channels;
+    const auto& held = library->catalog->channels;
     *channels = held.data();
     return held.size();
 }

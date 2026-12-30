@@ -147,20 +147,20 @@ auto answer(CRhinoCommand::result result, const Geometry& geometry, Encode encod
     return result == CRhinoCommand::success ? values::check(geometry).transform(encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(result)};
 }
 
-template <CRhinoGet::result Accepted, typename Read, typename Encode>
-auto answer(const CRhinoGet& getter, CRhinoGet::result result, Read read, Encode encode) -> std::expected<rhino_shape_answer, values::Rhino_error> {
+template <CRhinoGet::result Accepted, std::derived_from<CRhinoGet> Getter, std::invocable<Getter&> Read, typename Encode>
+auto answer(Getter& getter, CRhinoGet::result result, Read read, Encode encode) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto ended = [&] {
         const auto command = getter.CommandResult();
         return result == CRhinoGet::nothing ? CRhinoCommand::nothing : command == CRhinoCommand::success ? CRhinoCommand::failure : command;
     };
-    return result == Accepted ? answer(CRhinoCommand::success, std::invoke(read), encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(ended())};
+    return result == Accepted ? answer(CRhinoCommand::success, std::invoke(read, getter), encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(ended())};
 }
 
 // --- [SHAPES]
 
 auto radial_document(const CRhinoDoc& document) -> std::expected<void, values::Rhino_error> {
-    const auto* const view = RhinoApp().ActiveView();
     return require(!document.IsHeadless(), values::Rhino_error::unsupported).and_then([&] {
+        const auto* const view = RhinoApp().ActiveView();
         return require(view != nullptr && view->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber(), values::Rhino_error::mismatched);
     });
 }
@@ -224,46 +224,38 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
         configure(args, borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetCircle::SetPoint1, &CArgsRhinoGetCircle::SetUsePoint1),
         configure(args, borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetCircle::SetPoint2),
         configure(args, borrowed(stated.plane), values::plane_of, &CArgsRhinoGetCircle::SetPlane, &CArgsRhinoGetCircle::SetUsePlane))
-        .and_then([&] -> std::expected<rhino_shape_answer, values::Rhino_error> {
+        .and_then([&] {
             std::ranges::for_each(borrowed(stated.vertical_circle), [&](bool value) { args.SetVerticalCircle(value); });
             const bool supplied = stated.mode == rhino_circle_mode_three_point && args.UsePoint0() && args.UsePoint1() && stated.radial.third != nullptr && !args.UsePlane() && !args.VerticalCircle();
-            const auto encoded = [&](CRhinoCommand::result result, const ON_Circle& made, rhino_circle_mode reported) {
+            ON_Circle made;
+            const auto encode = [&](CRhinoCommand::result result, rhino_circle_mode reported) {
                 return answer(result, made, [&](const ON_Circle& geometry) { return answered(args, {.circle = values::circle_record(geometry)}, {.circle = reported}); });
             };
-            const auto given = [&] {
-                ON_Circle made;
-                const bool defined = made.Create(args.Point0(), args.Point1(), args.Point2());
-                return encoded(defined ? CRhinoCommand::success : CRhinoCommand::failure, made, stated.mode);
+            const auto draw = [&](const ON_Circle& shown) {
+                const auto sent = feedback.and_then([&] {
+                    return values::contain(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::failed}, [&] {
+                        const auto wire = values::circle_record(shown);
+                        const auto status = stated.preview.update(stated.preview.context, &wire);
+                        return status == rhino_status_declined ? all<values::Rhino_error>() : values::outcome_of(status);
+                    });
+                });
+                feedback = all(feedback, sent);
             };
             const auto ask = [&] {
-                return radial_document(document).and_then([&] {
-                    std::ranges::for_each(borrowed(stated.use_diameter), [&](bool value) { args.SetUseDiameterMode(value); });
-                    const auto use_size =
-                        borrowed(stated.use_default_size).transform([](bool use) { return use; }).or_else([&] { return stated.radial.default_size != nullptr ? std::optional{true} : std::nullopt; });
-                    std::ranges::for_each(use_size, [&](bool use) { args.SetUseDefaultSize(use); });
-                    std::ranges::for_each(borrowed(stated.enable_vertical_circle), [&](bool value) { args.EnableVerticalCircleOption(value); });
-                    const auto draw = [&](const ON_Circle& shown) {
-                        feedback = feedback.and_then([&] {
-                            return values::contain(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::failed}, [&] {
-                                const auto wire = values::circle_record(shown);
-                                const auto outcome = values::outcome_of(stated.preview.update(stated.preview.context, &wire));
-                                return !outcome && outcome.error() != values::Rhino_error::declined ? outcome : std::expected<void, values::Rhino_error>{};
-                            });
-                        });
-                    };
-                    args.SetDynamicCircleCallback(stated.preview.update != nullptr ? std::function<void(const ON_Circle&)>{draw} : nullptr);
-                    ON_Circle made;
-                    auto* const acquire = mode ? mode->acquire : &RhinoGetCircle;
-                    std::ranges::for_each(mode, [&](const Circle_mode& chosen) { args.SetCircleType(chosen.mode); });
-                    const auto result = acquire(args, made);
-                    args.SetDynamicCircleCallback({});
-                    const auto reported = acquire == RhinoGetCircle
-                                              ? data::outcomes::find(circles, args.GetCircleType(), &Circle_mode::mode).transform(&Circle_mode::requested).value_or(rhino_circle_mode_default)
-                                              : stated.mode;
-                    return feedback.and_then([&] { return encoded(result, made, reported); });
-                });
+                std::ranges::for_each(borrowed(stated.use_diameter), [&](bool value) { args.SetUseDiameterMode(value); });
+                args.SetUseDefaultSize(borrowed(stated.use_default_size).value_or(stated.radial.default_size != nullptr || args.UseDefaultSize()));
+                std::ranges::for_each(borrowed(stated.enable_vertical_circle), [&](bool value) { args.EnableVerticalCircleOption(value); });
+                std::ranges::for_each(mode, [&](const Circle_mode& chosen) { args.SetCircleType(chosen.mode); });
+                args.SetDynamicCircleCallback(stated.preview.update != nullptr ? std::function<void(const ON_Circle&)>{draw} : nullptr);
+                auto* const acquire = mode ? mode->acquire : &RhinoGetCircle;
+                const auto result = acquire(args, made);
+                args.SetDynamicCircleCallback({});
+                const auto reported = acquire == RhinoGetCircle
+                                          ? data::outcomes::find(circles, args.GetCircleType(), &Circle_mode::mode).transform(&Circle_mode::requested).value_or(rhino_circle_mode_default)
+                                          : stated.mode;
+                return feedback.and_then([&] { return encode(result, reported); });
             };
-            return supplied ? given() : ask();
+            return supplied ? encode(made.Create(args.Point0(), args.Point1(), args.Point2()) ? CRhinoCommand::success : CRhinoCommand::failure, stated.mode) : radial_document(document).and_then(ask);
         });
 }
 
@@ -280,9 +272,8 @@ auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answ
     return all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetFramePrompt(text); }),
         require(stated.geometry != nullptr && getter.SetObjectOn(stated.geometry) != FALSE, values::Rhino_error::mismatched))
         .and_then([&] {
-            const auto got = getter.GetFrame();
             return answer<CRhinoGet::frame>(
-                getter, got, [&] -> const ON_Plane& { return getter.Frame(); }, [](const ON_Plane& plane) static { return answered(CRhinoCommand::success, {.frame = values::plane_record(plane)}); });
+                getter, getter.GetFrame(), &CRhinoGetFrameOnObject::Frame, [](const ON_Plane& plane) static { return answered(CRhinoCommand::success, {.frame = values::plane_record(plane)}); });
         });
 }
 
@@ -295,9 +286,9 @@ auto direction(const rhino_shape_request& request) -> std::expected<rhino_shape_
         configure(getter, borrowed(stated.base), values::point_of, &CRhinoGetDirection::SetBase),
         configure(getter, borrowed(stated.initial), direction_of, &CRhinoGetDirection::SetDefault))
         .and_then([&] {
-            const auto got = getter.GetDirection();
-            return answer<CRhinoGet::direction>(
-                getter, got, [&] { return getter.Direction(); }, [](const ON_3dVector& value) static { return answered(CRhinoCommand::success, {.direction = std::bit_cast<rhino_vector>(value)}); });
+            return answer<CRhinoGet::direction>(getter, getter.GetDirection(), &CRhinoGetDirection::Direction, [](const ON_3dVector& value) static {
+                return answered(CRhinoCommand::success, {.direction = std::bit_cast<rhino_vector>(value)});
+            });
         });
 }
 

@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "geometry.hxx"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
 #include "rhino/modeling/breps.h"
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
@@ -41,17 +43,8 @@ struct Frustum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sheet(const ON_Interval& u, const ON_Interval& v) -> ON_PlaneSurface {
-    ON_PlaneSurface surface{ON_Plane::World_xy};
-    REQUIRE(surface.SetExtents(0, u, true));
-    REQUIRE(surface.SetExtents(1, v, true));
-    return surface;
-}
-
 auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhino_status> {
-    constexpr rhino_loft_end natural{
-        .point = {}, .condition = rhino_loft_condition_natural, .direction = rhino_tangent_direction_automatic, .has_point = false, .matches_tangent = false, .reserved = {}
-    };
+    constexpr rhino_loft_end natural{.condition = rhino_loft_condition_natural, .direction = rhino_tangent_direction_automatic};
     const rhino_loft request{
         .start = natural,
         .end = natural,
@@ -61,14 +54,10 @@ auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const 
         .rebuild_points = 10,
         .kind = kind,
         .simplification = simplification,
-        .closed = false,
         .solid = true,
-        .splits_at_tangents = true,
-        .reserved = 0
+        .splits_at_tangents = true
     };
-    const auto section = [](const ON_ArcCurve& curve) static {
-        return rhino_loft_section{.curve = &curve, .brep = nullptr, .plane = {}, .seam = ON_UNSET_VALUE, .trim = 0, .reversed = false, .planar = false, .reserved = {}};
-    };
+    const auto section = [](const ON_ArcCurve& curve) static { return rhino_loft_section{.curve = &curve, .seam = ON_UNSET_VALUE}; };
     const ON_ArcCurve lower{ON_Circle{ON_Plane::World_xy, frustum.radius}};
     const ON_ArcCurve upper{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, frustum.height}, ON_3dVector::ZAxis}, frustum.top}};
     const std::array sections{section(lower), section(upper)};
@@ -118,8 +107,8 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
     const ON_Interval width{0.0, 2.0};
     const ON_Interval height{0.0, 3.0};
     const auto seam = width.Max();
-    const auto first = sheet(width, height);
-    const auto second = sheet(ON_Interval{seam, 2.0 * width.Length()}, height);
+    const auto first = test::sheet(ON_Plane::World_xy, width, height);
+    const auto second = test::sheet(ON_Plane::World_xy, ON_Interval{seam, 2.0 * width.Length()}, height);
     std::unique_ptr<ON_Brep> split{first.BrepForm()};
     const std::unique_ptr<ON_Brep> adjacent{second.BrepForm()};
     REQUIRE(split != nullptr);
@@ -135,7 +124,6 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
     const auto combine = [&vertices, &edges](std::size_t vertex_count, std::size_t edge_count) {
         return rhino_brep_edit{
             .kind = rhino_brep_edit_kind_combine,
-            .reserved = 0U,
             .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertex_count, .edge_count = edge_count, .tolerance = tolerance}}
         };
     };
@@ -164,7 +152,7 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
 }
 
 TEST_CASE("Bending a face through an interior point holds the entire boundary in place", "[modeling][brep]") {
-    auto patch = sheet(ON_Interval{0.0, 4.0}, ON_Interval{0.0, 10.0});
+    auto patch = test::sheet();
     REQUIRE(patch.SetDomain(0, 0.0, 1.0));
     REQUIRE(patch.SetDomain(1, 0.0, 1.0));
     ON_NurbsSurface surface;
@@ -176,10 +164,8 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     const auto v = patch.Domain(1);
     auto target = patch.PointAt(u.Mid(), v.Mid());
     target.z = height;
-    const rhino_bend_constraint point{
-        .kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = u.Mid(), .y = v.Mid()}, .point = std::bit_cast<rhino_point>(target)
-    };
-    const rhino_face_bend bend{.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = 0.0, .cancellation = {}, .face = 0, .reserved = 0U};
+    const rhino_bend_constraint point{.kind = rhino_bend_constraint_kind_point, .uv = {.x = u.Mid(), .y = v.Mid()}, .point = std::bit_cast<rhino_point>(target)};
+    const rhino_face_bend bend{.constraints = &point, .constraint_count = 1U, .tolerance = tolerance};
     std::unique_ptr<ON_Geometry> result;
     std::int32_t refused{};
     REQUIRE(rhino_brep_face_bend(brep.get(), &bend, std::out_ptr(result), &refused) == rhino_status_done);
@@ -200,7 +186,7 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
 }
 
 TEST_CASE("A brep whose trim names a missing edge is refused before Rhino reads it", "[modeling][brep]") {
-    const std::unique_ptr<ON_Brep> brep{sheet(ON_Interval{0.0, 4.0}, ON_Interval{0.0, 10.0}).BrepForm()};
+    const std::unique_ptr<ON_Brep> brep{test::sheet().BrepForm()};
     REQUIRE(brep != nullptr);
     brep->m_T[0].m_ei = brep->m_E.Count();
     const rhino_brep_edit unnest{.kind = rhino_brep_edit_kind_unnest, .data = {.unnest = {.curves = rhino_unnest_curves_both}}};

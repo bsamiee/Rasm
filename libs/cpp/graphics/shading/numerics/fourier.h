@@ -1,7 +1,14 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
+#include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT uint32_t shading_fourier_longest = 32768U / (2U * sizeof(packed_float4));
+CONSTANT uint32_t shading_fourier_radix = 16U;
+
+#ifdef __METAL_VERSION__
 #include "iteration.h"
 #include "reduction.h"
 
@@ -40,9 +47,8 @@ private:
     };
     static constexpr constant float2 thirds[] = {float2(1.0F, 0.0F), float2(-0.5F, 0.8660254F), float2(-0.5F, -0.8660254F)};
 
-    static constexpr constant uint longest = 32768U / (2U * sizeof(float4));
     static constexpr constant uint most_stages = 6U;
-    static_assert(3U * 3U * 3U * 3U * 3U * 3U < longest && longest < 3U * 3U * 3U * 3U * 3U * 3U * 2U);
+    static_assert(3U * 3U * 3U * 3U * 3U * 3U < shading_fourier_longest && shading_fourier_longest < 3U * 3U * 3U * 3U * 3U * 3U * 2U);
 
     struct Turns {
         metal::array<float2, 4U> ones;
@@ -95,7 +101,7 @@ template <uint Radix, typename Wave>
             const auto even = butterfly<middle>([&](const uint at) { return wave(2U * at); });
             const auto odd = butterfly<middle>([&](const uint at) { return wave(2U * at + 1U); });
             return collected<Radix>([&](const uint at) {
-                const float4 turned = complex_product(conjugate(sixteenths[at % middle * (16U / Radix)]), odd[at % middle]);
+                const float4 turned = complex_product(conjugate(sixteenths[at % middle * (shading_fourier_radix / Radix)]), odd[at % middle]);
                 return at < middle ? even[at % middle] + turned : even[at % middle] - turned;
             });
         } else {
@@ -116,7 +122,7 @@ template <uint Radix, typename Wave>
 template <uint Radix>
 inline auto Fourier_line::stage(const uint span, const Fourier_waves waves) const -> void {
     const uint stride = size / Radix;
-    each_share<longest / Radix>(stride, worker, [&](const uint at) {
+    each_share<shading_fourier_longest / Radix>(stride, worker, [&](const uint at) {
         const uint within = at % span;
         const Turns turns = Turns::of(bearing(-math_tau * float(within) / float(span * Radix)));
         const auto turned = collected<Radix>([&](const uint tap) { return complex_product(turns(tap), waves.held[at + tap * stride]); });
@@ -133,12 +139,12 @@ inline auto Fourier_line::operator()(const Fourier_waves storage, const float se
     };
 
     const Fourier_waves loaded{storage.spare, storage.held, sense};
-    each_share<longest>(size, worker, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
+    each_share<shading_fourier_longest>(size, worker, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto advanced = [&](const uint, const Progress done) {
         const uint left = size / done.span;
-        const uint radix = left % 16U == 0U ? 16U : left % 5U == 0U ? 5U : left % 3U == 0U ? 3U : left % 4U == 0U ? 4U : 2U;
-        chosen<2U, 3U, 4U, 5U, 16U>(radix, [&](const auto known) { return stage<decltype(known)::value>(done.span, done.waves); });
+        const uint radix = left % shading_fourier_radix == 0U ? shading_fourier_radix : left % 5U == 0U ? 5U : left % 3U == 0U ? 3U : left % 4U == 0U ? 4U : 2U;
+        chosen<2U, 3U, 4U, 5U, shading_fourier_radix>(radix, [&](const auto known) { return stage<decltype(known)::value>(done.span, done.waves); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return Progress{done.span * radix, {done.waves.spare, done.waves.held, sense}};
     };

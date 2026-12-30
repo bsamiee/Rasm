@@ -103,12 +103,12 @@ graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_ope
 [[gnu::nothrow]] MEANING("Compiles every pipeline, prepares resources with versioned sources and times new passes on blank pictures. Where a group cannot run alone it asks the planner for smaller "
                          "pictures first. An indivisible part above the command target runs alone. A prediction above the shared timeout returns unsupported with the kernel name. seconds receives "
                          "the estimated GPU time") scheduling_status
-graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
+graphics_session_prepare(graphics_session* session, const graphics_operation* _Nullable operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Runs the operations in order and waits for the GPU. No preparation call is needed. Where a group cannot run alone the session first measures smaller plans on blank pictures "
                          "or runs a fixed pass alone. An indivisible part above the command target runs alone. A measurement that puts it above the timeout returns unsupported with the kernel name. "
                          "Failure restarts the streams") scheduling_status
-graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
+graphics_session_run(graphics_session* session, const graphics_operation* _Nullable operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
                          "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. Recording submits no trials. With next an indivisible part can "
@@ -116,7 +116,7 @@ graphics_session_run(graphics_session* session, const graphics_operation* operat
                          "Unmeasured work or work that exceeds one buffer without next returns unsupported and leaves the buffer unchanged. After any other failure the buffer can hold a part of the "
                          "work and is not to be committed") scheduling_status
 graphics_session_record(
-    graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
+    graphics_session* session, const graphics_operation* _Nullable operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Time and peak memory recorded by the session") scheduling_usage graphics_session_usage_read(const graphics_session* session);
 
@@ -145,9 +145,9 @@ MEANING("Reads what the last frame left for the next one, a row for each pair, i
 graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nullable kept, size_t capacity);
 
 [[gnu::nothrow]]
-MEANING("Has the next frame go on from what a stream left behind any frame, in this process or another, in place of what this one holds. The stream retains each object and writes it again at "
-        "the frame after next. A pair whose identity is not the one the plan of the next frame states starts again") void
-graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count);
+MEANING("Resumes from any saved frame, in this process or another. The stream retains each object and writes it again at the frame after next. A pair whose identity differs from the next "
+        "plan starts again. Failure leaves the stream unchanged") scheduling_status
+graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* _Nullable kept, size_t count, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Releases the stream and the frame resources it holds") void graphics_stream_destroy(graphics_stream* _Nullable stream);
 

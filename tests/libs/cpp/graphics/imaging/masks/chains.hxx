@@ -10,6 +10,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/control.h"

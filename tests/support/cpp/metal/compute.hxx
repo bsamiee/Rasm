@@ -28,32 +28,26 @@
 #include <vector>
 
 #include "buffer.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "graphics/imaging/pixel_format.h"
 
 namespace test::metal {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 template <typename Scalar>
-inline constexpr auto scalar_type = MTLDataTypeNone;
-
-template <>
-inline constexpr auto scalar_type<bool> = MTLDataTypeBool;
-template <>
-inline constexpr auto scalar_type<std::int8_t> = MTLDataTypeChar;
-template <>
-inline constexpr auto scalar_type<std::uint8_t> = MTLDataTypeUChar;
-template <>
-inline constexpr auto scalar_type<std::int16_t> = MTLDataTypeShort;
-template <>
-inline constexpr auto scalar_type<std::uint16_t> = MTLDataTypeUShort;
-template <>
-inline constexpr auto scalar_type<std::int32_t> = MTLDataTypeInt;
-template <>
-inline constexpr auto scalar_type<std::uint32_t> = MTLDataTypeUInt;
-template <>
-inline constexpr auto scalar_type<_Float16> = MTLDataTypeHalf;
-template <>
-inline constexpr auto scalar_type<float> = MTLDataTypeFloat;
+inline constexpr auto scalar_type = data::outcomes::Overloaded{
+    [](std::type_identity<bool>) static { return MTLDataTypeBool; },
+    [](std::type_identity<std::int8_t>) static { return MTLDataTypeChar; },
+    [](std::type_identity<std::uint8_t>) static { return MTLDataTypeUChar; },
+    [](std::type_identity<std::int16_t>) static { return MTLDataTypeShort; },
+    [](std::type_identity<std::uint16_t>) static { return MTLDataTypeUShort; },
+    [](std::type_identity<std::int32_t>) static { return MTLDataTypeInt; },
+    [](std::type_identity<std::uint32_t>) static { return MTLDataTypeUInt; },
+    [](std::type_identity<_Float16>) static { return MTLDataTypeHalf; },
+    [](std::type_identity<float>) static { return MTLDataTypeFloat; },
+    []<typename Type>(std::type_identity<Type>) static { return MTLDataTypeNone; }
+}(std::type_identity<Scalar>{});
 
 template <typename Enum>
     requires std::is_enum_v<Enum>
@@ -226,6 +220,18 @@ auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
 
+auto residency(id<MTLDevice> _Nonnull device, Compute_failure kind) -> std::expected<id<MTLResidencySet>, Compute_error>;
+
+auto record_commands(id<MTL4CommandBuffer> _Nonnull commands, id<MTL4CommandAllocator> _Nonnull allocator, id<MTLResidencySet> _Nonnull resident, std::invocable<id<MTL4CommandBuffer>> auto encode) {
+    [commands beginCommandBufferWithAllocator:allocator];
+    @try {
+        [commands useResidencySet:resident];
+        return std::invoke(std::move(encode), commands);
+    } @finally {
+        [commands endCommandBuffer];
+    }
+}
+
 auto commit(
     id<MTL4CommandQueue> _Nonnull queue, id<MTL4CommandBuffer> _Nonnull commands, id<MTL4CommandAllocator> _Nonnull allocator, NSArray<id>* _Nonnull retained, std::chrono::milliseconds timeout)
     -> std::expected<void, Compute_error>;
@@ -265,21 +271,14 @@ public:
         requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<const Values>>
                  && (!std::is_volatile_v<std::remove_reference_t<std::ranges::range_reference_t<const Values>>>)
     auto upload(const Values& values) const -> std::expected<id<MTLBuffer>, Compute_error> {
-        @autoreleasepool {
-            const auto owner = device();
-            const auto count = std::ranges::size(values);
-            constexpr auto element_bytes = sizeof(std::ranges::range_value_t<const Values>);
-            return count > 0 && count <= owner.maxBufferLength / element_bytes
-                       ? present([owner newBufferWithBytes:std::ranges::data(values) length:count * element_bytes options:MTLResourceStorageModeShared],
-                             Compute_failure::buffer,
-                             "Cannot allocate shared buffer")
-                       : failure(Compute_failure::buffer, "Shared buffer size is outside device limits");
-        }
+        return shared_buffer<std::ranges::range_value_t<const Values>>(
+            std::ranges::size(values), [&](id<MTLDevice> owner, NSUInteger length) { return [owner newBufferWithBytes:std::ranges::data(values) length:length options:MTLResourceStorageModeShared]; });
     }
 
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
     auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
         -> std::expected<id<MTLTexture>, Compute_error>;
+    auto depth_state(MTLCompareFunction comparison, BOOL writes = NO) const -> std::expected<id<MTLDepthStencilState>, Compute_error>;
 
     // --- [SUBMISSION]
 
@@ -307,9 +306,18 @@ public:
     template <Readback T>
     auto read_texture(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
         @autoreleasepool {
-            return texture_readback(texture, region, level, slice).and_then([](const Texture_readback& source) -> std::expected<std::vector<T>, Compute_error> {
-                return std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, source)
-                           ? readback<T>(source.required_bytes, [&source](std::span<std::byte> destination) { source.copy_to(destination); })
+            const auto layout = imaging_pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone);
+            return texture_readback(texture, region, level, slice, layout.block).and_then([&](const imaging_pixel_transfer& transfer) -> std::expected<std::vector<T>, Compute_error> {
+                const auto copy = [&](std::span<std::byte> destination) {
+                    [texture getBytes:destination.data()
+                          bytesPerRow:transfer.row_stride
+                        bytesPerImage:region.size.depth > 1U ? transfer.image_stride : 0U
+                           fromRegion:region
+                          mipmapLevel:level
+                                slice:slice.value_or(0U)];
+                };
+                return std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, layout)
+                           ? readback<T>(transfer.required_bytes, copy)
                            : failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
             });
         }
@@ -318,47 +326,42 @@ public:
 private:
     struct State;
 
+    template <typename Element>
+    auto shared_buffer(std::size_t count, std::invocable<id<MTLDevice>, NSUInteger> auto allocate) const -> std::expected<id<MTLBuffer>, Compute_error> {
+        @autoreleasepool {
+            const auto owner = device();
+            return require(count != 0U && count <= owner.maxBufferLength / sizeof(Element), Compute_failure::buffer, "Shared buffer size is outside device limits").and_then([&] {
+                return present(std::invoke(std::move(allocate), owner, count * sizeof(Element)), Compute_failure::buffer, "Cannot allocate shared buffer");
+            });
+        }
+    }
+
     template <Readback T>
     static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
         const auto count = byte_count / sizeof(T);
-        const auto copy_elements = [&] -> std::expected<std::vector<T>, Compute_error> {
-            std::vector<T> output(count);
-            std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
-            return std::expected<std::vector<T>, Compute_error>{std::move(output)};
-        };
-        return byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size() ? copy_elements()
-                                                                                                   : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
+        return require(byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size(), Compute_failure::readback, "Output byte count cannot be represented as complete elements")
+            .and_then([&] {
+                std::vector<T> output(count);
+                std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
+                return std::expected<std::vector<T>, Compute_error>{std::move(output)};
+            });
     }
 
-    struct Texture_readback {
-        id<MTLTexture> _Nonnull texture;
-        MTLRegion region;
-        NSUInteger level;
-        NSUInteger slice;
-        NSUInteger row_bytes;
-        NSUInteger image_stride;
-        NSUInteger required_bytes;
-        NSUInteger block_bytes;
-        NSUInteger channels;
-        MTLDataType component;
-
-        auto copy_to(std::span<std::byte> destination) const -> void;
-    };
-
     template <typename T>
-    static constexpr auto pixel_matches(std::type_identity<T>, const Texture_readback& layout) -> bool {
-        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == 1 && layout.block_bytes == sizeof(T);
+    static constexpr auto pixel_matches(std::type_identity<T>, const imaging_pixel_layout& layout) -> bool {
+        return pixel_matches(std::type_identity<std::array<T, 1>>{}, layout);
     }
 
     template <typename T, std::size_t N>
-    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const Texture_readback& layout) -> bool {
-        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
+    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const imaging_pixel_layout& layout) -> bool {
+        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == N && layout.block.bytes == sizeof(std::array<T, N>);
     }
 
     explicit Compute_harness(std::shared_ptr<State> state) noexcept
         : state_{std::move(state)} {}
 
-    auto texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice) const -> std::expected<Texture_readback, Compute_error>;
+    auto texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice, imaging_pixel_block block) const
+        -> std::expected<imaging_pixel_transfer, Compute_error>;
 
     std::shared_ptr<State> state_;
 };

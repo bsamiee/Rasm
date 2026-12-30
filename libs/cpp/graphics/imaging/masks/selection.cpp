@@ -1,9 +1,7 @@
 #include "selection.h"
 
 #include <array>
-#include <cstdint>
 #include <expected>
-#include <limits>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -19,7 +17,6 @@ using scheduling::as_role;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::Record;
-using scheduling::within;
 using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -32,18 +29,16 @@ constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key)
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto chain = scheduling::fields_of(selection.fields);
-    return every(
-        within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_selection_role_followed))
-        .transform([&] {
-            Plan plan{request, imaging_selection_role_matte};
-            plan.output({.function = "imaging_selection_matte"},
-                as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
-                {.resources = {plan.supplied(imaging_selection_role_picture)},
-                    .records = {Record{chain}, Record{selection.canvas}},
-                    .constants = {chain.kinds()},
-                    .handles = chain.handles(plan, imaging_selection_role_followed, 0U)});
-            return plan;
-        });
+    return every(within_limits(selection, selection.canvas.shutter), chain.fits(imaging_selection_role_followed, "fields.pictures")).transform([&] {
+        Plan plan{request, imaging_selection_role_matte};
+        plan.output({.function = "imaging_selection_matte"},
+            as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
+            {.resources = {plan.supplied(imaging_selection_role_picture)},
+                .records = {Record{chain}, Record{selection.canvas}},
+                .constants = {chain.kinds()},
+                .handles = chain.handles(plan, imaging_selection_role_followed, 0U)});
+        return plan;
+    });
 }
 
 }

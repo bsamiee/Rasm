@@ -1,4 +1,5 @@
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -13,7 +14,11 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/presentation.h"
+#include "graphics/shading/camera.h"
+#include "metal/buffer.hxx"
+#include "metal/compute.hxx"
 #include "metal/image.hxx"
 #include "testing/tolerance.hxx"
 
@@ -51,13 +56,9 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     constexpr auto side = 8UZ;
     with_image(side, side, [&](const Image& image) {
         const imaging_present_uniforms settings{
-            .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}
+            .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}
         };
-        const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
-            constexpr auto step = 1.0F / static_cast<float>(side);
-            const auto row = pixel / side;
-            return std::array{static_cast<float>(pixel % side) * step, static_cast<float>(row) * step, 0.25F, 1.0F};
-        }) | std::ranges::to<std::vector>();
+        const auto input = test::metal::sampled(side, side, [](std::size_t x, std::size_t y) static { return std::array{static_cast<float>(x) / side, static_cast<float>(y) / side, 0.25F, 1.0F}; });
         const auto actual = presented(image, settings, image.plane(input, side));
         constexpr std::array first_column{8U, 1U, 1U, 3U, 5U, 8U, 8U, 8U};
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
@@ -65,7 +66,7 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
             const bool visible = x >= first_column[y] && x < 7U;
             const auto expected = input[source_row * side + x] | std::views::transform([visible](float channel) { return visible ? channel * 0.5F : 0.0F; });
             CAPTURE(flipped, x, y);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6}));
         });
     });
 }
@@ -76,7 +77,7 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
     constexpr auto side = 8UZ;
     constexpr auto scale = 8UZ;
     with_image(side, side, [&](const Image& image) {
-        const imaging_present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
+        const imaging_present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .clip = {0, 0, 1, 1}};
         const auto source = image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger y) static {
             const auto row = y / scale;
             return std::array{x % scale == 0 ? 1.0F : 0.0F, static_cast<float>(row) / side, 0.0F, 1.0F};
@@ -85,7 +86,7 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             CAPTURE(x, y);
             const auto row = static_cast<float>(flipped != 0 ? side - 1 - y : y);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{1.0F / scale, row / side, 0.0F, 1.0F}, test::Tolerance{1e-4}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{1.0F / scale, row / side, 0.0F, 1.0F}, test::Tolerance{.absolute = 1e-4}));
         });
     });
 }
@@ -108,17 +109,13 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
     constexpr auto width = 16U;
     constexpr auto height = 8U;
     with_image(width, height, [&](const Image& image) {
-        const auto device = image.gpu.device();
-        const auto depth = [MTLDepthStencilDescriptor new];
-        depth.depthCompareFunction = MTLCompareFunctionLessEqual;
-        const auto state = checked(test::metal::present([device newDepthStencilStateWithDescriptor:depth], test::metal::Compute_failure::pipeline, "Cannot create scene depth state"));
-        const auto scene = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:image.extent.width height:image.extent.height mipmapped:NO];
-        scene.storageMode = MTLStorageModePrivate;
-        scene.usage = MTLTextureUsageRenderTarget;
-        const auto scene_depth = checked(test::metal::present([device newTextureWithDescriptor:scene], test::metal::Compute_failure::texture, "Cannot allocate scene depth"));
+        const auto state = checked(image.gpu.depth_state(MTLCompareFunctionLessEqual));
+        const auto scene_depth = checked(image.gpu.texture(image.extent, MTLPixelFormatDepth32Float, MTLTextureUsageRenderTarget));
         const std::array<std::array<_Float16, 4>, 4> light{{{0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1}}};
         const auto source = checked(image.gpu.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{light})));
-        const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t node) { return node == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
+        std::array<float, 9> depths{};
+        depths.fill(2.0F);
+        depths[site] = corner;
         const auto surface = checked(image.gpu.texture(MTLSizeMake(3, 3, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
         const auto columns = worn + 1U;
         const imaging_present_projected_uniforms uniforms{
@@ -135,10 +132,8 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
                 .opacity = 0.5F,
                 .flipped = flipped,
                 .software_linear = software,
-                .sections = 0,
                 .half_plane = clipped ? imaging_present_half_plane{.start = {0, 0.25F}, .end = {1, 0.875F}} : imaging_present_half_plane{},
-                .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1},
-                .color = {}
+                .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1}
             }
         };
         const auto parameters = image.uniform(uniforms);
@@ -161,7 +156,7 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
             const bool visible = (visible_cells & (1U << cell)) != 0 && (!clipped || (x >= first_column[y] && x < 14U));
             const auto expected = visible ? std::array{static_cast<float>(red_steps[x]) / 32, static_cast<float>(green_steps[sample_y]) / 16, 0.5F, 0.5F} : std::array<float, 4>{};
             CAPTURE(x, y);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6}));
         });
     });
 }

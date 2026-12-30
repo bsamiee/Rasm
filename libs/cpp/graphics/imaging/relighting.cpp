@@ -11,10 +11,12 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/vectors.hxx"
 
 namespace graphics::imaging {
 
@@ -51,7 +53,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
     return every(sized(request),
         supplies(request, imaging_relighting_role_scene, "scene"),
         supplies(request, imaging_relighting_role_depth, "depth"),
-        within("present.taps", scene.present.taps, asked ? 1.0 : 0.0, double{imaging_relighting_most_taps}),
+        within("present.taps", scene.present.taps, asked ? 1.0 : 0.0, imaging_relighting_most_taps),
         within("relighting.lamps", scene.relighting.lamps, 0.0, scene.lamps != nullptr ? double{shading_most_lamps} : 0.0))
         .transform([&] {
             Plan plan{request, imaging_relighting_role_picture};
@@ -59,10 +61,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
             const auto depth = plan.supplied(imaging_relighting_role_depth);
             const auto albedo = plan.supplied(imaging_relighting_role_albedo);
             const auto bounced = plan.supplied(imaging_relighting_role_bounced);
-            const auto shines = [](const imaging_relighting_lamp& lamp) static {
-                const auto [red, green, blue] = lamp.light.radiance;
-                return red > 0.0F || green > 0.0F || blue > 0.0F;
-            };
+            const auto shines = [](const imaging_relighting_lamp& lamp) static { return simd_any(shading::unpacked(lamp.light.radiance) > 0.0F); };
             const auto lamps = data::outcomes::borrowed(scene.lamps, scene.relighting.lamps) | std::views::filter(shines) | std::ranges::to<std::vector>();
             auto lighting = scene.relighting;
             lighting.lamps = static_cast<std::uint32_t>(lamps.size());
@@ -71,7 +70,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
             const bool estimates = (asked || reads) && scene.present.taps > 0U && !given;
             const auto light = estimates ? estimated(plan, scene, picture, depth) : plan.supplied(imaging_relighting_role_light);
             plan.output({.function = "imaging_relight"},
-                as_role(imaging_relighting_role_picture, plan.picture(scheduling_format_any)),
+                as_role(imaging_relighting_role_picture, plan.picture()),
                 {.resources =
                         {picture,
                             depth,
@@ -90,18 +89,15 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
 
 auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
     const auto level = std::cos(lamp.elevation);
-    const auto across = level * std::sin(lamp.azimuth);
-    const auto up = std::sin(lamp.elevation);
-    const auto side = std::hypot(across, up);
+    const packed_float2 way{level * std::sin(lamp.azimuth), std::sin(lamp.elevation)};
+    const auto side = std::hypot(way.x, way.y);
     const auto reach = 2.0F * std::numbers::inv_pi_v<float> * std::acos(std::clamp(level * std::cos(lamp.azimuth), -1.0F, 1.0F));
-    const bool aside = side > 1.0e-6F;
     const auto size = std::numbers::inv_pi_v<float> * lamp.size;
-    const auto light = std::exp2(lamp.stops);
-    const auto [red, green, blue] = shading_gel_color(lamp.temperature, lamp.gel);
+    const auto color = shading_gel_color(lamp.temperature, lamp.gel);
     return {
-        .center = {aside ? reach / side * across : 0.0F, aside ? reach / side * up : reach},
+        .center = side > 1.0e-6F ? reach / side * way : packed_float2{0.0F, reach},
         .sharpness = shading_light_matte / (1.0F + 0.5F * shading_light_matte * size * size) + shading_light_matte * lamp.focus,
-        .light = {.x = light * red, .y = light * green, .z = light * blue}
+        .light = shading::packed(std::exp2(lamp.stops) * shading::unpacked(color))
     };
 }
 
@@ -122,7 +118,7 @@ auto planned(const imaging_rig_picture& picture, const scheduling_request& reque
         rig.sky.gel.color = shading_gel_color(rig.sky.temperature, rig.sky.gel);
         rig.rim.gel.color = shading_gel_color(0.0F, rig.rim.gel);
         Plan plan{request, imaging_relighting_role_picture};
-        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture(scheduling_format_any)), {.records = {Record{rig, glows}}});
+        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture()), {.records = {Record{rig, glows}}});
         return plan;
     });
 }

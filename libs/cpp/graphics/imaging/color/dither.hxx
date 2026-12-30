@@ -57,10 +57,10 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
     const auto errors = plan.scratch(carried);
     const auto laid = spread.clustering > 0.0F ? plan.scratch(carried) : Resource::none;
     const auto run = [&](std::uint32_t number, Resource output, Resource standing) {
-        std::vector arguments{plan.bound({}, output, scheduling_access_updated)};
+        std::vector arguments{plan.binding(output, scheduling_access_updated)};
         arguments.push_back(plan.bound(arguments, errors, scheduling_access_updated));
         const auto reads = [&](Resource resource, std::uint32_t texel, std::uint32_t plane) {
-            auto argument = plan.bound(arguments, resource, scheduling_access_read);
+            auto argument = plan.bound(arguments, resource);
             std::ranges::transform(reach, std::ranges::begin(argument.reach), [&](std::uint32_t pixels) { return static_cast<std::uint16_t>(from.plane == 0U ? pixels / texel + 2U : 0U); });
             argument.plane = plane;
             arguments.push_back(argument);

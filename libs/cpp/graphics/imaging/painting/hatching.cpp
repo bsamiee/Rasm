@@ -66,7 +66,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
     const auto layers = data::outcomes::borrowed(work.layers, work.layer_count);
     Plan plan{request, imaging_hatching_role_drawing};
     return carried(work, layers, plan.holds(std::uint32_t{imaging_hatching_role_guides} + imaging_guide_motion)).transform([&] {
-        const auto picture = plan.required(imaging_hatching_role_picture, plan.picture(scheduling_format_any));
+        const auto picture = plan.required(imaging_hatching_role_picture, plan.picture());
         const bool follows = work.hatching.course.following > 0.0F;
         const auto shared = layers.empty() ? Rows_lead{} : led(plan, ruled(work.hatching, layers.front()), imaging_hatching_role_guides, picture, request.width, request.height);
         const auto ground = [&](std::uint32_t index, std::uint32_t place) { return plan.supplied(imaging_hatching_role_grounds + (2U * index) + place); };
@@ -89,9 +89,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
         });
         auto record = work.hatching;
         record.layers = work.layer_count;
-        plan.output({.function = "imaging_hatching_picture"},
-            as_role(imaging_hatching_role_drawing, plan.picture(scheduling_format_any)),
-            {.resources = std::move(bound), .records = {Record{record}, Record{layers}}});
+        plan.output({.function = "imaging_hatching_picture"}, as_role(imaging_hatching_role_drawing, plan.picture()), {.resources = std::move(bound), .records = {Record{record}, Record{layers}}});
         return std::move(plan);
     });
 }

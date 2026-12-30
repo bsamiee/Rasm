@@ -98,7 +98,7 @@ auto guides_in(const Definition& definition, const Record_bytes& record) -> std:
 
 auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> scheduling::Failure;
 
-auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, scheduling::Failure>;
+auto lowerable(std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, scheduling::Failure>;
 
 auto settled(std::span<const Node> fields, const field_control& control, std::span<std::byte> row) -> std::expected<void, scheduling::Failure>;
 

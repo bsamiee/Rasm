@@ -24,6 +24,8 @@
 
 enum { material_stated_steps_limit = 8 };
 
+enum { material_varied_constant, material_carried_constant, material_absent_constant, material_losses_constant };
+
 enum { material_shape_scales = 4, material_shape_octaves = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -71,8 +73,8 @@ struct Surface_state;
 
 #define UNBOUNDED INFINITY
 #define NOTHING(...)
-#define AROUND_MEMBER(name, number, lanes, start, weight, type, ...) type name = type start;
-#define HELD_MEMBER(name, number, lanes, start, weight, type, member, ...) type member = type start;
+#define AROUND_MEMBER(name, lanes, start, weight, type, ...) type name = type start;
+#define HELD_MEMBER(name, lanes, start, weight, type, member, ...) type member = type start;
 
 // --- [STATE]
 
@@ -758,9 +760,9 @@ MEANING("Relief once its openings rise by that much, removing the hidden variati
     };
 }
 
-#define HELD_TEXEL(name, number, lanes, start, weight, type, member, ...) .name = number_of(held.member),
+#define HELD_TEXEL(name, lanes, start, weight, type, member, ...) .name = number_of(held.member),
 #define AROUND_TEXEL(name, ...) .name = number_of(around.name),
-#define SEEN_TEXEL(name, number, lanes, start, weight, source, ...) .name = number_of(source),
+#define SEEN_TEXEL(name, lanes, start, weight, source, ...) .name = number_of(source),
 
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     return by_reference([&]() __attribute__((always_inline)) -> material_texel {

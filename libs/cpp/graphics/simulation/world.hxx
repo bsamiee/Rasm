@@ -21,11 +21,11 @@
 #include <set>
 #include <span>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -271,28 +271,6 @@ concept Solves = requires(const Solver& solver, Step& step, const Solver::Scene&
     { scene.needs } -> std::convertible_to<const Needs&>;
 };
 
-template <Solves Solver>
-auto began(const Solver&, Step&, const typename Solver::Scene&) -> std::expected<typename Solver::State, scheduling::Failure> {
-    return {};
-}
-
-template <Solves Solver>
-    requires requires(const Solver& solver, Step& step, const Solver::Scene& scene) { solver.blank(step, scene); }
-auto began(const Solver& solver, Step& step, const typename Solver::Scene& scene) -> std::expected<typename Solver::State, scheduling::Failure> {
-    return solver.blank(step, scene);
-}
-
-template <typename State>
-auto proven(const State&) -> std::expected<void, scheduling::Failure> {
-    return {};
-}
-
-template <typename State>
-    requires requires(const State& state) { state.checked(); }
-auto proven(const State& state) -> std::expected<void, scheduling::Failure> {
-    return state.checked();
-}
-
 template <typename Solver>
 class Track final : public Member {
 public:
@@ -316,22 +294,31 @@ private:
     static auto state_of(const std::shared_ptr<const void>& held) -> const Solver::State& { return *static_cast<const Solver::State*>(held.get()); }
 
     auto solved(Step& step, const Scene_entry& scene, const std::shared_ptr<const void>& before) const -> std::expected<State_entry, scheduling::Failure> override {
-        return (before != nullptr ? solver_.stepped(step, scene_of(scene), state_of(before)) : began(solver_, step, scene_of(scene))).transform([&](Solver::State state) {
+        const auto& given = scene_of(scene);
+        const data::outcomes::Overloaded begin{[&](const auto& solver)
+                requires requires { solver.blank(step, given); }
+            { return solver.blank(step, given); },
+            [](const auto&) -> std::expected<typename Solver::State, scheduling::Failure> { return {}; }};
+        return (before ? solver_.stepped(step, given, state_of(before)) : begin(solver_)).transform([&](Solver::State state) {
             return State_entry{.held = std::make_shared<const typename Solver::State>(std::move(state)), .bytes = step.bytes};
         });
     }
 
-    auto checked(const std::shared_ptr<const void>& state) const -> std::expected<void, scheduling::Failure> override { return proven(state_of(state)); }
-
-    static auto merged(const Scene_entry&, const Scene_entry& next) -> Scene_entry { return next; }
-
-    static auto merged(const Scene_entry& held, const Scene_entry& next) -> Scene_entry
-        requires requires(const Solver::Scene& scene) { scene.joined(scene); }
-    {
-        return stored(scene_of(held).joined(scene_of(next)));
+    auto checked(const std::shared_ptr<const void>& state) const -> std::expected<void, scheduling::Failure> override {
+        constexpr data::outcomes::Overloaded check{[](const auto& value) static
+                requires requires { value.checked(); }
+            { return value.checked(); },
+            [](const auto&) static -> std::expected<void, scheduling::Failure> { return {}; }};
+        return check(state_of(state));
     }
 
-    auto joined(const Scene_entry& held, const Scene_entry& next) const -> Scene_entry override { return merged(held, next); }
+    auto joined(const Scene_entry& held, const Scene_entry& next) const -> Scene_entry override {
+        const data::outcomes::Overloaded merge{[&](const auto& scene)
+                requires requires { scene.joined(scene); }
+            { return stored(scene.joined(scene_of(next))); },
+            [&](const auto&) { return next; }};
+        return merge(scene_of(held));
+    }
 
     Solver solver_;
 };
@@ -489,10 +476,10 @@ auto memory_of(const scheduling::Operation& operation) -> std::expected<std::opt
 template <typename Held, typename Stated, typename... Controls>
 auto created(const simulation_world& world, const Stated& stated, Held* _Nullable* _Nonnull made, void* _Nullable* _Nullable error, const Controls&... controls) noexcept -> scheduling_status {
     return scheduling::reported(error, [&] {
-        return [&]<typename Solver>(std::type_identity<Handle<Solver>>) {
+        return [&]<typename Solver>(Handle<Solver> Held::*) {
             Solver solver{controls...};
             return world.held->scene(solver, stated).transform([&](Solver::Scene first) { *made = std::make_unique<Held>(Held{.held = {world.held, std::move(solver), std::move(first)}}).release(); });
-        }(std::type_identity<decltype(Held::held)>{});
+        }(&Held::held);
     });
 }
 

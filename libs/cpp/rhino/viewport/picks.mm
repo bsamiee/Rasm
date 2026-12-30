@@ -293,10 +293,7 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
                 });
             });
         };
-        return std::ranges::none_of(locations, in_client) ? all<values::Rhino_error>().transform([&] { std::ranges::fill(output, missed); })
-                                                          : require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
-                                                                .and_then([&] { return present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
-                                                                .and_then(sample);
+        return std::ranges::none_of(locations, in_client) ? all<values::Rhino_error>().transform([&] { std::ranges::fill(output, missed); }) : selection_map_of(pipeline).and_then(sample);
     };
     return require(view.RhinoViewType() == CRhinoView::rhino_view_type, values::Rhino_error::unsupported)
         .and_then([&] { return present(view.DisplayPipeline(), values::Rhino_error::missing); })

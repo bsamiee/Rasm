@@ -1,10 +1,10 @@
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_utility.hpp>
 
 #include <algorithm>
 #include <array>
@@ -81,27 +81,45 @@ struct Realised {
         const auto drift = std::views::indices(rank) | std::views::transform([&](std::size_t axis) { return sign[axis] * (place[axis] - origin[axis]); });
         return level + (std::sqrt(steepness / double(rank)) * std::ranges::fold_left(drift, 0.0, std::plus{}));
     }
+
+    auto applied(shading_dual_case operation) const -> double {
+        const auto& [x, y, t] = at;
+        switch (operation) {
+        case shading_dual_case_product:
+            return x * y;
+        case shading_dual_case_quotient:
+            return y / x;
+        case shading_dual_case_mix:
+            return std::lerp(x, y, t);
+        case shading_dual_case_ordered:
+            return (x * y) + t;
+        case shading_dual_case_distance:
+            return std::hypot(x, y, t);
+        case shading_dual_case_square:
+            return x * x;
+        case shading_dual_case_root:
+            return std::sqrt(x);
+        case shading_dual_case_exponential:
+            return std::exp(x);
+        case shading_dual_case_logarithm:
+            return std::log(x);
+        case shading_dual_case_power:
+            return std::pow(x, 2.5);
+        case shading_dual_case_cosine:
+            return std::cos(std::numbers::pi * t);
+        case shading_dual_case_step:
+            return std::pow(t, 3) * (10.0 + (t * ((6.0 * t) - 15.0)));
+        case shading_dual_case_turn:
+            return std::atan2(y, x) / (2.0 * std::numbers::pi);
+        case shading_dual_case_composed:
+            return (x * y) + wandered(at, start, 2);
+        case shading_dual_case_along:
+            return (straight[0] * straight[1] * straight[2]) + wandered(straight, center, 3);
+        }
+    }
 };
 
-constexpr std::array<double (*)(const Realised&), magic_enum::enum_count<shading_dual_case>()> dual_forms{
-    [](const Realised& on) static { return on.at[0] * on.at[1]; },
-    [](const Realised& on) static { return on.at[1] / on.at[0]; },
-    [](const Realised& on) static { return std::lerp(on.at[0], on.at[1], on.at[2]); },
-    [](const Realised& on) static { return (on.at[0] * on.at[1]) + on.at[2]; },
-    [](const Realised& on) static { return std::hypot(on.at[0], on.at[1], on.at[2]); },
-    [](const Realised& on) static { return on.at[0] * on.at[0]; },
-    [](const Realised& on) static { return std::sqrt(on.at[0]); },
-    [](const Realised& on) static { return std::exp(on.at[0]); },
-    [](const Realised& on) static { return std::log(on.at[0]); },
-    [](const Realised& on) static { return std::pow(on.at[0], 2.5); },
-    [](const Realised& on) static { return std::cos(std::numbers::pi * on.at[2]); },
-    [](const Realised& on) static { return std::pow(on.at[2], 3) * (10.0 + (on.at[2] * ((6.0 * on.at[2]) - 15.0))); },
-    [](const Realised& on) static { return std::atan2(on.at[1], on.at[0]) / (2.0 * std::numbers::pi); },
-    [](const Realised& on) static { return (on.at[0] * on.at[1]) + on.wandered(on.at, on.start, 2); },
-    [](const Realised& on) static { return (on.straight[0] * on.straight[1] * on.straight[2]) + on.wandered(on.straight, on.center, 3); },
-};
-
-auto differentiated(const std::invocable<const Realised&> auto& form, std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
+auto differentiated(shading_dual_case operation, std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
     constexpr double reach = 0x1p-12;
     constexpr std::array heading{0.6, 0.8};
     constexpr std::array nodes{-std::numbers::sqrt3, 0.0, std::numbers::sqrt3};
@@ -120,7 +138,7 @@ auto differentiated(const std::invocable<const Realised&> auto& form, std::span<
                    + ((double(input.slope.y) + (rise * heading[1])) * y * along)
                    + (bent * ((0.5 * double(input.curvature.x) * x * x) + (double(input.curvature.y) * x * y) + (0.5 * double(input.curvature.z) * y * y)));
         };
-        return form(Realised{
+        return Realised{
             .at = across([&](std::size_t axis) { return placed(axis, share, share, 1.0, 1.0); }),
             .straight = across([&](std::size_t axis) { return placed(axis, 0.0, 0.0, 0.0, 1.0); }),
             .start = across([&](std::size_t axis) { return placed(axis, share, 0.0, 0.0, 0.0); }),
@@ -128,7 +146,8 @@ auto differentiated(const std::invocable<const Realised&> auto& form, std::span<
             .sign = across([&](std::size_t axis) { return sign(draw, axis + 3U); }),
             .level = share * nodes[node(draw, 2U)] * std::sqrt(double(inputs[2].variance)),
             .steepness = share * double(inputs[2].slope_variance)
-        });
+        }
+            .applied(operation);
     };
     const auto sloped = [&](double share, unsigned draw) {
         return std::array{(level(share, draw, reach, 0.0) - level(share, draw, -reach, 0.0)) / (2.0 * reach), (level(share, draw, 0.0, reach) - level(share, draw, 0.0, -reach)) / (2.0 * reach)};
@@ -157,6 +176,11 @@ auto differentiated(const std::invocable<const Realised&> auto& form, std::span<
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+auto grid(unsigned side, std::array<float, 2> step, std::array<float, 2> offset = {}) {
+    const auto axis = std::views::indices(side);
+    return graphics::shading::crossed([&](unsigned row, unsigned column) { return std::array{float(column) * step[0] + offset[0], float(row) * step[1] + offset[1]}; }, axis, axis);
+}
 
 auto noise_input(int rank, shading_noise_basis basis, shading_perlin perlin, shading_voronoi voronoi, std::array<float, 4> point) -> shading_noise_input {
     return {
@@ -258,21 +282,19 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Dual operations carry the slope, cu
         };
     }) | std::ranges::to<std::vector>();
     const auto samples = probe<shading_dual, operations>("dual_probe", MTLSizeMake(count, 1, 1), inputs);
-    const auto examined = [&]<shading_dual_case Operation>(magic_enum::enum_constant<Operation>) {
-        CAPTURE(Operation);
-        const auto found = samples.template values<Operation>();
-        std::ranges::for_each(std::views::indices(lost < 1e-3F || std::ranges::contains(bilinear, Operation) ? count : 0U), [&](std::size_t row) {
+    samples.each([&](shading_dual_case operation, auto found) {
+        CAPTURE(operation);
+        std::ranges::for_each(std::views::indices(lost < 1e-3F || std::ranges::contains(bilinear, operation) ? count : 0U), [&](std::size_t row) {
             const auto given = std::span{inputs}.subspan(row * middles.size()).template first<middles.size()>();
-            const auto [value, x, y, xx, xy, yy, variance, slope_variance] = differentiated(dual_forms[magic_enum::enum_index<Operation>()], given);
-            const double gained = Operation == shading_dual_case_square ? double(given[0].variance) : 0.0;
+            const auto [value, x, y, xx, xy, yy, variance, slope_variance] = differentiated(operation, given);
+            const double gained = operation == shading_dual_case_square ? double(given[0].variance) : 0.0;
             const double scale = 1.0 + std::hypot(x, y) + std::hypot(xx, xy, yy);
             const auto agrees = [](auto actual, auto expected, test::Tolerance tolerance) static { CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected, tolerance)); };
             agrees(std::array{found[row].value, found[row].slope.x, found[row].slope.y}, std::array{value + gained, x, y}, {.absolute = 1e-5 * scale});
             agrees(std::array{found[row].curvature.x, found[row].curvature.y, found[row].curvature.z}, std::array{xx, xy, yy}, {.absolute = 1e-4 * scale});
             agrees(std::array{found[row].variance, found[row].slope_variance}, std::array{variance, slope_variance}, {.relative = 0.03});
         });
-    };
-    magic_enum::enum_for_each<shading_dual_case>(examined);
+    });
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
@@ -281,54 +303,48 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Patterns keep the mean, the varianc
     constexpr int period = 7;
     const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
     CAPTURE(pixel);
-    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {
-        const auto row = index / 64U;
-        return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(row) * 0.83F) - 26.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto points = grid(64U, {0.79F, 0.83F}, {-25.0F, -26.0F});
     const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points, pixel, std::array{step}, std::array{period});
     constexpr std::size_t taps = std::size_t{shading_pattern_taps} * shading_pattern_taps;
     const auto drawn = probe<float, patterns>("pattern_taps", MTLSizeMake(points.size() * taps, 1, 1), points, pixel);
-    const auto examined = [&]<shading_pattern_case Pattern>(magic_enum::enum_constant<Pattern>) {
-        CAPTURE(Pattern);
-        const auto values = samples.template values<Pattern>();
-        const auto pixels = std::views::indices(points.size()) | std::views::transform([seen = drawn.template values<Pattern>()](std::size_t point) {
-            const auto tapped = seen.subspan(point * taps, taps);
-            const auto moment = [&](auto power) { return std::ranges::fold_left(tapped | std::views::transform(power), 0.0, std::plus{}) / double(taps); };
-            const double mean = moment([](float value) static { return double(value); });
-            return std::array{mean, moment([](float value) static { return double(value) * double(value); }) - (mean * mean)};
-        }) | std::ranges::to<std::vector>();
-        const auto gathered = [&](auto read) {
-            return std::ranges::fold_left(std::views::zip_transform([&](const auto& item, const auto& moments) { return read(item, moments[0], moments[1]); }, values, pixels), 0.0, std::plus{})
-                   / double(values.size());
-        };
-        const auto averaged = [&](auto read) { return std::ranges::fold_left(values | std::views::transform(read), 0.0, std::plus{}) / double(values.size()); };
-        const auto quantile = [&](auto read, double share) {
-            auto sorted = values | std::views::transform(read) | std::ranges::to<std::vector>();
-            std::ranges::sort(sorted);
-            return sorted[std::size_t(share * double(sorted.size() - 1U))];
-        };
-        const auto energy = [](const packed_float2& slope) { return std::pow(double(slope.x), 2) + std::pow(double(slope.y), 2); };
-        const double steepness = std::sqrt(averaged([&](const auto& item) { return energy(item.slope); }));
-        CHECK(quantile([](const auto& item) { return std::hypot(double(item.slope.x - item.difference.x), double(item.slope.y - item.difference.y)); }, 0.95) <= 0.02 * steepness);
-        CHECK_THAT(averaged([&](const auto& item) { return energy(item.seen_slope) + double(item.slope_variance); }), Catch::Matchers::WithinRel(steepness * steepness, 0.3));
-        CHECK(quantile([](const auto& item) { return std::abs(double(item.tiled - item.shifted)); }, 1.0) <= 1e-3);
-        const double mean = gathered([](const auto&, double seen, double) static { return seen; });
-        const double total = gathered([=](const auto&, double seen, double spread) { return std::pow(seen - mean, 2) + spread; });
-        const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
-        CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
-        CHECK(std::abs(kept - total) <= 0.2 * total);
-        CHECK(gathered([](const auto& item, double seen, double) static { return std::pow(double(item.value) - seen, 2); })
-              <= 0.5 * gathered([](const auto&, double, double spread) static { return spread; }));
-    };
-    magic_enum::enum_for_each<shading_pattern_case>(examined);
+    samples.each(
+        [&](shading_pattern_case pattern, auto values, auto draws) {
+            CAPTURE(pattern);
+            const auto pixels = std::views::indices(points.size()) | std::views::transform([draws](std::size_t point) {
+                const auto tapped = draws.subspan(point * taps, taps);
+                const auto moment = [&](auto power) { return std::ranges::fold_left(tapped | std::views::transform(power), 0.0, std::plus{}) / double(taps); };
+                const double mean = moment([](float value) static { return double(value); });
+                return std::array{mean, moment([](float value) static { return double(value) * double(value); }) - (mean * mean)};
+            }) | std::ranges::to<std::vector>();
+            const auto gathered = [&](auto read) {
+                return std::ranges::fold_left(std::views::zip_transform([&](const auto& item, const auto& moments) { return read(item, moments[0], moments[1]); }, values, pixels), 0.0, std::plus{})
+                       / double(values.size());
+            };
+            const auto averaged = [&](auto read) { return std::ranges::fold_left(values | std::views::transform(read), 0.0, std::plus{}) / double(values.size()); };
+            const auto quantile = [&](auto read, double share) {
+                auto sorted = values | std::views::transform(read) | std::ranges::to<std::vector>();
+                std::ranges::sort(sorted);
+                return sorted[std::size_t(share * double(sorted.size() - 1U))];
+            };
+            const auto energy = [](const packed_float2& slope) { return std::pow(double(slope.x), 2) + std::pow(double(slope.y), 2); };
+            const double steepness = std::sqrt(averaged([&](const auto& item) { return energy(item.slope); }));
+            CHECK(quantile([](const auto& item) { return std::hypot(double(item.slope.x - item.difference.x), double(item.slope.y - item.difference.y)); }, 0.95) <= 0.02 * steepness);
+            CHECK_THAT(averaged([&](const auto& item) { return energy(item.seen_slope) + double(item.slope_variance); }), Catch::Matchers::WithinRel(steepness * steepness, 0.3));
+            CHECK(quantile([](const auto& item) { return std::abs(double(item.tiled - item.shifted)); }, 1.0) <= 1e-3);
+            const double mean = gathered([](const auto&, double seen, double) static { return seen; });
+            const double total = gathered([=](const auto&, double seen, double spread) { return std::pow(seen - mean, 2) + spread; });
+            const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
+            CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
+            CHECK(std::abs(kept - total) <= 0.2 * total);
+            CHECK(gathered([](const auto& item, double seen, double) static { return std::pow(double(item.value) - seen, 2); })
+                  <= 0.5 * gathered([](const auto&, double, double spread) static { return spread; }));
+        },
+        drawn);
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
     constexpr int period = 11;
-    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {
-        const auto row = index / 64U;
-        return std::array{float(index % 64U) * 0.161F, float(row) * 0.157F};
-    }) | std::ranges::to<std::vector>();
+    const auto points = grid(64U, {0.161F, 0.157F});
     const auto cells = probe<shading_cell_sample>("cell_probe", points, std::array{period});
     std::map<std::uint32_t, std::array<float, 2>> sites;
     std::ranges::for_each(cells, [&](const auto& cell) {
@@ -345,10 +361,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A Boolean model covers the share it
     const auto share = GENERATE(0.2F, 0.8F, 2.0F);
     const auto pixel = GENERATE(0.0F, 0.125F, 2.0F);
     CAPTURE(share, pixel);
-    const auto points = std::views::indices(16'384U) | std::views::transform([](unsigned index) static {
-        const auto row = index / 128U;
-        return std::array{(float(index % 128U) * 2.37F) - 150.0F, (float(row) * 2.41F) - 154.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto points = grid(128U, {2.37F, 2.41F}, {-150.0F, -154.0F});
     const auto covered = probe<float>("boolean_probe", points, std::array{share}, std::array{pixel});
     const auto mean = std::ranges::fold_left(covered, 0.0, std::plus{}) / double(covered.size());
     CHECK_THAT(mean, WithinAbs(-std::expm1(-double(share)), 0.02));

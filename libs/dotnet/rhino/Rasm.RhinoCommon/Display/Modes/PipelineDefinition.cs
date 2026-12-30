@@ -49,8 +49,7 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
                 .Bind(box => Fault.Unless(box.IsValid, RhinoReason.Invalid, box).Map(_ => ignore(*(BoundingBox*)bounds = box)))).As().Map(static _ => unit);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status On(void* context, rhino_pipeline_stage* stage) {
-        (nint pipeline, nint bounds, PipelineStages at) = ((nint)stage->pipeline, (nint)stage->bounds, (PipelineStages)stage->stage);
-        return Native.Dispatch<PipelineDefinition>(context, definition => definition.Run(Native.Pipeline(pipeline), at, bounds).Map(static _ => rhino_status.done));
-    }
+    private static unsafe rhino_status On(void* context, rhino_pipeline_stage* stage)
+        => Native.Dispatch<PipelineDefinition>(context, definition =>
+            definition.Run(Native.Pipeline((nint)stage->pipeline), (PipelineStages)stage->stage, (nint)stage->bounds).Map(static _ => rhino_status.done));
 }

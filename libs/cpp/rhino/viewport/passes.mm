@@ -5,15 +5,12 @@
 #include <dispatch/dispatch.h>
 #include <os/log.h>
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -21,9 +18,8 @@
 
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "displays.hxx"
-#include "frames.h"
 #include "graphics/scheduling/errors.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
 
 using data::outcomes::require;
@@ -81,92 +77,60 @@ Pass_pipelines::Pass_pipelines(id<MTLDevice> device)
       depths_{std::apply([device](auto... compare) { return std::array{std::array{depth_state(device, compare, false), depth_state(device, compare, true)}...}; },
           std::array{MTLCompareFunctionGreater, MTLCompareFunctionLessEqual, MTLCompareFunctionAlways})} {}
 
-auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) const -> Compiled {
-    MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
-    description.vertexFunction = stage.vertex;
-    description.fragmentFunction = stage.fragment;
-    description.rasterSampleCount = format.samples;
-    description.inputPrimitiveTopology = stage.topology;
-    description.depthAttachmentPixelFormat = format.depth;
-    description.stencilAttachmentPixelFormat = format.stencil;
-    description.colorAttachments[1].pixelFormat = format.colors[1];
-    description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
-    MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
-    color.pixelFormat = format.colors[0];
-    color.blendingEnabled = YES;
-    color.sourceRGBBlendFactor = MTLBlendFactorOne;
-    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-    color.destinationRGBBlendFactor = stage.destination;
-    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    NSError* error = nil;
-    const id<MTLRenderPipelineState> state = [device_ newRenderPipelineStateWithDescriptor:description error:&error];
-    return {
-        .vertex = stage.vertex,
-        .fragment = stage.fragment,
-        .state = graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, graphics::scheduling::text(stage.fragment.name)).transform_error(refusal_of).value_or(nil),
-        .destination = stage.destination,
-        .topology = stage.topology,
-        .format = format
+auto Pass_pipelines::pipeline(const Pass::Format& format, const Stage& stage) -> std::expected<id<MTLRenderPipelineState>, values::Rhino_error> {
+    const auto cached = [&] -> std::optional<id<MTLRenderPipelineState>> {
+        return data::outcomes::find(compiled_, [&](const Compiled& row) {
+            return row.format == format && row.destination == stage.destination && row.topology == stage.topology && row.vertex == stage.vertex && row.fragment == stage.fragment;
+        }).transform([](const Compiled& row) static { return row.state; });
     };
-}
-
-auto Pass_pipelines::cached(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>> {
-    const auto matches = [&](const Compiled& row) {
-        return row.format == format && row.destination == stage.destination && row.topology == stage.topology && row.vertex == stage.vertex && row.fragment == stage.fragment;
+    const auto compile = [&] {
+        MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
+        description.vertexFunction = stage.vertex;
+        description.fragmentFunction = stage.fragment;
+        description.rasterSampleCount = format.samples;
+        description.inputPrimitiveTopology = stage.topology;
+        description.depthAttachmentPixelFormat = format.depth;
+        description.stencilAttachmentPixelFormat = format.stencil;
+        description.colorAttachments[1].pixelFormat = format.colors[1];
+        description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+        MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
+        color.pixelFormat = format.colors[0];
+        color.blendingEnabled = YES;
+        color.sourceRGBBlendFactor = MTLBlendFactorOne;
+        color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        color.destinationRGBBlendFactor = stage.destination;
+        color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        NSError* error = nil;
+        const id<MTLRenderPipelineState> state = [device_ newRenderPipelineStateWithDescriptor:description error:&error];
+        return graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, graphics::scheduling::text(stage.fragment.name))
+            .transform_error(refusal_of)
+            .transform([&](id<MTLRenderPipelineState> built) {
+                return gate_.run([&] {
+                    std::erase_if(compiled_, [](const Compiled& row) static { return row.vertex == nil || row.fragment == nil; });
+                    const auto existing = cached();
+                    return existing ? *existing : compiled_.emplace_back(stage.vertex, stage.fragment, built, stage.destination, stage.topology, format).state;
+                });
+            });
     };
-    return data::outcomes::find(compiled_, matches).transform(&Compiled::state);
+    return require(stage.vertex != nil && stage.fragment != nil, values::Rhino_error::failed).and_then([&] { return data::outcomes::present(gate_.run(cached), compile); });
 }
 
 auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> stages) -> void {
-    const auto missing = [&](const Stage& stage) { return stage.vertex != nil && stage.fragment != nil && !cached(format, stage); };
-    const auto wanted = gate_.run([&] { return stages | std::views::filter(missing) | std::ranges::to<std::vector>(); });
-    std::vector<Compiled> rows(wanted.size());
-    const auto build = [&](std::size_t index) { rows[index] = compiled(format, wanted[index]); };
-    dispatch_apply(rows.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
-        build(index);
-    });
-    gate_.run([&] {
-        std::erase_if(compiled_, [](const Compiled& row) static { return row.vertex == nil || row.fragment == nil; });
-        const auto fresh = [&](std::size_t index) { return rows[index].state != nil && !cached(format, wanted[index]); };
-        std::ranges::for_each(std::views::indices(rows.size()) | std::views::filter(fresh), [&](std::size_t index) { compiled_.push_back(std::move(rows[index])); });
+    const auto build = [&](std::size_t index) { return pipeline(format, stages[index]); };
+    dispatch_apply(stages.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
+        values::contain([&] { return build(index); });
     });
 }
 
 auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth) -> std::expected<void, values::Rhino_error> {
     const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
     return require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
-        .and_then([&] { return require(stage.vertex != nil && stage.fragment != nil, values::Rhino_error::failed); })
-        .and_then([&] {
-            const auto find = [&] { return gate_.run([&] { return cached(pass.format, stage); }); };
-            return data::outcomes::present(find().or_else([&] {
-                prepare(pass.format, std::span{&stage, 1UZ});
-                return find();
-            }),
-                values::Rhino_error::failed);
-        })
+        .and_then([&] { return pipeline(pass.format, stage); })
         .transform([&](id<MTLRenderPipelineState> state) {
             [pass.encoder setRenderPipelineState:state];
             [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][static_cast<std::size_t>(depth.written)]];
             [pass.encoder setCullMode:MTLCullModeNone];
         });
-}
-
-// --- [PASSES]
-
-auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
-    rhino_frame_pass pass{};
-    return read_frame(pipeline, ON_ZERO_TOLERANCE, true, pass).and_then([&](const rhino_frame& frame) {
-        return draw(Pass{
-            .encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder,
-            .format =
-                {.samples = frame.raster_sample_count,
-                    .colors = {static_cast<MTLPixelFormat>(frame.color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame.color_pixel_formats[1])},
-                    .depth = static_cast<MTLPixelFormat>(frame.depth_pixel_format),
-                    .stencil = static_cast<MTLPixelFormat>(frame.stencil_pixel_format)},
-            .frame = frame,
-            .metadata = pass
-        });
-    });
 }
 
 // --- [RESOURCES]

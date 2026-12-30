@@ -18,6 +18,7 @@
 #include "arguments.hxx"
 #include "boundary.hxx"
 #include "buffers.h"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "errors.hxx"
@@ -196,6 +197,18 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
 }
 
 // --- [OBJECTS]
+
+template <std::derived_from<ON_Object>... Types, typename Visit, data::outcomes::Outcome Result = std::invoke_result_t<const Visit&, const Types...[0]&>>
+auto visit_object(const ON_Object& source, const Visit& visit, Rhino_error unmatched = Rhino_error::unsupported) -> Result {
+    const data::outcomes::Overloaded match{
+        [unmatched] -> Result { return std::unexpected{unmatched}; },
+        [&source, &visit]<typename Type>(this const auto& self, std::type_identity<Type>, auto... rest) -> Result {
+            const auto* const object = Type::Cast(&source);
+            return object != nullptr ? std::invoke(visit, *object) : self(rest...);
+        }
+    };
+    return match(std::type_identity<Types>{}...);
+}
 
 template <std::derived_from<ON_Object> Derived>
 auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {

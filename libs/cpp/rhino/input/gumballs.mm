@@ -105,8 +105,6 @@ static_assert(controls.size() + 1U == magic_enum::enum_count<rhino_gumball_contr
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Quantity : std::uint8_t { distance, radians, factor };
-
 struct Handle {
     rhino_gumball_action action;
     unsigned int directions{};
@@ -115,24 +113,24 @@ struct Handle {
     rhino_gumball_direction_kind kind{rhino_gumball_direction_kind_none};
     int slot{-1};
 
-    auto quantity() const -> Quantity {
+    auto by_quantity(std::invocable auto distance, std::invocable auto angle, std::invocable auto factor) const {
         switch (action) {
         case rhino_gumball_action_scale:
-            return Quantity::factor;
+            return factor();
         case rhino_gumball_action_rotate:
-            return Quantity::radians;
+            return angle();
         case rhino_gumball_action_rest:
         case rhino_gumball_action_translate:
         case rhino_gumball_action_extrude:
         case rhino_gumball_action_cut:
         case rhino_gumball_action_extend:
         case rhino_gumball_action_loft:
-            return Quantity::distance;
+            return distance();
         }
         __builtin_verbose_trap("gumball", "invalid action");
     }
 
-    auto accepts_number() const -> bool { return quantity() != Quantity::distance || !along.IsZero(); }
+    auto accepts_number() const -> bool { return action == rhino_gumball_action_scale || action == rhino_gumball_action_rotate || !along.IsZero(); }
 };
 
 struct Pose {
@@ -298,32 +296,25 @@ auto kind_of(const CRhinoObjRef& subject) -> std::optional<const Kind&> {
     return borrowed(Kind::Cast(source));
 }
 
-template <typename Kind, typename... Tolerance>
-auto initialize(CRhinoGumballFrame& frame, const CRhinoObjRef& subject, double tolerance, bool (CRhinoGumballFrame::*set)(const Kind&, Tolerance...)) -> bool {
-    const auto kind = kind_of<Kind>(subject);
-    return kind && (frame.*set)(*kind, static_cast<Tolerance>(tolerance)...);
+auto from_subject(CRhinoGumballFrame& frame, const CRhinoObjRef& subject, double tolerance, const std::optional<ON_Plane>& basis = {}) -> bool {
+    const auto apply = [&]<typename Kind, typename... Tolerance>(bool (CRhinoGumballFrame::*place)(const Kind&, Tolerance...), auto size) {
+        const auto source = kind_of<Kind>(subject);
+        return source && (basis ? (frame.*size)(*basis, *source, static_cast<Tolerance>(tolerance)...) : (frame.*place)(*source, static_cast<Tolerance>(tolerance)...));
+    };
+    const auto annotation = basis ? kind_of<CRhinoAnnotation>(subject) : std::nullopt;
+    return (annotation && frame.SetScaleFromAnnotation(*basis, *annotation)) || std::apply([&](auto... methods) { return (... || apply(methods.first, methods.second)); }, geometry_frames);
 }
 
-template <typename Kind, typename... Tolerance>
-auto measure(CRhinoGumballFrame& frame, const CRhinoObjRef& subject, double tolerance, bool (CRhinoGumballFrame::*set)(const ON_Plane&, const Kind&, Tolerance...)) -> bool {
-    const auto kind = kind_of<Kind>(subject);
-    return kind && (frame.*set)(ON_Plane{frame.m_plane}, *kind, static_cast<Tolerance>(tolerance)...);
+auto set_distances(CRhinoGumballFrame& frame, std::uint32_t mask, const ON_3dVector& distances) -> void {
+    auto chosen = std::views::indices(axes) | std::views::filter([mask](int axis) { return (mask & bit(axis)) != 0U; });
+    std::ranges::for_each(chosen, [&](int axis) { frame.m_scale_grip_distance[axis] = distances[axis]; });
 }
 
 auto size_frame(CRhinoGumballFrame& frame, std::span<const CRhinoObjRef> subjects, double tolerance, const ON_BoundingBox& bounds, std::uint32_t derive) -> std::expected<void, values::Rhino_error> {
     const auto authored = frame.m_scale_grip_distance;
-    const bool sized =
-        derive == 0U || subjects.empty()
-        || (subjects.size() == 1U
-            && std::apply(
-                [&](auto... methods) {
-                    return measure(frame, subjects.front(), tolerance, &CRhinoGumballFrame::SetScaleFromAnnotation) || (... || measure(frame, subjects.front(), tolerance, methods.second));
-                },
-                geometry_frames))
-        || frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, bounds);
-    return require(sized, values::Rhino_error::declined).transform([&] {
-        std::ranges::for_each(std::views::indices(axes), [&](int axis) { frame.m_scale_grip_distance[axis] = (derive & bit(axis)) == 0U ? authored[axis] : frame.m_scale_grip_distance[axis]; });
-    });
+    const bool sized = derive == 0U || subjects.empty() || (subjects.size() == 1U && from_subject(frame, subjects.front(), tolerance, frame.m_plane))
+                       || frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, bounds);
+    return require(sized, values::Rhino_error::declined).transform([&] { set_distances(frame, ~derive, authored); });
 }
 
 auto measure_scale(CRhinoGumballFrame& frame, const CRhinoDoc& document, ON::active_space space, std::span<const CRhinoObjRef> subjects, std::uint32_t derive)
@@ -363,8 +354,7 @@ auto frame_for(
     const rhino_gumball_placement& placement, std::optional<const CRhinoViewport&> viewport, std::span<const CRhinoObjRef> subjects, std::optional<const CRhinoObjRef&> reference, double tolerance)
     -> std::expected<rhino_gumball_placed_frame, values::Rhino_error> {
     CRhinoGumballFrame frame;
-    const bool from_geometry = placement.plane == nullptr && placement.basis == rhino_gumball_basis_geometry && reference
-                               && std::apply([&](auto... methods) { return (... || initialize(frame, *reference, tolerance, methods.first)); }, geometry_frames);
+    const bool from_geometry = placement.plane == nullptr && placement.basis == rhino_gumball_basis_geometry && reference && from_subject(frame, *reference, tolerance);
     const auto basis = placement.plane != nullptr ? values::plane_of(*placement.plane) : from_geometry ? values::check(frame.m_plane) : plane_in(placement.basis, viewport, reference);
     const auto fixed = decode_optional(borrowed(placement.pivot), values::point_of);
     return build_from(
@@ -381,10 +371,8 @@ auto frame_for(
                 return require((from_geometry || frame.SetFromPlane(plane)) && frame.SetCenter(origin), values::Rhino_error::declined)
                     .and_then([&] { return size_frame(frame, subjects, tolerance, local, derived); })
                     .transform([&] {
-                        const auto overrides = vector_of(placement.scale_distance);
-                        std::ranges::for_each(std::views::indices(axes),
-                            [&](int axis) { frame.m_scale_grip_distance[axis] = (placement.scale_axes & bit(axis)) != 0U ? overrides[axis] : frame.m_scale_grip_distance[axis]; });
-                        frame.m_scale_mode = placement.scale_mode == nullptr ? frame.m_scale_mode : *placement.scale_mode;
+                        set_distances(frame, placement.scale_axes, vector_of(placement.scale_distance));
+                        std::ranges::for_each(borrowed(placement.scale_mode), [&](rhino_gumball_scale_mode mode) { frame.m_scale_mode = mode; });
                         return rhino_gumball_placed_frame{.frame = encode(frame), .local_bounds = std::bit_cast<rhino_bounding_box>(local)};
                     });
             });
@@ -575,13 +563,14 @@ auto edits_of(const Press& press, rhino_gumball_action action, std::uint32_t key
         return curve != nullptr && !curve->IsClosed();
     });
     const bool separate = press.copy && action >= rhino_gumball_action_extrude;
-    return static_cast<rhino_gumball_edit_flags>((separate        ? rhino_gumball_edit_flags_separate
-                                                     : press.copy ? rhino_gumball_edit_flags_copy
-                                                                  : rhino_gumball_edit_flags_none)
-                                                 | (extrusion && command ? rhino_gumball_edit_flags_open : rhino_gumball_edit_flags_none)
-                                                 | ((extrusion || cut) && shift ? rhino_gumball_edit_flags_both_sides : rhino_gumball_edit_flags_none)
-                                                 | (cut && command && !split ? rhino_gumball_edit_flags_boss : rhino_gumball_edit_flags_none)
-                                                 | (split ? rhino_gumball_edit_flags_split : rhino_gumball_edit_flags_none));
+    return values::held_flags(std::array{
+        values::Row{.encoded = rhino_gumball_edit_flags_separate, .decoded = separate},
+        values::Row{.encoded = rhino_gumball_edit_flags_copy, .decoded = press.copy && !separate},
+        values::Row{.encoded = rhino_gumball_edit_flags_open, .decoded = extrusion && command},
+        values::Row{.encoded = rhino_gumball_edit_flags_both_sides, .decoded = (extrusion || cut) && shift},
+        values::Row{.encoded = rhino_gumball_edit_flags_boss, .decoded = cut && command && !split},
+        values::Row{.encoded = rhino_gumball_edit_flags_split, .decoded = split}
+    });
 }
 
 // --- [SOLVING]
@@ -625,15 +614,7 @@ auto rotated(const Press& press, double radians, ON_Line line = ON_Line::UnsetLi
 }
 
 auto exact(const Press& press, int mode, double number) -> Pose {
-    switch (press.handle->quantity()) {
-    case Quantity::factor:
-        return scaled(press, mode, number);
-    case Quantity::radians:
-        return rotated(press, number);
-    case Quantity::distance:
-        return shifted(press, number * press.handle->along);
-    }
-    __builtin_verbose_trap("gumball", "invalid quantity");
+    return press.handle->by_quantity([&] { return shifted(press, number * press.handle->along); }, [&] { return rotated(press, number); }, [&] { return scaled(press, mode, number); });
 }
 
 auto scale_extent(const Press& press, int axis) -> double {
@@ -646,7 +627,7 @@ auto projected(const Press& press, const widgets::Pointer& pointer, const CRhino
     const auto pick = mode_of(press);
     CRhinoGumballFrame solver = press.baseline;
     const int scale_mode = settings.m_bSnappingEnabled ? settings.m_scale_mode : press.baseline.m_scale_mode;
-    const bool scale = handle.quantity() == Quantity::factor;
+    const bool scale = handle.action == rhino_gumball_action_scale;
     const auto required = scale ? scale_axes(press, scale_mode) : 0U;
     const ON_3dVector radial = press.anchor - press.baseline.Center();
     solver.m_scale_grip_distance = coordinates([&](int axis) {
@@ -696,29 +677,15 @@ auto projected(const Press& press, const widgets::Pointer& pointer, const CRhino
             pose.line = raw.line.IsValid() ? ON_Line{raw.line.from, raw.line.to + (snapped - distance)} : raw.line;
             return std::expected<Pose, values::Rhino_error>{std::move(pose)};
         };
-        switch (handle.quantity()) {
-        case Quantity::factor:
-            return scale_pose();
-        case Quantity::radians:
-            return rotate_pose();
-        case Quantity::distance:
-            return translate_pose();
-        }
-        __builtin_verbose_trap("gumball", "invalid quantity");
+        return handle.by_quantity(translate_pose, rotate_pose, scale_pose);
     });
 }
 
 auto readout(const Handle& handle, const ON_3dVector& displacement, const ON_3dVector& factors, double radians) -> std::optional<widgets::Pane> {
     const auto measured = [](double value, bool distance) static { return ON_IsValid(value) ? std::optional{widgets::Pane{.value = value, .distance = distance, .drawn = false}} : std::nullopt; };
-    switch (handle.quantity()) {
-    case Quantity::factor:
-        return measured(factors[handle.axis], false);
-    case Quantity::radians:
-        return measured(ON_DegreesFromRadians(radians), false);
-    case Quantity::distance:
-        return measured(handle.along.IsZero() ? displacement.Length() : displacement * handle.along, true);
-    }
-    __builtin_verbose_trap("gumball", "invalid quantity");
+    return handle.by_quantity([&] { return measured(handle.along.IsZero() ? displacement.Length() : displacement * handle.along, true); },
+        [=] { return measured(ON_DegreesFromRadians(radians), false); },
+        [&] { return measured(factors[handle.axis], false); });
 }
 
 auto parsed(const ON_wString& text, const Press& press, const CRhinoDoc& document, const CRhinoViewport& viewport) -> std::expected<double, values::Rhino_error> {
@@ -727,7 +694,6 @@ auto parsed(const ON_wString& text, const Press& press, const CRhinoDoc& documen
         return require(count > 0 && count == text.Length(), values::Rhino_error::invalid).and_then([&] { return values::valid(number); });
     };
     const auto& handle = *press.handle;
-    const auto quantity = handle.quantity();
     const auto angle = [&] {
         const int count = RhinoParseAngle(text, &number);
         return valid(count);
@@ -739,27 +705,19 @@ auto parsed(const ON_wString& text, const Press& press, const CRhinoDoc& documen
         ON::LengthUnitSystem input_units = ON::LengthUnitSystem::None;
         const int count = ON_ParseLengthExpression(text, -1, settings, units.m_unit_system, &number, nullptr, &input_units);
         return valid(count).and_then([&](double distance) {
-            const double extent = quantity == Quantity::factor ? scale_extent(press, handle.axis) : 0.0;
+            const double extent = handle.action == rhino_gumball_action_scale ? scale_extent(press, handle.axis) : 0.0;
             const bool relative = settings.IsUnaryMinus(static_cast<ON__UINT32>(text[0])) || settings.IsUnaryPlus(static_cast<ON__UINT32>(text[0]));
-            return quantity != Quantity::factor ? std::expected<double, values::Rhino_error>{distance}
-                                                : require(input_units != ON::LengthUnitSystem::None && extent > 0.0, values::Rhino_error::invalid).and_then([&] {
-                                                      return values::valid(relative ? 1.0 + distance / extent : distance / extent);
-                                                  });
+            return handle.action != rhino_gumball_action_scale ? std::expected<double, values::Rhino_error>{distance}
+                                                               : require(input_units != ON::LengthUnitSystem::None && extent > 0.0, values::Rhino_error::invalid).and_then([&] {
+                                                                     return values::valid(relative ? 1.0 + distance / extent : distance / extent);
+                                                                 });
         });
     };
     const auto scale = [&] {
         const int count = RhinoParseNumber(text, &number);
         return count == text.Length() && count != 0 ? valid(count) : length();
     };
-    switch (quantity) {
-    case Quantity::radians:
-        return angle();
-    case Quantity::factor:
-        return scale();
-    case Quantity::distance:
-        return length();
-    }
-    __builtin_verbose_trap("gumball", "invalid quantity");
+    return handle.by_quantity(length, angle, scale);
 }
 
 auto result_of(
@@ -832,22 +790,20 @@ public:
         : callback_{callback} {}
 
     auto update(const rhino_gumball_drag& result) -> std::expected<void, values::Rhino_error> {
-        const auto outcome = deliver(callback_.update, result);
-        status_ = failure_of(outcome).and_then([this] { return status_; });
-        return outcome;
+        const auto sent = deliver(callback_.update, result);
+        status_ = sent.or_else(recover);
+        return sent;
     }
 
-    auto draw(CRhinoDisplayPipeline& pipeline) -> void { status_ = failure_of(deliver(callback_.draw, pipeline)); }
+    auto draw(CRhinoDisplayPipeline& pipeline) -> void { status_ = deliver(callback_.draw, pipeline).or_else(recover); }
 
     auto status() const -> std::expected<void, values::Rhino_error> { return status_; }
 
 private:
-    static auto failure_of(const std::expected<void, values::Rhino_error>& outcome) -> std::expected<void, values::Rhino_error> {
-        return outcome.or_else([](values::Rhino_error error) static { return error == values::Rhino_error::declined ? std::expected<void, values::Rhino_error>{} : std::unexpected{error}; });
-    }
+    static auto recover(values::Rhino_error error) -> std::expected<void, values::Rhino_error> { return require(error == values::Rhino_error::declined, error); }
 
-    auto deliver(auto callback, auto& value) -> std::expected<void, values::Rhino_error> {
-        return status_.and_then([&] { return callback == nullptr ? std::expected<void, values::Rhino_error>{} : values::outcome_of(callback(callback_.context, &value)); });
+    auto deliver(auto callback, auto& value) const -> std::expected<void, values::Rhino_error> {
+        return status_.and_then([&] { return callback == nullptr ? all<values::Rhino_error>() : values::outcome_of(callback(callback_.context, &value)); });
     }
 
     rhino_gumball_preview callback_;
@@ -949,7 +905,7 @@ public:
             const auto settings = drag_settings();
             const auto numeric = pointer.typed.transform([this](double number) { return settled(typed(number)); });
             const auto constraint = numeric.transform([](double number) { return std::abs(number); }).or_else([&] { return held.constraint; });
-            const auto previous = accepted_ && accepted_->handle.quantity() == Quantity::radians ? accepted_->pose.unrounded : 0.0;
+            const auto previous = accepted_ && accepted_->handle.action == rhino_gumball_action_rotate ? accepted_->pose.unrounded : 0.0;
             auto pose = !held.travelled && numeric ? std::expected<Pose, values::Rhino_error>{exact(held, equivalent_scale_mode(settings), *numeric)}
                                                    : projected(held, pointer, settings, steps_, constraint, previous);
             return std::move(pose).and_then([&](Pose&& taken) {
@@ -1068,7 +1024,7 @@ private:
 
     auto equivalent_scale_mode(const CRhinoGumballDragSettings& settings) const -> int { return settings.m_bSnappingEnabled ? settings.m_scale_mode : press_->baseline.m_scale_mode; }
 
-    auto typed(double number) const -> double { return press_->handle->quantity() == Quantity::radians ? ON_RadiansFromDegrees(number) : number; }
+    auto typed(double number) const -> double { return press_->handle->action == rhino_gumball_action_rotate ? ON_RadiansFromDegrees(number) : number; }
 
     auto settled(double number) const -> double {
         const auto action = press_->handle->action;

@@ -28,6 +28,8 @@
 
 #include "graphics/denoising/denoising.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
@@ -49,6 +51,8 @@ enum class Storage : std::uint8_t { buffer, half, texture, display };
 
 enum class Target : std::uint8_t { image, apart, albedo };
 
+enum class Guides : std::uint8_t { none, albedo, both };
+
 struct Cleaning {
     denoising_request request{};
     double tolerance{1.0e-5};
@@ -58,26 +62,44 @@ struct Cleaning {
     oidn::Quality stock{oidn::Quality::Fast};
     Storage storage{Storage::buffer};
     Target target{Target::image};
-    bool albedo{};
-    bool normal{};
+    Guides guides{};
     bool followed{};
+
+    auto given(id<MTLTexture> image, id<MTLTexture> colors, id<MTLTexture> directions) const -> denoising_request {
+        auto stated = request;
+        stated.image = image;
+        stated.albedo = guides != Guides::none ? colors : nil;
+        stated.normal = guides == Guides::both ? directions : nil;
+        return stated;
+    }
+
+    auto check_cleaned(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, std::span<const std::array<float, 4>> image) const -> void {
+        std::ranges::for_each(std::views::zip(actual, expected, image), [&](const auto& row) {
+            const auto& [mine, theirs, drawn] = row;
+            CHECK_THAT(mine, Catch::Matchers::RangeEquals(std::array{theirs[0], theirs[1], theirs[2], drawn[3]}, test::Tolerance{tolerance, 1.0e-5}));
+        });
+    }
 };
 
 struct Report {
     std::latch ended;
     std::atomic<std::uint32_t> calls{};
     std::atomic<std::uint32_t> completed{};
+
+    auto following(denoising_request request) -> denoising_request {
+        request.context = this;
+        request.finished = [](void* context, scheduling_status status, void* error) static noexcept {
+            static_cast<void>(CFBridgingRelease(error));
+            auto& report = *static_cast<Report*>(context);
+            report.calls.fetch_add(1U, std::memory_order_relaxed);
+            report.completed.fetch_add(static_cast<std::uint32_t>(status == scheduling_status_done), std::memory_order_relaxed);
+            report.ended.count_down();
+        };
+        return request;
+    }
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-constexpr auto finished = [](void* context, scheduling_status status, void* error) static noexcept {
-    static_cast<void>(CFBridgingRelease(error));
-    auto& report = *static_cast<Report*>(context);
-    report.calls.fetch_add(1U, std::memory_order_relaxed);
-    report.completed.fetch_add(static_cast<std::uint32_t>(status == scheduling_status_done), std::memory_order_relaxed);
-    report.ended.count_down();
-};
 
 constexpr NSUInteger columns = 61U;
 constexpr NSUInteger rows = 37U;
@@ -121,32 +143,25 @@ struct Fixture {
 
     auto texture(auto sample, Storage storage = Storage::buffer, NSUInteger width = columns, NSUInteger height = rows, MTLResourceOptions options = MTLResourceStorageModeShared) const
         -> id<MTLTexture> {
-        const auto placed = [&](MTLPixelFormat format, bool linear, auto level) {
+        const auto placed = [&](bool linear, auto level) {
             const auto texels = std::views::indices(width * height)
                                 | std::views::transform([&](std::size_t at) { return std::apply([&](auto... lane) { return std::array{level(lane)...}; }, sample(at)); })
                                 | std::ranges::to<std::vector>();
-            MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
-            descriptor.resourceOptions = options;
-            descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-            const auto over = [&] {
-                const auto alignment = [device minimumLinearTextureAlignmentForPixelFormat:format];
-                const auto row = (width * sizeof(texels.front()) / alignment + 2U) * alignment;
-                return [[device newBufferWithLength:alignment + row * height options:options] newTextureWithDescriptor:descriptor offset:alignment bytesPerRow:row];
-            };
-            const id<MTLTexture> made = linear ? over() : [device newTextureWithDescriptor:descriptor];
+            const auto alignment = linear ? [device minimumLinearTextureAlignmentForPixelFormat:test::metal::pixel_format<std::ranges::range_value_t<decltype(texels)>>] : 0U;
+            const auto row = linear ? std::optional{(width * sizeof(texels.front()) / alignment + 2U) * alignment} : std::nullopt;
+            const id<MTLTexture> made = test::metal::surface(device, test::metal::pixel_format<std::ranges::range_value_t<decltype(texels)>>, width, height, row, alignment, options);
             REQUIRE(made != nil);
             test::metal::write_texels(made, texels);
             return made;
         };
         switch (storage) {
         case Storage::buffer:
-            return placed(MTLPixelFormatRGBA32Float, true, std::identity{});
-        case Storage::half:
-            return placed(MTLPixelFormatRGBA16Float, true, [](float lane) static { return static_cast<_Float16>(lane); });
         case Storage::texture:
-            return placed(MTLPixelFormatRGBA32Float, false, std::identity{});
+            return placed(storage == Storage::buffer, std::identity{});
+        case Storage::half:
+            return placed(true, [](float lane) static { return static_cast<_Float16>(lane); });
         case Storage::display:
-            return placed(MTLPixelFormatRGBA8Unorm, false, [](float lane) static { return static_cast<std::uint8_t>(std::lround(255.0F * lane)); });
+            return placed(false, [](float lane) static { return static_cast<std::uint8_t>(std::lround(255.0F * lane)); });
         }
     }
 
@@ -156,8 +171,8 @@ struct Fixture {
 
     auto stock(const Cleaning& cleaning,
         std::span<const std::array<float, 4>> image,
-        std::span<const std::array<float, 4>> albedo = {},
-        std::span<const std::array<float, 4>> normal = {},
+        std::span<const std::array<float, 4>> albedo,
+        std::span<const std::array<float, 4>> normal,
         NSUInteger width = columns) const -> std::vector<std::array<float, 4>> {
         struct Binding {
             const char* name;
@@ -186,14 +201,15 @@ struct Fixture {
             network.execute();
             return output;
         };
-        const auto guide = [&](const char* name, bool used, std::span<const std::array<float, 4>> pixels) {
-            const auto build = [&] {
-                const auto raw = stored(pixels);
-                return Binding{.name = name, .buffer = cleaning.request.guides == denoising_guides_filtered ? run("RT", std::array{Binding{.name = name, .buffer = raw}}, {}, measured) : raw};
-            };
-            return used ? std::optional{build()} : std::nullopt;
+        const auto guide = [&](const char* name, std::span<const std::array<float, 4>> pixels) {
+            const Binding raw{.name = name, .buffer = stored(pixels)};
+            return cleaning.request.guides == denoising_guides_filtered ? Binding{.name = name, .buffer = run("RT", std::views::single(raw), {}, measured)} : raw;
         };
-        const std::array slots{std::optional{Binding{.name = cleaning.input, .buffer = stored(image)}}, guide("albedo", cleaning.albedo, albedo), guide("normal", cleaning.normal, normal)};
+        const std::array slots{
+            std::optional{Binding{.name = cleaning.input, .buffer = stored(image)}},
+            cleaning.guides != Guides::none ? std::optional{guide("albedo", albedo)} : std::nullopt,
+            cleaning.guides == Guides::both ? std::optional{guide("normal", normal)} : std::nullopt
+        };
         const auto output = run(cleaning.family, slots | std::views::join, cleaning.flags, cleaning.request.input_scale > 0.0F ? cleaning.request.input_scale : measured);
         const char* message = nullptr;
         const auto refused = reference.getError(message);
@@ -204,13 +220,6 @@ struct Fixture {
         return cleaned;
     }
 };
-
-auto check_cleaned(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, std::span<const std::array<float, 4>> image, double tolerance = 1.0e-5) -> void {
-    std::ranges::for_each(std::views::zip(actual, expected, image), [&](const auto& row) {
-        const auto& [mine, theirs, drawn] = row;
-        CHECK_THAT(mine, Catch::Matchers::RangeEquals(std::array{theirs[0], theirs[1], theirs[2], drawn[3]}, test::Tolerance{tolerance, 1.0e-5}));
-    });
-}
 
 }
 
@@ -226,17 +235,17 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, in place, apart
                     .storage = Storage::texture,
                     .target = Target::apart},
                 {.request = {.encoding = denoising_encoding_linear, .input_scale = 0.35F}, .tolerance = 1.0e-3, .flags = {}, .storage = Storage::half, .target = Target::apart},
-                {.request = {.encoding = denoising_encoding_srgb}, .tolerance = 1.0 / 255.0, .flags = {"srgb"}, .storage = Storage::display, .albedo = true},
-                {.request = {.memory = 1U}, .storage = Storage::texture, .albedo = true, .normal = true},
-                {.request = {.guides = denoising_guides_clean}, .flags = {"hdr", "cleanAux"}, .target = Target::apart, .albedo = true, .normal = true},
-                {.request = {.guides = denoising_guides_clean}, .flags = {"hdr", "cleanAux"}, .target = Target::albedo, .albedo = true},
-                {.request = {.guides = denoising_guides_filtered}, .flags = {"hdr", "cleanAux"}, .albedo = true, .normal = true, .followed = true},
-                {.request = {.guides = denoising_guides_filtered}, .flags = {"hdr", "cleanAux"}, .storage = Storage::texture, .albedo = true, .normal = true},
+                {.request = {.encoding = denoising_encoding_srgb}, .tolerance = 1.0 / 255.0, .flags = {"srgb"}, .storage = Storage::display, .guides = Guides::albedo},
+                {.request = {.memory = 1U}, .storage = Storage::texture, .guides = Guides::both},
+                {.request = {.guides = denoising_guides_clean}, .flags = {"hdr", "cleanAux"}, .target = Target::apart, .guides = Guides::both},
+                {.request = {.guides = denoising_guides_clean}, .flags = {"hdr", "cleanAux"}, .target = Target::albedo, .guides = Guides::albedo},
+                {.request = {.guides = denoising_guides_filtered}, .flags = {"hdr", "cleanAux"}, .guides = Guides::both, .followed = true},
+                {.request = {.guides = denoising_guides_filtered}, .flags = {"hdr", "cleanAux"}, .storage = Storage::texture, .guides = Guides::both},
                 {.request = {.kind = denoising_kind_lightmap}, .family = "RTLightmap", .flags = {}},
                 {.request = {.kind = denoising_kind_directional_lightmap}, .family = "RTLightmap", .flags = {"directional"}},
                 {.request = {.kind = denoising_kind_albedo}, .input = "albedo", .flags = {}},
                 {.request = {.kind = denoising_kind_normal, .quality = denoising_quality_balanced}, .input = "normal", .flags = {}, .stock = oidn::Quality::Balanced}}));
-        CAPTURE(cleaning.request.kind, cleaning.request.quality, cleaning.request.encoding, cleaning.request.guides, cleaning.albedo, cleaning.normal, cleaning.storage, cleaning.target);
+        CAPTURE(cleaning.request.kind, cleaning.request.quality, cleaning.request.encoding, cleaning.request.guides, cleaning.guides, cleaning.storage, cleaning.target);
         const Fixture fixture;
         const auto image = fixture.texture(noisy, cleaning.storage);
         const auto albedo = fixture.texture(painted, cleaning.storage);
@@ -244,25 +253,22 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, in place, apart
         const auto drawn = pixels_of(image);
         const auto colors = pixels_of(albedo);
         const auto directions = pixels_of(normal);
-        const auto output = [&] {
+        const id<MTLTexture> output = [&] {
             switch (cleaning.target) {
-            case Target::image:
-                return image;
             case Target::apart:
                 return fixture.texture(facing, cleaning.storage);
             case Target::albedo:
                 return albedo;
+            case Target::image:
+                return image;
             }
         }();
         double share = 0.0;
-        auto request = cleaning.request;
-        request.image = image;
-        request.output = cleaning.target == Target::image ? nil : output;
-        request.albedo = cleaning.albedo ? albedo : nil;
-        request.normal = cleaning.normal ? normal : nil;
+        auto request = cleaning.given(image, albedo, normal);
+        request.output = output == image ? nil : output;
         request.share = cleaning.followed ? &share : nullptr;
         fixture.done(request);
-        check_cleaned(pixels_of(output), fixture.stock(cleaning, drawn, colors, directions), drawn, cleaning.tolerance);
+        cleaning.check_cleaned(pixels_of(output), fixture.stock(cleaning, drawn, colors, directions), drawn);
         CHECK(share >= (cleaning.followed ? 1.0 : 0.0));
         CHECK((output == image || pixels_of(image) == drawn));
         CHECK((output == albedo || pixels_of(albedo) == colors));
@@ -273,7 +279,7 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, in place, apart
 TEST_CASE("Requests of any thread queue without waiting, work committed after them sees their pictures, and each reports once after the filter is gone", "[gpu][denoising][concurrency]") {
     @autoreleasepool {
         const std::array queued{
-            Cleaning{.albedo = true, .normal = true},
+            Cleaning{.guides = Guides::both},
             Cleaning{},
             Cleaning{.request = {.kind = denoising_kind_albedo}, .input = "albedo", .flags = {}},
             Cleaning{.request = {.quality = denoising_quality_balanced}, .stock = oidn::Quality::Balanced}
@@ -297,13 +303,7 @@ TEST_CASE("Requests of any thread queue without waiting, work committed after th
             std::ranges::transform(each, workers.begin(), [&](std::size_t at) {
                 return std::jthread{[&, at] {
                     @autoreleasepool {
-                        auto request = queued[at].request;
-                        request.image = images[at];
-                        request.albedo = queued[at].albedo ? albedo : nil;
-                        request.normal = queued[at].normal ? normal : nil;
-                        request.finished = finished;
-                        request.context = &report;
-                        taken[at] = fixture.execute(request).status;
+                        taken[at] = fixture.execute(report.following(queued[at].given(images[at], albedo, normal))).status;
                     }
                 }};
             });
@@ -318,7 +318,7 @@ TEST_CASE("Requests of any thread queue without waiting, work committed after th
         [after waitUntilCompleted];
         report.ended.arrive_and_wait(std::ssize(queued) - accepted);
         REQUIRE(accepted == std::ssize(queued));
-        std::ranges::for_each(each, [&](std::size_t at) { check_cleaned(pixels_of(seen[at]), expected[at], drawn[at]); });
+        std::ranges::for_each(each, [&](std::size_t at) { queued[at].check_cleaned(pixels_of(seen[at]), expected[at], drawn[at]); });
         CHECK(report.calls.load(std::memory_order_relaxed) == queued.size());
         CHECK(report.completed.load(std::memory_order_relaxed) == queued.size());
     }
@@ -357,7 +357,7 @@ TEST_CASE("A request the filter cannot take, or one already stopped, is refused 
             denoising_request request{};
             std::string_view control{};
             scheduling_status status{scheduling_status_invalid};
-            std::array<std::optional<decltype(&denoising_request::image)>, 2> inputs{&denoising_request::image};
+            std::vector<decltype(&denoising_request::image)> inputs{&denoising_request::image};
             decltype(&denoising_request::image) replace{&denoising_request::image};
             std::optional<id<MTLTexture> (*)(const Fixture&)> texture{};
         };
@@ -397,12 +397,10 @@ TEST_CASE("A request the filter cannot take, or one already stopped, is refused 
         const auto drawn = pixels_of(image);
         Report report{.ended = std::latch{1}};
         auto request = refused.request;
-        std::ranges::for_each(refused.inputs | std::views::join, [&](auto field) { request.*field = image; });
+        std::ranges::for_each(refused.inputs, [&](auto field) { request.*field = image; });
         const auto held = refused.texture.transform([&](auto make) { return make(fixture); });
         std::ranges::for_each(held, [&](id<MTLTexture> texture) { request.*refused.replace = texture; });
-        request.finished = finished;
-        request.context = &report;
-        const auto outcome = fixture.execute(request);
+        const auto outcome = fixture.execute(report.following(request));
         report.ended.arrive_and_wait(static_cast<std::ptrdiff_t>(outcome.status != scheduling_status_done));
         CHECK(outcome.status == refused.status);
         CHECK(graphics::scheduling::text(outcome.error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY]) == refused.control);

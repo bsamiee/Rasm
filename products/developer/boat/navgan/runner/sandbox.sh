@@ -706,17 +706,8 @@ enter_cgroup() {
     }
 }
 
-count_oom_kills() {
-    local kills held_boot='' held=0
-    grep -w oom_kill /proc/vmstat | read -r _ kills || return
-    read -r held_boot held 2>/dev/null <"${state}/oom-count" || held_boot=''
-    stamp "${state}/oom-count" "${boot_id} ${kills}" || return
-    REPLY=-
-    [[ ${held_boot} != "${boot_id}" ]] || REPLY=$((kills - held))
-}
-
 measure() {
-    local total steal limit percent=- peak usage available
+    local total steal limit percent=- peak usage kills available
     read -r peak 2>/dev/null <"${cgroup}/memory.peak" || peak=-
     usage=$(awk '$1 == "usage_usec" { print $2; exit }' "${cgroup}/cpu.stat" 2>/dev/null) || usage=-
     read -r limit 2>/dev/null <"${cgroup_root}/user.slice/memory.max" || limit=-
@@ -724,9 +715,9 @@ measure() {
         total=$((${REPLY% *} - ${ticks% *})) steal=$((${REPLY#* } - ${ticks#* }))
         ((total <= 0)) || percent=$((100 * steal / total))
     }
-    count_oom_kills || REPLY=-
+    kills=$(awk '$1 == "oom_kill" { print $2; exit }' "${cgroup}/memory.events" 2>/dev/null) || kills=-
     available=$(stat -f -c '%a * %S' .) && available=$((available)) || available=-
-    measures=("${percent}" "${peak:--}" "${limit:--}" "${REPLY}" "${available}" "${usage:--}")
+    measures=("${percent}" "${peak:--}" "${limit:--}" "${kills:--}" "${available}" "${usage:--}")
 }
 
 # --- [COMMANDS]

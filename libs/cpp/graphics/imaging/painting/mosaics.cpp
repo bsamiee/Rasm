@@ -59,45 +59,35 @@ auto pieces_of(const Plan& plan) -> std::array<scheduling_resource, 2> {
 
 auto tessellated(Plan& plan, const imaging_mosaic& work, Resource picture, float height) -> Mosaic_pieces {
     const Record record{work};
-    const Site_work laying{
-        .whole = plane(scheduling_format_any, work.whole.x, work.whole.y),
-        .rows = work.rows,
-        .course = work.course,
-        .detailed = work.detailed,
-        .height = height,
-        .proportion = work.proportion,
-        .pointed = work.arrangement == imaging_mosaic_arrangement_points,
-        .roles = {.table = imaging_mosaic_role_tesserae, .contours = imaging_mosaic_role_contours, .rows = imaging_mosaic_role_rows, .guides = imaging_mosaic_role_guides}
-    };
-    const auto ground = laying.ground();
-    const auto farthest = laying.farthest();
-    const auto owners = [&](const Laid_sites& sites) { return owners_of(plan, ground, farthest, sites); };
-    const auto stated = table_of(work.texels.x, work.texels.y);
-    const auto laid = [&] {
-        const auto lead = lead_of(plan, laying, picture);
-        const auto form = laying.pointed ? lead.directions : Resource::none;
+    const auto points_given = work.arrangement == imaging_mosaic_arrangement_points;
+    const auto laying = Site_work::of(work,
+        height,
+        work.proportion,
+        {.table = imaging_mosaic_role_tesserae, .contours = imaging_mosaic_role_contours, .rows = imaging_mosaic_role_rows, .guides = imaging_mosaic_role_guides, .detail = imaging_mosaic_role_detail},
+        work.detailed,
+        points_given);
+    const auto& ground = laying.ground;
+    const auto sites = laying.sites(plan, picture, [&](const Rows_lead& lead) {
+        const auto form = points_given ? lead.directions : Resource::none;
         const Record axes{ground.axes};
-        const auto settled = [&](Laid_sites held, Resource points, Resource rooms, std::uint32_t round) {
-            const auto next = round == work.rounds ? as_role(imaging_mosaic_role_tesserae, held.content) : held.content;
-            held.table = plan.run({.function = "imaging_mosaic_settled"}, next, {.resources = {held.table, points, form, rooms}, .records = {record, axes}});
+        const auto settled = [&](Laid_sites held, Resource points, Resource rooms) {
+            held.table = plan.run({.function = "imaging_mosaic_settled"}, held.content, {.resources = {held.table, points, form, rooms}, .records = {record, axes}});
             return held;
         };
         const auto pointed = [&] {
             const auto points = plan.required(imaging_mosaic_role_points, standing_whole(plane(scheduling_format_any, work.texels.x, work.texels.y)));
-            return settled({.content = stated, .contours = lead.contours}, points, plan.scratch(scheduling::buffer(sizeof(Numbered_sum), true)), 0U);
+            return settled({.content = laying.stated, .contours = lead.contours}, points, plan.scratch(scheduling::buffer<Numbered_sum>(1U, true)));
         };
-        const auto along = [&] { return sites_along_rows(plan, laying, lead, plan.supplied(imaging_mosaic_role_detail, laying.whole), work.rounds == 0U); };
-        const auto first = laying.pointed ? pointed() : along();
+        const auto first = points_given ? pointed() : laying.along(plan, lead);
         auto cells = ground;
         cells.count = first.content.extent[0] * first.content.extent[1];
-        return std::ranges::fold_left(std::views::indices(work.rounds), first, [&](const Laid_sites& held, std::uint32_t round) {
-            return settled(held, Resource::none, numbered_sums(plan, Resource::none, owners(held), cells, true), round + 1U);
+        return std::ranges::fold_left(std::views::indices(work.rounds), first, [&](const Laid_sites& held, std::uint32_t) {
+            return settled(held, Resource::none, numbered_sums(plan, Resource::none, laying.owners(plan, held), cells, true));
         });
-    };
-    const auto held = [&] { return Laid_sites{.content = stated, .table = plan.required(imaging_mosaic_role_tesserae, stated), .contours = plan.supplied(imaging_mosaic_role_contours, any_table)}; };
-    const auto sites = plan.holds(imaging_mosaic_role_tesserae) ? held() : laid();
-    const auto pieces = plan.run({.function = "imaging_mosaic_tesserae"}, pieces_of(plan), {.resources = {sites.table, owners(sites), sites.contours}, .records = {record, Record{ground}}});
-    return {.pieces = pieces[0], .edges = pieces[1], .table = colors_of(sites.content.extent[0], sites.content.extent[1]), .tesserae = sites.table, .contours = sites.contours};
+    });
+    const auto pieces =
+        plan.run({.function = "imaging_mosaic_tesserae"}, pieces_of(plan), {.resources = {sites.table, laying.owners(plan, sites), sites.contours}, .records = {record, Record{ground}}});
+    return {.pieces = pieces[0], .edges = pieces[1], .table = as_role(imaging_mosaic_role_colors, sites.plane(scheduling_format_rgba16_float)), .tesserae = sites.table, .contours = sites.contours};
 }
 
 auto numbered(Plan& plan, const imaging_mosaic& work) -> Mosaic_pieces {
@@ -166,7 +156,7 @@ auto planned(const imaging_mosaic& stated, const scheduling_request& request) ->
     Plan plan{request, imaging_mosaic_role_shown};
     const bool arranged = !plan.holds(imaging_mosaic_role_pieces) && work.arrangement != imaging_mosaic_arrangement_drawing;
     return carried(work, request, arranged).transform([&] {
-        const auto image = plan.picture(scheduling_format_any);
+        const auto image = plan.picture();
         const auto picture = plan.required(imaging_mosaic_role_picture, image);
         const auto laid = arranged ? measured(plan, work, picture) : numbered(plan, work);
         work.numbers = arranged ? laid.table.extent[0] * laid.table.extent[1] : work.numbers;

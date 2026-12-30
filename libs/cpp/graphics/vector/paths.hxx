@@ -19,9 +19,11 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "drawings.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
@@ -79,18 +81,23 @@ MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inlin
 class Rows_writer {
 public:
     Rows_writer(std::span<std::byte> room [[clang::lifetimebound]], std::size_t header, std::size_t alignment = 1U)
-        : room_{room}, used_{(header + alignment - 1U) / alignment * alignment}, alignment_{alignment} {
+        : room_{room}, used_{scheduling::aligned(header, alignment)}, alignment_{alignment} {
         std::ranges::fill(fits() ? room_.subspan(header, used_ - header) : std::span<std::byte>{}, std::byte{});
     }
 
     template <std::ranges::contiguous_range Rows>
     MEANING("Puts rows after those before them, where there is room") auto store(const Rows& rows) -> void {
         const auto bytes = std::as_bytes(std::span{rows});
-        const auto place = used_ + bytes.size() <= room_.size() ? room_.subspan(used_, bytes.size()) : std::span<std::byte>{};
+        const auto place = reserve(bytes.size());
         std::ranges::copy(bytes.first(place.size()), place.begin());
-        const auto end = used_ + bytes.size();
-        used_ = (end + alignment_ - 1U) / alignment_ * alignment_;
+    }
+
+    auto reserve(std::size_t bytes) [[clang::lifetimebound]] -> std::span<std::byte> {
+        const auto first = used_;
+        const auto end = first + bytes;
+        used_ = scheduling::aligned(end, alignment_);
         std::ranges::fill(fits() ? room_.subspan(end, used_ - end) : std::span<std::byte>{}, std::byte{});
+        return end <= room_.size() ? room_.subspan(first, bytes) : std::span<std::byte>{};
     }
 
     auto fits() const -> bool { return used_ <= room_.size(); }
@@ -223,7 +230,14 @@ struct Path_record {
     std::vector<float> weights{};
     std::vector<vector_pen_sample> samples{};
 
-    auto polyline(std::span<const packed_float2> line, bool closed) -> void {
+    template <std::invocable<packed_float2> Transform = std::identity>
+    auto geometry(const vector_paths& source, Transform map = {}) -> void {
+        verbs.append_range(data::outcomes::borrowed(source.verbs, source.verb_count));
+        points.append_range(data::outcomes::borrowed(source.points, source.point_count) | std::views::transform(std::move(map)));
+        weights.append_range(data::outcomes::borrowed(source.weights, source.weight_count));
+    }
+
+    auto polyline(const std::ranges::sized_range auto& line, bool closed) -> void {
         points.append_range(line);
         verbs.push_back(vector_verb_move);
         verbs.insert(verbs.end(), line.size() - 1UZ, vector_verb_line);
@@ -381,7 +395,7 @@ struct Cubic {
         return std::ranges::fold_left(std::views::indices(divisions), 0.0, [&](double sum, int step) { return sum + length(t * step / divisions, t * (step + 1) / divisions); });
     }
 
-    auto flattened(double flatness, double from = 0, double to = 1) const -> std::vector<Quadratic> {
+    auto flatten(std::vector<Quadratic>& pieces, double flatness, double from = 0, double to = 1) const -> void {
         constexpr std::array farthest{0.2113248654051871, 0.7886751345948129};
         const auto middle = std::midpoint(from, to);
         const auto start = at(from);
@@ -389,11 +403,10 @@ struct Cubic {
         const Quadratic whole{.start = start, .control = 2 * at(middle) - 0.5 * (start + end), .end = end};
         const bool near = std::ranges::all_of(farthest, [&](double t) { return simd_distance(at(std::lerp(from, to, t)), whole.at(t)) <= flatness; });
         const auto halves = [&] {
-            auto made = flattened(flatness, from, middle);
-            made.append_range(flattened(flatness, middle, to));
-            return made;
+            flatten(pieces, flatness, from, middle);
+            flatten(pieces, flatness, middle, to);
         };
-        return near || to - from <= 0x1p-12 ? std::vector{whole} : halves();
+        near || to - from <= 0x1p-12 ? pieces.append_range(whole.monotone() | std::views::filter(&Quadratic::extended)) : halves();
     }
 };
 
@@ -418,35 +431,54 @@ struct Draws {
 };
 
 struct Outlined_paths {
+    vector_paths source;
     std::vector<vector_curve> curves;
     std::vector<vector_contour> contours;
     std::vector<std::uint32_t> before;
+
+    explicit Outlined_paths(const vector_paths& paths)
+        : Outlined_paths{paths, vector_paths_outline(paths, nullptr, nullptr, nullptr)} {}
+
+    static auto trace(const vector_paths& paths, float flatness = 0) -> std::expected<Outlined_paths, scheduling_refusal> {
+        const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
+        return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1U : 0U, std::uint32_t{vector_curve_limit}),
+            scheduling::within("flatness", flatness, 0, scheduling::greatest_finite))
+            .transform([&] { return Outlined_paths{paths, needs}; });
+    }
+
+    auto paths() const -> std::span<const vector_path> { return data::outcomes::borrowed(source.paths, source.path_count); }
+
+    auto path(std::size_t index) const [[clang::lifetimebound]] -> std::span<const vector_contour> { return std::span{contours}.subspan(before[index], before[index + 1UZ] - before[index]); }
+
+    auto pieces(std::span<const vector_contour> rows) const [[clang::lifetimebound]] -> std::span<const vector_curve> {
+        return rows.empty() ? std::span<const vector_curve>{} : std::span{curves}.subspan(rows.front().first_curve, rows.back().first_curve + rows.back().curve_count - rows.front().first_curve);
+    }
+
+    auto pieces(const vector_contour& contour) const [[clang::lifetimebound]] -> std::span<const vector_curve> { return std::span{curves}.subspan(contour.first_curve, contour.curve_count); }
+
+    auto closed(std::span<const vector_contour> rows, double flatness) const [[clang::lifetimebound]] {
+        return rows | std::views::transform([this, flatness](const vector_contour& contour) {
+            const auto own = pieces(contour);
+            std::vector<Quadratic> made;
+            const auto append = [&](const vector_curve& curve) { Cubic::of(curve).flatten(made, flatness); };
+            std::ranges::for_each(own, append);
+            append(line(own.back().end, own.front().start));
+            return made;
+        });
+    }
+
+private:
+    Outlined_paths(const vector_paths& paths, vector_outline needs);
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
 
-MEANING("Refuses verbs that do not draw the curves they state") inline auto traceable(const vector_paths& paths, float flatness = 0) -> std::expected<void, scheduling_refusal> {
-    const auto curves = vector_paths_outline(paths, nullptr, nullptr, nullptr).curve_count;
-    return scheduling::every(
-        scheduling::within("paths.verbs", curves, paths.verb_count > 0U ? 1U : 0U, std::uint32_t{vector_curve_limit}), scheduling::within("flatness", flatness, 0, scheduling::greatest_finite));
-}
-
-inline auto totals(std::span<const double> values) -> std::vector<double> {
+auto totals(const std::ranges::sized_range auto& values) -> std::vector<double> {
     std::vector<double> sums(values.size() + 1U);
     std::partial_sum(values.begin(), values.end(), std::next(sums.begin()));
     return sums;
-}
-
-inline auto outlined(const vector_paths& paths) -> Outlined_paths {
-    const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
-    Outlined_paths made{
-        .curves = std::vector<vector_curve>(needs.curve_count), .contours = std::vector<vector_contour>(needs.contour_count), .before = std::vector<std::uint32_t>(paths.path_count + 1U)
-    };
-    const auto drawn = vector_paths_outline(paths, made.curves.data(), made.contours.data(), made.before.data());
-    made.curves.resize(drawn.curve_count);
-    return made;
 }
 
 MEANING("Channels each piece of a contour counts in, one bit each. All between two corners share a pair, and pieces that meet at a corner share one channel") auto channels_of(
@@ -461,18 +493,6 @@ MEANING("Channels each piece of a contour counts in, one bit each. All between t
     const auto seam = corners < 2U ? 0b111U : pairs[last == 0UZ ? 1UZ : last];
     std::ranges::transform(passed, passed.begin(), [&](std::uint32_t turned) { return turned == 0U || turned == corners ? seam : pairs[(turned - 1U) % pairs.size()]; });
     return passed;
-}
-
-inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {
-    auto closed = contour | std::ranges::to<std::vector>();
-    std::ranges::for_each(contour | std::views::take(1), [&](const vector_curve& first) { closed.push_back(line(contour.back().end, first.start)); });
-    return closed
-           | std::views::transform([flatness](const vector_curve& curve) { return Cubic::of(curve).flattened(flatness); })
-           | std::views::join
-           | std::views::transform(&Quadratic::monotone)
-           | std::views::join
-           | std::views::filter(&Quadratic::extended)
-           | std::ranges::to<std::vector>();
 }
 
 MEANING("Fills a span for each curve of the contours from the first one named, with lengths in the space the curves are placed in") auto measure(
@@ -496,8 +516,7 @@ struct Measured_contour {
 
     Measured_contour(const Outlined_paths& paths, const vector_contour& contour)
         : closed{contour.closed != 0U} {
-        const auto own = std::span{paths.curves}.subspan(contour.first_curve, contour.curve_count);
-        std::ranges::for_each(own, [&](const vector_curve& row) {
+        std::ranges::for_each(paths.pieces(contour), [&](const vector_curve& row) {
             const auto curve = Cubic::of(row);
             const auto end = distances.back() + curve.length_to(1.0);
             const int count = end > distances.back() ? 1 : 0;

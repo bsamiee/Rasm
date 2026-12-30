@@ -1,5 +1,8 @@
 #include "realtime.h"
 
+#include <IRhRdkRenderWindow.h>
+#include <RhRdkPlugIn.h>
+#include <RhRdk_RDP_DisplayPipeline.h>
 #include <boost/scope/scope_exit.hpp>
 #include <boost/scope/unique_resource.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -12,13 +15,13 @@
 #include <cstdint>
 #include <ctime>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
@@ -28,9 +31,11 @@
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
 #include "rhino/enumerations.hxx"
+#include "rhino/errors.h"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/registrations.hxx"
+#include "rhino/slot_map.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/views.h"
@@ -45,6 +50,21 @@ using data::outcomes::require;
 namespace rhino::render {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+class Realtime_engine;
+
+struct Realtime_mode final : values::Live_registration {
+    values::Registration<rhino_realtime_callbacks> callbacks;
+    rhino_realtime_hud_flags hud;
+    bool fast_draw;
+    bool capture_progress;
+    values::Unfair_lock gate{};
+    std::flat_map<std::uint32_t, std::weak_ptr<Realtime_engine>> engines{};
+    std::uint64_t next{};
+
+    Realtime_mode(values::Registration<rhino_realtime_callbacks> held, rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
+        : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
+};
 
 class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::enable_shared_from_this<Realtime_engine> {
     struct Run {
@@ -78,60 +98,59 @@ public:
             const values::Protected_region region;
             const auto mode = mode_.lock();
             const auto reserve = [&] {
-                return gate_.run([&] {
-                    return mode->gate.run([&] {
-                        return require(!pending_ && mode->active(), values::Rhino_error::declined)
-                            .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
-                            .transform([&](std::uint32_t instance) {
-                                const auto run = std::make_shared<Run>(instance, parent != nullptr);
-                                mode->engines.emplace(instance, weak_from_this());
-                                ++mode->next;
-                                pending_ = run;
-                                return run;
-                            });
+                const std::scoped_lock lock{gate_, mode->gate};
+                return require(!pending_ && mode->active(), values::Rhino_error::declined)
+                    .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
+                    .transform([&](std::uint32_t instance) {
+                        const auto run = std::make_shared<Run>(instance, parent != nullptr);
+                        mode->engines.emplace(instance, weak_from_this());
+                        ++mode->next;
+                        pending_ = run;
+                        return run;
                     });
-                });
             };
             const auto start = [&](const std::shared_ptr<Run>& run) {
                 auto abandon = boost::scope::make_scope_exit([&] noexcept {
-                    gate_.run([&] { std::ranges::for_each(pending_for(run), [](std::shared_ptr<Run>& held) static { held.reset(); }); });
+                    gate_.run([&] {
+                        const auto abandoned = borrowed(pending_ == run ? &pending_ : nullptr);
+                        std::ranges::for_each(abandoned, [](auto& pending) static { pending.reset(); });
+                    });
                     mode->gate.run([&] { mode->engines.erase(run->instance); });
                 });
                 ON_Viewport port;
-                rhino_render_view shown{};
-                shown.viewport = &port;
-                const auto accepted =
-                    open_session(document, id_, view, size)
-                        .and_then([&](auto session) {
-                            run->session = std::move(session);
-                            return read_camera(view, borrowed(&port), shown);
-                        })
-                        .transform([&] {
-                            return gate_.run([&] { return pending_ == run; }) && raise(*run, rhino_realtime_event_kind_start, [&](rhino_realtime_event& event) {
-                                const auto attributes =
-                                    borrowed(CRhinoDisplayPipeline::FromRuntimeSerialNumber(PipelineRuntimeSerialNumber())).and_then([](const CRhinoDisplayPipeline& pipeline) static {
-                                        return borrowed(pipeline.DisplayAttrs());
-                                    });
-                                event.view = &shown;
-                                event.viewport = &viewport;
-                                event.viewport_id = std::bit_cast<rhino_uuid>(viewport.ViewportId());
-                                event.mode = std::bit_cast<rhino_uuid>(attributes.transform(&CDisplayPipelineAttributes::Id).value_or(ON_nil_uuid));
-                                event.document = document.RuntimeSerialNumber();
-                                event.width = size.cx;
-                                event.height = size.cy;
-                                event.for_capture = parent != nullptr;
-                                const int passes = attributes.transform(&CDisplayPipelineAttributes::RealtimeRenderPasses).value_or(0);
-                                event.maximum_passes = parent == nullptr || passes > 0 ? passes : parent->LastRenderedPass();
-                            });
-                        })
-                        .value_or(false);
+                const auto start_event = [&](const rhino_render_view& shown) {
+                    const auto attributes = borrowed(CRhinoDisplayPipeline::FromRuntimeSerialNumber(PipelineRuntimeSerialNumber())).and_then([](const CRhinoDisplayPipeline& pipeline) static {
+                        return borrowed(pipeline.DisplayAttrs());
+                    });
+                    const int passes = attributes.transform(&CDisplayPipelineAttributes::RealtimeRenderPasses).value_or(0);
+                    return rhino_realtime_event{
+                        .view = &shown,
+                        .viewport = &viewport,
+                        .mode = std::bit_cast<rhino_uuid>(attributes.transform(&CDisplayPipelineAttributes::Id).value_or(ON_nil_uuid)),
+                        .viewport_id = std::bit_cast<rhino_uuid>(viewport.ViewportId()),
+                        .document = document.RuntimeSerialNumber(),
+                        .width = size.cx,
+                        .height = size.cy,
+                        .maximum_passes = parent == nullptr || passes > 0 ? passes : parent->LastRenderedPass(),
+                        .kind = rhino_realtime_event_kind_start,
+                        .for_capture = run->captured
+                    };
+                };
+                const auto begin = [&](auto session) {
+                    run->session = std::move(session);
+                    return read_camera(view, port);
+                };
+                const auto accept = [&](const rhino_render_view& shown) { return gate_.run([&] { return pending_ == run; }) && raise(*run, start_event(shown)); };
                 const auto commit = [&] {
-                    const auto prior = gate_.run([&] { return pending_ == run && mode->active() ? std::optional{std::exchange(running_, std::move(pending_))} : std::nullopt; });
-                    abandon.set_active(!prior);
+                    const auto prior = gate_.run([&] {
+                        auto claimed = pending_ == run ? std::exchange(pending_, nullptr) : nullptr;
+                        return claimed && mode->active() ? std::optional{std::exchange(running_, std::move(claimed))} : std::nullopt;
+                    });
+                    abandon.set_active(false);
                     stop(prior.value_or(run));
                     return prior.has_value();
                 };
-                return accepted && commit();
+                return open_session(document, id_, view, size).and_then(begin).transform(accept).value_or(false) && commit();
             };
             return mode && reserve().transform(start).value_or(false);
         });
@@ -140,10 +159,7 @@ public:
     auto OnRenderSizeChanged(const ON_2iSize& size) -> bool override {
         return values::contain(false, [&] {
             const auto run = running();
-            return run && raise(*run, rhino_realtime_event_kind_resize, [&size](rhino_realtime_event& event) {
-                event.width = size.cx;
-                event.height = size.cy;
-            }) && run == running();
+            return run && raise(*run, {.width = size.cx, .height = size.cy, .kind = rhino_realtime_event_kind_resize}) && run == running();
         });
     }
 
@@ -159,15 +175,12 @@ public:
     }
 
     auto CreateWorld(const CRhinoDoc& document, const ON_3dmView&, const CDisplayPipelineAttributes& attributes) -> void override {
-        notify(rhino_realtime_event_kind_settings, [&](rhino_realtime_event& event) {
-            event.mode = std::bit_cast<rhino_uuid>(attributes.Id());
-            event.document = document.RuntimeSerialNumber();
-        });
+        notify({.mode = std::bit_cast<rhino_uuid>(attributes.Id()), .document = document.RuntimeSerialNumber(), .kind = rhino_realtime_event_kind_settings});
     }
 
     auto OnDisplayPipelineSettingsChanged(const CDisplayPipelineAttributes& attributes) -> void override {
         DisplayMode::OnDisplayPipelineSettingsChanged(attributes);
-        notify(rhino_realtime_event_kind_settings, [&attributes](rhino_realtime_event& event) { event.mode = std::bit_cast<rhino_uuid>(attributes.Id()); });
+        notify({.mode = std::bit_cast<rhino_uuid>(attributes.Id()), .kind = rhino_realtime_event_kind_settings});
     }
 
     auto UseFastDraw() -> bool override { return holds(&Realtime_mode::fast_draw); }
@@ -176,9 +189,11 @@ public:
 
     auto EVF(const wchar_t* function, void* data) -> void* override {
         const bool requested = function != nullptr && std::wstring_view{function} == L"RenderWindow";
-        const auto run = requested ? running() : nullptr;
-        const auto shown = run ? values::contain(std::nullopt, [&] { return run->window(); }) : std::nullopt;
-        return shown ? &*shown : requested ? nullptr : DisplayMode::EVF(function, data);
+        const auto window = values::contain(std::nullopt, [&] {
+            const auto run = requested ? running() : nullptr;
+            return run ? run->window() : std::nullopt;
+        });
+        return requested ? (window ? &*window : nullptr) : DisplayMode::EVF(function, data);
     }
 
     // --- [STATE]
@@ -190,7 +205,7 @@ public:
                 const auto& run = pending_ && pending_->instance == instance ? pending_ : running_;
                 return require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
                     run->state = stated;
-                    run->status = std::move(status);
+                    std::swap(run->status, status);
                     return borrowed(run == running_ ? this : nullptr);
                 });
             })
@@ -207,10 +222,7 @@ public:
 
     auto IsFrameBufferAvailable(const ON_3dmView& view) const -> bool override {
         const auto requested = ComputeViewportCRC(view.m_vp);
-        return gate_.run([&] {
-            const auto run = borrowed(running_.get());
-            return run && run->state.frame_available && (run->state.locked || run->captured || run->state.frame == requested);
-        });
+        return gate_.run([&] { return running_ && running_->state.frame_available && (running_->state.locked || running_->captured || running_->state.frame == requested); });
     }
 
     auto HUDCallbacks() const -> const IHUDCallbacks* override { return &hud_; }
@@ -227,7 +239,7 @@ public:
                 release.set_active(!drawn);
                 return drawn;
             };
-            return run && raise(*run, rhino_realtime_event_kind_frame_buffer, [&input](rhino_realtime_event& event) { event.pipeline = input.pipeline; }) && reserve() && draw();
+            return run && raise(*run, {.pipeline = input.pipeline, .kind = rhino_realtime_event_kind_frame_buffer}) && reserve() && draw();
         });
     }
 
@@ -240,26 +252,23 @@ public:
 
     auto PushDynamicMeshes() -> void override {
         DisplayMode::PushDynamicMeshes();
-        notify(rhino_realtime_event_kind_dynamic_meshes, [](rhino_realtime_event&) static {});
+        notify({.kind = rhino_realtime_event_kind_dynamic_meshes});
     }
 
     auto UpdateDynamicMesh(const ON_Mesh& mesh, const ON_Material& material) -> void override {
         DisplayMode::UpdateDynamicMesh(mesh, material);
-        notify(rhino_realtime_event_kind_dynamic_mesh, [&](rhino_realtime_event& event) {
-            event.mesh = &mesh;
-            event.material = &material;
-        });
+        notify({.mesh = &mesh, .material = &material, .kind = rhino_realtime_event_kind_dynamic_mesh});
     }
 
 protected:
     auto OnPreDrawObjects(CRhinoDisplayPipeline& pipeline) -> void override {
         DisplayMode::OnPreDrawObjects(pipeline);
-        notify(rhino_realtime_event_kind_before_objects, [&pipeline](rhino_realtime_event& event) { event.pipeline = &pipeline; });
+        notify({.pipeline = &pipeline, .kind = rhino_realtime_event_kind_before_objects});
     }
 
     auto OnPostDrawObjects(CRhinoDisplayPipeline& pipeline) -> void override {
         DisplayMode::OnPostDrawObjects(pipeline);
-        notify(rhino_realtime_event_kind_after_objects, [&pipeline](rhino_realtime_event& event) { event.pipeline = &pipeline; });
+        notify({.pipeline = &pipeline, .kind = rhino_realtime_event_kind_after_objects});
     }
 
 private:
@@ -274,7 +283,9 @@ private:
 
         auto ProductName() const -> ON_wString override { return engine_.name_; }
 
-        auto CustomStatusText() const -> ON_wString override { return engine_.read(&Run::status); }
+        auto CustomStatusText() const -> ON_wString override {
+            return engine_.gate_.run([this] { return engine_.running_ ? engine_.running_->status : ON_wString{}; });
+        }
 
         auto MaximumPasses() const -> int override { return engine_.stated(&rhino_realtime_state::maximum_passes); }
 
@@ -304,21 +315,21 @@ private:
 
         auto ShowPostEffectsOnControl() const -> bool override { return shows(rhino_realtime_hud_flags_post_effects); }
 
-        auto SetMaximumPasses(int passes) const -> void override {
-            engine_.notify(rhino_realtime_event_kind_maximum_passes, [passes](rhino_realtime_event& event) { event.maximum_passes = passes; });
-        }
+        auto SetMaximumPasses(int passes) const -> void override { engine_.notify({.maximum_passes = passes, .kind = rhino_realtime_event_kind_maximum_passes}); }
 
-        auto SetPaused(bool paused) const -> void override { request(rhino_realtime_event_kind_paused, paused); }
+        auto SetPaused(bool paused) const -> void override { engine_.notify({.kind = rhino_realtime_event_kind_paused, .enabled = paused}); }
 
-        auto SetLocked(bool locked) const -> void override { request(rhino_realtime_event_kind_locked, locked); }
+        auto SetLocked(bool locked) const -> void override { engine_.notify({.kind = rhino_realtime_event_kind_locked, .enabled = locked}); }
 
-        auto SetPostEffectsOn(bool shown) const -> void override { request(rhino_realtime_event_kind_post_effects, shown); }
+        auto SetPostEffectsOn(bool shown) const -> void override { engine_.notify({.kind = rhino_realtime_event_kind_post_effects, .enabled = shown}); }
 
         auto OnStatusBarMouseEvent(StatusBarComponent component, MouseClickType click, int) const -> void override {
             const auto part = magic_enum::enum_cast<rhino_realtime_status_bar_component>(std::to_underlying(component));
             const auto button = magic_enum::enum_cast<rhino_realtime_mouse_click>(std::to_underlying(click));
-            std::ranges::for_each(std::views::zip(part, button),
-                [this](auto pair) { engine_.notify(rhino_realtime_event_kind_status_bar, [&](rhino_realtime_event& event) { std::tie(event.component, event.click) = pair; }); });
+            std::ranges::for_each(std::views::zip(part, button), [this](const auto& pair) {
+                const auto& [item, gesture] = pair;
+                engine_.notify({.component = item, .click = gesture, .kind = rhino_realtime_event_kind_status_bar});
+            });
         }
 
         auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
@@ -330,10 +341,6 @@ private:
             return engine_.holds([flag](const Realtime_mode& mode) { return magic_enum::enum_flags_test(mode.hud, flag); });
         }
 
-        auto request(rhino_realtime_event_kind kind, bool enabled) const -> void {
-            engine_.notify(kind, [enabled](rhino_realtime_event& event) { event.enabled = enabled; });
-        }
-
         const Realtime_engine& engine_;
     };
 
@@ -341,31 +348,19 @@ private:
         return gate_.run([this] { return running_; });
     }
 
-    auto pending_for(const std::shared_ptr<Run>& run) noexcept [[clang::lifetimebound]] -> std::optional<std::shared_ptr<Run>&> {
-        return pending_ == run ? std::optional<std::shared_ptr<Run>&>{pending_} : std::nullopt;
-    }
-
     auto stop(const std::shared_ptr<Run>& run) const noexcept -> void {
-        const auto mode = mode_.lock();
         values::contain([&] {
-            return build_from(
-                [&](const Run& ended, Realtime_mode& registered) {
-                    registered.gate.run([&] { registered.engines.erase(ended.instance); });
-                    return raise(ended, rhino_realtime_event_kind_stop, [](rhino_realtime_event&) static {});
-                },
-                present(run.get(), values::Rhino_error::missing),
-                present(mode.get(), values::Rhino_error::missing));
+            const auto mode = run ? mode_.lock() : nullptr;
+            std::ranges::for_each(borrowed(mode.get()), [this, &run](Realtime_mode& registered) {
+                registered.gate.run([&] { registered.engines.erase(run->instance); });
+                return raise(*run, {.kind = rhino_realtime_event_kind_stop});
+            });
         });
     }
 
     template <typename Value>
-    auto read(Value Run::* member) const -> Value {
-        return gate_.run([&] { return running_ ? (*running_).*member : Value{}; });
-    }
-
-    template <typename Value>
     auto stated(Value rhino_realtime_state::* member) const -> Value {
-        return read(&Run::state).*member;
+        return gate_.run([this, member] { return running_ ? running_->state.*member : Value{}; });
     }
 
     auto holds(std::predicate<const Realtime_mode&> auto test) const -> bool {
@@ -374,22 +369,15 @@ private:
         return live && live->active() && std::invoke(test, *live);
     }
 
-    auto raise(const Run& run, rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> bool {
-        return values::contain(false, [&] {
-            return holds([&](const Realtime_mode& mode) {
-                rhino_realtime_event event{};
-                event.instance = run.instance;
-                event.session = std::bit_cast<rhino_uuid>(run.session.get());
-                event.kind = kind;
-                std::invoke(fill, event);
-                return mode.callbacks.ask(event) && mode.active();
-            });
-        });
+    auto raise(const Run& run, rhino_realtime_event event) const noexcept -> bool {
+        event.session = std::bit_cast<rhino_uuid>(run.session.get());
+        event.instance = run.instance;
+        return values::contain(false, [&] { return holds([&event](const Realtime_mode& mode) { return mode.callbacks.ask(event) && mode.active(); }); });
     }
 
-    auto notify(rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> void {
+    auto notify(rhino_realtime_event event) const noexcept -> void {
         const auto run = running();
-        std::ranges::for_each(borrowed(run.get()), [&](const Run& active) { return raise(active, kind, fill); });
+        std::ranges::for_each(borrowed(run.get()), [this, &event](const Run& active) { return raise(active, event); });
     }
 
     ON_UUID id_;
@@ -420,11 +408,14 @@ struct Mode_class {
 
 class Mode_factory final : public RhRdk::Realtime::DisplayMode::Factory {
 public:
-    Mode_factory(const ON_UUID& id, std::shared_ptr<Mode_class> named) noexcept
-        : id_{id}, class_{std::move(named)} {}
+    Mode_factory(const ON_UUID& id, Mode_class& named) noexcept
+        : id_{id}, class_{named} {}
+
+    Mode_factory(Mode_factory&&) = delete("Rhino owns the registered display mode factory by address");
+    auto operator=(Mode_factory&&) -> Mode_factory& = delete("Rhino owns the registered display mode factory by address");
 
     auto Name() const -> ON_wString override {
-        return class_->gate.run([this] { return class_->name; });
+        return class_.gate.run([this] { return class_.name; });
     }
 
     auto ClassId() const -> const UUID& override { return id_; }
@@ -432,7 +423,7 @@ public:
     auto MakeDisplayEngine(const CRhinoDisplayPipeline& pipeline) const -> std::shared_ptr<RhRdk::Realtime::DisplayMode> override {
         return values::contain(nullptr, [&] -> std::shared_ptr<RhRdk::Realtime::DisplayMode> {
             const values::Protected_region region;
-            auto [live, name] = class_->gate.run([this] { return std::pair{class_->live.lock(), class_->name}; });
+            auto [live, name] = class_.gate.run([this] { return std::pair{class_.live.lock(), class_.name}; });
             return live && live->active() ? std::make_shared<Realtime_engine>(pipeline, id_, std::move(name), live) : nullptr;
         });
     }
@@ -441,7 +432,7 @@ public:
 
 private:
     ON_UUID id_;
-    std::shared_ptr<Mode_class> class_;
+    Mode_class& class_;
 };
 
 }
@@ -452,17 +443,17 @@ auto Realtime_modes::add(const rhino_realtime_mode& mode, rhino_realtime_callbac
     const auto id = std::bit_cast<ON_UUID>(mode.id);
     return build_from(
         [&](const ON_wString& name, rhino_realtime_hud_flags hud) {
-            const std::shared_ptr<Mode_class> named = values::Process_slots<Mode_class>::slot_for(id);
+            auto& named = values::process_slot<Mode_class>(id);
             return require_rdk(values::Rhino_error::declined)
-                .and_then([&named] { return require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
+                .and_then([&named] { return require(named.gate.run([&named] { return named.live.expired(); }), values::Rhino_error::declined); })
                 .and_then([&] {
                     return modes_.add([&] {
                         auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks, closing_}, hud, mode.fast_draw, mode.capture_progress);
-                        named->gate.run([&] {
-                            named->name = name;
-                            named->live = held;
+                        named.gate.run([&] {
+                            named.name = name;
+                            named.live = held;
                         });
-                        std::call_once(named->registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
+                        std::call_once(named.registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
                         return values::Live_registration::adopt(std::move(held));
                     });
                 });
@@ -480,6 +471,8 @@ auto Realtime_modes::show(const rhino_realtime_state& stated, rhino_handle mode,
         values::terminated_text(stated.status),
         modes_.copy(mode));
 }
+
+auto Realtime_modes::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return modes_.take(handle).transform(values::Live_registration::retire); }
 
 extern "C" rhino_status rhino_realtime_copy(const ON_Object* source, ON_Object* copy) noexcept {
     return values::boundary([](const ON_Object& given, ON_Object& target) static { return require(target.CopyFrom(&given), values::Rhino_error::mismatched); }, borrowed(source), borrowed(copy));

@@ -1,4 +1,4 @@
-project(rasm-background LANGUAGES C OBJC OBJCXX)
+project(rasm-background LANGUAGES C CXX OBJC OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -6,7 +6,7 @@ project(rasm-background LANGUAGES C OBJC OBJCXX)
 
 set(modal_window_ordering "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/modal_window_ordering.h")
 cmake_path(GET modal_window_ordering PARENT_PATH templates)
-add_library(rasm-background SHARED exclusion.mm "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
+add_library(rasm-background SHARED exclusion.cpp "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
 target_link_libraries(rasm-background PRIVATE rasm-outcomes)
 target_compile_definitions(rasm-background PRIVATE BACKGROUND_EMBEDDED)
 target_compile_options(rasm-background PRIVATE "$<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc-exceptions>")

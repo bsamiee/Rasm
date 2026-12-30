@@ -11,7 +11,7 @@ CF_ASSUME_NONNULL_BEGIN
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : int32_t { ls_default_session_id = -2 };
+enum : int32_t { ls_default_session_id CF_SWIFT_NAME(kLSDefaultSessionID) = -2 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

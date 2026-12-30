@@ -1,3 +1,5 @@
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -10,6 +12,7 @@
 #include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
@@ -29,12 +32,14 @@ TEST_CASE("Every level of a picture keeps the light of a single texel, and every
     const auto marked = corner * (count - 1U) / 2U;
     test::metal::with_stage(width, height, [&](const Operation_stage& stage) {
         const auto each_level = [&](imaging_pyramid_reduction reduction, id<MTLTexture> source, auto visit) {
-            const auto targets = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max(width, height)))) | std::views::transform([&](std::uint32_t level) {
-                const auto target = stage.target({.width = std::max(width >> level, 1U), .height = std::max(height >> level, 1U)});
-                return Supplied{.role = imaging_pyramid_role_level + level, .object = target};
-            }) | std::ranges::to<std::vector>();
-            stage.run(imaging_pyramid_plan, imaging_pyramid{.reduction = reduction}, targets, std::array{Supplied{.role = imaging_pyramid_role_picture, .object = source}});
-            std::ranges::for_each(targets, [&](const Supplied& level) { visit(test::metal::texels(static_cast<id<MTLTexture>>(level.object))); });
+            const auto targets = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max(width, height))))
+                                 | std::views::transform([&](std::uint32_t level) { return stage.target({.width = std::max(width >> level, 1U), .height = std::max(height >> level, 1U)}); })
+                                 | std::ranges::to<std::vector>();
+            stage.run(imaging_pyramid_plan,
+                imaging_pyramid{.reduction = reduction},
+                test::metal::supplied(imaging_pyramid_role_level, targets),
+                std::array{Supplied{.role = imaging_pyramid_role_picture, .object = source}});
+            std::ranges::for_each(targets, [&](id<MTLTexture> level) { visit(test::metal::texels(level)); });
         };
         const auto lamp = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{y * width + x == marked ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
         each_level(imaging_pyramid_reduction_mean, lamp, [&](const auto& level) {

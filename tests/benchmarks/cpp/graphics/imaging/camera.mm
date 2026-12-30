@@ -1,7 +1,5 @@
 #include "graphics/shading/camera.h"
 
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -23,6 +21,7 @@
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/random/hash.h"
 #include "metal/runner.hxx"
 #include "workloads.hxx"
 
@@ -33,19 +32,14 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array star{Extent{.width = 513U, .height = 513U}};
-constexpr std::array<std::int64_t, 3> highlight_details{0, 32, imaging_defocus_detail_limit};
-constexpr std::array<std::int64_t, 2> exposure_taps{16, 64};
-constexpr std::array<std::int64_t, 2> glare_reaches{5, 100};
-constexpr std::array<std::int64_t, 2> blur_limits{2, 8};
-constexpr std::array<std::int64_t, 3> filters{imaging_sensor_filter_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered};
 constexpr shading_random_seed specks{.seed = 7, .draw = 1024U, .stream = 1U};
 constexpr auto card = gray(0.18F);
 constexpr auto ground = Texel::of(0.5F, 0.25F, 1.0F);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto watchmaker(const benchmark::State& state, float sharp) -> Work {
-    const auto [width, height] = extent_of(state);
+auto watchmaker(Extent extent, std::int64_t detail, float sharp) -> Work {
+    const auto [width, height] = extent;
     const auto place = [width, height](std::uint32_t x, std::uint32_t y) {
         return std::array{(static_cast<float>(x) - 0.5F * static_cast<float>(width)) / static_cast<float>(height), static_cast<float>(y) / static_cast<float>(height) - 0.5F};
     };
@@ -65,7 +59,7 @@ auto watchmaker(const benchmark::State& state, float sharp) -> Work {
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
     defocus.lens.glass.seed = specks;
     defocus.detail = 6.0F;
-    defocus.highlight_detail = static_cast<float>(state.range(2));
+    defocus.highlight_detail = static_cast<float>(detail);
     return {
         .plan = {imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}},
         .given = {{.role = imaging_defocus_role_scene, .content = lit}, {.role = imaging_defocus_role_radius, .content = radius}},
@@ -77,8 +71,9 @@ auto watchmaker(const benchmark::State& state, float sharp) -> Work {
     };
 }
 
-auto hand_over_ground(const benchmark::State& state) -> Work {
-    const auto extent = extent_of(state);
+auto projection(Extent extent) -> shading_camera_lens { return {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}}; }
+
+auto hand_over_ground(Extent extent, std::int64_t limit) -> Work {
     const auto meters = [extent](std::uint32_t x, std::uint32_t y) {
         const auto across = 2.0F * static_cast<float>(x) / static_cast<float>(extent.width) - 1.0F;
         const auto down = 2.0F * static_cast<float>(y) / static_cast<float>(extent.height) - 1.0F;
@@ -87,21 +82,19 @@ auto hand_over_ground(const benchmark::State& state) -> Work {
     };
     auto defocus = imaging_defocus_portrait;
     defocus.lens = {
-        .projection = {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}},
-        .focus = imaging_defocus_portrait.lens.focus,
-        .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}
+        .projection = projection(extent), .focus = imaging_defocus_portrait.lens.focus, .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}
     };
-    defocus.limit = 0.01F * static_cast<float>(state.range(2));
+    defocus.limit = 0.01F * static_cast<float>(limit);
     defocus.highlight_detail = 0.0F;
-    return {
-        .plan = {imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}},
-        .given = {{.role = imaging_defocus_role_scene, .content = evenly(ground)}, {.role = imaging_defocus_role_depth, .content = meters}},
-        .wanted = imaging_defocus_role_picture,
-        .expected = unchanged(ground)
-    };
+    return preserved({imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}},
+        imaging_defocus_role_scene,
+        imaging_defocus_role_picture,
+        ground,
+        0.02F,
+        Given{.role = imaging_defocus_role_depth, .content = meters});
 }
 
-auto starred(const benchmark::State&) -> Work {
+auto starred(Extent) -> Work {
     return {
         .plan =
             {imaging_diffraction_plan,
@@ -122,83 +115,70 @@ auto starred(const benchmark::State&) -> Work {
     };
 }
 
-auto exposure(const benchmark::State& state) -> imaging_motion_blur {
-    return {.shutter = {.seconds = 0.5F}, .light = {0.0F, 1.0F}, .discontinuity = 0.5F, .reach = 0.1F, .taps = static_cast<std::uint32_t>(state.range(2))};
+auto exposure(std::int64_t taps) -> imaging_motion_blur {
+    return {.shutter = {.seconds = 0.5F}, .light = {0.0F, 1.0F}, .discontinuity = 0.5F, .reach = 0.1F, .taps = static_cast<std::uint32_t>(taps)};
 }
 
-auto walkers(const benchmark::State& state) -> Work {
-    const auto [width, height] = extent_of(state);
+auto walkers(Extent extent, std::int64_t taps) -> Work {
+    const auto [width, height] = extent;
     const auto walks = [width, height](std::uint32_t x, std::uint32_t y) { return y > height / 3U && 8U * x / width % 2U == 1U; };
     const auto pace = 0.04F * static_cast<float>(height);
-    auto blur = exposure(state);
+    auto blur = exposure(taps);
     blur.motion = shading_motion_field_displacement(blur.shutter.seconds);
     blur.depth.scale = 1.0F;
-    return {
-        .plan = {imaging_motion_blur_plan, imaging_motion_blur_scene{.blur = blur}},
-        .given =
-            {{.role = imaging_motion_blur_role_scene, .content = evenly(ground)},
-                {.role = imaging_motion_blur_role_motion, .content = [walks, pace](std::uint32_t x, std::uint32_t y) { return Texel::of(walks(x, y) ? pace : 0.0F, 0.0F, 1.0F); }},
-                {.role = imaging_motion_blur_role_depth, .content = [walks](std::uint32_t x, std::uint32_t y) { return Texel::of(walks(x, y) ? 3.0F : 10.0F, 0.0F, 0.0F); }}},
-        .wanted = imaging_motion_blur_role_picture,
-        .expected = unchanged(ground)
-    };
+    return preserved({imaging_motion_blur_plan, imaging_motion_blur_scene{.blur = blur}},
+        imaging_motion_blur_role_scene,
+        imaging_motion_blur_role_picture,
+        ground,
+        0.02F,
+        Given{.role = imaging_motion_blur_role_motion, .content = [walks, pace](std::uint32_t x, std::uint32_t y) { return Texel::of(walks(x, y) ? pace : 0.0F, 0.0F, 1.0F); }},
+        Given{.role = imaging_motion_blur_role_depth, .content = [walks](std::uint32_t x, std::uint32_t y) { return Texel::of(walks(x, y) ? 3.0F : 10.0F, 0.0F, 0.0F); }});
 }
 
-auto panned(const benchmark::State& state) -> Work {
-    auto blur = exposure(state);
+auto panned(Extent extent, std::int64_t taps) -> Work {
+    auto blur = exposure(taps);
     blur.poses = 9U;
-    const auto [width, height] = extent_of(state);
-    const auto turned = [lens = shading_camera_lens{.kind = shading_camera_projection_rectilinear, .width = width, .height = height, .size = {2.0F, 2.0F}}](std::uint32_t pose) {
+    const auto turned = [lens = projection(extent)](std::uint32_t pose) {
         const auto half = 0.01F * static_cast<float>(pose);
         return imaging_camera_turned(lens, packed_quaternion{0.0F, std::sin(half), 0.0F, std::cos(half)});
     };
-    return {
-        .plan =
-            {imaging_motion_blur_plan,
-                std::views::indices(blur.poses) | std::views::transform(turned) | std::ranges::to<std::vector>(),
-                [blur](const std::vector<packed_float4x4>& held) { return imaging_motion_blur_scene{.blur = blur, .poses = held.data()}; }},
-        .given = {{.role = imaging_motion_blur_role_scene, .content = evenly(ground)}},
-        .wanted = imaging_motion_blur_role_picture,
-        .expected = unchanged(ground)
-    };
+    return preserved({imaging_motion_blur_plan,
+                         std::views::indices(blur.poses) | std::views::transform(turned) | std::ranges::to<std::vector>(),
+                         [blur](const std::vector<packed_float4x4>& held) { return imaging_motion_blur_scene{.blur = blur, .poses = held.data()}; }},
+        imaging_motion_blur_role_scene,
+        imaging_motion_blur_role_picture,
+        ground);
 }
 
-auto glowing(const benchmark::State& state) -> Work {
-    const auto reach = 0.01F * static_cast<float>(state.range(2));
-    return {
-        .plan =
-            {imaging_glare_plan,
-                imaging_glare_cause{
-                    .kind = imaging_glare_kind_halo, .halo = {.share = {.x = 0.12F, .y = 0.1F, .z = 0.08F}, .reach = {.x = reach, .y = reach, .z = reach}, .core = 0.001F, .falloff = 0.25F}
-                },
-                [](const imaging_glare_cause& cause) static {
-                    return imaging_glare_scene{.causes = {.first = &cause, .count = 1U}, .glare = {.tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}, .strength = 1.0F, .size = 1.0F};
-                }},
-        .given = {{.role = imaging_glare_role_scene, .content = evenly(card)}},
-        .wanted = imaging_glare_role_picture,
-        .expected = unchanged(card)
+auto glowing(Extent, std::int64_t percent) -> Work {
+    const auto reach = 0.01F * static_cast<float>(percent);
+    const imaging_glare_cause halo{
+        .kind = imaging_glare_kind_halo, .halo = {.share = {.x = 0.12F, .y = 0.1F, .z = 0.08F}, .reach = {.x = reach, .y = reach, .z = reach}, .core = 0.001F, .falloff = 0.25F}
     };
+    const auto lit = [](const imaging_glare_cause& cause) static {
+        return imaging_glare_scene{.causes = {.first = &cause, .count = 1U}, .glare = {.tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}, .strength = 1.0F, .size = 1.0F};
+    };
+    return preserved({imaging_glare_plan, halo, lit}, imaging_glare_role_scene, imaging_glare_role_picture, card);
 }
 
-auto flared(auto configure) {
-    return [configure](const benchmark::State& state) -> Work {
-        const auto [width, height] = extent_of(state);
+auto flared(imaging_flare_scene scene) {
+    scene.flare = imaging_flare_scene_classic.flare;
+    scene.flare.lens.focus = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F};
+    scene.size = imaging_flare_scene_classic.size;
+    scene.threshold = imaging_flare_scene_classic.threshold;
+    scene.knee = imaging_flare_scene_classic.knee;
+    return [scene](Extent extent) -> Work {
+        const auto [width, height] = extent;
+        const imaging_lamp lamp{.anchor = {.position = {0.4F * static_cast<float>(width), 0.3F * static_cast<float>(height)}}, .light = {.x = 40.0F, .y = 36.0F, .z = 30.0F}, .radius = 0.01F};
         return {
             .plan =
                 {imaging_flare_plan,
-                    imaging_lamp{.anchor = {.position = {0.4F * static_cast<float>(width), 0.3F * static_cast<float>(height)}}, .light = {.x = 40.0F, .y = 36.0F, .z = 30.0F}, .radius = 0.01F},
-                    [configure](const imaging_lamp& lamp) -> imaging_flare_scene {
-                        auto flare = imaging_flare_scene_classic.flare;
-                        flare.lens.focus = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F};
-                        imaging_flare_scene scene{
-                            .flare = flare,
-                            .lamps = {.first = &lamp, .count = 1U},
-                            .size = imaging_flare_scene_classic.size,
-                            .threshold = imaging_flare_scene_classic.threshold,
-                            .knee = imaging_flare_scene_classic.knee
-                        };
-                        configure(scene, lamp);
-                        return scene;
+                    lamp,
+                    [scene](const imaging_lamp& held) {
+                        auto lit = scene;
+                        lit.lamps = {.first = &held, .count = 1U};
+                        lit.shafts.lamp = held;
+                        return lit;
                     }},
             .given = {{.role = imaging_flare_role_source, .content = evenly(card)}},
             .wanted = imaging_flare_role_light,
@@ -207,10 +187,10 @@ auto flared(auto configure) {
     };
 }
 
-auto sensed(const benchmark::State& state) -> Work {
+auto sensed(Extent extent, std::int64_t filter) -> Work {
     auto capture = imaging_sensor_capture_full_frame;
-    capture.sensor.filter = static_cast<imaging_sensor_filter>(state.range(2));
-    capture.rows = extent_of(state).height;
+    capture.sensor.filter = static_cast<imaging_sensor_filter>(filter);
+    capture.rows = extent.height;
     capture.working = shading_color_gamut_rec709;
     return {
         .plan = {imaging_sensor_plan, capture},
@@ -225,26 +205,22 @@ auto sensed(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_camera() -> void {
-    const Parameter details{.name = "highlight_detail", .values = highlight_details};
-    const Parameter taps{.name = "taps", .values = exposure_taps};
-    register_plan("imaging/defocus/hand_over_ground", hand_over_ground, frame, Parameter{.name = "limit", .values = blur_limits});
+    const Parameter details{.name = "highlight_detail", .values = {0, 32, imaging_defocus_detail_limit}};
+    const Parameter taps{.name = "taps", .values = {16, 64}};
+    register_plan("imaging/defocus/hand_over_ground", hand_over_ground, frame, Parameter{.name = "limit", .values = {2, 8}});
     register_plan("imaging/defocus/watchmaker", std::bind_back(watchmaker, 0.35F), frames, details);
-    register_plan("imaging/defocus/in_focus", std::bind_back(watchmaker, 2.0F), delivery, Parameter{.name = "highlight_detail", .values = std::span{highlight_details}.first(1U)});
+    register_plan("imaging/defocus/in_focus", std::bind_back(watchmaker, 2.0F), delivery, Parameter{.name = details.name, .values = {details.values.front()}});
     register_plan("imaging/motion_blur/walkers", walkers, frame, taps);
     register_plan("imaging/motion_blur/panned", panned, frame, taps);
     register_plan("imaging/diffraction/dusty", starred, star);
-    register_plan("imaging/camera/glare", glowing, frame, Parameter{.name = "reach", .values = glare_reaches});
-    register_plan("imaging/camera/flare", flared([](imaging_flare_scene& scene, const imaging_lamp&) static { scene.elements = imaging_flare_scene_classic.elements; }), frame);
-    register_plan("imaging/camera/reflections", flared([](imaging_flare_scene& scene, const imaging_lamp&) static { scene.glass = imaging_lens_prescription_double_gauss; }), frame);
-    register_plan("imaging/camera/ghosts",
-        flared([](imaging_flare_scene& scene, const imaging_lamp&) static { scene.ghosts = {.count = 32U, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F}; }),
-        frame);
+    register_plan("imaging/camera/glare", glowing, frame, Parameter{.name = "reach", .values = {5, 100}});
+    register_plan("imaging/camera/flare", flared({.elements = imaging_flare_scene_classic.elements}), frame);
+    register_plan("imaging/camera/reflections", flared({.glass = imaging_lens_prescription_double_gauss}), frame);
+    register_plan("imaging/camera/ghosts", flared({.ghosts = {.count = 32U, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F}}), frame);
     register_plan("imaging/camera/shafts",
-        flared([](imaging_flare_scene& scene, const imaging_lamp& lamp) static {
-            scene.shafts = {.lamp = lamp, .light = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = specks};
-        }),
+        flared({.shafts = {.light = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = specks}}),
         frame);
-    register_plan("imaging/camera/sensor", sensed, frame, Parameter{.name = "filter", .values = filters});
+    register_plan("imaging/camera/sensor", sensed, frame, Parameter{.name = "filter", .values = {imaging_sensor_filter_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered}});
 }
 
 }

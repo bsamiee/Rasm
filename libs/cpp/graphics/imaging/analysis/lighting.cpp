@@ -28,6 +28,8 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/rigs.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.hxx"
 #include "measurement.h"
 #include "measurement.hxx"
 #include "pyramids.h"
@@ -50,6 +52,8 @@ using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
+using shading::packed;
+using shading::unpacked;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -173,10 +177,6 @@ auto unit(auto way) -> decltype(way) {
     const auto length = simd_length(way);
     return length > 0.0F ? way / length : decltype(way){};
 }
-
-auto packed(simd_float3 held) -> packed_float3 { return {.x = held.x, .y = held.y, .z = held.z}; }
-
-auto unpacked(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
 
 auto within_degrees(std::span<const Knot> knots, float at) -> float {
     const auto above = std::ranges::upper_bound(knots, at, {}, &Knot::at);
@@ -462,7 +462,7 @@ auto gel_through(const shading_light_rig& rig, packed_float3 color) -> shading_l
 }
 
 auto lamps_of(const shading_light_rig& rig, const shading_light_daylight& daylight) -> std::vector<shading_light_rig_lamp> {
-    const auto own = data::outcomes::borrowed(rig.lamps.first, rig.lamps.count);
+    const auto own = data::outcomes::borrowed(rig.lamps);
     const auto sun = shading_light_rig_lamp_at(&rig, &daylight, rig.lamps.count);
     const bool sunlit = std::isfinite(sun.stops) && !std::ranges::contains(own, shading_light_rig_role_key, &shading_light_rig_lamp::role);
     const auto sided = [side = rig.mirrored != 0U ? -1.0F : 1.0F](shading_light_rig_lamp lamp) {
@@ -522,21 +522,6 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
 
 // --- [PASSES]
 
-auto accepted(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    const auto [left, top, right, bottom] = region_of(lighting.region, request.width, request.height);
-    const bool shaped = (request.held & scheduling::role_mask(imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth)) != 0U;
-    return sized(request)
-        .and_then([&] {
-            return every(within("region.left", left, 0.0, right - 1.0),
-                within("region.top", top, 0.0, bottom - 1.0),
-                within("region.right", right, 1.0, request.width),
-                within("region.bottom", bottom, 1.0, request.height));
-        })
-        .and_then([&] { return supplies(request, imaging_light_role_scene, "scene"); })
-        .and_then([&] { return within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within_limits(lighting, lighting.likeness, lighting.settling); });
-}
-
 auto scene_rows(const imaging_light_weights& light, std::uint32_t width, std::uint32_t height) -> std::array<imaging_measured, imaging_light_row_count> {
     const auto right = static_cast<std::int32_t>(width);
     const auto bottom = static_cast<std::int32_t>(height);
@@ -585,9 +570,8 @@ auto scene_rows(const imaging_light_weights& light, std::uint32_t width, std::ui
     };
 }
 
-auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> Plan {
+auto measured(const imaging_lighting& lighting, const scheduling_request& request, const shading_sample_region& region) -> Plan {
     Plan plan{request, imaging_light_role_readings};
-    const auto region = region_of(lighting.region, request.width, request.height);
     const auto [across, down] = region_extent(region);
     const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(across, down) - 1U) / std::uint32_t{imaging_light_longest_side}));
     const auto& [width, height, _] = level_of(plane(scheduling_format_any, across, down), halvings).extent;
@@ -614,14 +598,14 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
             .most = std::numeric_limits<float>::max(),
             .picture = role == imaging_light_role_facings ? 1U : 0U
         };
-        plan.deliver(role, lighting.settling > 0.0F ? followed(plan, std::invoke(made, content), finished, pair, following) : std::invoke(made, finished));
+        lighting.settling > 0.0F ? follow(plan, std::invoke(made, content), finished, pair, following) : plan.deliver(role, std::invoke(made, finished));
     };
     const auto scene = small(imaging_light_role_scene, scheduling_format_rgba16_float);
     const auto subject = small(imaging_light_role_subject, scheduling_format_r16_float);
     const auto present = plan.holds(imaging_light_role_present) ? small(imaging_light_role_present, scheduling_format_rgba16_float) : scene;
-    const auto placed_here = [=](const imaging_measured& row) { return placed(row, width, height); };
-    const auto rows = scene_rows(lighting.light, width, height) | std::views::transform(placed_here) | std::ranges::to<std::vector>();
     const auto readings = [&](const scheduling_resource& content) {
+        std::array<Placed_reading, imaging_light_row_count> rows{};
+        std::ranges::transform(scene_rows(lighting.light, width, height), rows.begin(), [=](const imaging_measured& row) { return placed(row, width, height); });
         const auto pixels = plane(scheduling_format_rgba32_float, width, height);
         const imaging_ranks wanted{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = 0U};
         auto light_alone = rows.front();
@@ -649,15 +633,30 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     return plan;
 }
 
+auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto region = region_of(lighting.region, request.width, request.height);
+    const auto [left, top, right, bottom] = region;
+    const bool shaped = (request.held & scheduling::role_mask(imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth)) != 0U;
+    return sized(request)
+        .and_then([&] {
+            return every(within("region.left", left, 0.0, right - 1.0),
+                within("region.top", top, 0.0, bottom - 1.0),
+                within("region.right", right, 1.0, request.width),
+                within("region.bottom", bottom, 1.0, request.height));
+        })
+        .and_then([&] { return supplies(request, imaging_light_role_scene, "scene"); })
+        .and_then([&] { return within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0); })
+        .and_then([&] { return within_limits(lighting, lighting.likeness, lighting.settling); })
+        .transform([&] { return measured(lighting, request, region); });
+}
+
 }
 
 #pragma clang assume_nonnull end
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_lighting_plan(const imaging_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return accepted(*lighting, *request).transform([&] { return planned(*lighting, *request); }); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_lighting, imaging_lighting, lighting)
 
 extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float* readings, const float* facings, imaging_light* light) noexcept -> void {
     constexpr auto lanes = 4UZ;
@@ -684,7 +683,7 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
         const auto key = data::outcomes::find(own, shading_light_rig_role_key, &shading_light_rig_lamp::role);
         const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
         const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const shading_light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
-        std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
+        std::ranges::transform(data::outcomes::borrowed(rig->cards), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
             card.azimuth = side * card.azimuth + turn;
             return card;
         });

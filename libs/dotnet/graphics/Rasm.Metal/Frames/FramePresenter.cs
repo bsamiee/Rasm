@@ -33,7 +33,11 @@ public sealed partial record PassAttachments(
         Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, PaceTypes.scheduling_color_limit)).Map(slot => Optional(colors[slot].Texture)).Strict();
         return new(drawn.Map(static color => color.Map(static texture => texture.PixelFormat).IfNone(MTLPixelFormat.Invalid)).Strict(),
             depth?.PixelFormat ?? MTLPixelFormat.Invalid, stencil?.PixelFormat ?? MTLPixelFormat.Invalid,
-            (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => SampleCount(texture.Handle, Selector.GetHandle("sampleCount"))).IfNone(samples));
+            (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => {
+                nuint count = SampleCount(texture.Handle, Selector.GetHandle("sampleCount"));
+                GC.KeepAlive(texture);
+                return count;
+            }).IfNone(samples));
     }
 
     [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]

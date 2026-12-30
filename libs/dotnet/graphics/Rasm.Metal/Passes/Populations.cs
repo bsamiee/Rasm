@@ -84,7 +84,7 @@ public static class Populations {
     internal static unsafe Fin<EffectReach> Reach(PopulationLayer layer, PixelExtent whole)
         => Outline(layer).Map(outline => {
             effect_population_layer record = Record(layer, outline, static _ => new shading_texture_table { handle = 1 });
-            float radius = ((delegate* unmanaged<effect_population_layer*, uint, uint, float>)NativeMethods.Export(nameof(PopulationTypes.effect_population_layer_reach)))(
+            float radius = ((delegate* unmanaged[Cdecl]<effect_population_layer*, uint, uint, float>)NativeMethods.Export(nameof(PopulationTypes.effect_population_layer_reach)))(
                 &record, (uint)whole.Width, (uint)whole.Height);
             return new EffectReach(int.CreateSaturating(float.Ceiling(radius)));
         });

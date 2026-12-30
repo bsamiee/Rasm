@@ -9,6 +9,7 @@
 #include <ranges>
 
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.hxx"
@@ -62,14 +63,11 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
         scheduling::within("interval", frame.interval, 0.0, pace > 0.0 ? 4096.0 * stable / pace : scheduling::greatest_finite))
         .transform([&] {
             Plan plan{request, simulation_crystal_role_state};
-            const auto read = [&](simulation_crystal_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
-            const auto seeds = read(simulation_crystal_role_raised);
-            const auto vapor = read(simulation_crystal_role_vapor);
-            const auto walls = read(simulation_crystal_role_openness);
+            const auto [seeds, vapor, walls] = inputs_of(plan, cells, simulation_crystal_role_raised, simulation_crystal_role_vapor, simulation_crystal_role_openness);
             const auto cell = grid_of(scheduling_format_rgba32_float, cells);
             const auto level = grid_of(scheduling_format_r32_float, cells);
-            const auto state = plan.kept(simulation_crystal_role_state, scheduling::as_role(simulation_crystal_role_state, cell));
-            const auto height = plan.kept(simulation_crystal_role_height, scheduling::as_role(simulation_crystal_role_height, level));
+            const auto state = plan.kept(scheduling::as_role(simulation_crystal_role_state, cell));
+            const auto height = plan.kept(scheduling::as_role(simulation_crystal_role_height, level));
             const auto blank = [&] { return std::array{plan.scratch(cell), plan.scratch(level)}; };
             const auto begin = [&] {
                 const auto first = blank();

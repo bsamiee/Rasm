@@ -22,6 +22,7 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino_host/evaluated_list.hxx"
 #include "scene.hxx"
 
 namespace bench::widgets {
@@ -80,8 +81,9 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
 [[gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     std::mt19937 engine{widget_seed ^ count};
-    auto fixture = display_list_of(count, 1U, engine, [](std::uint32_t part) static { return part % 4U == 0U ? marker_of() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
-    std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) { fixture.parts[part].origin = scalar_point(part_origin(part)); });
+    auto fixture =
+        display_list_of(count, 1U, engine, [](std::uint32_t part) static { return part % 4U == 0U ? test::Placed_primitive::point_at() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
+    std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) { fixture.parts[part].origin = test::Placed_primitive::place(part_origin(part)); });
     constexpr rhino::widgets::Clock::time_point now{};
     with_scene_list(state, fixture, [&](rhino::widgets::List& held) {
         CRhinoViewport viewport;

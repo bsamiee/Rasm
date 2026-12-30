@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +15,7 @@
 #include "graphics/materials/bake.h"
 #include "graphics/materials/baking/steps.hxx"
 #include "graphics/materials/baking/surveys.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "pages.h"
 
@@ -77,7 +75,7 @@ struct Page_slot {
 };
 
 struct Relief_pages {
-    Relief_pages(Recorder& into, const material_domain& domain)
+    Relief_pages(Recorder& into [[clang::lifetimebound]], const material_domain& domain)
         : recorder{into}, levels{domain} {}
 
     Relief_pages(const Relief_pages&) = delete;
@@ -99,7 +97,7 @@ struct Relief_pages {
 
     auto slot_bytes() const -> std::size_t;
 
-    auto plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same) -> void;
+    auto plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same = {}) -> void;
 
     auto reserve(std::size_t count) -> void;
 
@@ -109,7 +107,7 @@ struct Relief_pages {
 
     auto unprepared(const Page_map& map) const -> std::vector<Page>;
 
-    auto records(std::span<const Page> pages, std::span<const std::uint32_t> objects) const -> id<MTLBuffer>;
+    auto records(std::span<const Page> pages, const std::map<std::uint32_t, std::uint32_t>& positions) const -> id<MTLBuffer>;
 
     auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages) const -> void;
 

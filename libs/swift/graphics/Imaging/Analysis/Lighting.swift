@@ -18,7 +18,7 @@ public struct LightReadings: Sendable {
 
     public func light(under lighting: imaging_lighting) -> imaging_light? {
         var light = imaging_light()
-        let (rows, faces) = (table.rgba32FloatTexels, facings?.rgba32FloatTexels)
+        let (rows, faces) = (table.rgba32FloatTexels(), facings?.rgba32FloatTexels())
         rows.withUnsafeBytes { rows in
             (faces ?? []).withUnsafeBytes { faces in
                 withUnsafePointer(to: lighting) { lighting in
@@ -61,19 +61,12 @@ extension imaging_light {
     public func followed<Result>(
         by rig: shading_light_rig, under daylight: shading_light_daylight = .measured, accents: [imaging_light_accent] = [], most: Int = 3, _ body: (shading_light_rig) -> Result
     ) -> Result {
-        var (lamps, cards) = unsafe (Array(repeating: shading_light_rig_lamp(), count: most), Array(repeating: shading_light_rig_card(), count: Int(rig.cards.count)))
-        return lamps.withUnsafeMutableBufferPointer { lamps in
-            cards.withUnsafeMutableBufferPointer { cards in
-                withUnsafePointer(to: rig) { rig in
-                    withUnsafePointer(to: daylight) { daylight in
-                        withUnsafePointer(to: self) { light in
-                            accents.withUnsafeBufferPointer { accents in
-                                unsafe body(imaging_rig_follow(rig, daylight, light, accents.baseAddress, accents.count, UInt32(clamping: most), lamps.baseAddress, cards.baseAddress))
-                            }
-                        }
-                    }
-                }
-            }
+        RecordArena.with { arena in
+            let count = UInt32(clamping: most)
+            let lamps = unsafe arena.rows(Int(count), of: shading_light_rig_lamp.self)
+            let cards = unsafe arena.rows(Int(rig.cards.count), of: shading_light_rig_card.self)
+            var (daylight, light) = (daylight, self)
+            return withUnsafePointer(to: rig) { rig in unsafe body(imaging_rig_follow(rig, &daylight, &light, accents, accents.count, count, lamps, cards)) }
         }
     }
 }

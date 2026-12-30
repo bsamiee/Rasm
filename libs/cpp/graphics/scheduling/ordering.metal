@@ -93,7 +93,7 @@ static inline auto sort_steps(const uint count, const uint first, const uint str
     wave == 0U && lane == 0U ? void(totals[group] = total) : void();
 }
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_scan(device uint4* const sums [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_scan(device uint* const sums [[buffer(0)]],
     const device uint* const values [[buffer(1)]],
     const device uint* const carries [[buffer(2)]],
     constant uint& count [[buffer(3)]],
@@ -107,7 +107,11 @@ static inline auto sort_steps(const uint count, const uint first, const uint str
     const uint4 own = sum_entries(values, count, place);
     const uint3 within(own.x, own.x + own.y, own.x + own.y + own.z);
     const uint before = carries[group] + group_prefix(subtotals, simd_ranked(within.z + own.w), wave, lane, wave);
-    place <= count / sum_lanes ? void(sums[place] = before + uint4(0U, within)) : void();
+    const uint4 prefixes = before + uint4(0U, within);
+    const uint last = count / sum_lanes;
+    const uint words = place < last ? sum_lanes : place == last ? count % sum_lanes + 1U : 0U;
+    words == sum_lanes ? void(reinterpret_cast<device uint4*>(sums)[place] = prefixes)
+                       : void(each(Steps<sum_lanes - 1U>(words), [&](const uint offset) { sums[place * sum_lanes + offset] = prefixes[offset]; }));
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_kept(

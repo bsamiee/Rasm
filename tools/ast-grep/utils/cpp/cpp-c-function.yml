@@ -3,6 +3,11 @@ language: cpp
 rule:
     any:
         - inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } }
+        - inside:
+              stopBy: end
+              kind: translation_unit
+              regex: '(?ms)^__BEGIN_DECLS\s.*^__END_DECLS\b'
+              not: { has: { kind: 'namespace_definition, template_declaration, class_specifier' } }
         - all:
               - inside:
                     stopBy: end

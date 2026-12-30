@@ -140,7 +140,7 @@ auto field(const std::size_t offset) -> std::string {
 
 auto image(auto resolve) -> std::string {
     Dl_info found{};
-    return resolve(found) != 0 && found.dli_fname != nullptr ? text(std::string_view{found.dli_fname}) : "null";
+    return resolve(found) != 0 && found.dli_fname != nullptr ? text(found.dli_fname) : "null";
 }
 
 constexpr auto constant = [](const auto& value) static { return +value; };

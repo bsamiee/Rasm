@@ -123,6 +123,8 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
     return asked.refusal == field_refusal_none ? std::expected<std::size_t, field_lowered>{write()} : std::unexpected{asked};
 }
 
+namespace {
+
 auto content_of(const field_picture_slot& slot) -> scheduling_resource {
     switch (slot.form) {
     case field_picture_form_single:
@@ -133,6 +135,8 @@ auto content_of(const field_picture_slot& slot) -> scheduling_resource {
         return {.kind = scheduling_resource_kind_volume};
     }
     __builtin_verbose_trap("simulation", "a picture has a form no case names");
+}
+
 }
 
 // --- [PICTURES]

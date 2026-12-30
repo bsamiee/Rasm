@@ -1,6 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -14,6 +13,7 @@
 #include <optional>
 #include <stop_token>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 #include "boundary.hxx"
@@ -46,6 +46,8 @@ public:
     }
 
     auto active() const noexcept -> bool { return state_->active(); }
+
+    auto registered() const noexcept -> bool { return state_->ownership.load(std::memory_order_acquire) == Ownership::adopted && !state_->closing.stop_requested(); }
 
     auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return ask(&Callbacks::on, &event); }
 
@@ -110,20 +112,16 @@ struct Live_registration : Protected_region::Retire_node {
     static auto adopt(std::shared_ptr<Entry> registration) noexcept -> std::expected<std::shared_ptr<Entry>, Rhino_error> {
         return data::outcomes::require(registration->callbacks.active(), Rhino_error::missing).transform([&registration] noexcept {
             registration->callbacks.adopt();
-            registration->registered_.store(true, std::memory_order_release);
             return std::move(registration);
         });
     }
 
-    auto active(this const auto& self) noexcept -> bool { return self.registered_.load(std::memory_order_acquire) && self.callbacks.active(); }
+    auto active(this const auto& self) noexcept -> bool { return self.callbacks.registered(); }
 
-    static auto retire(std::shared_ptr<Live_registration> registration) noexcept -> void {
-        registration->registered_.store(false, std::memory_order_release);
+    static constexpr auto retire = []<std::derived_from<Live_registration> Entry>(std::shared_ptr<Entry> registration) static noexcept {
+        registration->callbacks.retire();
         Protected_region::retire(std::move(registration));
-    }
-
-private:
-    std::atomic_bool registered_{};
+    };
 };
 
 struct Lease {
@@ -131,24 +129,19 @@ struct Lease {
     std::function<std::expected<void, Rhino_error>()> restore{};
 };
 
-template <typename Value>
-class Process_slots {
-public:
-    static auto slot_for(const ON_UUID& id) -> std::shared_ptr<Value> {
-        [[clang::no_destroy]] static Registry registry;
-        const std::scoped_lock lock{registry.guard};
-        const auto found = registry.entries.find(id);
-        return found != registry.entries.end() ? found->second : registry.entries.emplace(id, std::make_shared<Value>()).first->second;
-    }
-
-private:
-    struct Registry {
-        std::mutex guard{};
-        ankerl::unordered_dense::map<ON_UUID, std::shared_ptr<Value>, ON_UuidHasher> entries{};
-    };
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Value>
+auto process_slot(const ON_UUID& id) -> Value& {
+    struct Registry {
+        Unfair_lock gate{};
+        std::unordered_map<ON_UUID, Value, ON_UuidHasher> slots{};
+    };
+
+    [[clang::no_destroy]] static Registry registry;
+    const std::scoped_lock lock{registry.gate};
+    return registry.slots[id];
+}
 
 template <std::invocable End>
     requires std::copy_constructible<End>

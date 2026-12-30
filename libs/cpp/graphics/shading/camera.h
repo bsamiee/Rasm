@@ -209,7 +209,7 @@ MEANING("Point on the ideal image plane, to the right and up, before lens distor
     return point;
 }
 
-static inline bool shading_camera_sees(const shading_camera_lens lens, const float ahead) { return lens.sweep <= 0.0F || lens.sweep >= 6.2831855F || ahead >= PRECISE(cos)(0.5F * lens.sweep); }
+static inline bool shading_camera_sees(const shading_camera_lens lens, const float ahead) { return lens.sweep <= 0.0F || lens.sweep >= math_tau || ahead >= PRECISE(cos)(0.5F * lens.sweep); }
 
 static inline float shading_camera_panini_rise(const shading_camera_lens lens, const float cosine) {
     const float straightened = lens.panini.y == 0.0F ? 1.0F : cosine > 0.0F ? (cosine + lens.panini.y * (1.0F - cosine)) / cosine : 0.0F;
@@ -225,7 +225,7 @@ static inline packed_float3 shading_camera_heading(const shading_camera_lens len
         const float angle = lens.factor > 0.0F ? PRECISE(atan)(turned) / lens.factor : lens.factor < 0.0F ? PRECISE(asin)(turned) / lens.factor : radius;
         const float share = radius > 0.0F ? PRECISE(sin)(angle) / radius : 0.0F;
         const packed_float3 fisheye = {point.x * share, point.y * share, -PRECISE(cos)(angle)};
-        return turned >= -1.0F && angle <= 3.1415927F ? fisheye : none;
+        return turned >= -1.0F && angle <= 0.5F * math_tau ? fisheye : none;
     }
     case shading_camera_projection_equirectangular: {
         const float level = PRECISE(cos)(point.y);
@@ -272,7 +272,7 @@ static inline packed_float2 shading_camera_point(const shading_camera_lens lens,
     case shading_camera_projection_cylindrical: {
         const float turn = PRECISE(atan2)(view.x, -view.z);
         const float aside = turn - lens.center.x;
-        const float whole = 6.2831855F * __builtin_rintf(aside / 6.2831855F);
+        const float whole = math_tau * __builtin_rintf(aside / math_tau);
         const packed_float2 round = {turn - whole, lens.kind == shading_camera_projection_equirectangular ? PRECISE(atan2)(view.y, level) : view.y / level};
         return round;
     }

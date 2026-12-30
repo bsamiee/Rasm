@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
-#include <limits>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/motion.hxx"
@@ -21,7 +20,6 @@ using scheduling::fields_of;
 using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::Record;
-using scheduling::Resource;
 using scheduling::texture;
 using scheduling::within;
 using scheduling::within_limits;
@@ -39,30 +37,25 @@ auto fitted(const imaging_glitch_settings& glitch, std::uint32_t width, std::uin
     return glitch.layout == imaging_glitch_layout_scattered && imaging_glitch_breaks(glitch) ? walked() : std::expected<void, scheduling_refusal>{};
 }
 
-auto accepted(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
+auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& glitch = asked.glitch;
+    const auto fields = fields_of(asked.fields);
     return every(scheduling::sized(request),
         motion_span(glitch.motion, scheduling::includes(request.held, imaging_glitch_role_motion)),
-        within("fields", fields_of(asked.fields).header.pictures, 0.0, most_pictures),
+        fields.fits(imaging_glitch_role_followed),
         within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear))
-        .and_then([&] { return fitted(glitch, request.width, request.height); });
-}
-
-auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(asked, request).transform([&] {
-        Plan plan{request, imaging_glitch_role_torn};
-        const auto any = plan.picture(scheduling_format_any);
-        const auto wanted = [&](imaging_glitch_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
-        const auto fields = fields_of(asked.fields);
-        plan.add({.function = "imaging_glitch", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-            {texture(0U, wanted(imaging_glitch_role_torn, any), scheduling_access_written),
-                texture(1U, plan.required(imaging_glitch_role_picture, any)),
-                texture(2U, plan.supplied(imaging_glitch_role_motion, any_size(any))),
-                texture(3U, wanted(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)), scheduling_access_written)},
-            {.records = {Record{asked.glitch}, Record{fields}, Record{asked.pixels}}, .constants = {fields.form(), fields.kinds()}, .handles = fields.handles(plan, imaging_glitch_role_followed, 1U)});
-        return plan;
-    });
+        .and_then([&] { return fitted(glitch, request.width, request.height); })
+        .transform([&] {
+            Plan plan{request, imaging_glitch_role_torn};
+            const auto any = plan.picture();
+            plan.add({.function = "imaging_glitch", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+                {texture(0U, plan.wanted(imaging_glitch_role_torn, any), scheduling_access_written),
+                    texture(1U, plan.required(imaging_glitch_role_picture, any)),
+                    texture(2U, plan.supplied(imaging_glitch_role_motion, any_size(any))),
+                    texture(3U, plan.wanted(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)), scheduling_access_written)},
+                fields.reads(plan, imaging_glitch_role_followed, {.records = {Record{glitch}}}, asked.pixels));
+            return plan;
+        });
 }
 
 }

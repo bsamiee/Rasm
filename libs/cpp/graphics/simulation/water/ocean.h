@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/effects/water/surface.h"
+#include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 #include "graphics/simulation/domain.h"
@@ -18,7 +19,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_ocean_radix = 16, simulation_ocean_longest_side = 1024, simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
+enum { simulation_ocean_radix = shading_fourier_radix, simulation_ocean_longest_side = shading_fourier_longest, simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role : uint32_t {
     simulation_ocean_role_waves MEANING("Two planes for each band. Displacement in meters and the stretch x and z share, then slope along x and z and stretch along x and z"),
@@ -159,7 +160,7 @@ typedef struct simulation_foam_planes {
     METAL_OBJECT(MTLTexture) current MEANING("Surface velocity then elevation over the innermost ring");
     METAL_OBJECT(MTLTexture) release MEANING("Drops and bubbles formed per square meter, then diameter and fresh cover");
     METAL_OBJECT(MTLTexture) _Nullable contacts MEANING("Pressure in Pa where drops land, then ring height, fresh cover and number of contacts");
-    METAL_OBJECT(MTLBuffer) _Nullable particles MEANING("Parcels of spray and bubbles. A life of zero leaves a slot free");
+    METAL_OBJECT(MTLBuffer) _Nullable particles RECORD(simulation_particle) MEANING("Parcels of spray and bubbles. A life of zero leaves a slot free");
 } simulation_foam_planes;
 
 #pragma clang assume_nonnull end

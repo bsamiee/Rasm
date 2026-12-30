@@ -16,7 +16,7 @@ Index: { StandardLibrary: false }
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
 
 ---
-If: { PathMatch: ['(tests/)?libs/cpp/.*', 'libs/swift/.*/NativeHeaders/include/.*', 'tests/(support|benchmarks)/cpp/.*', 'tests/libs/dotnet/.*\.h', 'products/cli/.*/rendering/.*\.cpp'] }
+If: { PathMatch: ['(tests/)?libs/cpp/.*', 'libs/swift/.*/NativeHeaders/include/.*', 'products/cli/mahak/rendering/.*', 'tests/(support|benchmarks)/cpp/.*', 'tests/libs/dotnet/.*\.h'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 
 # --- [SWIFT_MODULES] --------------------------------------------------------------------
@@ -39,29 +39,17 @@ CompileFlags: { Remove: -x, Add: -xobjective-c-header }
 If: { PathMatch: 'libs/swift/.*\.mm', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c++2d }
 
-# --- [METAL] ----------------------------------------------------------------------------
-
----
-If: { PathMatch: '.*/scheduling/processor/host/Metal/.*\.h' }
-Diagnostics:
-    ClangTidy:
-        CheckOptions:
-            readability-identifier-naming.MethodCase: camelBack
-            readability-identifier-naming.EnumConstantCase: CamelCase
-            performance-enum-size.EnumIgnoreList: '^MTL(DataType|PixelFormat|TextureType)$'
-
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/(cpp|swift/.*/NativeHeaders/include)/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/print\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
-    PathExclude: '.*/scheduling/processor/host/.*\.h'
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/(cpp|swift/.*/NativeHeaders/include)/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hxx)' }
 Diagnostics: { Suppress: [pp_macro_not_used] }
 ---
-If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/client\.(c|mm)'] }
+If: { PathMatch: '.*_(linux|windows)\.(c|cpp)' }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---

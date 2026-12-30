@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -14,6 +15,7 @@
 #include "graphics/imaging/masks/chains.hxx"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/values.h"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
@@ -79,7 +81,7 @@ TEST_CASE("A stroke follows all of its marks and keeps them from the strokes aft
         const auto actual = stage.picture(imaging_contours_plan,
             lines(std::span{strokes}.first(apart ? 2U : 1U), marks),
             imaging_contour_role_drawing,
-            {{.role = imaging_contour_role_guide, .object = lit(2U)}, {.role = imaging_contour_role_guide + 1U, .object = lit(6U)}});
+            test::metal::supplied(imaging_contour_role_guide, std::array{lit(2U), lit(6U)}));
         CHECK(actual == std::vector{paper, paper, red, paper, paper, paper, apart ? green : red, paper, paper});
     });
 }

@@ -2,11 +2,11 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 import ctypes
-from enum import IntEnum
+from enum import auto, StrEnum
 from functools import cache
 import math
 from pathlib import Path
-from typing import Final, Self
+from typing import ClassVar, Final, Self
 
 from expression import Error, Ok
 import msgspec
@@ -14,39 +14,34 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
-from rasm.bindings.listing import installed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import SHIPPED
 from rasm.textures.materials.maps import Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-EVERY: Final = 0xFFFF_FFFF
-SITE: Final = numpy.rec.format_parser("u4,u4,2f4,f4", "body,triangle,weights,coverage", None).dtype
-EDGE: Final = numpy.rec.format_parser("2u4,2u4", "ends,faces", None).dtype
-CONTINUATION: Final = numpy.rec.format_parser("u4,u4,2f4,2f4,2f4", "column,row,texel,right,down", None).dtype
-WINDOW: Final = numpy.rec.format_parser("u4,u4,u4,u4", "x,y,width,height", None).dtype
+EVERY: Final = numpy.iinfo(numpy.uint32).max
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [CHOICES]
 
 
-class Space(IntEnum):
+class Space(StrEnum):
     """Axes of a result: those all bodies share, those of the shape itself, or right and down the rows of a raster and outward."""
 
-    SCENE = 0
-    BODY = 1
-    RASTER = 2
+    SCENE = auto()
+    BODY = auto()
+    RASTER = auto()
 
 
-class EdgeKind(IntEnum):
+class EdgeKind(StrEnum):
     """Arrises, inner corners, free edges of open surfaces, and lines where another body touches or crosses."""
 
-    CONVEX = 0
-    CONCAVE = 1
-    BOUNDARY = 2
-    CONTACT = 3
+    CONVEX = auto()
+    CONCAVE = auto()
+    BOUNDARY = auto()
+    CONTACT = auto()
 
 
 class Openness(msgspec.Struct, frozen=True, kw_only=True):
@@ -146,6 +141,12 @@ class LineReadings(msgspec.Struct, frozen=True, eq=False):
 # --- [HELD]
 
 
+class _MeshLibrary(NativeLibrary[None], frozen=True, kw_only=True, eq=False, dict=True):
+    """The native mesh geometry library of this package."""
+
+    shipped: ClassVar[Path] = SHIPPED.with_name("rasm-meshes")
+
+
 class MeshLines(msgspec.Struct, frozen=True, eq=False):
     """Edges found on a body or strokes drawn over it."""
 
@@ -166,18 +167,18 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
     # --- [FRAMES]
 
     def sites(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
-        """Reads the `SITE` under each and its chart from 1, 0 where none lies and for the sites of a scene.
+        """Reads the `mesh_site` under each and its chart from 1, 0 where none lies and for the sites of a scene.
 
         Returns:
             Sites, and charts whose number holds the top bit where the picture lies mirrored over the shape, seen from outside, which a mirrored placement turns over.
             A texel past a border has the site the surface goes on at and the number of the chart it lies past, with a coverage of -1 where no chart covers any of it.
         """
-        sites, charts = numpy.empty(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        sites, charts = numpy.empty(self.shape, self.library.records.structured("mesh_site")), numpy.empty(self.shape, numpy.uint32)
         return self._read((sites, charts), progress, sites=sites, charts=charts)
 
     def position_sites(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Places them as `positions` does and reads what `sites` does, in one pass."""
-        places, sites, charts = numpy.empty((*self.shape, 4), numpy.float32), numpy.empty(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        places, sites, charts = numpy.empty((*self.shape, 4), numpy.float32), numpy.empty(self.shape, self.library.records.structured("mesh_site")), numpy.empty(self.shape, numpy.uint32)
         return self._read((places, sites, charts), progress, space=space, sites=sites, charts=charts, positions=places)
 
     def positions(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
@@ -234,9 +235,9 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
         """Measures the thickness at every texel by itself, as sites cannot be joined between them.
 
         Returns:
-            Meters, and the `SITE` the shortest way out ends at, body `EVERY` where none was found.
+            Meters, and the `mesh_site` the shortest way out ends at, body `EVERY` where none was found.
         """
-        depths, ends = numpy.empty(self.shape, numpy.float32), numpy.empty(self.shape, SITE)
+        depths, ends = numpy.empty(self.shape, numpy.float32), numpy.empty(self.shape, self.library.records.structured("mesh_site"))
         return self._measured("mesh_thickness_measure", (depths, ends), progress, thickness={"spread": spread, "reach": reach, "error": error}, depths=depths, ends=ends)
 
     def water(self, drainage: "MeshDrainage", /, *, error: float = 0.005, progress: Progress | None = None) -> Outcome[Water]:
@@ -290,31 +291,33 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         return MeshPlaces(self.library, shape, {"scene": None if scene is None else scene.native, "atlas": self.native, "window": rectangle, "body": body, "detail": detail})
 
     def continued(self, window: Window | None = None, /, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
-        """Finds, as `CONTINUATION` rows, the texel where the surface goes on for each one within the reach of the atlas past a border.
+        """Finds, as `mesh_continuation` rows, the texel where the surface goes on for each one within the reach of the atlas past a border.
 
         Returns:
             Rows, their texels outside the raster on another tile, and a bit for each of the 8 neighbors that the texel there leads back to.
         """
         rectangle, (height, width) = self._window(window)
-        rows, mutual = numpy.empty(height * width, CONTINUATION), numpy.empty(height * width, numpy.uint32)
+        rows, mutual = numpy.empty(height * width, self.library.records.structured("mesh_continuation")), numpy.empty(height * width, numpy.uint32)
         read = self._measured("mesh_atlas_continue", progress, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows))
         return read.map(lambda size: (rows[:size].copy(), mutual[:size].copy()))
 
     # --- [CHANGES]
 
     def openness_changes(self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
-        """Lists the `WINDOW` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
+        """Lists the `mesh_window` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
         return self._changes("mesh_openness_changes_find", progress, before=before.native, after=after.native, body=body, openness=msgspec.structs.asdict(asked))
 
     def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
-        """Lists the `WINDOW` rows in which the water on a body differs between two drainages."""
+        """Lists the `mesh_window` rows in which the water on a body differs between two drainages."""
         return self._changes("mesh_drainage_changes_find", progress, before=before.native, after=after.native, body=body)
 
     # --- [RESULTS]
 
     def _changes(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[NDArray[numpy.void]]:
+        window_dtype = self.library.records.structured("mesh_window")
+
         def read(capacity: int, /) -> Outcome[NDArray[numpy.void]]:
-            windows = numpy.empty(capacity, WINDOW)
+            windows = numpy.empty(capacity, window_dtype)
             found = self._measured(function, progress, **given, windows=windows, capacity=capacity)
             return found.bind(lambda size: read(size) if size > capacity else Ok(windows[:size].copy()))
 
@@ -352,17 +355,17 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
             shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
             return _refused(shapes, "mesh", refused.value, len(bodies))
 
-        return _library(library or installed(SHIPPED.with_name("rasm-meshes.json")).with_suffix("")).bind(prepared)
+        return _library(library).bind(prepared)
 
     def edges(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
-        """Reads the edges between places as `EDGE` rows, and for each triangle the three from each corner to the next.
+        """Reads the edges between places as `mesh_edge` rows, and for each triangle the three from each corner to the next.
 
         Returns:
             Edges, whose ends are the first vertices of those that share a place and whose second face is `EVERY` on a free border, and three edges a triangle.
         """
         edges, sides, count = ctypes.POINTER(self.library.records.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
         read = self.library.call("mesh_shape_edges_read", "edges", self.native, **(progress or Progress()).members, edges=edges, count=count, sides=sides)
-        return read.map(lambda _: (_copied(edges, numpy.empty(count.value, EDGE)), _copied(sides, numpy.empty((self.triangles, 3), numpy.uint32))))
+        return read.map(lambda _: (_copied(edges, numpy.empty(count.value, self.library.records.structured("mesh_edge"))), _copied(sides, numpy.empty((self.triangles, 3), numpy.uint32))))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:
         """Lists the lower left corners of the UV tiles the mapping of a material slot covers."""
@@ -430,19 +433,19 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
     def found(
         self, points: NDArray[numpy.float32], /, *, body: int = EVERY, besides: int = EVERY, reach: float = math.inf, progress: Progress | None = None
     ) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.float32]]]:
-        """Finds the nearest `SITE` to each point of the scene, on one body, on any, or on any `besides` one.
+        """Finds the nearest `mesh_site` to each point of the scene, on one body, on any, or on any `besides` one.
 
         Returns:
             Sites with their distances in meters, body `EVERY` and the largest number where none is within `reach`.
         """
         places = _packed(points, numpy.float32).reshape(-1, 3)
-        sites, distances = numpy.empty(len(places), SITE), numpy.empty(len(places), numpy.float32)
+        sites, distances = numpy.empty(len(places), self.library.records.structured("mesh_site")), numpy.empty(len(places), numpy.float32)
         stated = {"points": places, "count": len(places), "body": body, "except": besides, "reach": reach}
         return self.library.call("mesh_sites_find", "points", self.native, **stated, **(progress or Progress()).members, sites=sites, distances=distances).map(lambda _: (sites, distances))
 
     def at(self, sites: NDArray[numpy.void], /) -> MeshPlaces:
         """Takes sites of the scene as places to measure."""
-        places = _packed(sites, SITE)
+        places = _packed(sites, self.library.records.structured("mesh_site"))
         return MeshPlaces(self.library, sites.shape, {"scene": self.native, "sites": places, "count": places.size})
 
     # --- [WATER]
@@ -474,8 +477,8 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
 
 
 @cache
-def _library(path: Path, /) -> Outcome[NativeLibrary[None]]:
-    return NativeLibrary[None].open(None, path=path)
+def _library(path: Path | None, /) -> Outcome[NativeLibrary[None]]:
+    return _MeshLibrary.open(None, path=path)
 
 
 def _refused[T](outcome: Outcome[T], kind: str, index: int, count: int, /) -> Outcome[T]:
@@ -512,11 +515,7 @@ def _body(body: MeshBody, /) -> Mapping[str, object]:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "CONTINUATION",
-    "EDGE",
     "EVERY",
-    "SITE",
-    "WINDOW",
     "EdgeKind",
     "LineReadings",
     "MeshAtlas",

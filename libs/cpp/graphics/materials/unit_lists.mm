@@ -1,9 +1,5 @@
 #include "unit_lists.h"
 
-#import <Metal/MTLAllocation.h>
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
 #include <cavc/polyline.hpp>
 #include <cavc/polylinecombine.hpp>
 #include <cavc/staticspatialindex.hpp>
@@ -46,6 +42,7 @@
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
@@ -61,7 +58,6 @@
 using data::outcomes::traverse;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
-using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
 using graphics::scheduling::Pass;
@@ -84,6 +80,7 @@ struct Firing {
 };
 
 struct Layout_record {
+    std::reference_wrapper<const Library> library;
     const Definition* stage;
     Record_bytes made;
     Address at;
@@ -230,14 +227,9 @@ struct Reach {
     float most;
 };
 
-struct Prepared {
-    std::reference_wrapper<const Library> library;
-    Layout_record record;
-};
-
 struct Bound_layout {
-    std::reference_wrapper<const Library> library;
-    std::string kernels;
+    std::reference_wrapper<const scheduling::Queue> queue;
+    std::string_view kernels;
     Range record;
     Range firing;
     std::vector<id<MTLAllocation>> pictures;
@@ -249,11 +241,11 @@ struct Bound_layout {
         arguments.push_back({.slot = 0U, .value = record});
         arguments.push_back({.slot = 1U, .value = bytes(site)});
         (arguments.push_back({.slot = arguments.size(), .value = std::move(values)}), ...);
-        return {.kernel = {.name = kernels + std::string{kernel}}, .grid = grid, .arguments = std::move(arguments), .reached = pictures, .written = std::move(written)};
+        return {.kernel = {.name = std::format("{}{}", kernels, kernel)}, .grid = grid, .arguments = std::move(arguments), .reached = pictures, .written = std::move(written)};
     }
 
     auto run(std::span<const Pass> passes) const -> std::expected<void, Failure> {
-        return library.get().queue->submit([&](Schedule& schedule) { return schedule.run(passes); });
+        return queue.get().submit([&](Schedule& schedule) { return schedule.run(passes); });
     }
 };
 
@@ -478,7 +470,7 @@ auto shown(const Graph& graph, std::size_t node_number) -> std::vector<Shown_sta
     const auto step = [&](Reached held, std::size_t surface) {
         const auto& node = graph.nodes[surface - 1U];
         const auto visit = [&](std::size_t kiln) {
-            const auto next = node.stage == glz::name_v<material_fired_clay> ? surface : kiln;
+            const auto next = node.stage().name == glz::name_v<material_fired_clay> ? surface : kiln;
             const auto follow = [&](std::size_t input) {
                 const auto other = held.kilns[input].value_or(0U);
                 held.kilns[input] = other > 0U && next > 0U ? std::min(other, next) : std::max(other, next);
@@ -702,18 +694,17 @@ auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_
 
 // --- [RECORDS]
 
-auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const std::function<bool(std::string_view)>& published)
-    -> std::expected<Layout_record, Failure> {
+auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const Library& library) -> std::expected<Layout_record, Failure> {
     const auto& graph = design.graph;
     const auto fields = field_nodes(graph.fields);
     const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
-        const auto& stage = *design.catalog->record(held.stage);
+        const auto& stage = held.stage();
         return settled(fields, followed.settled, held.made).transform([&](const Record_bytes& made) {
-            const auto parts = parts_of(stage, made, {}, {});
-            const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return std::invoke(published, kernels(part) + "_listed"); });
+            const auto parts = parts_of(stage, made);
+            const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return library.queue->library(kernels(part) + "_listed") != nil; });
             const auto found = [&] {
-                const auto inner = parts_of(*layout->definition, made, layout->at, layout->place);
+                const auto inner = parts_of(*layout->definition, made, layout->at);
                 const auto places = [&](std::string_view record) {
                     return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
                 };
@@ -723,6 +714,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 const auto molded = [&](const Address& at) { return rows_of(made, at, offsetof(material_unit_kind, section.corners)).size() >= 2U * sizeof(field_section_corner); };
                 const auto entries = data::outcomes::borrowed(design.graph.described[surface - 1U].entries, design.graph.described[surface - 1U].entry_count);
                 return Layout_record{
+                    .library = library,
                     .stage = &stage,
                     .made = made,
                     .at = layout->at,
@@ -750,7 +742,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                         return laid(built.nodes[index], stage.surface, plan.stages[index]).and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
                             const auto fired = [&] {
                                 const auto& kiln = built.nodes[stage.kiln - 1U];
-                                const auto& definition = *design.catalog->record(kiln.stage);
+                                const auto& definition = kiln.stage();
                                 return settled(fields, plan.stages[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
                                     found->firing = Firing{.stage = &definition, .made = std::move(made)};
                                     return std::move(found);
@@ -771,21 +763,15 @@ auto layout_record(const material_design& design, std::span<const material_node>
             });
     };
     return node > graph.nodes.size() ? failure(Cause::invalid, std::format("the design has {} stages, and stage {} is asked for", graph.nodes.size(), node))
-                                     : composed(*design.catalog, graph, given).and_then(searched);
+                                     : composed(*library.catalog, graph, given).and_then(searched);
 }
 
 auto landed(Layout_record record, material_landing along, material_landing up) -> Layout_record {
     std::ranges::for_each(record.objects, [&](const Address& at) {
         auto object = got<material_unit_object>(record.made.at(at));
-        const auto offset = at.offset + offsetof(material_unit_object, lines);
-        const auto target = record.made.list_at({.list = at.list, .offset = offset});
-        const auto added = [&] {
-            record.made.lists.emplace_back();
-            const auto index = record.made.lists.size();
-            record.made.links.push_back({.block = at.list, .offset = offset, .target = index});
-            return index;
-        };
-        auto& rows = record.made.lists[(target != 0U ? target : added()) - 1U];
+        const Address lines{.list = at.list, .offset = at.offset + offsetof(material_unit_object, lines)};
+        const auto target = record.made.list_at(lines);
+        auto& rows = record.made.lists[(target != 0U ? target : record.made.list(lines)) - 1U];
         const auto set = [&](material_axis axis, material_landing landing) {
             const auto indices = std::views::indices(rows.size() / sizeof(material_wall_line));
             const auto row = [&](std::size_t index) { return std::span{rows}.subspan(index * sizeof(material_wall_line)); };
@@ -949,7 +935,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
             return next;
         });
     };
-    return measure.listing == material_unit_listing_loose ? std::ranges::fold_left(whole.units | std::views::filter(std::not_fn(is_line)), Set_units{.zones = zones_of(whole)}, cut) : whole;
+    return std::ranges::fold_left(whole.units | std::views::filter(std::not_fn(is_line)), Set_units{.zones = zones_of(whole)}, cut);
 }
 
 // --- [JOINTS]
@@ -1294,7 +1280,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
         zone.name = data::outcomes::find(record.names, zone.named).value_or(nullptr);
         return zone;
     };
-    fill(found.zones | std::views::transform(titled) | std::ranges::to<std::vector>(), list.zones, list.zone_capacity, list.zone_count);
+    fill(found.zones | std::views::transform(titled), list.zones, list.zone_capacity, list.zone_count);
     const auto place = [](const material_set_unit& unit) static { return std::array{unit.address[0], unit.address[1], unit.address[2], static_cast<std::int32_t>(unit.zone)}; };
     const auto laid = found.units | std::views::transform(place) | std::ranges::to<std::set>();
     list.unplaced =
@@ -1308,17 +1294,16 @@ auto read(id<MTLBuffer> buffer [[clang::lifetimebound]], std::size_t count) -> s
     return data::outcomes::borrowed(static_cast<const Item*>(buffer.contents), count);
 }
 
-auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
-    const auto upload = [&](const auto& stage) {
-        return with_made_lists(*stage.stage, stage.made, {}).and_then([&](const Record_bytes& record) { return uploaded(library.queue->memory(), record); });
-    };
+auto bound_layout(const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
+    const auto& queue = *layout.library.get().queue;
+    const auto upload = [&](const auto& stage) { return with_made_lists(*stage.stage, stage.made, {}).and_then([&](const Record_bytes& record) { return uploaded(queue.memory(), record); }); };
     return upload(layout).and_then([&](const Uploaded& held) {
         const auto fire =
             site.fired != 0U && layout.firing ? upload(*layout.firing).transform([](const Uploaded& kiln) static { return kiln.buffer; }) : std::expected<id<MTLBuffer>, Failure>{held.buffer};
         return fire.transform([&](id<MTLBuffer> firing) {
             const auto picture = [&](const Picture_slot& slot) { return scheduling::filled(texture_of(got<field_picture_slot>(layout.made.at(slot.at)))); };
             return Bound_layout{
-                .library = library,
+                .queue = queue,
                 .kernels = layout.kernels,
                 .record = {.buffer = held.buffer, .offset = held.offset(layout.at)},
                 .firing = {.buffer = firing},
@@ -1330,20 +1315,20 @@ auto bound_layout(const Library& library, const Layout_record& layout, material_
 }
 
 auto measured(const Bound_layout& layout) -> std::expected<material_unit_measure, Failure> {
-    return scheduling::buffer(layout.library.get().queue->memory(), sizeof(material_unit_measure), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> found) {
-        const auto pass = layout.pass("_measured", MTLSizeMake(1U, 1U, 1U), {found, layout.record.buffer}, Range{.buffer = found});
+    return scheduling::buffer(layout.queue.get().memory(), sizeof(material_unit_measure), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> found) {
+        const auto pass = layout.pass("_measured", {.width = 1U, .height = 1U, .depth = 1U}, {found, layout.record.buffer}, Range{.buffer = found});
         return layout.run(std::span{&pass, 1UZ}).transform([&] { return read<material_unit_measure>(found, 1U).front(); });
     });
 }
 
 auto placed_units(const Bound_layout& layout, material_unit_totals found, id<MTLBuffer> units, id<MTLBuffer> corners, id<MTLBuffer> seats) -> std::expected<Set_units, Failure> {
-    scheduling::Storing storing{.memory = layout.library.get().queue->memory()};
+    scheduling::Storing storing{.memory = layout.queue.get().memory()};
     const auto faces = storing.room<material_set_unit>(found.units, MTLResourceStorageModeShared);
     const auto points = storing.room<material_set_corner>(found.placed, MTLResourceStorageModeShared);
     return storing.outcome
         .and_then([&] {
             const auto pass = layout.pass("_placed",
-                MTLSizeMake(found.units, 1U, 1U),
+                {.width = found.units, .height = 1U, .depth = 1U},
                 {faces, points},
                 Range{.buffer = units},
                 Range{.buffer = corners},
@@ -1357,7 +1342,7 @@ auto placed_units(const Bound_layout& layout, material_unit_totals found, id<MTL
 }
 
 auto found_within(const Bound_layout& layout, std::span<const Unit_search> searches, material_unit_totals room) -> std::expected<std::expected<Unit_lists, material_unit_totals>, Failure> {
-    scheduling::Storing storing{.memory = layout.library.get().queue->memory()};
+    scheduling::Storing storing{.memory = layout.queue.get().memory()};
     const bool laid = !searches.empty() && searches.front().window.state == material_unit_state_laid;
     const auto seats = storing.room<material_unit_seat>(laid ? room.units : 0U);
     const auto totals = storing.copy(std::array{material_unit_totals{}});
@@ -1368,7 +1353,7 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
         window.unit_capacity = room.units;
         window.corner_capacity = room.corners;
         return layout.pass("_listed",
-            MTLSizeMake(search.columns, search.rows, 1U),
+            {.width = search.columns, .height = search.rows, .depth = 1U},
             {totals, units, corners, seats},
             bytes(window),
             Range{.buffer = totals},
@@ -1379,45 +1364,40 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
     auto passes = searches | std::views::filter([](const Unit_search& search) static { return search.columns > 0U && search.rows > 0U; }) | std::views::transform(searched);
     return storing.outcome.and_then([&] { return layout.run(passes | std::ranges::to<std::vector>()); }).and_then([&] -> std::expected<std::expected<Unit_lists, material_unit_totals>, Failure> {
         const auto found = read<material_unit_totals>(totals, 1U).front();
-        const auto finished = [&] {
-            Unit_lists lists{.nominal = arranged(read<material_set_unit>(units, found.units), read<material_set_corner>(corners, found.corners))};
-            const auto placed = [&] {
-                return placed_units(layout, found, units, corners, seats).transform([&](Set_units made) {
-                    lists.placed = std::move(made);
-                    return std::move(lists);
-                });
+        const bool fits = found.units <= room.units && found.corners <= room.corners;
+        const auto lists = [&](std::optional<Set_units> placed) {
+            return std::expected<Unit_lists, material_unit_totals>{
+                Unit_lists{.nominal = arranged(read<material_set_unit>(units, found.units), read<material_set_corner>(corners, found.corners)), .placed = std::move(placed)}
             };
-            return laid && found.units > 0U ? placed() : std::expected<Unit_lists, Failure>{std::move(lists)};
         };
-        const std::expected<Unit_lists, material_unit_totals> short_of_room{std::unexpected{found}};
-        return found.units <= room.units && found.corners <= room.corners
-                   ? finished().transform([](Unit_lists lists) static { return std::expected<Unit_lists, material_unit_totals>{std::move(lists)}; })
-                   : std::expected<std::expected<Unit_lists, material_unit_totals>, Failure>{short_of_room};
+        const auto placed = [&] { return placed_units(layout, found, units, corners, seats).transform(lists); };
+        return !fits ? std::expected<Unit_lists, material_unit_totals>{std::unexpected{found}} : laid && found.units > 0U ? placed() : lists(std::nullopt);
     });
 }
 
-auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::optional<const material_instance&> instance) -> std::expected<Unit_lists, Failure> {
+auto set_out(const Layout_record& record, const material_unit_request& request, std::optional<const material_instance&> instance) -> std::expected<Unit_lists, Failure> {
     const bool fired = request.state == material_unit_state_laid && (record.firing || record.stage->name == glz::name_v<material_fired_clay>);
-    return bound_layout(library,
-        record,
+    return bound_layout(record,
         {.object = instance ? instance->object : 0U, .stretch = request.stretch, .tile = request.tile, .instance = instance ? instance->instance : 0U, .fired = static_cast<std::uint32_t>(fired)})
         .and_then([&](const Bound_layout& layout) {
             return measured(layout).and_then([&](const material_unit_measure& measure) {
                 const auto regions = faces(record, request, measure);
                 return searches(regions, measure, request.state).and_then([&](const std::vector<Unit_search>& stated) {
                     return found_within(layout, stated, expected_units(stated))
-                        .and_then([&](std::expected<Unit_lists, material_unit_totals> found) -> std::expected<Unit_lists, Failure> {
-                            const auto again = [&](material_unit_totals needed) {
-                                return found_within(layout, stated, needed).and_then([](std::expected<Unit_lists, material_unit_totals> whole) static -> std::expected<Unit_lists, Failure> {
-                                    return whole ? std::expected<Unit_lists, Failure>{*std::move(whole)} : failure(Cause::diverged, "a layout listed more units than it had counted a moment before");
+                        .and_then([&](std::expected<Unit_lists, material_unit_totals> found) {
+                            return std::move(found).or_else([&](material_unit_totals needed) {
+                                return found_within(layout, stated, needed).and_then([](std::expected<Unit_lists, material_unit_totals> whole) static {
+                                    return std::move(whole).transform_error(
+                                        [](material_unit_totals) static { return Failure{.cause = Cause::diverged, .message = "a layout listed more units than it had counted a moment before"}; });
                                 });
-                            };
-                            return found ? std::expected<Unit_lists, Failure>{*std::move(found)} : again(found.error());
+                            });
                         })
-                        .transform([&](const Unit_lists& found) {
-                            Unit_lists cut{.nominal = cut_out(record, found.nominal, regions, measure), .placed = found.placed.transform([&](const Set_units& placed) {
-                                               return cut_out(record, placed, regions, measure);
-                                           })};
+                        .transform([&](Unit_lists cut) {
+                            const auto trim = [&](Set_units& units) {
+                                units = measure.listing == material_unit_listing_loose ? cut_out(record, units, regions, measure) : Set_units{std::move(units)};
+                            };
+                            trim(cut.nominal);
+                            std::ranges::for_each(cut.placed, trim);
                             auto& faces_cut = cut.placed ? *cut.placed : cut.nominal;
                             faces_cut.repeat = measure.repeat;
                             const bool once = request.region_count == 0U && record.edges.empty();
@@ -1431,14 +1411,9 @@ auto set_out(const Library& library, const Layout_record& record, const material
         });
 }
 
-auto prepared(const material_design& design, std::optional<const material_instance&> instance, const material_unit_request& request) -> std::expected<Prepared, Failure> {
-    const auto* const library = static_cast<const Library*>(design.host.get());
+auto prepared(const material_design& design, std::optional<const material_instance&> instance, const material_unit_request& request) -> std::expected<Layout_record, Failure> {
     const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
-    const auto published = [&](std::string_view kernel) { return library->queue->library(std::string{kernel}) != nil; };
-    return library == nullptr ? failure(Cause::unsupported, "the library was opened without a device")
-                              : layout_record(design, given, instance ? instance->object : 0U, request.node, published).transform([&](Layout_record record) {
-                                    return Prepared{.library = *library, .record = std::move(record)};
-                                });
+    return on_device(design.library).and_then([&](const Library& library) { return layout_record(design, given, instance ? instance->object : 0U, request.node, library); });
 }
 
 }
@@ -1448,13 +1423,12 @@ auto prepared(const material_design& design, std::optional<const material_instan
 extern "C" auto material_design_units_read(
     const material_design* design, const material_instance* _Nullable instance, const material_unit_request* request, material_unit_list* list, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answer(error, [&] -> std::expected<void, Failure> {
         const auto stated = data::outcomes::borrowed(instance);
-        return prepared(*design, stated, *request).and_then([&](const Prepared& held) {
-            const auto& [library, record] = held;
-            return set_out(library, record, *request, stated).transform([&](const Unit_lists& found) { write(record, found.faces(), counted(found, record.molded, request->saw), *list); });
+        return prepared(*design, stated, *request).and_then([&](const Layout_record& record) {
+            return set_out(record, *request, stated).transform([&](const Unit_lists& found) { write(record, found.faces(), counted(found, record.molded, request->saw), *list); });
         });
-    }));
+    });
 }
 
 extern "C" auto material_design_starts_read(const material_design* design,
@@ -1464,28 +1438,27 @@ extern "C" auto material_design_starts_read(const material_design* design,
     size_t capacity,
     size_t* count,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answer(error, [&] -> std::expected<void, Failure> {
         constexpr std::array landings{material_landing_ends, material_landing_joint, material_landing_middle};
         const auto stated = data::outcomes::borrowed(instance);
-        const auto measured = [&](const Prepared& held) {
-            const auto& [library, record] = held;
+        const auto measured = [&](const Layout_record& record) {
             const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
             return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
-                return set_out(library, landed(record, along, up), *request, stated).transform([&](const Unit_lists& found) {
+                return set_out(landed(record, along, up), *request, stated).transform([&](const Unit_lists& found) {
                     return start_of(found.faces(), counted(found, record.molded, request->saw), along, up, data::outcomes::borrowed(request->beyond, request->beyond_count));
                 });
             });
         };
-        const auto walled = [&](const Prepared& held) {
-            return !held.record.objects.empty() ? measured(held) : failure(Cause::invalid, "a layout starts somewhere only on a wall, and the instance gives none");
+        const auto walled = [&](const Layout_record& record) {
+            return !record.objects.empty() ? measured(record) : failure(Cause::invalid, "a layout starts somewhere only on a wall, and the instance gives none");
         };
         const auto give = [&](const std::vector<material_unit_start>& found) {
             std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), data::outcomes::borrowed(starts, capacity).begin());
             *count = found.size();
         };
         return prepared(*design, stated, *request).and_then(walled).transform(give);
-    }));
+    });
 }
 
 }

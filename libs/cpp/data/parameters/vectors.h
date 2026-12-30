@@ -119,7 +119,7 @@ VECTOR_TYPES(double, double)
     typedef struct simd_##name##4##x##rows { simd_##name##rows columns[4]; } \
     simd_##name##4##x##rows;
 
-#define VECTOR_WIDTHS(operation, ...) operation(__VA_ARGS__, 2) operation(__VA_ARGS__, 3) operation(__VA_ARGS__, 4)
+#define VECTOR_WIDTHS(operation, name) operation(name, 2) operation(name, 3) operation(name, 4)
 
 VECTOR_WIDTHS(MATRIX_TYPES, half)
 VECTOR_WIDTHS(MATRIX_TYPES, float)
@@ -133,40 +133,32 @@ VECTOR_WIDTHS(MATRIX_TYPES, double)
 
 // --- [CONSTRUCTION]
 
-#define VECTOR_MAKERS(element, name) \
-    VECTOR_FUNCTION simd_##name##2 simd_make_##name##2(element x, element y) { \
-        const simd_##name##2 made = {x, y}; \
+#define VECTOR_CONSTRUCT(type, function, parameters, ...) \
+    VECTOR_FUNCTION type function parameters { \
+        const type made = {__VA_ARGS__}; \
         return made; \
-    } \
+    }
+
+#define VECTOR_CONVERSIONS(from, count) \
+    VECTOR_FUNCTION simd_float##count simd_float(simd_##from##count held) { return __builtin_convertvector(held, simd_float##count); } \
+    VECTOR_FUNCTION simd_int##count simd_int(simd_##from##count held) { return __builtin_convertvector(held, simd_int##count); } \
+    VECTOR_FUNCTION simd_uint##count simd_uint(simd_##from##count held) { return __builtin_convertvector(held, simd_uint##count); } \
+    VECTOR_FUNCTION simd_double##count simd_double(simd_##from##count held) { return __builtin_convertvector(held, simd_double##count); }
+
+#define VECTOR_MAKERS(element, name) \
+    VECTOR_WIDTHS(VECTOR_CONVERSIONS, name) \
+    VECTOR_CONSTRUCT(simd_##name##2, simd_make_##name##2, (element x, element y), x, y) \
     VECTOR_FUNCTION simd_##name##2 simd_make_##name##2(simd_##name##2 xy) { return xy; } \
     VECTOR_FUNCTION simd_##name##2 simd_make_##name##2(simd_##name##3 whole) { return whole.xy; } \
     VECTOR_FUNCTION simd_##name##2 simd_make_##name##2(simd_##name##4 whole) { return whole.xy; } \
-    VECTOR_FUNCTION simd_##name##3 simd_make_##name##3(element x, element y, element z) { \
-        const simd_##name##3 made = {x, y, z}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_##name##3 simd_make_##name##3(simd_##name##2 xy, element z) { \
-        const simd_##name##3 made = {xy.x, xy.y, z}; \
-        return made; \
-    } \
+    VECTOR_CONSTRUCT(simd_##name##3, simd_make_##name##3, (element x, element y, element z), x, y, z) \
+    VECTOR_CONSTRUCT(simd_##name##3, simd_make_##name##3, (simd_##name##2 xy, element z), xy.x, xy.y, z) \
     VECTOR_FUNCTION simd_##name##3 simd_make_##name##3(simd_##name##3 xyz) { return xyz; } \
     VECTOR_FUNCTION simd_##name##3 simd_make_##name##3(simd_##name##4 whole) { return whole.xyz; } \
-    VECTOR_FUNCTION simd_##name##4 simd_make_##name##4(element x, element y, element z, element w) { \
-        const simd_##name##4 made = {x, y, z, w}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_##name##4 simd_make_##name##4(simd_##name##2 xy, element z, element w) { \
-        const simd_##name##4 made = {xy.x, xy.y, z, w}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_##name##4 simd_make_##name##4(simd_##name##2 xy, simd_##name##2 zw) { \
-        const simd_##name##4 made = {xy.x, xy.y, zw.x, zw.y}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_##name##4 simd_make_##name##4(simd_##name##3 xyz, element w) { \
-        const simd_##name##4 made = {xyz.x, xyz.y, xyz.z, w}; \
-        return made; \
-    } \
+    VECTOR_CONSTRUCT(simd_##name##4, simd_make_##name##4, (element x, element y, element z, element w), x, y, z, w) \
+    VECTOR_CONSTRUCT(simd_##name##4, simd_make_##name##4, (simd_##name##2 xy, element z, element w), xy.x, xy.y, z, w) \
+    VECTOR_CONSTRUCT(simd_##name##4, simd_make_##name##4, (simd_##name##2 xy, simd_##name##2 zw), xy.x, xy.y, zw.x, zw.y) \
+    VECTOR_CONSTRUCT(simd_##name##4, simd_make_##name##4, (simd_##name##3 xyz, element w), xyz.x, xyz.y, xyz.z, w) \
     VECTOR_FUNCTION simd_##name##4 simd_make_##name##4(simd_##name##4 whole) { return whole; }
 
 VECTOR_MAKERS(int, int)
@@ -175,65 +167,37 @@ VECTOR_MAKERS(float, float)
 VECTOR_MAKERS(double, double)
 
 #undef VECTOR_MAKERS
-
-#define VECTOR_CONVERSIONS(from, count) \
-    VECTOR_FUNCTION simd_float##count simd_float(simd_##from##count held) { return __builtin_convertvector(held, simd_float##count); } \
-    VECTOR_FUNCTION simd_int##count simd_int(simd_##from##count held) { return __builtin_convertvector(held, simd_int##count); } \
-    VECTOR_FUNCTION simd_uint##count simd_uint(simd_##from##count held) { return __builtin_convertvector(held, simd_uint##count); } \
-    VECTOR_FUNCTION simd_double##count simd_double(simd_##from##count held) { return __builtin_convertvector(held, simd_double##count); }
-
-VECTOR_WIDTHS(VECTOR_CONVERSIONS, int)
-VECTOR_WIDTHS(VECTOR_CONVERSIONS, uint)
-VECTOR_WIDTHS(VECTOR_CONVERSIONS, float)
-VECTOR_WIDTHS(VECTOR_CONVERSIONS, double)
-
 #undef VECTOR_CONVERSIONS
+#undef VECTOR_WIDTHS
 
 // --- [LANES]
 
-#define VECTOR_LANES(element, name, lesser, greater, width) \
-    VECTOR_FUNCTION simd_##name##width simd_min(simd_##name##width left, simd_##name##width right) { return lesser(left, right); } \
-    VECTOR_FUNCTION simd_##name##width simd_max(simd_##name##width left, simd_##name##width right) { return greater(left, right); } \
-    VECTOR_FUNCTION simd_##name##width simd_clamp(simd_##name##width held, simd_##name##width least, simd_##name##width most) { return simd_min(simd_max(held, least), most); } \
-    VECTOR_FUNCTION element simd_reduce_min(simd_##name##width held) { return __builtin_reduce_min(held); } \
-    VECTOR_FUNCTION element simd_reduce_max(simd_##name##width held) { return __builtin_reduce_max(held); }
+#define VECTOR_LANES(element, type, lesser, greater) \
+    VECTOR_FUNCTION type simd_min(type left, type right) { return lesser(left, right); } \
+    VECTOR_FUNCTION type simd_max(type left, type right) { return greater(left, right); } \
+    VECTOR_FUNCTION type simd_clamp(type held, type least, type most) { return simd_min(simd_max(held, least), most); } \
+    VECTOR_FUNCTION element simd_reduce_min(type held) { return __builtin_reduce_min(held); } \
+    VECTOR_FUNCTION element simd_reduce_max(type held) { return __builtin_reduce_max(held); }
 
-VECTOR_WIDTHS(VECTOR_LANES, int, int, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_WIDTHS(VECTOR_LANES, unsigned int, uint, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_WIDTHS(VECTOR_LANES, float, float, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_WIDTHS(VECTOR_LANES, double, double, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(float, float, __builtin_elementwise_minnum, __builtin_elementwise_maxnum, 8)
-VECTOR_LANES(double, double, __builtin_elementwise_minnum, __builtin_elementwise_maxnum, 8)
-
-#undef VECTOR_LANES
-#undef VECTOR_WIDTHS
-
-#define VECTOR_TESTS(type) \
+#define VECTOR_INTEGERS(type, unsigned_type) \
+    VECTOR_LANES(int, type, __builtin_elementwise_min, __builtin_elementwise_max) \
+    VECTOR_LANES(unsigned int, unsigned_type, __builtin_elementwise_min, __builtin_elementwise_max) \
     VECTOR_FUNCTION bool simd_all(type held) { return __builtin_reduce_and(held) < 0; } \
     VECTOR_FUNCTION bool simd_any(type held) { return __builtin_reduce_or(held) < 0; } \
     VECTOR_FUNCTION type simd_abs(type held) { return __builtin_elementwise_abs(held); } \
     VECTOR_FUNCTION int simd_reduce_add(type held) { return __builtin_reduce_add(held); }
 
-VECTOR_TESTS(simd_int2)
-VECTOR_TESTS(simd_int3)
-VECTOR_TESTS(simd_int4)
+VECTOR_INTEGERS(simd_int2, simd_uint2)
+VECTOR_INTEGERS(simd_int3, simd_uint3)
+VECTOR_INTEGERS(simd_int4, simd_uint4)
 
-#undef VECTOR_TESTS
+#undef VECTOR_INTEGERS
 
 // --- [GEOMETRY]
 
-#define VECTOR_SUMS(element) \
-    VECTOR_FUNCTION element simd_reduce_add(simd_##element##2 held) { return held.x + held.y; } \
-    VECTOR_FUNCTION element simd_reduce_add(simd_##element##3 held) { return held.x + held.y + held.z; } \
-    VECTOR_FUNCTION element simd_reduce_add(simd_##element##4 held) { return simd_reduce_add(held.lo + held.hi); } \
-    VECTOR_FUNCTION element simd_reduce_add(simd_##element##8 held) { return simd_reduce_add(held.lo + held.hi); }
-
-VECTOR_SUMS(float)
-VECTOR_SUMS(double)
-
-#undef VECTOR_SUMS
-
-#define VECTOR_GEOMETRY(element, type) \
+#define VECTOR_METRICS(element, type, sum) \
+    VECTOR_LANES(element, type, __builtin_elementwise_minnum, __builtin_elementwise_maxnum) \
+    VECTOR_FUNCTION element simd_reduce_add(type held) { return sum; } \
     VECTOR_FUNCTION type simd_abs(type held) { return __builtin_elementwise_abs(held); } \
     VECTOR_FUNCTION element simd_dot(type left, type right) { return simd_reduce_add(left * right); } \
     VECTOR_FUNCTION element simd_length_squared(type held) { return simd_dot(held, held); } \
@@ -241,36 +205,26 @@ VECTOR_SUMS(double)
     VECTOR_FUNCTION type simd_normalize(type held) { return held / simd_length(held); } \
     VECTOR_FUNCTION element simd_distance(type left, type right) { return simd_length(left - right); }
 
-VECTOR_GEOMETRY(float, simd_float2)
-VECTOR_GEOMETRY(float, simd_float3)
-VECTOR_GEOMETRY(float, simd_float4)
-VECTOR_GEOMETRY(float, simd_float8)
-VECTOR_GEOMETRY(double, simd_double2)
-VECTOR_GEOMETRY(double, simd_double3)
-VECTOR_GEOMETRY(double, simd_double4)
-VECTOR_GEOMETRY(double, simd_double8)
+#define VECTOR_GEOMETRY(element) \
+    VECTOR_METRICS(element, simd_##element##2, held.x + held.y) \
+    VECTOR_METRICS(element, simd_##element##3, held.x + held.y + held.z) \
+    VECTOR_METRICS(element, simd_##element##4, simd_reduce_add(held.lo + held.hi)) \
+    VECTOR_METRICS(element, simd_##element##8, simd_reduce_add(held.lo + held.hi)) \
+    VECTOR_FUNCTION simd_##element##3 simd_cross(simd_##element##3 left, simd_##element##3 right) { return left.yzx * right.zxy - left.zxy * right.yzx; }
 
+VECTOR_GEOMETRY(float)
+VECTOR_GEOMETRY(double)
+
+#undef VECTOR_LANES
+#undef VECTOR_METRICS
 #undef VECTOR_GEOMETRY
-
-VECTOR_FUNCTION simd_float3 simd_cross(simd_float3 left, simd_float3 right) { return left.yzx * right.zxy - left.zxy * right.yzx; }
-
-VECTOR_FUNCTION simd_double3 simd_cross(simd_double3 left, simd_double3 right) { return left.yzx * right.zxy - left.zxy * right.yzx; }
 
 // --- [MATRICES]
 
 #define MATRIX_FUNCTIONS(rows) \
-    VECTOR_FUNCTION simd_float2x##rows simd_matrix(simd_float##rows x, simd_float##rows y) { \
-        const simd_float2x##rows made = {{x, y}}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_float3x##rows simd_matrix(simd_float##rows x, simd_float##rows y, simd_float##rows z) { \
-        const simd_float3x##rows made = {{x, y, z}}; \
-        return made; \
-    } \
-    VECTOR_FUNCTION simd_float4x##rows simd_matrix(simd_float##rows x, simd_float##rows y, simd_float##rows z, simd_float##rows w) { \
-        const simd_float4x##rows made = {{x, y, z, w}}; \
-        return made; \
-    } \
+    VECTOR_CONSTRUCT(simd_float2x##rows, simd_matrix, (simd_float##rows x, simd_float##rows y), {x, y}) \
+    VECTOR_CONSTRUCT(simd_float3x##rows, simd_matrix, (simd_float##rows x, simd_float##rows y, simd_float##rows z), {x, y, z}) \
+    VECTOR_CONSTRUCT(simd_float4x##rows, simd_matrix, (simd_float##rows x, simd_float##rows y, simd_float##rows z, simd_float##rows w), {x, y, z, w}) \
     VECTOR_FUNCTION simd_float##rows simd_mul(simd_float2x##rows held, simd_float2 at) { return held.columns[0] * at.x + held.columns[1] * at.y; } \
     VECTOR_FUNCTION simd_float##rows simd_mul(simd_float3x##rows held, simd_float3 at) { return held.columns[0] * at.x + held.columns[1] * at.y + held.columns[2] * at.z; } \
     VECTOR_FUNCTION simd_float##rows simd_mul(simd_float4x##rows held, simd_float4 at) { return held.columns[0] * at.x + held.columns[1] * at.y + held.columns[2] * at.z + held.columns[3] * at.w; }
@@ -297,10 +251,9 @@ typedef struct simd_quatf {
     simd_float4 vector;
 } simd_quatf;
 
-VECTOR_FUNCTION simd_quatf simd_quaternion(simd_float4 xyzw) {
-    const simd_quatf made = {xyzw};
-    return made;
-}
+VECTOR_CONSTRUCT(simd_quatf, simd_quaternion, (simd_float4 xyzw), xyzw)
+
+#undef VECTOR_CONSTRUCT
 
 VECTOR_FUNCTION simd_float3 simd_act(simd_quatf turn, simd_float3 held) {
     const simd_float3 across = 2.0F * simd_cross(turn.vector.xyz, held);

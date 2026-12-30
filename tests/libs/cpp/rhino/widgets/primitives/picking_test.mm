@@ -7,6 +7,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
@@ -27,11 +28,11 @@ constexpr double pickbox_radius = 12.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& target = ON_3dPoint::Origin, const test::Evaluated_list& options = {}) -> std::optional<Hit> {
+auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& target = ON_3dPoint::Origin, test::Display_list data = {}) -> std::optional<Hit> {
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const auto list = test::evaluated_list(viewport, pickbox_radius, grips, options);
+    const auto list = test::evaluated_list(viewport, pickbox_radius, grips, std::move(data));
     REQUIRE(list.has_value());
     const auto& [width, height] = top.port;
     const ON_2dPoint pixel{width / 2.0 + target.x * top.pixels_per_unit, height / 2.0 - target.y * top.pixels_per_unit};
@@ -59,8 +60,7 @@ TEST_CASE("An interactive grip within reach takes precedence over a passive grip
     const auto [kind, winner] = GENERATE(table<rhino_input_kind, std::uint32_t>({{rhino_input_kind_passive, 1U}, {rhino_input_kind_press, 0U}}));
     CAPTURE(kind);
     const auto hit = picked(std::array{
-        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = test::Placed_primitive::command(kind)},
-        test::Placed_primitive{.origin = ON_3dPoint{0.5, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press)}
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = {.kind = kind}}, test::Placed_primitive{.origin = ON_3dPoint{0.5, 0.0, 2.0}, .input = {.kind = rhino_input_kind_press}}
     });
     REQUIRE(hit.has_value());
     CHECK(hit->part == winner);
@@ -75,7 +75,7 @@ TEST_CASE("A hidden or disabled grip yields the hit to the one behind it unless 
     CAPTURE(flags, visible, presence);
     const std::array grips{test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .flags = flags, .visible = visible}, test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}}};
     const auto hit = picked(grips, ON_3dPoint::Origin, {.presence = presence});
-    CHECK(hit.transform([](const Hit& held) static { return held.part; }) == expected);
+    CHECK(hit.transform(&Hit::part) == expected);
 }
 
 TEST_CASE("A burst is picked within reach of its place and reports that place in the world", "[rhino][picking]") {

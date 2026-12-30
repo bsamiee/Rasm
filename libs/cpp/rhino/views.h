@@ -7,10 +7,6 @@
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,7 +86,3 @@ typedef struct rhino_frame_pass {
 } rhino_frame_pass;
 
 #pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif

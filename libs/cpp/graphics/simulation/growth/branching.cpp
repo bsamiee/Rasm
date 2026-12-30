@@ -26,9 +26,11 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
@@ -78,7 +80,7 @@ auto cell_of(std::size_t number, simd_int3 counts) -> simd_int3 {
 // --- [GROUND]
 
 struct Lattice {
-    static constexpr auto axes = 3UZ;
+    static constexpr auto axes = std::size(simulation_growth_scene{}.cells);
 
     simd_float3 side;
     simd_int3 counts;
@@ -315,22 +317,18 @@ private:
     }
 
     auto feel(std::uint32_t number) -> void {
-        struct Attraction {
-            std::uint32_t source;
-            float away;
-        };
-
         const auto from = grown_[number].place;
         const auto closer = [&](std::uint32_t source) {
             const auto& place = places_[source];
             const auto way = ground_.nearest(place.at - from);
             const auto away = simd_length(way);
-            return away < scale_ * asked_.reach && away < place.away && ground_.clear(from, way) ? std::optional{Attraction{.source = source, .away = away}} : std::nullopt;
+            return away < scale_ * asked_.reach && away < place.away && ground_.clear(from, way) ? std::optional{std::pair{source, away}} : std::nullopt;
         };
-        std::ranges::for_each(sources_.near(from) | std::views::transform(closer) | std::views::join, [&](Attraction found) {
-            auto& place = places_[found.source];
+        std::ranges::for_each(sources_.near(from) | std::views::transform(closer) | std::views::join, [&](const auto& found) {
+            const auto [source, away] = found;
+            auto& place = places_[source];
             place.nearest = number;
-            place.away = found.away;
+            place.away = away;
         });
     }
 
@@ -369,7 +367,7 @@ private:
     // --- [STEPS]
 
     auto turned(simd_float3 heading, std::uint32_t name, float angle) const -> simd_float3 {
-        const auto around = 2.0F * std::numbers::pi_v<float> * drawn(name, side_draw);
+        const auto around = math_tau * drawn(name, side_draw);
         const field_branch_bends bends{.facing = {.x = 0.0F, .y = 0.0F, .z = ground_.flat() ? 1.0F : 0.0F}};
         return placed(field_branch_turned(&bends, {.x = heading.x, .y = heading.y, .z = heading.z}, angle, around));
     }
@@ -433,7 +431,7 @@ private:
             const bool free = grown_.size() + (tips_.size() - started_) < asked_.most && !shoot.ended && (starts || shoot.children == 0U || drawn(shoot.name, fork_draw) < asked_.forking);
             const bool turns = starts || shoot.children > 0U || simd_dot(unit(closest), shoot.heading) >= kept_;
             const bool side = shoot.children > 0U && asked_.angles.y > 0.0F && simd_length_squared(shoot.heading) > 0.0F;
-            const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * drawn(name, turn_draw)) - 1.0F);
+            const auto angle = asked_.wander * std::sqrt(asked_.step / std::max(asked_.persistence, asked_.step)) * ((2.0F * drawn(name, turn_draw)) - 1.0F);
             const auto steered = side ? lateral(shoot.heading, sought, name) : turned(unit(((1.0F - kept_) * (sought + ground_.laid(placed(asked_.pull)))) + (kept_ * shoot.heading)), name, angle);
             const auto fitting = [&] {
                 return fitted(number, asked_.step * steered, felt).or_else([&] {
@@ -648,7 +646,7 @@ private:
         const auto count = static_cast<float>(directions());
         const auto place = static_cast<float>(index);
         const auto height = ground_.flat() ? 0.0F : 1.0F - (2.0F * (place + lift) / count);
-        const auto angle = 2.0F * std::numbers::pi_v<float> * (ground_.flat() ? (place + turn) / count : (place / std::numbers::phi_v<float>)+turn);
+        const auto angle = math_tau * (ground_.flat() ? (place + turn) / count : (place / std::numbers::phi_v<float>)+turn);
         const auto across = std::sqrt(std::max(1.0F - (height * height), 0.0F));
         return simd_make_float3(across * std::cos(angle), across * std::sin(angle), height);
     }
@@ -749,18 +747,16 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
     });
     const auto follows = [&](std::uint32_t node) { return !starts(node) && next[grown[node].parent] == node; };
 
-    std::vector<bool> kept(grown.size());
-    std::vector<std::uint32_t> order(grown.size());
+    std::vector<std::uint32_t> order(grown.size(), field_none);
     std::ranges::for_each(nodes, [&](std::uint32_t node) {
         const auto parent = grown[node].parent;
-        const auto fork = [&] { return struck[node] || reach[node] - grown[parent].distance >= least; };
-        kept[node] = starts(node) || (kept[parent] && (follows(node) || fork()));
-        order[node] = starts(node) || struck[node] ? 0U : order[parent] + (follows(node) ? 0U : 1U);
+        const bool kept = starts(node) || (order[parent] != field_none && (follows(node) || struck[node] || reach[node] - grown[parent].distance >= least));
+        order[node] = !kept ? +field_none : starts(node) || struck[node] ? 0U : order[parent] + (follows(node) ? 0U : 1U);
     });
 
     // --- [ROWS]
 
-    auto heads = nodes | std::views::filter([&](std::uint32_t node) { return kept[node] && !follows(node); }) | std::ranges::to<std::vector>();
+    auto heads = nodes | std::views::filter([&](std::uint32_t node) { return order[node] != field_none && !follows(node); }) | std::ranges::to<std::vector>();
     std::ranges::sort(heads, {}, [&](std::uint32_t head) { return std::tuple{order[head], grown[head].arrival, head}; });
     Stations stations{};
     stations.rows.reserve(grown.size());
@@ -773,10 +769,7 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
         numbers[node] = static_cast<std::uint32_t>(stations.rows.size());
         return next[node];
     };
-    std::ranges::for_each(heads, [&](std::uint32_t head) {
-        auto node = head;
-        std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&](int) { return node != field_none; }), [&](int) { node = write(node); });
-    });
+    std::ranges::for_each(heads, [&](std::uint32_t head) { data::outcomes::walk(head, [&](std::uint32_t node) { return node == field_none ? std::nullopt : std::optional{write(node)}; }); });
     stations.rows.resize(field_branches_trim(stations.rows.data(), stations.rows.size(), unreached, &girth, stations.rows.data(), stations.rows.size()));
     return stations;
 }

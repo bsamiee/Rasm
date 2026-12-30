@@ -38,17 +38,19 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
     // --- [EXECUTION]
 
     public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, Option<IMTLTexture> output = default)
-        => IO.liftAsync(environment => Task.Run(() => Executed(Described(filter) with {
-            image = (void*)(nint)picture.Handle,
-            output = (void*)output.Map(static texture => (nint)texture.Handle).IfNone(0),
-        }, filter.Kind, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
-
-    private Fin<Unit> Executed(denoising_request request, DenoiseKind subject, CancellationToken cancellation)
-        => _filter.Retained(filter => NativeCall.Watched(progress: null, (cancelled, share) => {
-            denoising_request stated = request with { cancelled = cancelled, share = share };
+        => IO.liftAsync(environment => Task.Run(() => _filter.Retained(address => NativeCall.Watched(progress: null, (cancelled, share) => {
+            denoising_request request = Described(filter) with {
+                image = (void*)(nint)picture.Handle,
+                output = (void*)output.Map(static texture => (nint)texture.Handle).IfNone(0),
+                cancelled = cancelled,
+                share = share,
+            };
             void* error = null;
-            return Functions->filter_execute((denoising_filter*)filter, &stated, &error).Answered(error, subject);
-        }, cancellation));
+            scheduling_status status = Functions->filter_execute((denoising_filter*)address, &request, &error);
+            GC.KeepAlive(picture);
+            GC.KeepAlive(output);
+            return status.Answered(error, filter.Kind);
+        }, environment.Token)), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter)
         => _filter.Retained(filter => {

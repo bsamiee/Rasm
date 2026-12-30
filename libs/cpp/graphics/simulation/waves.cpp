@@ -8,6 +8,7 @@
 #include <ranges>
 
 #include "domain.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
@@ -40,13 +41,9 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
     return scheduling::every(bounded(frame.domain, frame.cells), within_limits(frame, frame.speed), within("interval", frame.interval, 0.0, duration)).transform([&] {
         Plan plan{request, simulation_wave_role_surface};
         const auto cells = std::to_array(frame.cells);
-        const auto supplied = [&](simulation_wave_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
-        const auto raised = supplied(simulation_wave_role_raised);
-        const auto openness = supplied(simulation_wave_role_openness);
-        const auto speeds = supplied(simulation_wave_role_speeds);
-        const auto forcing = supplied(simulation_wave_role_forcing);
+        const auto [raised, openness, speeds, forcing] = inputs_of(plan, cells, simulation_wave_role_raised, simulation_wave_role_openness, simulation_wave_role_speeds, simulation_wave_role_forcing);
         const auto motion = grid_of(scheduling_format_rg32_float, cells);
-        const auto state = plan.kept(simulation_wave_role_state, as_role(simulation_wave_role_state, motion));
+        const auto state = plan.kept(as_role(simulation_wave_role_state, motion));
 
         // --- [START]
 

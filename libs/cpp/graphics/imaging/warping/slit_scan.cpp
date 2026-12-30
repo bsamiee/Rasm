@@ -46,27 +46,25 @@ auto planned(const imaging_slit_scan& scan, const scheduling_request& request) -
         const auto strip = double{scan.speed} * double{side} * double{scan.interval};
         const auto number = scan.interval > 0.0F ? std::round(double{scan.time} / double{scan.interval}) : 0.0;
         const auto laid = [&](double pictures) { return std::floor(strip * std::max(pictures, 0.0)); };
-        const auto added = std::min(laid(number) - laid(number - 1.0), static_cast<double>(length));
+        const auto total = laid(number);
+        const auto added = std::min(total - laid(number - 1.0), static_cast<double>(length));
         const imaging_slit_pass pass{
             .way = {along, down},
             .slit = slit,
             .lowest = std::min(-down * width, 0.0F) + std::min(along * height, 0.0F),
-            .opened = std::min(static_cast<float>(std::round(double{scan.opening} * laid(number))), behind),
+            .opened = std::min(static_cast<float>(std::round(double{scan.opening} * total)), behind),
             .band = band,
             .within = static_cast<float>(std::max(added - double{ahead}, 0.0)),
             .added = static_cast<std::uint32_t>(added)
         };
         Plan plan{request, imaging_slit_scan_role_shown};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const auto picture = plan.supplied(imaging_slit_scan_role_picture, any);
         const auto content = standing_whole(plane(scheduling_format_rgba16_float, length, breadth));
         const auto lasting = strip > 0.0 ? (static_cast<double>(length) / strip) + 1.0 : 0.0;
         const auto strips = plan.kept(0U, as_role(imaging_slit_scan_role_strips, forgetting(content, lasting)));
         const Record record{pass};
-        plan.update({.function = "imaging_slit_strips", .grid = {length, breadth, 1U}, .cut = scheduling_axis_flags_all},
-            strips.next,
-            {.resources = {picture, strips.previous}, .records = {record}},
-            scheduling_access_written);
+        plan.update({.function = "imaging_slit_strips"}, strips.next, {.resources = {picture, strips.previous}, .records = {record}}, scheduling_access_written);
         plan.output({.function = "imaging_slit_scan_shown"}, as_role(imaging_slit_scan_role_shown, any), {.resources = {picture, strips.next}, .records = {record}});
         return plan;
     });

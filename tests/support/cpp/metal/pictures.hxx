@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -19,7 +18,9 @@
 #include <utility>
 #include <vector>
 
+#include "buffer.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/plan.h"
@@ -34,9 +35,8 @@ namespace test::metal {
 
 class Picture_run {
 public:
-    Picture_run(
-        graphics_session& session [[clang::lifetimebound]], id<MTLDevice> _Nonnull device, std::span<const std::byte> block, std::vector<vector_view> views, std::uint32_t width, std::uint32_t height)
-        : session_{std::addressof(session)}, device_{device}, views_{std::move(views)}, width_{width}, height_{height} {
+    Picture_run(graphics_session& session [[clang::lifetimebound]], id<MTLDevice> _Nonnull device, std::span<const std::byte> block, std::vector<vector_view> views, Extent size)
+        : session_{std::addressof(session)}, device_{device}, views_{std::move(views)}, size_{size} {
         resources_[vector_picture_role_drawing] = [device newBufferWithBytes:block.data() length:block.size() options:MTLResourceStorageModeShared];
     }
 
@@ -59,25 +59,21 @@ public:
 
     auto hits(std::span<const packed_float2> points, std::uint32_t hit_count, float reach) -> std::expected<std::vector<vector_hit>, std::string> {
         const auto rows = points.size() * hit_count;
-        const id<MTLBuffer> answers = [device_ newBufferWithLength:rows * sizeof(vector_hit) options:MTLResourceStorageModeShared];
+        NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> answers = [device_ newBufferWithLength:rows * sizeof(vector_hit) options:MTLResourceStorageModeShared];
         query_ = {.view = 0U, .point_count = static_cast<std::uint32_t>(points.size()), .hit_count = hit_count, .reach = reach};
         resources_[vector_picture_role_points] = [device_ newBufferWithBytes:points.data() length:points.size_bytes() options:MTLResourceStorageModeShared];
-        return draw(vector_picture_role_hits, answers).transform([&] {
-            const auto held = data::outcomes::borrowed(static_cast<const vector_hit*>(answers.contents), rows);
-            return std::vector(held.begin(), held.end());
-        });
+        return draw(vector_picture_role_hits, answers).transform([&] { return buffer_span<const vector_hit>(answers).first(rows) | std::ranges::to<std::vector>(); });
     }
 
 private:
     auto release() -> void { std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_levels), nil); }
 
     auto ask(vector_picture_role role) -> std::expected<bool, std::string> {
-        const auto bit = [](std::size_t at) static { return graphics::scheduling::role_mask(at); };
-        const auto given = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at] != nil; };
-        const auto held = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(given) | std::views::transform(bit), std::uint64_t{}, std::bit_or{});
+        const auto given = [&](std::size_t at) { return at != role && resources_[at] != nil; };
+        const auto held = graphics::scheduling::role_mask(std::views::indices(roles) | std::views::filter(given));
         const auto drawing = static_cast<id<MTLBuffer>>(resources_[vector_picture_role_drawing]);
         const vector_viewing viewing{.drawing = drawing.contents, .views = views_.data(), .view_count = views_.size(), .counts = counts_.contents, .counts_size = counts_.length, .query = query_};
-        const scheduling_request request{.width = width_, .height = height_, .held = held, .wanted = bit(role)};
+        const scheduling_request request{.width = size_.width, .height = size_.height, .held = held, .wanted = graphics::scheduling::role_mask(role)};
         scheduling_refusal refusal{};
         const auto size = vector_picture_plan(&viewing, &request, nullptr, 0U, &refusal);
         std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
@@ -88,9 +84,8 @@ private:
 
     auto run(const vector_viewing& viewing, const scheduling_request& request, const scheduling_plan& plan) -> std::expected<bool, std::string> {
         const auto stated = data::outcomes::borrowed(plan.resources, plan.resource_count);
-        const auto found =
-            std::ranges::find_if(stated, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == vector_picture_role_counts; });
-        const auto counts = data::outcomes::borrowed(found, stated.end()).transform([&](const scheduling_resource& resource) {
+        const auto counting = [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == vector_picture_role_counts; };
+        const auto counts = data::outcomes::find(stated, counting).transform([&](const scheduling_resource& resource) {
             release();
             return [device_ newBufferWithLength:resource.bytes options:MTLResourceStorageModeShared];
         });
@@ -114,8 +109,7 @@ private:
     id<MTLDevice> _Nonnull device_;
     id<MTLBuffer> _Nullable counts_{};
     std::vector<vector_view> views_;
-    std::uint32_t width_;
-    std::uint32_t height_;
+    Extent size_;
     vector_query query_{};
     std::array<id<MTLResource>, roles> resources_{};
 };

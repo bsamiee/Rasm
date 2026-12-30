@@ -140,16 +140,14 @@ public import ShadingLayout
             }
         }
         let inputs = reading.merging(pictures) { _, picture in picture }.mapValues { Pass.Plan.Resource.texture($0) }
-        return Pass.Plan(size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) { [self] request, storage, size, refusal in
-            let arena = RecordArena()
+        return unsafe Pass.Plan(imaging_print_plan, size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) { [self] arena in
             let records = unsafe lowered.map { record in unsafe arena.copy(record.bytes).bindMemory(to: imaging_print_plate.self, capacity: plates.count) } ?? arena.list(plates.map(\.record))
-            let proof = unsafe imaging_print_proof(
+            return unsafe imaging_print_proof(
                 process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0),
                 screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression), columns: UInt32(clamping: columns),
                 rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(), setter: arena.list(setter), lamp: lamp, light: light,
                 sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
                 fields: lowered.flatMap { record in unsafe record.chain.isEmpty ? nil : UnsafeRawPointer(arena.copy(record.chain)) }, time: Float(time))
-            return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }
 
@@ -211,12 +209,10 @@ extension imaging_scan {
         of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [imaging_scan_key] = [], printing copier: imaging_photocopier? = nil, copies: Int = 1,
         giving role: imaging_scan_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
-        Pass.Plan(reading: [imaging_scan_role.reflectance: sheet, .relief: relief].resources, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
-            let arena = RecordArena()
-            let scanned = unsafe imaging_scanned_picture(
+        unsafe Pass.Plan(imaging_scan_plan, reading: [imaging_scan_role.reflectance: sheet, .relief: relief].resources, writing: [role: .texture(picture)], library: .imaging) { arena in
+            unsafe imaging_scanned_picture(
                 scan: self, copies: copier == nil ? 0 : UInt32(clamping: copies), keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list(copier),
                 columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
-            return withExtendedLifetime(arena) { withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
         }
     }
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
@@ -17,15 +18,14 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
+#include <random>
 #include <span>
 #include <string>
-#include <string_view>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "bindings.hxx"
 #include "buffer.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
@@ -40,8 +40,8 @@ using test::metal::Extent;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Parameter {
-    std::string_view name;
-    std::span<const std::int64_t> values;
+    std::string name;
+    std::vector<std::int64_t> values;
 };
 
 struct Texel {
@@ -51,30 +51,13 @@ struct Texel {
 };
 
 struct Plan {
-private:
-    template <typename Operation, typename Storage, typename Describe>
-    struct Request {
-        Operation plan;
-        Storage storage;
-        std::invoke_result_t<Describe, Storage&> settings;
-
-        Request(Operation function, Storage&& source, Describe&& make)
-            : plan{function}, storage{std::move(source)}, settings(std::invoke(std::move(make), storage)) {}
-
-        Request(const Request&) = delete;
-    };
-
-public:
     scheduling_planner planner;
     std::shared_ptr<const void> record;
 
     template <typename Operation, typename Storage, std::invocable<Storage&> Describe = std::identity>
     Plan(Operation operation, Storage input, Describe describe = {})
-        : planner{[](const void* held, const scheduling_request* request, void* _Nullable room, std::size_t bytes, scheduling_refusal* _Nullable refusal) static {
-              const auto& asked = *static_cast<const Request<Operation, Storage, Describe>*>(held);
-              return asked.plan(&asked.settings, request, room, bytes, refusal);
-          }},
-          record{std::make_shared<const Request<Operation, Storage, Describe>>(operation, std::move(input), std::move(describe))} {}
+        : planner{test::metal::Request<Operation, Storage, Describe>::planner},
+          record{std::make_shared<const test::metal::Request<Operation, Storage, Describe>>(operation, std::move(input), std::move(describe))} {}
 };
 
 struct Given {
@@ -99,9 +82,7 @@ auto record_gpu_context() -> void;
 
 template <auto Operation>
 auto call(auto&&... arguments) -> std::expected<void, std::string> {
-    void* error = nullptr;
-    const auto status = Operation(std::forward<decltype(arguments)>(arguments)..., &error);
-    NSError* const reason = (__bridge_transfer NSError*)error;
+    const auto [status, reason] = test::metal::answered(Operation, std::forward<decltype(arguments)>(arguments)...);
     return status == scheduling_status_done ? std::expected<void, std::string>{}
                                             : std::unexpected{std::format("status {}: {}", std::to_underlying(status), graphics::scheduling::text(reason.localizedDescription))};
 }
@@ -110,10 +91,22 @@ auto call(auto&&... arguments) -> std::expected<void, std::string> {
 
 auto extent_of(const benchmark::State& state) -> Extent;
 
-auto picture_of(id<MTLDevice> device, Extent extent, const auto& texel) -> id<MTLTexture> _Nullable {
+constexpr auto gray(float light) -> Texel { return Texel::of(light, light, light); }
+
+inline auto noisy(std::uint32_t seed, float level, float spread) {
+    struct Noise {
+        std::mt19937 engine;
+        std::uniform_real_distribution<float> light;
+
+        auto operator()(std::uint32_t, std::uint32_t) -> Texel { return gray(light(engine)); }
+    };
+
+    return Noise{.engine = std::mt19937{seed}, .light = std::uniform_real_distribution<float>{level - spread, level + spread}};
+}
+
+auto picture_of(id<MTLDevice> device, Extent extent, auto&& texel) -> id<MTLTexture> _Nullable {
     const auto picture = extent.texture(device);
-    std::ranges::for_each(
-        graphics::scheduling::filled(picture), [&](id<MTLTexture> target) { test::metal::write_texels(target, test::metal::sampled(extent.width, extent.height, std::cref(texel))); });
+    std::ranges::for_each(graphics::scheduling::filled(picture), [&](id<MTLTexture> target) { test::metal::write_texels(target, test::metal::sampled(extent.width, extent.height, std::ref(texel))); });
     return picture;
 }
 
@@ -129,15 +122,17 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template <std::same_as<Parameter>... Axes>
-auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, const Axes&... axes) -> void {
-    std::ranges::for_each(sizes,
-        [&](Extent extent) { registered.ArgsProduct({{static_cast<std::int64_t>(extent.width)}, {static_cast<std::int64_t>(extent.height)}, axes.values | std::ranges::to<std::vector>()...}); });
-    registered.ArgNames({"width", "height", std::string{axes.name}...})->UseManualTime()->Unit(benchmark::kMicrosecond);
+auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, const std::same_as<Parameter> auto&... axes) -> void {
+    std::ranges::for_each(sizes, [&](Extent extent) { registered.ArgsProduct({{extent.width}, {extent.height}, axes.values...}); });
+    registered.ArgNames({"width", "height", axes.name...})->UseManualTime()->Unit(benchmark::kMicrosecond);
 }
 
-auto register_plan(const std::string& name, std::function<Work(const benchmark::State&)> stated, std::span<const Extent> sizes, const std::same_as<Parameter> auto&... axes) -> void {
-    sized(*benchmark::RegisterBenchmark(name, [make = std::move(stated)](benchmark::State& state) { run_plan(state, extent_of(state), make(state)); }), sizes, axes...);
+auto register_plan(const std::string& name, std::copy_constructible auto stated, std::span<const Extent> sizes, const std::same_as<Parameter> auto&... axes) -> void {
+    const auto run = [make = std::move(stated)]<std::size_t... Axis>(benchmark::State& state, std::index_sequence<Axis...>) {
+        const auto extent = extent_of(state);
+        run_plan(state, extent, std::invoke(make, extent, state.range(Axis + 2UZ)...));
+    };
+    sized(*benchmark::RegisterBenchmark(name, run, std::make_index_sequence<sizeof...(axes)>{}), sizes, axes...);
 }
 
 }

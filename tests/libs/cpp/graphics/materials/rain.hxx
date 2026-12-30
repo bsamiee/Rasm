@@ -4,11 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
-#include <functional>
-#include <ranges>
 #include <string_view>
+
+#include "data/parameters/vectors.h"
 
 namespace material {
 
@@ -33,11 +34,11 @@ auto rain_on_brick(Bake bake) -> void {
     constexpr float width = 0.375F;
     const auto covered = [&](std::uint32_t side) {
         const auto pixels = bake(side, width / static_cast<float>(side));
-        const auto mean = [&](auto lane) { return std::ranges::fold_left(pixels | std::views::transform(lane), 0.0, std::plus{}) / static_cast<double>(side * side); };
-        const double worn = mean([](const auto pixel) static { return pixel.x; });
-        const double loose = mean([](const auto pixel) static { return pixel.y; });
-        const double deposit = mean([](const auto pixel) static { return pixel.z; });
-        const double damp = mean([](const auto pixel) static { return pixel.w; });
+        auto totals = std::ranges::fold_left(pixels, std::array<double, 4>{}, [](const auto& sum, packed_float4 pixel) static {
+            return std::array{sum[0] + double{pixel.x}, sum[1] + double{pixel.y}, sum[2] + double{pixel.z}, sum[3] + double{pixel.w}};
+        });
+        std::ranges::transform(totals, totals.begin(), [count = static_cast<double>(pixels.size())](double total) { return total / count; });
+        const auto [worn, loose, deposit, damp] = totals;
         CAPTURE(side, worn, loose, deposit, damp);
         CHECK(worn > 0.0);
         CHECK(damp > 0.0);

@@ -21,14 +21,16 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/vector/drawing.hxx"
+#include "graphics/vector/canvas.hxx"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
+#include "metal/drawing.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
@@ -52,7 +54,7 @@ constexpr simd_double4 box{9.25, 7.5, 33.75, 36.125};
 
 auto square(simd_double2 shift = simd_double2{0, 0}) -> Drawing {
     Drawing drawing{side, side, simd_float4{0, 0, 1, 1}};
-    drawing.draw(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y), drawing.solid(1, 0, 0, 1));
+    drawing.draw(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y), drawing.solid({1, 0, 0, 1}));
     drawing.view.transform.c2 = {.x = static_cast<float>(shift.x), .y = static_cast<float>(shift.y), .z = 1};
     return drawing;
 }
@@ -79,23 +81,10 @@ auto on_metal_3(const Canvas& canvas, std::invocable<id<MTLCommandBuffer>> auto 
 }
 
 auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<MTL4CommandBuffer>> auto encode) -> void {
-    const auto queue = checked(present(canvas.queue, Compute_failure::queue, "The canvas has no Metal 4 command queue"));
-    const auto device = queue.device;
-    const auto allocator = checked(present([device newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
-    const id<MTL4CommandBuffer> commands = checked(present([device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
-    const auto ended = checked(present([device newSharedEvent], Compute_failure::command, "Cannot create a Metal completion event"));
-    const auto resident = checked(present([device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "Cannot create a Metal residency set"));
-    [resident addAllocation:output];
-    [resident commit];
-    [commands beginCommandBufferWithAllocator:allocator];
-    [commands useResidencySet:resident];
-    const id retained = std::invoke(encode, commands);
-    [commands endCommandBuffer];
-    REQUIRE(retained != nil);
-    constexpr auto timeout_ms = 5000U;
-    checked(test::metal::commit(queue, commands, allocator, @ [resident, output, retained], std::chrono::milliseconds { timeout_ms }));
-    [queue signalEvent:ended value:1U];
-    REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:timeout_ms]);
+    test::metal::Submission submission{checked(present(canvas.queue, Compute_failure::queue, "The canvas has no Metal 4 command queue"))};
+    submission.keep(output);
+    checked(submission.run(
+        std::chrono::seconds{5}, [&](id<MTL4CommandBuffer> commands) { return present(std::invoke(encode, commands), Compute_failure::command, "The picture retained no Metal 4 resources"); }));
 }
 
 auto recorded(vector_picture& picture, scheduling_commands lent, std::optional<const vector_results&> results = {}) -> id {
@@ -230,28 +219,27 @@ TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and d
     @autoreleasepool {
         const Canvas canvas{side, side};
         const auto drawing = square();
-        const auto invalid = [](std::invocable<void**> auto call) {
-            const auto [status, error] = answered(call);
-            CHECK(status == scheduling_status_invalid);
-            return error;
+        const auto invalid = [](const test::metal::Answer& result) static {
+            CHECK(result.status == scheduling_status_invalid);
+            CHECK(result.error.localizedDescription.length > 0U);
         };
         auto broken = drawing;
         broken.shapes.front().path = 1U;
         const auto stated = broken.stated();
         std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> none{};
-        NSError* const refusal = invalid([&](void** error) { return vector_picture_create(canvas.session.get(), &stated, std::out_ptr(none), error); });
-        CHECK(refusal.localizedDescription.length > 0U);
-        CHECK([refusal.localizedFailureReason isEqualToString:@"shapes.path"]);
+        const auto refusal = answered(vector_picture_create, canvas.session.get(), &stated, std::out_ptr(none));
+        invalid(refusal);
+        CHECK([refusal.error.localizedFailureReason isEqualToString:@"shapes.path"]);
         CHECK(none == nullptr);
         const auto picture = canvas.picture(drawing);
         auto empty = drawing.view;
         empty.extent[0] = 0U;
         const vector_preparation blank{.picture = picture.get(), .views = &empty, .view_count = 1U};
-        CHECK(invalid([&](void** error) { return vector_picture_prepare(&blank, 1U, error); }).localizedDescription.length > 0U);
+        invalid(answered(vector_picture_prepare, &blank, 1UZ));
         Canvas::prepare(*picture, std::span{&drawing.view, 1UZ});
         const auto target = canvas.target();
         const vector_results unmade{.color = target, .inks = target};
-        CHECK(invalid([&](void** error) { return vector_picture_draw(picture.get(), &unmade, nullptr, nullptr, error); }).localizedDescription.length > 0U);
+        invalid(answered(vector_picture_draw, picture.get(), &unmade, nullptr, nullptr));
         Canvas::draw(*picture, {.color = target});
         check_square(target);
     }

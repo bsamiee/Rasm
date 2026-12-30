@@ -1,3 +1,4 @@
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
@@ -5,7 +6,6 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_utility.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <functional>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
@@ -34,12 +33,11 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Every hash draws lanes that fill th
     constexpr auto bins = 8UZ;
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX)));
     const auto samples = probe<std::array<float, lanes>, magic_enum::enum_values<shading_hash_case>()>("hash_probe", MTLSizeMake(side, side, 1), std::array{seed});
-    const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
-        const auto draws = samples.template values<Hash>();
+    samples.each([&](shading_hash_case hash, auto draws) {
         std::ranges::for_each(std::views::indices(lanes * lanes), [&](std::size_t pair) {
             const auto first = pair / lanes;
             const auto second = pair % lanes;
-            CAPTURE(Hash, seed, first, second);
+            CAPTURE(hash, seed, first, second);
             const auto product = [&](std::size_t from, std::size_t to) { return (double(draws[from][first]) - 0.5) * (double(draws[to][second]) - 0.5); };
             const auto related = [&](std::size_t step) {
                 return std::ranges::fold_left(std::views::indices(cells) | std::views::transform([&](std::size_t cell) { return product(cell, (cell + step) % cells); }), 0.0, std::plus{}) * 12
@@ -54,8 +52,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Every hash draws lanes that fill th
             const double spread = std::ranges::fold_left(counts | std::views::transform([](double count) static { return (count - expected) * (count - expected) / expected; }), 0.0, std::plus{});
             CHECK((first == second || spread < double(counts.size()) + 6 * std::sqrt(2 * double(counts.size()))));
         });
-    };
-    magic_enum::enum_for_each<shading_hash_case>(examined);
+    });
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
@@ -65,18 +62,18 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Stepping a seed moves no pattern by
     const auto drawn = [&](std::uint32_t field) { return probe<std::array<float, 4>, hashes>("hash_probe", MTLSizeMake(side, side, 1), std::array{field}); };
     const auto held = drawn(seed);
     const auto stepped = drawn(seed + 1U);
-    const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
-        const auto before = held.template values<Hash>();
-        const auto after = stepped.template values<Hash>();
-        CAPTURE(Hash, seed);
-        std::ranges::for_each(std::array{1UZ, std::size_t{side}}, [&](std::size_t step) {
-            CAPTURE(step);
-            CHECK(std::ranges::none_of(std::views::zip(after, before | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
-            CHECK(std::ranges::none_of(std::views::zip(before, after | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
-        });
-        CHECK(std::ranges::none_of(before, [](const std::array<float, 4>& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
-    };
-    magic_enum::enum_for_each<shading_hash_case>(examined);
+    held.each(
+        [&](shading_hash_case hash, auto before, auto after) {
+            CAPTURE(hash, seed);
+            std::ranges::for_each(std::array{1UZ, std::size_t{side}}, [&](std::size_t step) {
+                CAPTURE(step);
+                const auto shifted = [&](auto first, auto second) { return std::ranges::contains(std::views::zip_transform(std::equal_to{}, first, second | std::views::drop(step)), true); };
+                CHECK_FALSE(shifted(after, before));
+                CHECK_FALSE(shifted(before, after));
+            });
+            CHECK(std::ranges::none_of(before, [](const std::array<float, 4>& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
+        },
+        stepped);
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {

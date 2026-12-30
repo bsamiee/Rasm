@@ -36,10 +36,11 @@ severity: error
 files: ['**/*.{cc,cpp,cppm,cxx,hh,hpp,hxx,m,mm,metal}']
 rule:
     kind: type_definition
-    not:
-        all:
-            - not: { has: { regex: '^,$' } }
-            - any:
+    not: { follows: { stopBy: { kind: preproc_call, regex: 'clang\s+attribute\s+pop' }, kind: preproc_call, regex: 'clang\s+attribute\s+push.*external_source_symbol\(.*\btype_alias\b' } }
+    any:
+        - has: { regex: '^,$' }
+        - not:
+              any:
                   - has: { field: type, kind: 'enum_specifier, struct_specifier, union_specifier', has: { field: body, regex: '.' }, not: { has: { field: name, kind: type_identifier } } }
                   - all:
                         - has: { field: declarator, kind: type_identifier, pattern: $TAG }

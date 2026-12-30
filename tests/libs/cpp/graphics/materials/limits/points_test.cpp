@@ -19,6 +19,7 @@
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/textures.h"
+#include "materials/answers.hxx"
 
 namespace {
 
@@ -40,7 +41,7 @@ auto baked(material_program& program, const material_domain& domain, material_pl
     shading_texture_memory memory{.first = pixels.data(), .width = domain.width, .height = domain.height, .lanes = 4U, .scalar = shading_texture_scalar_float32};
     plane.texture = &memory;
     const material_window window{.planes = &plane, .plane_count = 1U};
-    finished([&](void** error) { return material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); });
+    finished(test::material::answer(material_bake_write, bake.get(), &window, nullptr, 0U, nullptr, nullptr));
     return pixels;
 }
 
@@ -56,7 +57,7 @@ auto heights(material_program& program, const material_domain& domain, std::vect
     const material_plane plane{.texture = &memory, .lanes = {{.property = material_property_coat_height}}, .lane_count = 1U};
     const material_points points{.places = &place_memory, .steps = &step_memory};
     const auto sampler = made_by<material_sampler, material_sampler_destroy>(material_sampler_create, &program, nullptr, &domain, nullptr, 0U, alone);
-    finished([&](void** error) { return material_sampler_write(sampler.get(), &points, &plane, 1U, nullptr, 0U, 0U, nullptr, nullptr, nullptr, nullptr, error); });
+    finished(test::material::answer(material_sampler_write, sampler.get(), &points, &plane, 1U, nullptr, 0U, 0U, nullptr, nullptr, nullptr, nullptr));
     return texels | std::views::transform([](const packed_float4& texel) static { return texel.x; }) | std::ranges::to<std::vector>();
 }
 

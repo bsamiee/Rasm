@@ -54,10 +54,10 @@ auto Seams::held_bytes() const -> Held_bytes {
     });
 }
 
-auto Seams::copies(const Tile& tile) const -> std::ptrdiff_t {
+auto Seams::copies(const Tile& tile) const -> std::uint32_t {
     const auto& texel = stages.domain.relief.texel_size;
-    const auto twice = [&](std::uint32_t axis, std::uint32_t first) { return static_cast<float>(first) * texel[axis] < strip(axis) ? 2 : 1; };
-    return std::ptrdiff_t{twice(0U, tile.first.x)} * twice(1U, tile.first.y);
+    const auto twice = [&](std::uint32_t axis, std::uint32_t first) { return static_cast<float>(first) * texel[axis] < strip(axis) ? 2U : 1U; };
+    return twice(0U, tile.first.x) * twice(1U, tile.first.y);
 }
 
 auto Seams::stays(const Program& earlier, std::size_t unchanged) const -> bool {
@@ -103,7 +103,8 @@ auto Seams::form(const Tile& tile, std::optional<std::size_t> surface) -> id<MTL
 // --- [SEARCHING]
 
 auto Seams::find(std::uint32_t axis, shading_kernel_origin cut) -> void {
-    auto& storing = stages.recorder.storing;
+    cuts[axis] = {};
+    auto& storing = stages.recorder.storing();
     const auto count = std::size_t{cut.x} * cut.y;
     const Texels strip{.x = axis == 0U ? cut.x : cut.y, .y = axis == 0U ? cut.y : cut.x};
     const id<MTLBuffer> costs = storing.room<float>(count);
@@ -131,7 +132,7 @@ auto Seams::find(std::uint32_t axis, shading_kernel_origin cut) -> void {
             window.first.y = step * material_cut_rows;
             window.extent.y = std::min<std::uint32_t>(material_cut_rows, cut.y - window.first.y);
             auto traced = Recorder::pass({.name = kernel}, {.width = threads, .height = 1U}, {}, {{0U, path}, {3U, held}, {4U, moves}, {5U, costs}}, window);
-            traced.group = MTLSizeMake(threads, 1U, 1U);
+            traced.group = traced.grid;
             traced.cut = scheduling_axis_flags_none;
             stages.recorder.enqueue(std::move(traced));
         });

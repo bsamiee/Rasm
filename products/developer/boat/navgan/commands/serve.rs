@@ -21,9 +21,8 @@ use crate::cli::ServeArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, lease};
-use crate::project::Workspace;
 use crate::signals::Interrupts;
-use crate::state::{ForwardKind, Requirements, Role, Service, ServiceForward, Store};
+use crate::state::{ForwardKind, Role, Service, ServiceForward};
 use crate::sync::{Caller, CancelProbe, CancelState};
 use crate::transport::{TransferError, forward_url};
 
@@ -131,17 +130,17 @@ fn stopped_error((id, state): &(String, SandboxState)) -> AppError { CommandErro
 
 pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
-    let (workspace, project) = Workspace::open(&ctx.paths, None)?;
-    let existing = Store::new(&ctx.paths, &project.name).load()?;
-    let member = existing.working_member(&workspace.key()).filter(|member| member.serves(&Requirements::from(&project)));
+    let pool = Pool::open(ctx)?;
+    let existing = pool.store.load()?;
+    let member = existing.working_member(&pool.workspace.key()).filter(|member| member.serves(&pool.requirements));
     member.map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
     let (fixed, free): (Vec<_>, Vec<_>) = serve.forwards.iter_mut().partition(|forward| forward.listen != 0);
     let retries = ConstantBuilder::new().with_delay(Duration::from_millis(10)).with_max_times(50);
     serve.reserved = core::iter::chain(fixed, free).map(|forward| forward.reserve_local(retries)).flatten_ok().collect::<Result<_, _>>().map_err(TransferError::from)?;
     serve.forwards.iter().any(|forward| forward.bind == Bind::Ipv4Loopback).then(|| output::note("IPv6 loopback is unavailable; forwarding localhost on 127.0.0.1 only"));
     match mem::take(&mut serve.line).into_invocation() {
-        None => super::forward::hold(ctx, &Pool::of(ctx, workspace, project)?, serve),
-        Some(invocation) => Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((workspace, project))).0),
+        None => super::forward::hold(ctx, &pool, serve),
+        Some(invocation) => Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((pool.workspace, pool.project))).0),
     }
 }
 

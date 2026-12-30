@@ -49,8 +49,12 @@ impl<'host> Pool<'host> {
         Self::of(ctx, workspace, project)
     }
 
-    pub(crate) fn of(ctx: &'host Context, workspace: Workspace, project: Definition) -> Result<Self, AppError> {
+    pub(crate) fn of(ctx: &'host Context, workspace: Workspace, mut project: Definition) -> Result<Self, AppError> {
         let store = Store::new(&ctx.paths, &project.name);
+        let larger = project.config.sandbox.oom_machine.filter(|&size| workspace.commit.is_none() && size > project.settings.machine);
+        let state = larger.map(|_| store.load()).transpose()?;
+        let assigned = state.as_ref().and_then(|held| held.working_member(&workspace.key())).filter(|member| member.is_usable(system::now_ms()));
+        project.settings.machine = larger.filter(|&size| assigned.is_some_and(|member| member.size == Some(size) || member.out_of_memory && !member.busy())).unwrap_or(project.settings.machine);
         let requirements = Requirements::from(&project);
         Ok(Self { paths: &ctx.paths, store, provider: provider::connect()?, project, requirements, workspace })
     }

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -10,6 +7,7 @@
 
 #include "bake.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
 #include "library.hxx"
 #include "sampler.h"
@@ -21,6 +19,8 @@ namespace graphics::materials {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sampled_surface {
+    static constexpr auto usual_memory = std::uint64_t{1U} << 28U;
+
     std::shared_ptr<const Program> program;
     Host_object owner{};
     material_domain domain{};

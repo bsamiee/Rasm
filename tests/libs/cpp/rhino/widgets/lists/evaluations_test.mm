@@ -277,14 +277,14 @@ TEST_CASE("A sibling shows the highest priority state of its own group", "[rhino
     List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     list.marked = {marked, {}, {}};
     CAPTURE(magic_enum::enum_flags_name(presence), magic_enum::enum_flags_name(flags), marked.selected, marked.locked, press.has_value(), hovered, expected);
-    REQUIRE(state_of(list, 1U, Interaction{.hovered = hovered, .pressed = press}) == expected);
+    REQUIRE(state_of(list, 1U, Interaction{.hovered = {.part = hovered}, .pressed = press}) == expected);
 }
 
 TEST_CASE("A choice highlights its siblings only while its value is selected", "[rhino][evaluation]") {
     const auto [current, expected] = GENERATE(table<double, rhino_style_state>({{2.0, rhino_style_state_selected}, {3.0, rhino_style_state_idle}}));
     Rows rows{};
     rows.parts.resize(2U);
-    rows.parts[0].input = test::Placed_primitive::command(rhino_input_kind_choose, 2.0);
+    rows.parts[0].input = {.choice = 2.0, .kind = rhino_input_kind_choose};
     rows.facts.resize(rows.parts.size());
     List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     list.values = {{.current = current}};

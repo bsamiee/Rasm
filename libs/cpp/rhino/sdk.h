@@ -1,61 +1,38 @@
 #pragma once
 
 #ifdef __cplusplus
-class CRhRdkContent;
-class CRhinoDisplayPipeline;
-class CRhinoFileWriteOptions;
-class CRhinoGet;
-class CRhinoGetPoint;
-class CRhinoHistory;
-class CRhinoObject;
-class CRhinoPrintInfo;
-class CRhinoViewport;
-class DisplayAttrsMgrListDesc;
-class IRhRdkPostEffectPipeline;
-class ON_3dmObjectAttributes;
-class ON_3dmView;
-class ON_Decal;
-class ON_DimStyle;
-class ON_Font;
-class ON_Geometry;
-class ON_Layer;
-class ON_Light;
-class ON_Linetype;
-class ON_Material;
-class ON_Mesh;
-class ON_MeshParameters;
-class ON_Object;
-class ON_PostEffects;
-class ON_SpaceMorph;
-class ON_TextureMapping;
-class ON_Viewport;
+#define SDK_CLASS(Name) class Name
 #else
-typedef struct CRhRdkContent CRhRdkContent;
-typedef struct CRhinoDisplayPipeline CRhinoDisplayPipeline;
-typedef struct CRhinoFileWriteOptions CRhinoFileWriteOptions;
-typedef struct CRhinoGet CRhinoGet;
-typedef struct CRhinoGetPoint CRhinoGetPoint;
-typedef struct CRhinoHistory CRhinoHistory;
-typedef struct CRhinoObject CRhinoObject;
-typedef struct CRhinoPrintInfo CRhinoPrintInfo;
-typedef struct CRhinoViewport CRhinoViewport;
-typedef struct DisplayAttrsMgrListDesc DisplayAttrsMgrListDesc;
-typedef struct IRhRdkPostEffectPipeline IRhRdkPostEffectPipeline;
-typedef struct ON_3dmObjectAttributes ON_3dmObjectAttributes;
-typedef struct ON_3dmView ON_3dmView;
-typedef struct ON_Decal ON_Decal;
-typedef struct ON_DimStyle ON_DimStyle;
-typedef struct ON_Font ON_Font;
-typedef struct ON_Geometry ON_Geometry;
-typedef struct ON_Layer ON_Layer;
-typedef struct ON_Light ON_Light;
-typedef struct ON_Linetype ON_Linetype;
-typedef struct ON_Material ON_Material;
-typedef struct ON_Mesh ON_Mesh;
-typedef struct ON_MeshParameters ON_MeshParameters;
-typedef struct ON_Object ON_Object;
-typedef struct ON_PostEffects ON_PostEffects;
-typedef struct ON_SpaceMorph ON_SpaceMorph;
-typedef struct ON_TextureMapping ON_TextureMapping;
-typedef struct ON_Viewport ON_Viewport;
+#define SDK_CLASS(Name) typedef struct Name Name
 #endif
+
+SDK_CLASS(CRhRdkContent);
+SDK_CLASS(CRhinoDisplayPipeline);
+SDK_CLASS(CRhinoFileWriteOptions);
+SDK_CLASS(CRhinoGet);
+SDK_CLASS(CRhinoGetPoint);
+SDK_CLASS(CRhinoHistory);
+SDK_CLASS(CRhinoObject);
+SDK_CLASS(CRhinoPrintInfo);
+SDK_CLASS(CRhinoViewport);
+SDK_CLASS(DisplayAttrsMgrListDesc);
+SDK_CLASS(IRhRdkPostEffectPipeline);
+SDK_CLASS(ON_3dmObjectAttributes);
+SDK_CLASS(ON_3dmView);
+SDK_CLASS(ON_Decal);
+SDK_CLASS(ON_DimStyle);
+SDK_CLASS(ON_Font);
+SDK_CLASS(ON_Geometry);
+SDK_CLASS(ON_Layer);
+SDK_CLASS(ON_Light);
+SDK_CLASS(ON_Linetype);
+SDK_CLASS(ON_Material);
+SDK_CLASS(ON_Mesh);
+SDK_CLASS(ON_MeshParameters);
+SDK_CLASS(ON_Object);
+SDK_CLASS(ON_PostEffects);
+SDK_CLASS(ON_SpaceMorph);
+SDK_CLASS(ON_TextureMapping);
+SDK_CLASS(ON_Viewport);
+
+#undef SDK_CLASS

@@ -130,17 +130,17 @@ auto joined(const imaging_color_work& work, std::vector<Step> steps, std::size_t
     const scheduling_function opaque{.name = imaging_color_operation_of(imaging_color_step_code_opaque).name};
     const auto first = program.steps.empty() ? work.taken : program.steps.front().forms.takes;
     program.insert(opaque, work.given == shading_color_alpha_opaque && first != shading_color_alpha_opaque);
-    const auto preceding = [&](std::size_t index) { return index == 0UZ ? work.given : program.steps[index - 1UZ].forms.leaves; };
-    std::ranges::for_each(std::views::indices(program.steps.size()), [&](std::size_t index) {
-        auto& step = program.steps[index];
-        turned(preceding(index), step.forms.takes);
+    const auto preceding = std::views::concat(std::views::single(work.given), program.steps | std::views::transform(&Step::forms) | std::views::transform(&Forms::leaves));
+    std::ranges::for_each(std::views::zip(preceding, program.steps), [&](auto&& row) {
+        auto& [held, step] = row;
+        turned(held, step.forms.takes);
         step.start = program.record.bytes.size();
         std::ranges::for_each(step.function, [&](const scheduling_function& function) {
             program.functions.push_back(step.kinds ? scheduling_function{.name = function.name, .constants = &*step.kinds, .constant_count = 1UZ} : function);
             program.record.bytes.append_range(step.bytes);
         });
     });
-    const auto left = preceding(program.steps.size());
+    const auto left = preceding.back();
     const auto taken = !program.steps.empty() && program.steps.back().presents ? left : work.taken;
     turned(left, taken == shading_color_alpha_opaque ? shading_color_alpha_premultiplied : taken);
     program.insert(opaque, taken == shading_color_alpha_opaque && left != shading_color_alpha_opaque);
@@ -155,15 +155,11 @@ auto table_of(std::uint32_t role) -> scheduling_resource { return as_role(role, 
 // --- [REFUSALS]
 
 auto carried(Plan& plan, const imaging_color_work& work, const scheduling_request& request, std::uint32_t across, std::uint32_t down) -> std::expected<Program, scheduling_refusal> {
-    const auto records = borrowed(static_cast<const std::byte*>(work.steps), work.bytes);
-    const auto starts = step_starts(records, std::min(work.step_count, std::uint32_t{imaging_color_program_limit_steps}));
+    const Steps<imaging_color_program_limit_steps> records{borrowed(static_cast<const std::byte*>(work.steps), work.bytes), work.step_count};
+    const auto starts = records.starts();
     const auto functions = borrowed(work.functions, work.step_count);
     const auto textures = borrowed(work.textures, work.texture_count);
-    const auto stepped = [&](std::uint32_t index) {
-        const auto start = starts[index];
-        const auto bytes = records.subspan(start, starts[index + 1UZ] - start);
-        return step_of(bytes, start, functions.empty() ? imaging_color_function{} : functions[index], textures, index + 1U);
-    };
+    const auto stepped = [&](std::uint32_t index) { return step_of(records[index], starts[index], functions.empty() ? imaging_color_function{} : functions[index], textures, index + 1U); };
     const auto tabled = [&](std::vector<Step> steps) {
         auto program = joined(work, std::move(steps), starts.back());
         const auto placed = [&](const imaging_color_texture& texture, std::uint32_t row) {
@@ -179,6 +175,7 @@ auto carried(Plan& plan, const imaging_color_work& work, const scheduling_reques
                 });
         };
         const auto count = work.texture_count + static_cast<std::size_t>(std::ranges::count(program.steps, true, &Step::lacks_table));
+        program.handles.reserve(count);
         return every(each_row(textures, placed), within("texture_count", count, 0.0, imaging_color_program_limit_textures)).transform([&] {
             std::ranges::for_each(program.steps | std::views::filter(&Step::lacks_table), [&](const Step& step) {
                 const auto role = imaging_color_role_textures + static_cast<std::uint32_t>(program.handles.size());
@@ -224,9 +221,7 @@ auto planned(const imaging_color_work& work, const scheduling_request& request) 
         };
         const auto access = area.width == request.width && area.height == request.height ? scheduling_access_written : scheduling_access_updated;
         const scheduling_chain chain{.name = "imaging_color_steps", .steps = program.functions.data(), .step_count = program.functions.size(), .advance = "imaging_next_step", .inputs = 4U};
-        auto content = plan.picture(scheduling_format_any);
-        content.kind = work.slices != 0U ? scheduling_resource_kind_planes : scheduling_resource_kind_plane;
-        content.extent[2] = std::max(work.slices, 1U);
+        const auto content = work.slices != 0U ? scheduling::planes(scheduling_format_any, request.width, request.height, work.slices) : plan.picture();
         const auto picture = plan.supplied(imaging_color_role_picture, scheduling::any_size(content));
         const auto shown = plan.result(imaging_color_role_shown, content);
         Reads reads{.handles = std::move(program.handles)};

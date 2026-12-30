@@ -43,11 +43,11 @@ public sealed record MaterialAtlas(
         }, nameof(MeshBody)).Bind(made => {
             try {
                 material_domain domain = library.Table->atlas_domain_read((material_atlas*)made);
+                imaging_continuation[] continuations = new ReadOnlySpan<imaging_continuation>(domain.continuations, checked((int)domain.continuation_count)).ToArray();
                 return from positions in library.Taken(domain.positions)
-                       from charts in library.Taken(domain.charts)
+                       from charts in library.Taken(domain.charts).MapFail(error => fun(positions.Dispose)().Return(error))
                        select new MaterialAtlas(positions, UnitsNet.Length.FromMeters(domain.placement.texel)) {
-                           Charts = Some(charts), Padding = domain.padding,
-                           Continuations = new ReadOnlySpan<imaging_continuation>(domain.continuations, checked((int)domain.continuation_count)).ToArray(),
+                           Charts = Some(charts), Padding = domain.padding, Continuations = continuations,
                        };
             } finally {
                 library.Table->atlas_destroy((material_atlas*)made);

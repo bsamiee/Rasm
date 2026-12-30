@@ -324,7 +324,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """
         planes = dict(self.planes)
 
-        def given(value: object, /) -> tuple[str, bytes | int | None]:
+        def given(value: object, /) -> tuple[str, bytes | ctypes.Structure | None]:
             match value:
                 case None:
                     return "restore", None
@@ -334,7 +334,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     return kind, target.encode()
                 case Design():
                     planes.update(value.planes)
-                    return "design", ctypes.c_void_p.from_buffer_copy(value.handle).value
+                    return "design", value.handle.contents
                 case str() if "\n" in value:
                     return "text", value.encode()
                 case _:
@@ -342,12 +342,12 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     planes.update(supplied)
                     return "text", text
 
-        def edit(place: str, kind: str, held: bytes | int | None, /) -> Mapping[str, object]:
-            text = {"value": ctypes.cast(ctypes.c_char_p(held), ctypes.c_void_p).value, "count": len(held)} if isinstance(held, bytes) else {"value": held}
-            return {"place": place, "kind": kind, **text}
+        def edit(place: str, value: object, /) -> Mapping[str, object]:
+            kind, held = given(value)
+            return {"place": place, "kind": kind, "value": held, "count": len(held) if isinstance(held, bytes) else 0}
 
-        values = tuple((place, *given(value)) for place, value in changes.items())
-        edited = self.library.native.create("material_design_edit", "design", self.handle, edits=tuple(starmap(edit, values)), count=len(values))
+        values = tuple(starmap(edit, changes.items()))
+        edited = self.library.native.create("material_design_edit", "design", self.handle, edits=values, count=len(values))
         return edited.map(partial(self._opened, self.library, self.folder, planes))
 
     def lifted(self, place: str, /) -> Outcome[Self]:

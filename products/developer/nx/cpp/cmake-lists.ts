@@ -11,9 +11,9 @@ const TOKEN = /\s+|#?\[(?<equals>=*)\[(?:\r?\n)?(?<bracket>[\s\S]*?)\]\k<equals>
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Enclosure = { readonly conditions: readonly (readonly string[])[]; readonly definition: string | undefined };
-type Scope = { readonly folder: string; readonly binaryDir: string; readonly project: string; readonly source: string; readonly conditions: Enclosure['conditions']; readonly active: readonly string[] };
-type Unit = { readonly file: string; readonly scope: Scope; readonly commands: CMakeLists['commands'] };
+type Conditions = readonly (readonly string[])[];
+type Scope = { readonly folder: string; readonly binaryDir: string; readonly project: string; readonly source: string; readonly conditions: Conditions; readonly active: readonly string[]; readonly paths: Record.ReadonlyRecord<string, string> };
+type Unit = { readonly file: string; readonly scope: Scope; readonly member: boolean; readonly calls: readonly { readonly name: string; readonly words: readonly string[]; readonly scope: Scope }[] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,33 +27,31 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         const [, grouped] = Array.mapAccum(tokens, { depth: 0, commandStart: 0 }, ({ depth, commandStart }, { groups = {}, indices, index }) => {
             const { paren } = groups;
             const [start = index, end = index] = indices?.groups?.['bracket'] ?? indices?.groups?.['quoted'] ?? indices?.[0] ?? [];
-            const next = depth === 0 && paren === undefined ? index : commandStart;
-            const level = depth + Number(paren === '(') - Number(paren === ')');
-            const position = { depth: level, commandStart: next };
+            const position = { depth: depth + Number(paren === '(') - Number(paren === ')'), commandStart: depth === 0 && paren === undefined ? index : commandStart };
             return [position, { commandStart: position.commandStart, paren, start, end, value: this.text.slice(start, end) }] as const;
         });
         const calls = Map.groupBy(grouped, Struct.get('commandStart')).values().filter(Array.isArrayNonEmpty);
-        return Array.mapAccum(calls, { conditions: [], definition: undefined }, (outer: Enclosure, [command, ...args]) => {
+        return Array.mapAccum(calls, { frames: [], definition: undefined }, (outer: { readonly frames: readonly Conditions[]; readonly definition: string | undefined }, [command, ...args]) => {
             const name = command.value.toLowerCase();
             const argumentTokens = args.slice(1, -1);
             const words = argumentTokens.filter(({ paren }) => paren === undefined);
-            const { conditions } = outer;
-            const replace = (condition: readonly string[]) => ({ ...outer, conditions: [...conditions.slice(0, -1), condition] });
+            const { frames } = outer;
+            const branch = () => {
+                const [active = [], ...prior] = frames.at(-1) ?? [];
+                const negated = active[0] === 'NOT';
+                const symbol = negated ? active.slice(1) : active;
+                const excluded = symbol.length === 1 ? [[...(negated ? [] : ['NOT']), ...symbol]] : [];
+                return { ...outer, frames: [...frames.slice(0, -1), [name === 'else' ? [] : argumentTokens.map(Struct.get('value')), ...excluded, ...prior]] };
+            };
             const next = Match.value(name).pipe(
-                Match.when('if', () => ({ ...outer, conditions: [...conditions, argumentTokens.map(Struct.get('value'))] })),
-                Match.when('elseif', () => replace(argumentTokens.map(Struct.get('value')))),
-                Match.when('else', () => {
-                    const last = conditions.at(-1) ?? [];
-                    const negated = last[0] === 'NOT';
-                    const symbol = negated ? last.slice(1) : last;
-                    return replace(symbol.length === 1 ? [...(negated ? [] : ['NOT']), ...symbol] : []);
-                }),
-                Match.when('endif', () => ({ ...outer, conditions: conditions.slice(0, -1) })),
+                Match.when('if', () => ({ ...outer, frames: [...frames, [argumentTokens.map(Struct.get('value'))]] })),
+                Match.whenOr('elseif', 'else', branch),
+                Match.when('endif', () => ({ ...outer, frames: frames.slice(0, -1) })),
                 Match.whenOr('function', 'macro', () => ({ ...outer, definition: words[0]?.value.toLowerCase() })),
                 Match.whenOr('endfunction', 'endmacro', () => ({ ...outer, definition: undefined })),
                 Match.orElse(() => outer),
             );
-            return [next, { ...outer, name, words }] as const;
+            return [next, { conditions: frames.flat().filter(Array.isReadonlyArrayNonEmpty), definition: outer.definition, name, words }] as const;
         })[1];
     }
 
@@ -78,69 +76,74 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 const path = join(workspaceRoot, file);
                 return statSync(path, { throwIfNoEntry: false })?.isFile() === true ? new CMakeLists({ text: readFileSync(path, 'utf-8'), file }).commands : undefined;
             });
-        const expand = (listFolder: string, { folder, project, source }: Scope, paths: Record.ReadonlyRecord<string, string> = {}) => {
-            const folders = { CMAKE_SOURCE_DIR: tree, PROJECT_SOURCE_DIR: source, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: listFolder, CMAKE_CURRENT_FUNCTION_LIST_DIR: listFolder };
-            const values: Record.ReadonlyRecord<string, string> = { PROJECT_NAME: project, ...Record.map(folders, (path) => `${ROOT}/${path}`) };
-            return ({ value }: { readonly value: string }) => value.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, name: string) => values[name] ?? paths[name] ?? reference);
+        const top: Scope = { folder: tree, binaryDir: '.', project: '', source: tree, conditions: [], active: [], paths: {} };
+        const evaluate = (file: string, scope: Scope, commands: CMakeLists['commands'], visit?: (call: Unit['calls'][number]) => { readonly paths: Scope['paths']; readonly units: readonly Unit[] } | undefined) => {
+            const listFolder = posix.dirname(file);
+            const folders = { CMAKE_SOURCE_DIR: tree, PROJECT_SOURCE_DIR: scope.source, CMAKE_CURRENT_SOURCE_DIR: scope.folder, CMAKE_CURRENT_LIST_DIR: listFolder, CMAKE_CURRENT_FUNCTION_LIST_DIR: listFolder };
+            const values: Scope['paths'] = { PROJECT_NAME: scope.project, ...Record.map(folders, (path) => `${ROOT}/${path}`) };
+            const [paths, steps] = Array.mapAccum(commands, scope.paths, (current, { name, words: args, conditions }) => {
+                const words = args.map(({ value }) => value.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, key: string) => values[key] ?? current[key] ?? reference));
+                const call = { name, words, scope: { ...scope, paths: current, conditions: [...scope.conditions, ...conditions] } };
+                const nested = visit?.(call);
+                const [key = '', value = ''] = words;
+                const remaining = (name === 'set' || name === 'unset') && Record.has(current, key) ? Record.remove(current, key) : current;
+                const next = name === 'set' && words.length === 2 && conditions.length === 0 && value.startsWith(ROOT) ? { ...current, [key]: value } : remaining;
+                return [nested?.paths ?? next, { call, units: nested?.units ?? [] }] as const;
+            });
+            return { paths, calls: steps.map(Struct.get('call')), units: steps.flatMap(Struct.get('units')) };
         };
-        const top: Scope = { folder: tree, binaryDir: '.', project: '', source: tree, conditions: [], active: [] };
-        const root = expand(tree, top);
+        const statements = (commands: CMakeLists['commands']) => commands.filter(({ definition }) => definition === undefined);
+        const settings = evaluate(
+            lists,
+            top,
+            statements(read(lists) ?? []).filter(({ name }) => name === 'set' || name === 'unset' || name === 'list'),
+        );
         const pathsOf = (variable: string) =>
-            (read(lists) ?? []).flatMap(({ words }) => {
-                const [, ...paths] = Array.dropWhile(words, ({ value }) => value !== variable);
-                return paths.map((word) => CMakeLists.resolveFolder(root(word), tree));
+            settings.calls.flatMap(({ name, words }) => {
+                const [key, ...entries] = name === 'list' ? words.slice(1) : words;
+                return key === variable ? entries.map((word) => CMakeLists.resolveFolder(word, tree)) : [];
             });
         const modulePath = pathsOf('CMAKE_MODULE_PATH');
-        const follow = (file: string, outer: Scope): readonly (Unit & { readonly member: boolean })[] => {
+        const follow = (file: string, outer: Scope): { readonly paths: Scope['paths']; readonly units: readonly Unit[] } => {
             const commands = outer.active.includes(file) ? undefined : read(file);
-            const name = file === posix.join(outer.folder, CMakeLists.filename) && commands !== undefined ? CMakeLists.projectName(commands) : undefined;
-            const scope = { ...outer, ...(name !== undefined && { project: name.includes('$') ? posix.basename(outer.folder) : name, source: outer.folder }), active: [...outer.active, file] };
-            const local = expand(posix.dirname(file), scope);
-            const traverse: Record.ReadonlyRecord<string, (words: readonly string[], inside: Scope) => ReturnType<typeof follow>> = {
-                include: ([from = ''], inside) => (posix.extname(from) === '' ? modulePath.map((folder) => posix.join(folder, `${from}.cmake`)) : [CMakeLists.resolveFolder(from, scope.folder)]).flatMap((module) => follow(module, inside)),
+            const project = file === posix.join(outer.folder, CMakeLists.filename) && commands !== undefined ? CMakeLists.projectName(commands) : undefined;
+            const scope = { ...outer, ...(project !== undefined && { project: project.includes('$') ? posix.basename(outer.folder) : project, source: outer.folder }), active: [...outer.active, file] };
+            const traverse: Record.ReadonlyRecord<string, (words: readonly string[], inside: Scope) => ReturnType<typeof follow> | undefined> = {
+                include: ([from = ''], inside) => {
+                    const module = posix.extname(from) === '' ? modulePath.map((folder) => posix.join(folder, `${from}.cmake`)).find((candidate) => read(candidate) !== undefined) : CMakeLists.resolveFolder(from, scope.folder);
+                    return module === undefined ? undefined : follow(module, inside);
+                },
                 add_subdirectory: ([from = '', ...options], inside) => {
                     const subdirectory = CMakeLists.resolveFolder(from, scope.folder);
                     const folders = subdirectory.includes('$') ? globSync(posix.join(subdirectory.replaceAll(/\$\{[^\}]*\}/gv, '*'), CMakeLists.filename), { cwd: workspaceRoot }).map((each) => posix.dirname(NxWorkspace.relativize(workspaceRoot, join(workspaceRoot, each)))) : [subdirectory];
-                    return folders.flatMap((folder) => follow(posix.join(folder, CMakeLists.filename), { ...inside, folder, binaryDir: posix.join(scope.binaryDir, options.find((word) => word !== 'EXCLUDE_FROM_ALL' && word !== 'SYSTEM') ?? posix.relative(scope.folder, folder)) }));
+                    const binary = options.find((word) => word !== 'EXCLUDE_FROM_ALL' && word !== 'SYSTEM');
+                    return { paths: inside.paths, units: folders.flatMap((folder) => follow(posix.join(folder, CMakeLists.filename), { ...inside, folder, binaryDir: posix.join(scope.binaryDir, binary ?? posix.relative(scope.folder, folder)) }).units) };
                 },
             };
-            const nested = (commands ?? []).flatMap(({ name: command, words, conditions, definition }) => {
-                const visit = definition === undefined ? traverse[command] : undefined;
-                const inside = { ...scope, conditions: [...scope.conditions, ...conditions] };
-                return visit?.(words.map(local), inside) ?? [];
-            });
-            return commands === undefined ? [] : [{ file, scope, commands, member: name !== undefined }, ...nested];
+            const { paths, calls, units } = evaluate(file, scope, statements(commands ?? []), (call) => traverse[call.name]?.(call.words, call.scope));
+            return { paths, units: commands === undefined ? [] : [{ file, scope, calls, member: project !== undefined }, ...units] };
         };
-        const units = follow(lists, top);
-        const shared = pathsOf('CMAKE_PROJECT_INCLUDE').flatMap((file) => follow(file, top));
+        const { paths, units } = follow(lists, top);
+        const shared = pathsOf('CMAKE_PROJECT_INCLUDE').flatMap((file) => follow(file, { ...top, paths }).units);
         const reached = [...units, ...shared];
         const functions = new Map(
-            reached.flatMap(({ file, commands }) => {
+            [...parsed].flatMap(([file, commands = []]) => {
                 const groups = Map.groupBy(commands, Struct.get('definition'));
-                const parameters = Record.fromEntries(commands.filter(({ name }) => name === 'function' || name === 'macro').map(({ words: [declared, ...rest] }) => [declared?.value.toLowerCase() ?? '', rest.map(Struct.get('value'))]));
-                return [...groups].flatMap(([name, body]) => (name === undefined ? [] : [[name, { file, commands: body, parameters: parameters[name] ?? [] }] as const]));
+                return statements(commands).flatMap(({ name, words: [declared, ...rest] }) => {
+                    const key = declared?.value.toLowerCase();
+                    return (name === 'function' || name === 'macro') && key !== undefined ? [[key, { file, commands: groups.get(key) ?? [], parameters: rest.map(Struct.get('value')) }] as const] : [];
+                });
             }),
         );
-        const perform = (
-            { file, scope, commands }: Unit,
-            active: readonly string[] = [],
-            inherited: Record.ReadonlyRecord<string, string> = {},
-        ): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions']; readonly callers: readonly string[] }[] => {
-            const [, calls] = Array.mapAccum(commands, inherited, (paths, { name, words: args, conditions }) => {
-                const words = args.map(expand(posix.dirname(file), scope, paths));
-                const [key = '', value = ''] = words;
-                const remaining = (name === 'set' || name === 'unset') && Record.has(paths, key) ? Record.remove(paths, key) : paths;
-                const next = name === 'set' && words.length === 2 && conditions.length === 0 && value.startsWith(ROOT) ? { ...paths, [key]: value } : remaining;
+        const perform = (file: string, calls: Unit['calls'], callers: readonly string[] = []): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Conditions; readonly callers: readonly string[] }[] =>
+            calls.flatMap(({ name, words, scope }) => {
                 const [called = '', ...given] = name === 'cmake_language' ? words.slice(words.indexOf('CALL') + 1) : [name, ...words];
                 const command = called.toLowerCase();
-                const body = active.includes(command) ? undefined : functions.get(command);
-                const enclosed = [...scope.conditions, ...conditions];
-                const nested = body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, command], { ...paths, ...Record.fromEntries(Array.zip(body.parameters, given)) });
-                return [next, [{ file, name, words, folder: scope.folder, conditions: enclosed, callers: active }, ...nested]] as const;
+                const body = callers.includes(command) ? undefined : functions.get(command);
+                const nested = body === undefined ? [] : perform(body.file, evaluate(body.file, { ...scope, paths: { ...scope.paths, ...Record.fromEntries(Array.zip(body.parameters, given)) } }, body.commands).calls, [...callers, command]);
+                return [{ file, name, words, folder: scope.folder, conditions: scope.conditions, callers }, ...nested];
             });
-            return calls.flat();
-        };
-        const calls = (visitedUnits: typeof units) => visitedUnits.flatMap((unit) => perform({ ...unit, commands: unit.commands.filter(({ definition }) => definition === undefined) }));
+        const calls = (visited: readonly Unit[]) => visited.flatMap((unit) => perform(unit.file, unit.calls));
         const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binaryDir, project, conditions, active } }) => ({ root: folder, binaryDir, name: project, file, conditions, enclosingRoots: active.slice(0, -1).map((each) => posix.dirname(each)) }));
         return { calls: calls(units), projectIncludeCalls: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), shared: reached.filter(({ scope }) => scope.folder === tree).map(Struct.get('file')), modulePath };
     }

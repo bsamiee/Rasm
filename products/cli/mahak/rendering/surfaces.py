@@ -20,7 +20,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_o
 from rasm.rasters.files.buffers import reduced
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import MeshPlacement, MeshScene, MeshShape, Openness, Rain
-from rasm.textures.materials.illumination import LampResponse
+from rasm.textures.materials.library import LampResponse
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Atlas, Program, Raster, Supply, Tile
@@ -119,11 +119,7 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
         shifted = [xyz_to_oklab(color(region.pitch, 64, shift * region.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
-    create_raster, response = (
-        (partial(evaluator.raster, pace=_EVAL_PACE), evaluator.library.native.functions["material_lamp_response"])
-        if isinstance(evaluator, Program)
-        else (evaluator.raster, evaluator.image.shading_lamp_response)
-    )
+    create_raster, response = (partial(evaluator.raster, pace=_EVAL_PACE), evaluator.library.lamp_response) if isinstance(evaluator, Program) else (evaluator.raster, evaluator.lamp_response)
     match evaluator, first.form:
         case Program(), Form.OBJECT:
             body, face_raster = _object_surface(evaluator, region, up)
@@ -178,7 +174,7 @@ def _object_surface(program: Program, region: SurfaceRegion, up: tuple[float, fl
     across = region.size[0]
     body = specimen_mesh(across, region.frames[0].thickness)
     chart = body.write_uv_layer("object", ((0.0, across), (0.0, across)), separate_back=True)
-    library = program.library.native.files[0].with_name("rasm-meshes")
+    library = program.library.native.base.with_name("rasm-meshes")
     (mesh,) = unwrap(MeshShape.of((UnwrappedMesh.of(body.mesh, chart),), library=library))
     scene = unwrap(MeshScene.of((MeshPlacement(mesh),)))
     rain, radii = unwrap(scene.drainage(Rain(up=up))), program.radii

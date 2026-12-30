@@ -259,7 +259,7 @@ Shared libraries serve runtimes outside C++ and Swift, which load one file:
 - Components bring the packages they link publicly, and a consumer of the library needs none of them installed
 - Compose a library of one `OBJECT` target where its suites or other libraries link the same units
 - Both material libraries link `rasm-meshes-objects` privately. A host that calls `mesh_` functions links `rasm-meshes` directly. Only mesh records cross the material interface
-- Shared libraries of one project publish the same headers, as they share one `interface_digest.h`
+- Shared libraries of one project share one `interface_digest.h`. It covers the union of their public C headers, including operations that only one library exports
 - Each looks for the shared libraries it links beside itself, installed or copied from the build. Put them in one folder
 
 ## [04]-[SETTINGS]
@@ -323,12 +323,13 @@ Options of every target:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
 - In lint and fix presets, folder-based suites and benchmarks compile as object libraries. Their private header checks inherit the same compiler options without linking test executables or their shader libraries. Other presets build the executables and discover the tests
-- An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hxx` takes Objective-C++ in a target with `.mm` units and C++ in others
+- An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hxx` takes Objective-C++ in a target with Objective-C++ units or both C++ and Objective-C units, and C++ in others
+- `target_metal_host_sources` assigns C++ to the processor target’s source set. The same `.mm` files compile as Objective-C++ in the Metal target. Both compile the original sources with the target’s diagnostics
 - `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
 - Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
 - Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
-- Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
+- Clang-tidy reads the nearest configuration for each source. The Metal declarations inherit the root rules and use the SDK’s capitalization. CMake includes the native configurations in the cache key
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
 Triplets:
@@ -347,16 +348,17 @@ Clang tooling:
 - `nx check--cpp-clangd rasm -- <path>` reports the first diagnostics publication per selected C-family file, including notices, hints and related locations. Omit the path for workspace scope
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
-- `.clangd` reads `.cache/.build/cmake/lint` for C++ libraries and tests, .NET fixture headers and CLI rendering units. The links under `libs/swift/graphics/NativeHeaders/include` use the same commands as their targets in `libs/cpp`
+- `.clangd` reads `.cache/.build/cmake/lint` for C++ libraries, package clients, tests and .NET fixture headers. Links under `libs/swift/graphics/NativeHeaders/include` use the same commands as their targets in `libs/cpp`
 - `database_headers` writes a compile command for each `.h` and `.hxx` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` reads files owned by Swift targets with `/usr/bin/clang` and their headers as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
+- The lint and fix presets budget one concurrent compiler and clang-tidy process pair per 4 GiB of host memory, rounding up. `ANALYSIS_MEMORY_MIB` sets that estimate. A configured `CMAKE_JOB_POOL_COMPILE` takes precedence. `CMAKE_BUILD_PARALLEL_LEVEL` can further limit the whole build. Ordinary builds keep Ninja’s scheduling.
 - VS Code uses the workspace CMake and leaves configuration to setup and Nx. clangd indexes the original headers, skips CMake’s generated header verification units and runs background indexing at low priority. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read
 - The shading suites and kernels share their input layouts in `probes.h` and `fields/noise_inputs.h`. CMake verifies both headers as C2y and publishes their compilation commands to clangd
 - The processor's Metal headers compile as C++. Their selectors and enum cases follow Apple's spelling. Pixel formats, data types and texture types keep the SDK's `NSUInteger` width, including values outside the named subset
-- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
+- The Metal compiler reads the shaders. C++ suites compile the output of `lower.sed`. Mahak supplies the sheets in a generated translation unit. The `rasm-mahak-print` CMake target gives clangd and clang-tidy the renderer and its `print.hxx` contract
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads the definitions of vcpkg, Catch2 and each list file of the tree declaring a function or macro, and formats their keyword arguments
 
@@ -509,7 +511,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 `test_package` installs a package with the packages it depends on, moves the result and reads it from a project that knows nothing of this workspace:
 - `find_package` finds the target, and one file per language includes every installed header
 - Shared libraries export the functions their own C headers declare and no other. Headers in `linked_headers` stay out of the comparison
-- `CLIENT` names a program the project builds against the package and runs, a `.c` one as C and as C++. A `.cmake` client adds targets of its own
+- `CLIENT` names a program the project builds against the package and runs. A `.c` entry point builds as both C and C++. Additional sources keep their own languages in both builds. A `.cmake` client adds targets of its own
 - On macOS the client loads each library the package installs, and no image from outside the package and the system
 - `FRAMEWORKS` and `NEEDED` name frameworks the client links
 - `RUNTIME` names targets whose link options reach a host application, which can then supply images
@@ -530,7 +532,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 - `install(PACKAGE_INFO)` refuses generator expressions, so Swift consumers of an installed shared library name the folder of its module map
 - Package suites compare Mach-O exports with the functions declared in installed C headers
 - Projects with a shared library generate `interface_digest.h`, declaring `<library>_interface_digest`, and a `.digest` file beside each library
-- The interface digest starts from the `.h` files a library publishes, components included, and follows local includes
+- The interface digest starts from the `.h` files the project’s shared libraries publish, components included, and follows local includes
 - It takes the first 64 bits of SHA-256 over a sorted list of relative paths and content hashes
 - Shared libraries take Mach-O versions from `PROJECT_VERSION`
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack

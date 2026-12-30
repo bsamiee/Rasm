@@ -83,7 +83,7 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
         supplies(request, imaging_extremum_role_table, "table", tabled))
         .transform([&] {
             Plan plan{request, imaging_extremum_role_extreme};
-            const auto any = plan.picture(scheduling_format_any);
+            const auto any = plan.picture();
             const auto picture = plan.required(imaging_extremum_role_picture, any);
             const auto finished = as_role(imaging_extremum_role_extreme, any);
             const auto under_table = [&] {

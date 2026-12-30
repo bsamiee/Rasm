@@ -1,7 +1,6 @@
 #include "stars.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,7 +15,6 @@
 #include "graphics/effects/particles/visits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
-#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/visits.hxx"
 
 namespace graphics::effects {
@@ -53,26 +51,17 @@ auto drawable(const effect_star_field& field, std::uint32_t width, std::uint32_t
 
 auto planned(const effect_star_field_scene& scene, const scheduling_request& request) -> std::expected<scheduling::Plan, scheduling_refusal> {
     constexpr Population_controls controls{.elements = "field.stars.spacing", .clusters = "field.clusters.spacing", .members = "field.clusters.gain"};
-    const Canvas<effect_star_field_role_picture, effect_star_field_role_scene, effect_star_field_role_followed> canvas{.canvas = scene.canvas, .request = request};
-    constexpr auto stars = offsetof(effect_star_field, stars);
-    constexpr auto clusters = offsetof(effect_star_field, clusters);
-    constexpr auto spread = offsetof(effect_star_field, spread);
-    constexpr std::array tables{
-        Effect_table{.role = effect_star_field_role_sites, .offset = stars + offsetof(shading_scatter_settings, sites)},
-        Effect_table{.role = effect_star_field_role_stream, .offset = stars + offsetof(shading_scatter_settings, stream)},
-        Effect_table{.role = effect_star_field_role_cluster_sites, .offset = clusters + offsetof(shading_scatter_settings, sites)},
-        Effect_table{.role = effect_star_field_role_cluster_stream, .offset = clusters + offsetof(shading_scatter_settings, stream)},
-        Effect_table{.role = effect_star_field_role_instrument, .offset = spread + offsetof(effect_star_spread, instrument)},
-        Effect_table{.role = effect_star_field_role_reach, .offset = spread + offsetof(effect_star_spread, reach)}
-    };
-    auto asked = with_tables(scene.field, tables, request);
+    Canvas<effect_star_field_role_picture, effect_star_field_role_scene, effect_star_field_role_followed> canvas{.canvas = scene.canvas, .request = request};
+    auto asked = canvas.with_tables(scene.field,
+        {{.role = effect_star_field_role_sites, .offset = offsetof(effect_star_field, stars.sites)},
+            {.role = effect_star_field_role_stream, .offset = offsetof(effect_star_field, stars.stream)},
+            {.role = effect_star_field_role_cluster_sites, .offset = offsetof(effect_star_field, clusters.sites)},
+            {.role = effect_star_field_role_cluster_stream, .offset = offsetof(effect_star_field, clusters.stream)},
+            {.role = effect_star_field_role_instrument, .offset = offsetof(effect_star_field, spread.instrument)},
+            {.role = effect_star_field_role_reach, .offset = offsetof(effect_star_field, spread.reach)}});
     asked.crowding = canvas.follows(offsetof(effect_star_field, stars.density)) ? 0.0F : scene.field.crowding;
     return canvas.fits(std::size_t{scene.field.colors} + scene.field.gas_colors).and_then([&] { return drawable(asked, canvas.whole.x, canvas.whole.y, controls); }).transform([&] {
-        return canvas.drawn(effect_backing_black,
-            {.kernels = {.even = "effect_star_field", .varied = "effect_star_field_varied"},
-                .record = scheduling::Record{scene.field},
-                .tables = tables,
-                .weight = static_cast<float>(std::max(scene.field.stars.levels, 1U))});
+        return canvas.drawn(effect_backing_black, "effect_star_field", "effect_star_field_varied", scheduling::Record{scene.field}, static_cast<float>(std::max(scene.field.stars.levels, 1U)));
     });
 }
 

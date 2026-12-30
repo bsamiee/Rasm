@@ -63,25 +63,25 @@ auto units_of(const Domain& domain, const material_outline& outline) -> imaging_
 
 auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& outline) -> Placement_maps {
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
-    const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(id<MTLTexture>{outline.mask}, 0U, 1U, channels), "the mask has no view of its channel"); });
+    const id<MTLTexture> mask = recorder.storing().kept([&] { return scheduling::required(levels_of(id<MTLTexture>{outline.mask}, 0U, 1U, channels), "the mask has no view of its channel"); });
     auto covered = domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations);
     covered.emplace(imaging_region_role_values, mask);
     const auto found =
         recorder.run<imaging_regions_plan>(units_of(domain, outline), domain.extent.grid(), covered, {imaging_region_role_numbers, imaging_region_role_regions, imaging_region_role_distances});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(imaging_region);
-    const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
+    const id<MTLBuffer> rows = recorder.storing().room<material_set_unit>(capacity);
     const bool rolled = domain.bounds.positions != nullptr;
     recorder.enqueue(
         {.kernel = {.name = "material_region_units"},
-            .grid = MTLSizeMake(capacity, 1U, 1U),
+            .grid = {.width = capacity, .height = 1U, .depth = 1U},
             .arguments = {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 1U, .value = scheduling::bytes(rolled ? 1U : 0U)}, {.slot = 3U, .value = Range{.buffer = rows}}}});
     return {
         .distances = found.texture(imaging_region_role_distances),
         .units = found.texture(imaging_region_role_numbers),
         .rows = rows,
         .regions = rolled ? regions : nil,
-        .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}),
+        .stock = recorder.storing().copy(std::span{&outline.stock, 1UZ}),
     };
 }
 
@@ -346,10 +346,11 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
 auto place(Recorder& recorder, const Domain& domain, const Environment& environment) -> Placement_maps {
     const auto drawn = [&](const material_outline& outline) {
         return environment.outlines == nil ? map_mask(recorder, domain, outline)
-                                           : Placement_maps{.rows = environment.units, .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
+                                           : Placement_maps{.rows = environment.units, .stock = recorder.storing().copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
     };
     const auto risen = [&](id<MTLTexture> normals) {
-        return recorder.run<imaging_relief_plan>(rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {imaging_relief_role_heights})
+        return recorder
+            .run<imaging_relief_plan>(rising(domain, normals, environment), {.width = normals.width, .height = normals.height, .depth = 1U}, shaded_by(domain, normals), {imaging_relief_role_heights})
             .texture(imaging_relief_role_heights);
     };
     auto maps = environment.outline.transform(drawn).value_or(Placement_maps{});
@@ -374,7 +375,7 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
     };
     const auto risen = [&](id<MTLTexture> normals) {
         return Recorder::footprint<imaging_relief_plan>(
-            rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {}, {imaging_relief_role_heights});
+            rising(domain, normals, environment), {.width = normals.width, .height = normals.height, .depth = 1U}, shaded_by(domain, normals), {}, {imaging_relief_role_heights});
     };
     const Held_bytes given{.kept = environment.borrows ? 0.0 : static_cast<double>(environment.outlines.length + environment.units.length)};
     return given.beside(environment.outlines == nil ? environment.outline.transform(drawn).value_or(Held_bytes{}) : Held_bytes{})

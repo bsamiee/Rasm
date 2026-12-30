@@ -8,7 +8,6 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <optional>
 
 #include "counters.hxx"
@@ -85,17 +84,19 @@ extern "C" {
 static auto changed(std::optional<std::uint64_t> began, void* const taken, std::size_t released, const void* const caller) noexcept -> void {
     std::ranges::for_each(began, [=](std::uint64_t open) noexcept {
         const bench::Saved_errno saved;
-        bench::record(open, {.taken = malloc_usable_size(taken), .released = released}, taken == nullptr ? bench::Call_stack{} : stack_from(std::bit_cast<std::uintptr_t>(caller)));
+        const auto stack = taken == nullptr ? bench::Call_stack{} : stack_from(std::bit_cast<std::uintptr_t>(caller));
+        bench::record(open, {.taken = taken != nullptr ? malloc_usable_size(taken) : 0UZ, .released = released}, stack);
     });
 }
 
 static auto allocated(void* const block [[clang::lifetimebound]], const void* const caller) noexcept -> void* {
-    changed(interval(), block, 0U, caller);
+    changed(block != nullptr ? interval() : std::nullopt, block, 0U, caller);
     return block;
 }
 
 static auto release(void* const block) noexcept -> void {
-    changed(interval(), nullptr, malloc_usable_size(block), nullptr);
+    const auto began = block != nullptr ? interval() : std::nullopt;
+    changed(began, nullptr, began ? malloc_usable_size(block) : 0UZ, nullptr);
     system_free(block);
 }
 }
@@ -129,6 +130,7 @@ auto counted_aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> 
 }
 
 auto counted_posix_memalign(void** const block, std::size_t alignment, std::size_t size) noexcept -> int {
+    const bench::Saved_errno saved;
     const bool valid = alignment >= sizeof(void*) && std::has_single_bit(alignment);
     auto* const made = valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
     std::ranges::fill_n(block, made != nullptr ? 1 : 0, made);
@@ -137,9 +139,10 @@ auto counted_posix_memalign(void** const block, std::size_t alignment, std::size
 
 auto counted_realloc(void* const block, std::size_t size) noexcept -> void* {
     const auto began = interval();
-    const auto held = malloc_usable_size(block);
+    const auto held = began && block != nullptr ? malloc_usable_size(block) : 0UZ;
     auto* const made = system_realloc(block, size);
-    changed(began, made, made != nullptr || size == 0U ? held : 0U, __builtin_return_address(0));
+    const auto released = made != nullptr || size == 0U ? held : 0UZ;
+    changed(made != nullptr || released != 0U ? began : std::nullopt, made, released, __builtin_return_address(0));
     return made;
 }
 

@@ -4,14 +4,9 @@
 #include "graphics/shading/primitives.h"
 #include "structure_tensor.h"
 #ifndef __METAL_VERSION__
-#include <algorithm>
 #include <cstdint>
-#include <initializer_list>
-#include <ranges>
-#include <utility>
-#include <vector>
+#include <optional>
 
-#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #endif
@@ -42,55 +37,17 @@ static_assert(sizeof(Structure_level) == 20U && alignof(Structure_level) == 4U);
 
 namespace graphics::imaging {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Form_guide {
-    scheduling::Resource picture;
-    Structure_source source{Structure_source::picture};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto form(scheduling::Plan& plan,
-    std::initializer_list<Form_guide> guides,
+auto form(scheduling::Plan& plan,
+    scheduling::Resource picture,
     const scheduling_resource& content,
     const imaging_structure& structure,
-    scheduling::Resource outlines = scheduling::Resource::none) -> scheduling::Resource {
-    const auto levels = halvings(scheduling::plane(content.format, content.extent[0], content.extent[1]));
-    const auto count = static_cast<std::uint32_t>(levels.size());
-    const auto staged = [&](const char* function, std::uint32_t level, const scheduling_resource& output, std::vector<scheduling::Resource> read) {
-        const Structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
-        return plan.run({.function = function}, output, {.resources = std::move(read), .records = {scheduling::Record{record}}});
-    };
-    const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
-    const auto* const leading = std::ranges::find_if(guides, shown);
-    return std::ranges::fold_left(guides | std::views::filter(shown) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource under, const Form_guide& guide) {
-        const auto first =
-            plan.run({.function = "imaging_structure_tensor"}, levels.front(), {.resources = {guide.picture, outlines}, .constants = {scheduling::constant(structure_constant_source, guide.source)}});
-        const auto gather = [&](std::uint32_t level, scheduling::Resource finer) { return staged("imaging_structure_gather", level, levels[level], {finer, outlines}); };
-        const auto join = [&](std::uint32_t level, scheduling::Resource fine, scheduling::Resource coarse) {
-            const auto ends = level == 0U;
-            return staged("imaging_structure_spread", level, ends && &guide == leading ? content : levels[level], {fine, coarse, outlines, ends ? under : scheduling::Resource::none});
-        };
-        return spread_levels(first, count, count, gather, join).front().joined;
-    });
-}
+    scheduling::Resource outlines = scheduling::Resource::none,
+    std::optional<std::uint32_t> guides = {}) -> scheduling::Resource;
 
-inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guides, const scheduling_resource& content, float deviation) -> scheduling::Resource {
-    return form(plan, guides, content, imaging_structure{.deviation = deviation, .faint = imaging_structure_faint});
-}
-
-inline auto guided(scheduling::Plan& plan, std::uint32_t guides, scheduling::Resource picture, const scheduling_resource& content, const imaging_structure& structure, scheduling::Resource outlines)
-    -> scheduling::Resource {
-    const auto supplied = [&](imaging_guide guide) { return plan.supplied(guides + guide, scheduling::plane(scheduling_format_any, content.extent[0], content.extent[1])); };
-    return form(plan,
-        {{.picture = supplied(imaging_guide_strokes), .source = Structure_source::vectors},
-            {.picture = supplied(imaging_guide_positions), .source = Structure_source::positions},
-            {.picture = supplied(imaging_guide_normals)},
-            {.picture = picture}},
-        content,
-        structure,
-        outlines);
+inline auto form(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, float deviation) -> scheduling::Resource {
+    return form(plan, picture, content, imaging_structure{.deviation = deviation, .faint = imaging_structure_faint});
 }
 
 }

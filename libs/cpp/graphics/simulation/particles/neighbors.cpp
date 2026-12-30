@@ -44,8 +44,8 @@ auto planned(const simulation_neighbors& neighbors, const scheduling_request& re
         .transform([&](double cells) {
             Plan plan{request, simulation_neighbors_role_order};
             const scheduling_index index{.capacity = capacity, .buckets = static_cast<std::uint32_t>(cells)};
-            const auto count = plan.supplied(simulation_neighbors_role_count, buffer(sizeof(std::uint32_t)));
-            const auto points = plan.supplied(simulation_neighbors_role_points, buffer((std::uint64_t{capacity - 1U} * grid.stride + std::min(grid.stride, axes)) * sizeof(float)));
+            const auto count = plan.supplied(simulation_neighbors_role_count, buffer<std::uint32_t>());
+            const auto points = plan.supplied(simulation_neighbors_role_points, buffer<float>(std::uint64_t{capacity - 1U} * grid.stride + std::min(grid.stride, axes)));
             const auto placed = plan.run(scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = "simulation_neighbors_cells", .cut = scheduling_axis_flags_x}),
                 scheduling::pairs(capacity),
                 scheduling::counting({.resources = {points}, .records = {Record{grid}}}, capacity, count));

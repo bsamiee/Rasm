@@ -11,6 +11,7 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
+from rasm.bindings.errors import NativeReason
 from rasm.bindings.library import Handle, NativeLibrary, Progress
 from rasm.bindings.metal import Buffer, Queue, Texture
 from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, present, Reason
@@ -105,13 +106,15 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         """Creates an empty stream or restores the resources returned by `stream_resources`."""
 
         def created(objects: tuple[tuple[StreamResource, Texture | Buffer], ...], /) -> Outcome[Stream]:
-            handle, row = self.take("graphics_stream_create"), self.records.structure("graphics_kept")
+            handle = self.take("graphics_stream_create")
             if handle is None:
-                return Error(Fault.of(Reason.FAILED, "stream", "Memory ran out"))
+                return Error(Fault.of(NativeReason.OUT_OF_MEMORY, "stream"))
+            stream = Stream(native=handle)
+            if not objects:
+                return Ok(stream)
+            row = self.records.structure("graphics_kept")
             rows = (row(object=held.native, bytes=part.values.nbytes if isinstance(held, Buffer) else 0, identity=part.identity, pair=part.pair, role=part.role) for part, held in objects)
-            with self.pool():
-                self.functions["graphics_stream_kept_write"](handle, (row * len(objects))(*rows), len(objects))
-            return Ok(Stream(native=handle))
+            return self.call("graphics_stream_kept_write", "stream", handle, (row * len(objects))(*rows), len(objects)).map(lambda _: stream)
 
         def uploaded(part: StreamResource, /) -> Outcome[tuple[StreamResource, Texture | Buffer]]:
             held: Outcome[Texture | Buffer] = self.queue.upload_rows(part.values) if part.values.ndim == 1 else self.queue.upload(part.values, layered=part.layered)

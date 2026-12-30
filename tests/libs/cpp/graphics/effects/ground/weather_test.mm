@@ -13,6 +13,7 @@
 #include "graphics/effects/ground/weather.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/weather.h"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 
 namespace effects {

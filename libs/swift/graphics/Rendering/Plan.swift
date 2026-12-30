@@ -204,6 +204,16 @@ extension Pass {
             }
         }
 
+        @unsafe package init<Record, Role: RawRepresentable<UInt32> & Hashable>(
+            _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
+            size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil, library: Library? = nil,
+            reaching: [any MTLResource] = [], record: @escaping @Sendable (RecordArena) -> Record
+        ) {
+            self.init(size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: library, reaching: reaching) { request, storage, bytes, refusal in
+                RecordArena.with { arena in withUnsafePointer(to: record(arena)) { record in unsafe planner(record, request, storage, bytes, refusal) } }
+            }
+        }
+
         private func requested(keeping pairs: UInt64) -> scheduling_request {
             scheduling_request(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
         }
@@ -242,14 +252,16 @@ final class VolumePages: Sendable {
         let tile = device.sparseTileSize(textureType: texture.textureType, pixelFormat: texture.pixelFormat, sampleCount: texture.sampleCount, sparsePageSize: pageSize)
         var rows: [MTL4UpdateSparseTextureMappingOperation] = []
         let count = regions.withUnsafeBufferPointer { boxes in
-            withUnsafeMutablePointer(to: &rows) { output in
-                unsafe scheduling_tiles(
-                    boxes.baseAddress.unsafelyUnwrapped, boxes.count, tile.width, tile.height, tile.depth,
-                    { context, x, y, z, width, offset in
-                        let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x, y, z, width, 1, 1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
-                        unsafe context.assumingMemoryBound(to: [MTL4UpdateSparseTextureMappingOperation].self).pointee.append(row)
-                    }, output)
-            }
+            unsafe boxes.baseAddress.map { first in
+                withUnsafeMutablePointer(to: &rows) { output in
+                    unsafe scheduling_tiles(
+                        first, boxes.count, tile.width, tile.height, tile.depth,
+                        { context, x, y, z, width, offset in
+                            let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x, y, z, width, 1, 1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
+                            unsafe context.assumingMemoryBound(to: [MTL4UpdateSparseTextureMappingOperation].self).pointee.append(row)
+                        }, output)
+                }
+            } ?? 0
         }
         operations = Mutex(rows)
         let pages = MTLHeapDescriptor()

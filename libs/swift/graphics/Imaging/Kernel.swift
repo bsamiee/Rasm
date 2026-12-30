@@ -66,15 +66,6 @@ extension RawRepresentable<UInt32> where Self: Hashable {
     }
 }
 
-extension MTLTexture {
-    var rgba32FloatTexels: [SIMD4<Float>] {
-        unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
-            unsafe getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-            count = width * height
-        }
-    }
-}
-
 extension MTLDevice {
     func texture(
         width: Int, height: Int, format: MTLPixelFormat = .rgba32Float, storage: MTLStorageMode = .private, usage: MTLTextureUsage = [.shaderRead, .shaderWrite],

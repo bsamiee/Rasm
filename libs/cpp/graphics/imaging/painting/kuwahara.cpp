@@ -28,7 +28,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto picture = plan.supplied(imaging_kuwahara_role_picture);
         const auto labels = plan.supplied(imaging_kuwahara_role_labels);
         const auto numbers = plan.supplied(imaging_kuwahara_role_numbers);
-        const auto finished = plan.picture(scheduling_format_any);
+        const auto finished = plan.picture();
         const auto full = plan.picture(scheduling_format_rgba16_float);
         constexpr auto finest = 8.0F;
         const auto radius = kuwahara.radius * static_cast<float>(std::min(request.width, request.height));
@@ -37,7 +37,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto read = reduced(plan, picture, full, steps, {});
         const auto given = plan.supplied(imaging_kuwahara_role_form);
         const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));
-        const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, {{.picture = read}}, content, deviation);
+        const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, read, content, deviation);
         const bool whole = steps == 0U && kuwahara.hold == 0.0F;
         const Record record{kuwahara};
         const auto flat = plan.run(

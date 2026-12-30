@@ -447,7 +447,7 @@ extension MaterialDesign {
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, kind: .text, content: .value(value)) }
         public static func json(_ place: String, _ text: String) -> Self { Self(place: place, kind: .text, content: .text(text)) }
         public static func follow(_ place: String, _ field: String, lane: field_lane = .x, reach: field_reach = .texel, response: FieldResponse = FieldResponse()) -> Self {
-            answer(place, response, from: ["field": .string(field), "lane": .integer(Int128(lane.rawValue)), "reach": .integer(Int128(reach.rawValue))])
+            answer(place, response, from: ["field": .string(field), "lane": lane.stated, "reach": reach.stated])
         }
         public static func respond(_ place: String, _ response: FieldResponse) -> Self { answer(place, response, from: [:]) }
 

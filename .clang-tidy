@@ -287,7 +287,7 @@ CustomChecks:
           let invoke namedDecl(hasAnyName("::std::invoke", "::std::invoke_r"))
           let invoked callExpr(callee(expr(ignoringParenImpCasts(expr(anyOf(declRefExpr(to(invoke)), unresolvedLookupExpr(hasAnyDeclaration(invoke))))))), hasArgument(0, operation))
           let work anyOf(callExpr(callee(operation)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, operation)), invoked)
-          let boundary allOf(forCallable(generic), has(compoundStmt(hasDescendant(work))))
+          let boundary allOf(hasAncestor(generic), has(compoundStmt(hasDescendant(work))))
           match stmt(unless(isExpansionInSystemHeader()), anyOf(cxxTryStmt(), objcTryStmt()), unless(boundary)).bind("try")
       Diagnostic: [{ BindName: try, Message: 'Raw `try` outside a generic callable boundary combinator, wrap the throwing work through `boundary` or `contain`' }]
 
@@ -360,7 +360,8 @@ CustomChecks:
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType(unless(pointee(functionType())), unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
+          let imported cxxMethodDecl(ofClass(hasAttr("attr::ExternalSourceSymbol")))
+          let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(imported), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let text parmVarDecl(hasAttr("attr::LifetimeBound"), hasType(pointsTo(qualType(isAnyCharacter(), isConstQualified()))), hasDeclContext(functionDecl(parameterCountIs(1), returns(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::basic_string_view")))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(qualType(hasDeclaration(typedefNameDecl(hasName("size_t")))))), view)))
@@ -370,7 +371,8 @@ CustomChecks:
           let operation qualType(anyOf(hasCanonicalType(templateTypeParmType()), references(qualType(hasCanonicalType(templateTypeParmType())))))
           let interface qualType(hasCanonicalType(pointerType(pointee(qualType(anyOf(qualType(builtinType()), qualType(pointerType()), hasDeclaration(namedDecl(matchesName("^::[^:]+$"), unless(isExpansionInSystemHeader())))))))))
           let handed parmVarDecl(hasType(interface), hasDeclContext(functionDecl(hasParent(functionTemplateDecl()), isNoThrow(), hasAnyParameter(hasType(operation)))))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(text), unless(lifted), unless(handed)).bind("parameter")
+          let conversion parmVarDecl(isAtPosition(0), hasAttr("attr::LifetimeBound"), hasType(pointsTo(templateTypeParmType())), hasDeclContext(functionDecl(returns(autoType()), hasBody(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(callExpr(hasArgument(0, callExpr(argumentCountIs(1))))))))))))
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(text), unless(lifted), unless(handed), unless(conversion)).bind("parameter")
           let foreign returns(hasCanonicalType(pointerType(pointee(hasDeclaration(cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace())))))))
           let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasType(referenceType())))))
           let owned ignoringParenImpCasts(expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(parameter)), callExpr(callee(functionDecl(hasName("::std::addressof"))), hasArgument(0, parameter)), cxxMemberCallExpr(callee(cxxMethodDecl(hasName("release"), ofClass(hasName("::std::unique_ptr"))))))))
@@ -451,7 +453,7 @@ CustomChecks:
       Diagnostic: [{ BindName: alias, Message: 'This declaration gives an existing value a second name, read the original declaration directly' }]
     - Name: variable-name
       Query: |-
-          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(hasAttr("attr::ExternalSourceSymbol"), unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
+          let imported varDecl(isExternC(), hasExternalFormalLinkage(), anyOf(hasAttr("attr::ExternalSourceSymbol"), allOf(unless(isDefinition()), anyOf(unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))))
           match varDecl(hasGlobalStorage(), unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(imported), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("variable")
       Diagnostic: [{ BindName: variable, Message: 'Variable name off `snake_case`, rename it in `snake_case`' }]
 

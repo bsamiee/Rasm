@@ -9,8 +9,11 @@ find_package(magic_enum CONFIG REQUIRED GLOBAL)
 
 add_library(rasm-test-materials STATIC appearance.cpp library.mm photograph.mm references.cpp)
 set_source_files_properties(library.hxx PROPERTIES LANGUAGE OBJCXX)
-target_sources(rasm-test-materials PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hxx library.hxx photograph.hxx references.hxx)
-target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-test-metal-compute PRIVATE rasm-outcomes glaze::glaze)
+target_sources(
+    rasm-test-materials
+    PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES answers.hxx appearance.hxx library.hxx photograph.hxx references.hxx
+)
+target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-outcomes rasm-test-metal-compute PRIVATE glaze::glaze)
 target_compile_definitions(
     rasm-test-materials
     PRIVATE "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\""

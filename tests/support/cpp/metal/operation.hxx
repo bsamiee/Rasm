@@ -21,9 +21,9 @@
 #include <utility>
 #include <vector>
 
+#include "bindings.hxx"
 #include "buffer.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 
@@ -31,24 +31,8 @@ namespace test::metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Supplied {
-    std::uint32_t role{};
-    id<MTLResource> _Nonnull object;
-};
-
 template <typename Planner, typename Record>
 concept Plans = std::is_invocable_r_v<std::size_t, Planner, const Record*, const scheduling_request*, void*, std::size_t, scheduling_refusal*>;
-
-struct Answer {
-    scheduling_status status{};
-    NSError* _Nullable error;
-};
-
-auto answered(auto call, auto&&... stated) -> Answer {
-    void* error = nullptr;
-    const auto status = std::invoke(call, std::forward<decltype(stated)>(stated)..., &error);
-    return {.status = status, .error = (__bridge_transfer NSError*)error};
-}
 
 auto done(auto call, auto&&... stated) -> void {
     const auto [status, error] = answered(call, std::forward<decltype(stated)>(stated)...);
@@ -106,13 +90,7 @@ struct Operation_stage {
 
     auto solid(std::array<float, 4> color) const -> id<MTLTexture> _Nonnull { return solid(size, color); }
 
-    static auto each_pixel(const auto& pixels, std::uint32_t width, auto visit) -> void {
-        std::ranges::for_each(std::views::enumerate(pixels), [&](const auto& sample) {
-            const auto& [index, texel] = sample;
-            const auto at = static_cast<std::uint32_t>(index);
-            std::invoke(visit, at % width, at / width, texel);
-        });
-    }
+    static auto each_pixel(const auto& pixels, std::uint32_t width, auto visit, std::uint32_t margin = 0U) -> void { each_texel(pixels, width, std::move(visit), margin); }
 
     auto each_pixel(const auto& pixels, auto visit) const -> void {
         REQUIRE(std::ranges::size(pixels) == size.pixels());
@@ -138,31 +116,19 @@ struct Operation_stage {
 
     // --- [RUNS]
 
+    auto start_stream() -> graphics_stream& {
+        stream.reset(graphics_stream_create());
+        REQUIRE(stream != nullptr);
+        return *stream;
+    }
+
     template <typename Record>
     auto run(Plans<Record> auto planner, const Record& record, std::span<const Supplied> results, std::span<const Supplied> supplied, std::span<const id<MTLResource>> reached = {}) const -> void {
-        const auto bits = [](std::span<const Supplied> given) static {
-            return std::ranges::fold_left(given, std::uint64_t{}, [](std::uint64_t held, const Supplied& next) static { return held | graphics::scheduling::role_mask(next.role); });
-        };
-        const auto given = std::views::concat(supplied, results);
-        std::vector<graphics_resource> resources(std::ranges::max(given | std::views::transform(&Supplied::role)) + 1U);
-        std::ranges::for_each(given, [&](const Supplied& next) { resources[next.role].object = next.object; });
-
-        const std::pair asked{planner, &record};
+        const Request<decltype(planner), const Record&> asked{planner, record};
         const graphics_operation operation{
-            .planner = [](const void* held, const scheduling_request* request, void* _Nullable storage, std::size_t room, scheduling_refusal* _Nullable refusal) static -> std::size_t {
-                const auto& [plan, stated] = *static_cast<decltype(&asked)>(held);
-                return std::invoke(plan, stated, request, storage, room, refusal);
-            },
-            .record = &asked,
-            .shaders = shaders.get(),
-            .request = {.width = size.width, .height = size.height, .held = bits(supplied), .wanted = bits(results)},
-            .resources = resources.data(),
-            .resource_count = resources.size(),
-            .reached = reached.data(),
-            .reached_count = reached.size(),
-            .stream = stream.get()
+            .planner = decltype(asked)::planner, .record = &asked, .shaders = shaders.get(), .reached = reached.data(), .reached_count = reached.size(), .stream = stream.get()
         };
-        done(graphics_session_run, session.get(), &operation, 1UZ, nullptr);
+        with_bindings(operation, size, supplied, results, [&](const graphics_operation& bound) { done(graphics_session_run, session.get(), &bound, 1UZ, nullptr); });
     }
 
     template <typename Record, typename Inputs = std::initializer_list<Supplied>, typename Resources = std::initializer_list<id<MTLResource>>>

@@ -365,7 +365,8 @@ internal sealed unsafe class NativeScene : IDisposable {
                     return (MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Count, cancelled, &made, error), (nint)made);
                 }, nameof(MaterialScene), made => new NativeScene(library, made))), cancellation);
         });
-        return programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))();
+        return Fault.Unless(programs.ForAll(static program => program.Library is MetalMaterials), MaterialReason.Invalid, nameof(MaterialProgram))
+            .Bind(_ => programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))());
     }
 
     internal (Vector3 Least, Vector3 Most) Bounds => _native.Retained(static address => {
@@ -380,7 +381,11 @@ internal sealed unsafe class NativeScene : IDisposable {
             lens.kind is shading_camera_projection.orthographic ? new LensProjection.Orthographic(extent, window) : new LensProjection.Rectilinear(extent, window), None), DepthRange.Of(view.depth)));
     }
 
-    internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));
+    internal uint Samples(IMTLTexture radiance) => _native.Retained(address => {
+        uint samples = MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle);
+        GC.KeepAlive(radiance);
+        return samples;
+    });
 
     internal Fin<uint> Render(ScenePicture picture, material_picture stated, material_shot[] shots, bool drawn, uint samples, NativeLighting lighting, WorkPace pace, CancellationToken stop)
         => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {

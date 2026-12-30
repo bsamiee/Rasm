@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "graphics/imaging/potentials/gradients.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 

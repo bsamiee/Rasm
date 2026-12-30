@@ -146,6 +146,7 @@ pub(crate) struct Member {
     pub(crate) last_workspace: Option<String>,
     pub(crate) thread_mib_per_second: Option<u32>,
     pub(crate) cpu_steal_percent: Option<u8>,
+    pub(crate) out_of_memory: bool,
     pub(crate) leases: Vec<Lease>,
     pub(crate) bringing_up: Option<BringingUp>,
     pub(crate) sync: MirrorState,

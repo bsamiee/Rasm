@@ -1,7 +1,5 @@
 #include "graphics/scheduling/queue.h"
 
-#include <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -39,6 +37,8 @@
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
+#include "metal/objects.hxx"
+#include "plans.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -87,11 +87,6 @@ auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
     return {static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), static_cast<std::uint32_t>(size.depth)};
 }
 
-auto group_of(const Pass& pass, std::optional<const emulation::Kernel&> kernel) -> std::array<std::uint32_t, 3U> {
-    const auto stated = pass.group.transform(counts_of).value_or(std::array{pass.unit == scheduling_unit_simdgroups ? emulation::Bindings{}.lanes : 1U, 1U, 1U});
-    return kernel && kernel->group[0] != 0U ? kernel->group : stated;
-}
-
 auto dispatched_counts(const Pass& pass) -> std::array<std::uint32_t, 3U> {
     auto grid = counts_of(pass.grid);
     std::ranges::for_each(pass.counted, [&](const Range& counted) {
@@ -101,26 +96,17 @@ auto dispatched_counts(const Pass& pass) -> std::array<std::uint32_t, 3U> {
     return grid;
 }
 
-auto grid_of(const Pass& pass, std::array<std::uint32_t, 3U> counts, const std::array<std::uint32_t, 3U>& group) -> std::array<std::uint32_t, 3U> {
-    std::ranges::transform(counts, group, counts.begin(), [&](std::uint32_t count, std::uint32_t threads) { return pass.unit == scheduling_unit_threads ? count : count * threads; });
-    return counts;
-}
-
 auto work_of(const Pass& pass, const std::array<std::uint32_t, 3>& grid) -> double { return std::ranges::fold_left(grid, pass.weight > 0.0 ? pass.weight : 1.0, std::multiplies<double>{}); }
 
 auto passes_of(std::span<const Step> steps) {
-    return steps | std::views::transform([](const Step& step [[clang::lifetimebound]]) static {
-        return step.visit<std::optional<const Pass&>>(Overloaded{
-            [](const Pass& pass [[clang::lifetimebound]]) static -> const Pass& { return pass; },
-            [](const One_of<Fill, Copy, Command, Framework, Mapping, Drawing> auto&) static { return std::nullopt; }
-        });
-    }) | std::views::join;
+    return steps | std::views::transform([](const Step& step [[clang::lifetimebound]]) static { return data::outcomes::alternative<Pass>(step); }) | std::views::join;
 }
 
 auto bound(const Pass& pass, const emulation::Kernel& kernel, const std::array<std::uint32_t, 3>& counts, std::vector<Argument>& arguments) -> std::expected<emulation::Bindings, Failure> {
     emulation::Bindings bindings{};
-    bindings.group = group_of(pass, kernel);
-    bindings.grid = grid_of(pass, counts, bindings.group);
+    const auto size = dispatch_size(pass.unit, counts, pass.group.transform(counts_of), kernel);
+    bindings.group = size.group;
+    bindings.grid = size.grid;
     bindings.origin = counts_of(pass.origin);
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
@@ -313,8 +299,8 @@ auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, F
     const auto add = [&](Demand held, const Pass& pass) {
         const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
         const auto work = [&] {
-            const auto group = group_of(pass, state_->named(pass.kernel.name));
-            return work_of(pass, grid_of(pass, dispatched_counts(pass), group));
+            const auto size = dispatch_size(pass.unit, dispatched_counts(pass), pass.group.transform(counts_of), state_->named(pass.kernel.name));
+            return work_of(pass, size.grid);
         };
         const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work()) : 0.0;
         held.seconds += seconds;
@@ -437,7 +423,17 @@ auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable seco
 
 auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions) -> std::expected<id<MTLTexture>, Failure> {
     const auto type = shape.texture_type();
-    const auto slices = type == MTLTextureType3D ? shape.extent.depth : type == MTLTextureType2DArray ? shape.slices : 1UZ;
+    const auto slices = [&] {
+        switch (type) {
+        case MTLTextureType1D:
+        case MTLTextureType2D:
+            return 1UZ;
+        case MTLTextureType2DArray:
+            return shape.slices;
+        case MTLTextureType3D:
+            return shape.extent.depth;
+        }
+    }();
     const auto made = [&](const emulation::Texel_layout& layout) -> std::expected<id<MTLTexture>, Failure> {
         const emulation::Raster_shape raster{
             .scalar = layout.scalar,

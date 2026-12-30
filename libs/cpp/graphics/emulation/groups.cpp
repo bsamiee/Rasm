@@ -61,21 +61,23 @@ public:
     Group(const std::uint32_t most, const std::uint32_t lanes)
         : lanes_(most), width_(std::clamp(lanes, 1U, most_lanes)) {}
 
-    auto placed(const std::uint32_t index) -> std::optional<Lane&> { return data::outcomes::at(std::span{lanes_}.first(count_), index); }
+    auto placed(const std::uint32_t index) [[clang::lifetimebound]] -> std::optional<Lane&> { return data::outcomes::at(active_, index); }
 
     auto whole() const -> bool { return whole_; }
 
-    auto open(const std::uint32_t count) -> void {
-        count_ = std::min<std::size_t>(count, lanes_.size());
-        running_ = count_;
-        std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(count_)), [&](const std::uint32_t index) {
+    auto open(const std::uint32_t requested) -> void {
+        active_ = std::span{lanes_}.first(std::min<std::size_t>(requested, lanes_.size()));
+        const auto count = static_cast<std::uint32_t>(active_.size());
+        running_ = active_.size();
+        std::ranges::for_each(std::views::indices(count), [&](const std::uint32_t index) {
+            auto& lane = active_[index];
             const std::uint32_t simdgroup = index / width_;
-            lanes_[index].state = State::running;
-            lanes_[index].place = {
+            lane.state = State::running;
+            lane.place = {
                 .index = index,
                 .count = count,
                 .simdgroup = simdgroup,
-                .simdgroups = (count + width_ - 1U) / width_,
+                .simdgroups = 1U + (count - 1U) / width_,
                 .lane = index % width_,
                 .lanes = std::min(width_, count - (simdgroup * width_)),
             };
@@ -131,21 +133,18 @@ private:
 
     auto settle(const Lane& own) -> void {
         --running_;
-        const auto all = std::span{lanes_}.first(count_);
-        const auto beside = all.subspan(std::size_t{own.place.simdgroup} * width_, own.place.lanes);
-        const auto waiting = std::views::transform([](Lane& lane [[clang::lifetimebound]]) static -> std::optional<Lane&> {
-            return lane.state == State::waiting ? std::optional<Lane&>{lane} : std::nullopt;
-        }) | std::views::join;
-        const auto local = [](const Lane& lane) static { return lane.at.scope != emulation_scope_threadgroup; };
+        const auto beside = active_.subspan(std::size_t{own.place.simdgroup} * width_, own.place.lanes);
         const auto ready = std::ranges::contains(beside, State::running, &Lane::state) ? std::span<Lane>{} : beside;
-        std::ranges::for_each(ready | waiting | std::views::filter(local), [&](const Lane& lane) { join(beside, lane); });
-        const auto barrier = running_ == 0UZ ? all : std::span<Lane>{};
-        std::ranges::for_each(barrier | waiting, [&](Lane& lane) { release(lane, 0U); });
-        whole_ = whole_ && (barrier.empty() || running_ == 0UZ || running_ == count_);
+        const auto local = [&](std::size_t index) { return ready[index].state == State::waiting && ready[index].at.scope != emulation_scope_threadgroup; };
+        std::ranges::for_each(std::views::indices(ready.size()) | std::views::filter(local), [&](std::size_t index) { join(beside, ready[index]); });
+        const auto barrier = running_ == 0UZ ? active_ : std::span<Lane>{};
+        const auto waiting = [&](std::size_t index) { return barrier[index].state == State::waiting; };
+        std::ranges::for_each(std::views::indices(barrier.size()) | std::views::filter(waiting), [&](std::size_t index) { release(barrier[index], 0U); });
+        whole_ = whole_ && (barrier.empty() || running_ == 0UZ || running_ == barrier.size());
     }
 
     std::vector<Lane> lanes_;
-    std::size_t count_ = 0U;
+    std::span<Lane> active_{};
     std::size_t running_ = 0U;
     std::uint32_t width_;
     bool whole_ = true;

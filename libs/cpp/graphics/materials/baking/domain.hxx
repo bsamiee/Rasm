@@ -1,9 +1,7 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -21,6 +19,7 @@
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/bake.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "region.h"
@@ -44,7 +43,7 @@ struct Texels {
 
     constexpr auto longest() const -> std::int64_t { return std::max(x, y); }
 
-    auto grid() const -> MTLSize { return MTLSizeMake(static_cast<std::size_t>(x), static_cast<std::size_t>(y), 1U); }
+    auto grid() const -> MTLSize { return {.width = static_cast<std::size_t>(x), .height = static_cast<std::size_t>(y), .depth = 1U}; }
 
     constexpr auto operator==(const Texels&) const -> bool = default;
 
@@ -105,7 +104,7 @@ struct Host_object {
     std::uint32_t instance{};
     std::uint32_t face{};
 
-    auto operator==(const Host_object&) const -> bool = default;
+    auto operator<=>(const Host_object&) const = default;
 };
 
 struct Domain {

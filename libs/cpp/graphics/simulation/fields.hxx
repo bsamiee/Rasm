@@ -15,9 +15,12 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "domain.h"
 #include "fields.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/control.h"
@@ -47,7 +50,7 @@ public:
 
     template <typename Stated>
     auto list(const Stated& stated) -> Stated {
-        const auto held = rows(data::outcomes::borrowed(stated.first, stated.count));
+        const auto held = rows(data::outcomes::borrowed(stated));
         return {.first = held.data(), .count = static_cast<std::uint32_t>(held.size())};
     }
 
@@ -151,9 +154,24 @@ class Bound_pictures {
 public:
     Bound_pictures(scheduling::Plan& plan, std::uint32_t role, std::vector<field_picture_slot> known);
 
-    auto handles(const Rows& rows, std::size_t record) const -> std::vector<scheduling::Handle>;
+    template <typename... Records>
+    auto reads(std::vector<scheduling::Resource> resources, const Records&... records) const -> scheduling::Reads {
+        constexpr std::array fields{std::same_as<Records, Rows>...};
+        constexpr auto index = static_cast<std::size_t>(std::ranges::find(fields, true) - fields.begin());
+        const auto& rows = records...[index];
+        const data::outcomes::Overloaded record{
+            [](const Rows& held) static { return held.bytes.empty() ? scheduling::Record{simulation_row{}} : scheduling::Record{held.bytes}; },
+            [](const auto& value) static { return scheduling::Record{value}; }
+        };
+        scheduling::Reads made{.resources = std::move(resources), .constants = {scheduling::constant(simulation_constant_followed, rows.follows ? 1U : 0U)}, .handles = handles(rows, index)};
+        made.records.reserve(sizeof...(Records));
+        (made.records.push_back(record(records)), ...);
+        return made;
+    }
 
 private:
+    auto handles(const Rows& rows, std::size_t record) const -> std::vector<scheduling::Handle>;
+
     std::vector<field_picture_slot> known_;
     std::vector<scheduling::Resource> bound_{};
 };
@@ -166,8 +184,6 @@ struct Field_moment {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto refusal_of(scheduling::Control_name fields, const field_lowered& lowered) -> scheduling_refusal;
-
-auto content_of(const field_picture_slot& slot) -> scheduling_resource;
 
 auto pictures_in(const Rows& rows, std::vector<field_picture_slot> known = {}) -> std::vector<field_picture_slot>;
 

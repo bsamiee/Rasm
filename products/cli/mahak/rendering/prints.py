@@ -22,7 +22,7 @@ from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files.images import read_file
 from rasm.rasters.lettering import Cartouches
 from rasm.records.faults import combined, completed, Fault, keyed, named, Outcome, Reason
-from rasm.records.fields import Finite, Name, Positive
+from rasm.records.fields import Finite, Identifier, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
 
@@ -98,7 +98,7 @@ class PrintDesign(msgspec.Struct, frozen=True, kw_only=True):
 
 class _Plate(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):
     file: Name
-    role: Name = "picture"
+    role: Identifier = "picture"
     width: Positive | None = None
     corner: tuple[Finite, Finite] | None = None
     cartouches: Cartouches | None = None
@@ -131,7 +131,7 @@ class _Sheet(msgspec.Struct, frozen=True, kw_only=True):
         pictures = ", ".join(f'{{imaging_print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
         strokes = ", ".join(f"imaging_warp_stroke_sheet{at}_stroke{index}" for index in range(len(self.strokes)))
         placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
-        return f"{{.proof = &{_PROOF}_sheet{at}, .pictures = {{{pictures}}}, .strokes = {{{strokes}}}, {placed}}}"
+        return f"{{.proof = {_PROOF}_sheet{at}, .pictures = {{{pictures}}}, .strokes = {{{strokes}}}, {placed}}}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -143,24 +143,28 @@ def _impression(design: PrintDesign, source: PressSource, subject: str, /) -> Ou
     except (ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, subject, error))
 
-    def emit_presets() -> Outcome[str]:
+    def emit_presets() -> Outcome[bytes]:
         with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
             header, out = Path(scratch, "design.h"), Path(scratch, "looks.h")
             header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n#include "graphics/imaging/warping/strokes.h"\n')
             strokes = {f"sheet{at}_stroke{index}": stroke for at, sheet in enumerate(held) for index, stroke in enumerate(sheet.strokes)}
             header.with_suffix(".json").write_bytes(msgspec.json.encode({_PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}, "imaging_warp_stroke": strokes}))
-            return source.listing(out, header).map(lambda stated: re.sub(r"^#(?:pragma|include) .*\n", "", stated.decode(), flags=re.MULTILINE))
+            return source.listing(out, header).map(lambda stated: re.sub(rb"^#(?:pragma|include) .*\n", b"", stated.partition(b"\n#define ")[0], flags=re.MULTILINE))
 
     def load_image(picture: _Plate, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
         return design.lookup.locate(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
 
-    def drawing(stated: str, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
-        planes = tuple(tuple(plane for _, plane in pictures) for pictures in read)
-        rows = ", ".join(sheet.c_initializer(at, own) for at, (sheet, own) in enumerate(zip(held, planes, strict=True)))
-        files = {
+    def drawing(stated: bytes, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
+        sheets = tuple(zip(held, (tuple(plane for _, plane in pictures) for pictures in read), strict=True))
+        rows = ", ".join(sheet.c_initializer(at, own) for at, (sheet, own) in enumerate(sheets))
+        units = {
             **source.files,
-            **{f"{picture.role}{at}": plane.tobytes() for at, (sheet, own) in enumerate(zip(held, planes, strict=True)) for picture, plane in zip(sheet.pictures, own, strict=True)},
-            "job.h": f"{stated}const Print_sheet sheets[] = {{{rows}}};\n".encode(),
+            "edition.cpp": b'#include "print.hxx"\n' + stated + f"\nnamespace printing {{\nconst Sheet edition[] = {{{rows}}};\nconst std::span<const Sheet> sheets{{edition}};\n}}\n".encode(),
+        }
+        files = {
+            **units,
+            "units.txt": "".join(f"{name}\n" for name in sorted(units) if name.endswith((".cpp", ".metal"))).encode(),
+            **{f"{picture.role}{at}": plane.tobytes() for at, (sheet, own) in enumerate(sheets) for picture, plane in zip(sheet.pictures, own, strict=True)},
         }
         name, pictures = content_hash(Drawing, files).hex(), ", ".join(dict.fromkeys(label for own in read for label, _ in own))
         origin = Provenance(
@@ -174,7 +178,11 @@ def _impression(design: PrintDesign, source: PressSource, subject: str, /) -> Ou
         return Drawing(name=name, provenance=origin, files=files, bounds=held[-1].size)
 
     pictures = completed(completed(map(load_image, sheet.pictures)) for sheet in held)
-    return combined(emit_presets(), pictures).map(drawing)
+    try:
+        presets = emit_presets()
+    except OSError as error:
+        return Error(Fault.of(Reason.UNWRITABLE, source.folder, error))
+    return combined(presets, pictures).map(drawing)
 
 
 def _sheets(stages: Sequence[Mapping[str, object]], before: tuple[_Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[_Sheet, ...]:

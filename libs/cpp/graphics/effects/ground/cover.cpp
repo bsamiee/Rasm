@@ -154,7 +154,7 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
         const auto held_depth = plan.supplied(effect_ground_cover_role_depth);
         const bool tested = held_depth != Resource::none;
         const auto depth = tested ? held_depth : plan.scratch(plan.picture(scheduling_format_depth32_float));
-        const auto picture = plan.result(effect_ground_cover_role_picture, plan.picture(scheduling_format_any));
+        const auto picture = plan.result(effect_ground_cover_role_picture, plan.picture());
         const auto patches = scene.cover.density > 0.0F ? frame.across * frame.down : 0U;
         std::ranges::for_each(std::views::indices((patches + patches_at_once - 1U) / patches_at_once), [&](std::uint32_t index) {
             auto part = frame;

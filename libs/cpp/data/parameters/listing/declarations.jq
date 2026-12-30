@@ -190,7 +190,7 @@ def interface($book; $prefixes; $roots): ($book.functions | with_entries(select(
           layout($book.records[$record].fields | to_entries[] | .key as $index | .value | .notes.record[0]? as $states
               | {name, offset: ((if $book.scalars[$record] != null then "\($index) * sizeof(\(.type))" else "offsetof(\($record), \(.name))" end) | measure)}
                 + (if $table != null then {kind: "function"} + ($functions["\($table)\(.name)"] // error("no declaration for \($table)\(.name)"))
-                   else {kind: "field", type, pointer, count: (.count // 1)} + (if $states == null then {} elif $kinds[$states] != null then {kinds: $states} else {record: $states} end) end)) end;
+                   else ({kind: "field", type, pointer, count: (.count // 1), counts: .notes.counts[0]} | present) + (if $states == null then {} elif $kinds[$states] != null then {kinds: $states} else {record: $states} end) end)) end;
       ([$functions[] | (.result, .parameters[]) | .type] + $roots + [$kinds[] | keys[]] | unique | until(reached - . == []; . + reached | unique)) as $reached
     | if $prefixes == [] then {} else {interface: {
         digest: $book.digest,

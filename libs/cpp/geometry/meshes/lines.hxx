@@ -11,7 +11,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -24,7 +23,7 @@ namespace geometry::meshes {
 
 struct Piece {
     mesh_segment segment{};
-    std::array<Eigen::Vector3f, 2> facings;
+    std::array<Eigen::Vector3f, 2> facings{Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()};
 };
 
 struct Nearest {
@@ -44,9 +43,6 @@ struct Lines {
     auto near(const Eigen::Vector3f& point, float reach, const std::invocable<const Nearest&, float> auto& visit) const -> void {
         each_near(*tree, point, reach, [&](std::uint32_t, std::uint32_t segment, float radius) { return std::invoke(visit, from(segment, point), radius); });
     }
-
-    auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach, std::uint32_t guess) const -> std::optional<Nearest>;
-    auto place(const Nearest& found) const -> Eigen::Vector3f;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,8 +1,6 @@
 #include "geometry_kernel.hxx"
 
-#include <algorithm>
 #include <expected>
-#include <optional>
 
 #include "background.h"
 
@@ -24,11 +22,8 @@ auto Geometry_kernel::open() -> std::expected<Geometry_kernel, int> {
 }
 
 auto Geometry_kernel::release() noexcept -> void {
-    const auto end = [] static noexcept {
-        const int status = TL_End();
-        return status == 0 ? std::nullopt : std::optional{status};
-    };
-    std::ranges::for_each(end(), [](int) static noexcept { __builtin_verbose_trap("Rhino geometry kernel", "TL_End failed"); });
+    const auto finish = TL_End() == 0 ? +[] static noexcept {} : +[] static noexcept { __builtin_verbose_trap("Rhino geometry kernel", "TL_End failed"); };
+    finish();
 }
 
 }

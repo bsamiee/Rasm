@@ -12,8 +12,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
-#else
-#include <stddef.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,7 +92,7 @@ inline auto material_setting::on(const material_place& place, const packed_float
     switch (quantity) {
     case material_setting_quantity_light: {
         const auto year = annual();
-        const float daylight_year = 2.95e9F;
+        constexpr float daylight_year = 2.95e9F;
         const float summer = shading_climate_light_on(shading_climate_light_in(year, 1.0F), normal);
         const float winter = shading_climate_light_on(shading_climate_light_in(year, -1.0F), normal);
         const float whole = summer + winter;
@@ -110,7 +108,7 @@ inline auto material_setting::on(const material_place& place, const packed_float
     case material_setting_quantity_rain: {
         const float days = climate.rain_days;
         const float fallen = shading_climate_rain_on(climate, normal, shading_weather_wind_height).depth * (1.0F - place.shelter);
-        return {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
+        return {fallen, days, days > 0.0F ? 1.0F - PRECISE(exp)(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
     }
     case material_setting_quantity_years:
     case material_setting_quantity_storm:
@@ -139,25 +137,15 @@ static inline packed_float4 material_setting_mean(const material_setting_quantit
     return answer;
 }
 
-#ifndef __METAL_VERSION__
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Makes the standings of a setting from its places") field_made material_setting_made(const void* _Nonnull setting, void* _Nullable bytes);
-
-[[gnu::nothrow]] MEANING("Gives the answer of a setting that is the same all over, and 0 where the face decides it: light by its relief, drying and rain on an object") uint32_t
-material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nullable inputs, size_t count, packed_float4* _Nonnull value);
-
-#ifdef __cplusplus
-}
-#endif
-
-#else
+#ifdef __METAL_VERSION__
 
 template <typename Read>
 [[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
+    struct Total {
+        float4 values;
+        float years;
+    };
+
     const device material_standing* const rows = read.rows(standings);
     const Surface_state held = read.surface(surface);
     const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
@@ -178,16 +166,16 @@ template <typename Read>
         };
         return packed_float3(normal * (metal::any(float3(place.north) != 0.0F) ? stood() : drawn()));
     };
-    const auto counted = fold(Steps<field_rows_limit>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+    const Total counted = fold(Steps<field_rows_limit>(standings.count), Total{float4(0.0F), 0.0F}, [&](const uint index, const Total sum) {
         const auto& place = rows[index].place;
         const float years = material_place_years(place.since, place.until, span);
         const auto weighed = [&] {
             const auto answer = on(place, facing(place), [&] { return rows[index].year; });
             return float4(answer) * float4(material_setting_weights(quantity, answer));
         };
-        return years > 0.0F ? metal::float2x4(sum[0] + years * weighed(), sum[1] + years) : sum;
+        return years > 0.0F ? Total{sum.values + years * weighed(), sum.years + years} : sum;
     });
-    const float4 mean = safe_div(counted[0], counted[1]);
+    const float4 mean = safe_div(counted.values, float4(counted.years));
     return Field_sample(float4(material_setting_mean(quantity, packed_float4(mean))));
 }
 

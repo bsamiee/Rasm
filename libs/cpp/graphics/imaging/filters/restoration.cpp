@@ -72,7 +72,7 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
         unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
-            const auto any = plan.picture(scheduling_format_any);
+            const auto any = plan.picture();
             const auto picture = plan.required(imaging_noise_role_picture, any);
             const auto strength = plan.supplied(imaging_noise_role_strength, plane(scheduling_format_any, 0U, 0U));
             const auto seen = noise_seen(plan, settings, picture, imaging_noise_role_profile);
@@ -89,7 +89,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
     const auto& search = settings.search;
     return within_limits(settings).transform([&] {
         Plan plan{request, imaging_defects_role_marks};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const auto light = plan.picture(scheduling_format_rgba32_float);
         const auto marks = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.required(imaging_defects_role_picture, any);
@@ -131,7 +131,7 @@ auto planned(const imaging_antialias& edges, const scheduling_request& request) 
         const auto walked = static_cast<std::uint16_t>(std::max(edges.search, 1U) + 1U);
         const auto signal = plan.run({.function = "imaging_antialias_signal"}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}, .reach = {Reach{}}});
         plan.output({.function = "imaging_antialias_picture"},
-            as_role(imaging_antialiasing_role_smooth, plan.picture(scheduling_format_any)),
+            as_role(imaging_antialiasing_role_smooth, plan.picture()),
             {.resources = {picture, signal, kept}, .records = {record}, .reach = {around(1U), around(walked), around(1U)}});
         return plan;
     });
@@ -142,7 +142,7 @@ auto planned(const imaging_antialias& edges, const scheduling_request& request) 
 auto restored(const scheduling_request& request, const scheduling_pass& pass, const auto& settings, float reach) -> Plan {
     Plan plan{request, imaging_restoration_role_restored};
     plan.output(pass,
-        as_role(imaging_restoration_role_restored, plan.picture(scheduling_format_any)),
+        as_role(imaging_restoration_role_restored, plan.picture()),
         {.resources = {plan.supplied(imaging_restoration_role_picture)}, .records = {Record{settings}}, .reach = {around(texels(reach))}});
     return plan;
 }
@@ -172,7 +172,7 @@ auto planned(const imaging_flicker_removal& flicker, const scheduling_request& r
         inside_whole(flicker, request))
         .transform([&] {
             Plan plan{request, imaging_flicker_role_restored};
-            const auto any = plan.picture(scheduling_format_any);
+            const auto any = plan.picture();
             const auto areas = standing_whole(any_size(any));
             plan.output({.function = "imaging_flicker_removed"},
                 as_role(imaging_flicker_role_restored, any),

@@ -1,33 +1,37 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <array>
+#include <cstdint>
+#endif
+
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
 
-#ifndef __METAL_VERSION__
-extern "C" {
-#endif
+namespace rhino::widgets {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { rhino_widget_path_most_planes = 32U };
+CONSTANT uint32_t path_most_planes = 32U;
 
-enum : uint32_t { rhino_widget_stroke_most_gaps = 1U << 8U };
+CONSTANT uint32_t stroke_most_gaps = 1U << 8U;
 
-enum : uint32_t { rhino_widget_inset_most_arcs = 1U << 12U };
+CONSTANT uint32_t inset_most_arcs = 1U << 12U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [SURFACES]
 
-struct rhino_widget_surface_corner {
+struct Surface_corner {
     packed_float4 clip;
     packed_float2 plane;
 };
 
-static_assert(sizeof(rhino_widget_surface_corner) == 24U && alignof(rhino_widget_surface_corner) == 4U);
+static_assert(sizeof(Surface_corner) == 24U && alignof(Surface_corner) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -40,32 +44,40 @@ struct Surface_fragment {
 
 // --- [STROKES]
 
-enum __attribute__((flag_enum)) rhino_widget_stroke_ends : uint32_t { rhino_widget_stroke_ends_joined = 0U, rhino_widget_stroke_ends_start = 1U << 0U, rhino_widget_stroke_ends_finish = 1U << 1U };
+enum class __attribute__((flag_enum)) Stroke_ends : uint8_t { joined = 0U, start = 1U << 0U, finish = 1U << 1U };
 
-struct rhino_widget_path {
+struct Path_uniforms {
+    struct Plane {
+        packed_float4 equation;
+    };
+
     packed_float4x4 projection;
     packed_float4x4 biased;
     packed_float4 radial;
     packed_float2 interval;
     uint32_t plane_count;
     uint32_t measured;
-    packed_float4 planes[rhino_widget_path_most_planes];
+#ifdef __METAL_VERSION__
+    metal::array<Plane, path_most_planes> planes;
+#else
+    std::array<Plane, path_most_planes> planes;
+#endif
 };
 
-static_assert(sizeof(rhino_widget_path) == 160U + 16U * rhino_widget_path_most_planes && alignof(rhino_widget_path) == 4U && __builtin_offsetof(rhino_widget_path, planes) == 160U);
+static_assert(sizeof(Path_uniforms) == 160U + 16U * path_most_planes && alignof(Path_uniforms) == 4U && __builtin_offsetof(Path_uniforms, planes) == 160U);
 
-struct rhino_widget_stroke_point {
+struct Stroke_point {
     simd_float4 clip;
     packed_float3 coord MEANING("Place in the gradient: along the stroke, or from the center of a radial one");
     float along MEANING("Pixels from the start of the stroke");
 };
 
-struct rhino_widget_dash_gap {
+struct Dash_gap {
     simd_float2 ends MEANING("Pixels into the pattern where the gap opens and closes");
     simd_float2 dots MEANING("1 where the dash beside that end has no length and is drawn as a dot");
 };
 
-struct rhino_widget_stroke_uniforms {
+struct Stroke_uniforms {
     simd_float4 color;
     simd_float4 halo;
     simd_float2 half_viewport MEANING("Pixels");
@@ -80,18 +92,19 @@ struct rhino_widget_stroke_uniforms {
     float turns MEANING("Times the ramp runs from place 0 to place 1");
     uint32_t stop_count;
     uint32_t count MEANING("Points bound, with one neighbor at either end");
-    rhino_widget_stroke_ends ends;
+    uint32_t ends;
     shading_texture_wrap across;
     vector_paint_kind gradient;
+    uint16_t reserved;
 };
 
-static_assert(sizeof(rhino_widget_stroke_point) == 32U && alignof(rhino_widget_stroke_point) == 16U);
-static_assert(sizeof(rhino_widget_dash_gap) == 16U && alignof(rhino_widget_dash_gap) == 8U);
-static_assert(sizeof(rhino_widget_stroke_uniforms) == 96U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 92U);
+static_assert(sizeof(Stroke_point) == 32U && alignof(Stroke_point) == 16U);
+static_assert(sizeof(Dash_gap) == 16U && alignof(Dash_gap) == 8U);
+static_assert(sizeof(Stroke_uniforms) == 96U && alignof(Stroke_uniforms) == 16U && __builtin_offsetof(Stroke_uniforms, gradient) == 92U);
 
 // --- [BURSTS]
 
-struct rhino_widget_burst_uniforms {
+struct Burst_uniforms {
     simd_float4 color;
     simd_float2 center;
     simd_float2 extent;
@@ -100,15 +113,20 @@ struct rhino_widget_burst_uniforms {
     float point_size;
     float swelling;
     float solid MEANING("Share of the radius drawn at full strength");
+#ifdef __METAL_VERSION__
+    metal::array<uint32_t, 3> reserved;
+#else
+    std::array<uint32_t, 3> reserved;
+#endif
 };
 
-static_assert(sizeof(rhino_widget_burst_uniforms) == 64U && alignof(rhino_widget_burst_uniforms) == 16U && __builtin_offsetof(rhino_widget_burst_uniforms, solid) == 48U);
+static_assert(sizeof(Burst_uniforms) == 64U && alignof(Burst_uniforms) == 16U && __builtin_offsetof(Burst_uniforms, solid) == 48U);
 
 // --- [INSETS]
 
-enum rhino_widget_inset_annotations : uint32_t { rhino_widget_inset_annotations_none, rhino_widget_inset_annotations_top_down, rhino_widget_inset_annotations_bottom_up };
+enum class Inset_annotations : uint8_t { none, top_down, bottom_up };
 
-struct rhino_widget_inset_uniforms {
+struct Inset_uniforms {
     simd_float4 rim;
     simd_float4 halo;
     simd_float4 wash;
@@ -121,11 +139,9 @@ struct rhino_widget_inset_uniforms {
     uint32_t nearest;
     uint32_t clip_count;
     shading_color_alpha alpha;
-    rhino_widget_inset_annotations annotations;
+    uint32_t annotations;
 };
 
-static_assert(sizeof(rhino_widget_inset_uniforms) == 96U && alignof(rhino_widget_inset_uniforms) == 16U && __builtin_offsetof(rhino_widget_inset_uniforms, annotations) == 92U);
+static_assert(sizeof(Inset_uniforms) == 96U && alignof(Inset_uniforms) == 16U && __builtin_offsetof(Inset_uniforms, annotations) == 92U);
 
-#ifndef __METAL_VERSION__
 }
-#endif

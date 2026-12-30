@@ -254,7 +254,8 @@ material_lighting_create(material_library* library, const material_light_sources
                          "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was") scheduling_status
 material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Sources a lighting stands at, whose lists live until its next edit") material_light_sources material_lighting_sources_read(const material_lighting* lighting);
+[[gnu::nothrow]] MEANING("Sources a lighting stands at, whose lists live until its next edit") material_light_sources material_lighting_sources_read(
+    const material_lighting* lighting __attribute__((lifetimebound)));
 
 [[gnu::nothrow]] MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them") shading_light_environment material_lighting_environment_read(
     const material_lighting* lighting,

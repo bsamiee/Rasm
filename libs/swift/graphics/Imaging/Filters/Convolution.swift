@@ -35,14 +35,12 @@ extension ImageCorrelation {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
         return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
             [joining, gain, across, down] request, storage, size, refusal in
-            records.withUnsafeBufferPointer { records in
-                weights.withUnsafeBufferPointer { weights in
-                    let correlation = unsafe imaging_correlation(
-                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining,
-                        gain: gain, across: across, down: down)
-                    return withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
-                }
+            @unsafe func plan(_ filters: UnsafePointer<imaging_correlation_filter>, _ taps: UnsafePointer<Float>) -> Int {
+                var correlation = unsafe imaging_correlation(
+                    filters: filters, filter_count: records.count, weights: taps, weight_count: weights.count, joining: joining, gain: gain, across: across, down: down)
+                return unsafe imaging_correlation_plan(&correlation, request, storage, size, refusal)
             }
+            return unsafe plan(records, weights)
         }
     }
 }

@@ -10,16 +10,16 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[fragment]] auto rhino_widget_inset_fragment(const Surface_fragment sample [[stage_in]],
+[[fragment]] auto rhino_widget_inset_fragment(const rhino::widgets::Surface_fragment sample [[stage_in]],
     const metal::texture2d<float> image [[texture(0)]],
     const metal::texture2d<float> annotations [[texture(1)]],
-    constant rhino_widget_inset_uniforms& uniforms [[buffer(0)]],
+    constant rhino::widgets::Inset_uniforms& uniforms [[buffer(0)]],
     const device uint32_t* const outline [[buffer(1)]]) -> float4 {
     const float diameter = 2.0F * uniforms.radius;
     const float rim_width = uniforms.width + 2.0F * uniforms.spread;
     const auto inset_distance = [&] {
         const float step = diameter / float(metal::numeric_limits<short>::max());
-        return Quadratic_curve::signed_distance(Steps<rhino_widget_inset_most_arcs>(uniforms.clip_count), sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
+        return Quadratic_curve::signed_distance(Steps<rhino::widgets::inset_most_arcs>(uniforms.clip_count), sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
             const auto point = [&](const uint corner) { return float2(as_type<ushort2>(outline[3U * index + corner])) * step; };
             return Quadratic_curve{point(0U), point(1U), point(2U)};
         });
@@ -46,10 +46,10 @@
         const float4 picture = uniforms.alpha == shading_color_alpha_opaque ? opaque() : straight && point_sample ? premultiply(color) : color;
         const float4 tinted = source_over(picture, uniforms.wash);
         const auto lettered = [&] {
-            const float2 direction = float2(1.0F, uniforms.annotations == rhino_widget_inset_annotations_bottom_up ? -1.0F : 1.0F);
+            const float2 direction = float2(1.0F, uniforms.annotations == uint(rhino::widgets::Inset_annotations::bottom_up) ? -1.0F : 1.0F);
             return source_over(tinted, associated(annotations, 0.5F + sample.plane * direction / diameter));
         };
-        return (uniforms.annotations != rhino_widget_inset_annotations_none ? lettered() : tinted) * fill;
+        return (uniforms.annotations != uint(rhino::widgets::Inset_annotations::none) ? lettered() : tinted) * fill;
     };
     const float4 frame = source_over(uniforms.halo * outline_coverage(edge, rim_width, aa), uniforms.rim * outline_coverage(edge, uniforms.width, aa));
     return uniforms.opacity * source_over(fill > 0.0F ? interior() : float4(0.0F), frame);

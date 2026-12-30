@@ -16,7 +16,7 @@ namespace Rasm.Materials.Metal;
 
 [SupportedOSPlatform("macos27.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
-    private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.material_interface_verify(MetalInterface.InterfaceDigest), static () => (nint)MetalInterface.material_interface_read()));
+    private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.InterfaceDigest, MetalInterface.material_interface_verify, static () => (nint)MetalInterface.material_interface_read()));
 
     private static readonly Lazy<Fin<MetalMaterials>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
 

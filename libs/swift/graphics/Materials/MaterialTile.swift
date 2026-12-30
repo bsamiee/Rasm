@@ -25,7 +25,7 @@ extension MaterialMaps {
     fileprivate static let tileRows = surface(including: highlights.flatMap { held in [held.variance, held.covariance] } + [.slope])
 
     fileprivate func tileLanes(scaling lengths: Set<Int>, by scale: Float) -> [[Float]] {
-        let planes = Dictionary(uniqueKeysWithValues: Self.rows(in: rowMask).enumerated().map { slice, row in (row, rows?.texels(slice: slice) ?? []) })
+        let planes = Dictionary(uniqueKeysWithValues: Self.rows(in: rowMask).enumerated().map { slice, row in (row, rows?.rgba32FloatTexels(slice: slice) ?? []) })
         func input(_ lane: Int) -> (samples: [SIMD4<Float>]?, component: Int, uniform: Float) {
             let (row, component) = lane.quotientAndRemainder(dividingBy: SIMD4<Float>.scalarCount)
             return (planes[row], component, uniform.float(at: lane))

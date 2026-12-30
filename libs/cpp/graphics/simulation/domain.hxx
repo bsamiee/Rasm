@@ -18,6 +18,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/numerics/fourier.h"
 
 namespace graphics::simulation {
 
@@ -38,12 +39,11 @@ struct Fourier_grid {
     std::uint32_t length{1U};
     std::uint32_t rows{1U};
     std::uint32_t planes{1U};
-    std::uint32_t radix{16U};
-    std::uint32_t samples{32U * radix};
+    std::uint32_t samples{32U * shading_fourier_radix};
 
     auto transform(scheduling::Plan& plan, scheduling::Control_name function, scheduling::Resource into, scheduling::Resource from, const scheduling::Reads& reads) const -> void {
-        const auto lanes = std::max(length / radix, 1U);
-        const auto lines = std::clamp(samples / std::max(length, radix), 1U, rows);
+        const auto lanes = std::max(length / shading_fourier_radix, 1U);
+        const auto lines = std::clamp(samples / std::max(length, shading_fourier_radix), 1U, rows);
         const auto cut = planes > 1U ? static_cast<scheduling_axis_flags>(scheduling_axis_flags_y | scheduling_axis_flags_z) : scheduling_axis_flags_y;
         const auto inplace = into == from;
         const auto target = scheduling::texture(0U, into, inplace ? scheduling_access_updated : scheduling_access_written);
@@ -85,6 +85,11 @@ auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
 
 constexpr auto grid_of(scheduling_format format, const std::array<std::uint32_t, 3>& cells, scheduling_resource_kind kind = scheduling_resource_kind_volume) -> scheduling_resource {
     return {.kind = kind, .format = format, .extent = {cells[0], cells[1], cells[2]}};
+}
+
+auto inputs_of(scheduling::Plan& plan, const std::array<std::uint32_t, 3>& cells, std::convertible_to<std::uint32_t> auto... roles) {
+    const auto grid = grid_of(scheduling_format_any, cells);
+    return std::array{plan.supplied(roles, grid)...};
 }
 
 auto run(scheduling::Plan& plan,

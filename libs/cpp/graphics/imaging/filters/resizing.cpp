@@ -101,7 +101,7 @@ auto planned(const imaging_resizing& resizing, const scheduling_request& request
         .transform([&] {
             Plan plan{request, imaging_resizing_role_resized};
             const auto picture = plan.required(imaging_resizing_role_picture, plane(scheduling_format_any, resizing.columns, resizing.rows));
-            plan.deliver(imaging_resizing_role_resized, resized(plan, picture, resizing, as_role(imaging_resizing_role_resized, plan.picture(scheduling_format_any))));
+            plan.deliver(imaging_resizing_role_resized, resized(plan, picture, resizing, as_role(imaging_resizing_role_resized, plan.picture())));
             return plan;
         });
 }

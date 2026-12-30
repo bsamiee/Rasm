@@ -25,14 +25,12 @@ namespace {
 class Lock {
 public:
     auto lock() noexcept -> void {
-        constexpr auto repeat = [](std::predicate auto busy) static {
+        constexpr auto retry = [](std::predicate auto busy, std::invocable auto wait) static noexcept {
             while (busy()) {
+                wait();
             }
         };
-        repeat([this] noexcept {
-            held_.wait(true, std::memory_order_relaxed);
-            return held_.test_and_set(std::memory_order_acquire);
-        });
+        retry([this] noexcept { return held_.test_and_set(std::memory_order_acquire); }, [this] noexcept { held_.wait(true, std::memory_order_relaxed); });
     }
 
     auto unlock() noexcept -> void {
@@ -45,6 +43,8 @@ private:
 };
 
 struct Heap {
+    static constexpr std::size_t attributed_slots = 8192UZ;
+
     Lock lock{};
     std::atomic<std::uint64_t> interval{};
     std::uint64_t opened{};
@@ -55,23 +55,21 @@ struct Heap {
     std::int64_t live{};
     std::int64_t base{};
     std::int64_t peak{};
-    std::array<Allocation_site, 8192> sites{};
+    std::array<Allocation_site, attributed_slots + 1UZ> sites{};
 
     auto admitted(std::uint64_t requested) noexcept [[clang::lifetimebound]] -> std::optional<Heap&> {
         return interval.load(std::memory_order_relaxed) == requested ? std::optional<Heap&>{*this} : std::nullopt;
     }
 
-    auto site_of(const Call_stack& stack) noexcept [[clang::lifetimebound]] -> Allocation_site& {
+    auto attributed_site(const Call_stack& stack) noexcept [[clang::lifetimebound]] -> Allocation_site& {
         constexpr std::size_t probes = 64U;
-        auto& unattributed = sites.back();
-        const auto attributed = std::span{sites}.first(sites.size() - 1U);
+        constexpr std::size_t mask = attributed_slots - 1U;
         const auto bytes_of_stack = std::as_bytes(std::span{stack});
         const auto first = XXH3_64bits(bytes_of_stack.data(), bytes_of_stack.size());
-        const auto slots = std::views::indices(probes) | std::views::transform([=](std::size_t probe) -> Allocation_site& { return attributed[(first + probe) % attributed.size()]; });
-        const auto found = std::ranges::find_if(slots, [&](const Allocation_site& site) { return site.count == 0U || site.stack == stack; });
-        const bool named = stack.front() != nullptr && found != slots.end();
-        auto& site = named ? *found : unattributed;
-        site.stack = named ? stack : Call_stack{};
+        const auto slots = std::views::indices(probes) | std::views::transform([this, first](std::size_t probe) noexcept -> Allocation_site& { return sites[(first + probe) & mask]; });
+        const auto found = std::ranges::find_if(slots, [&stack](const Allocation_site& site) noexcept { return site.count == 0U || site.stack == stack; });
+        auto& site = found != slots.end() ? *found : sites.back();
+        site.stack = found != slots.end() ? stack : Call_stack{};
         return site;
     }
 };
@@ -93,13 +91,13 @@ auto open_interval() noexcept -> std::optional<std::uint64_t> {
 auto record(std::uint64_t interval, Heap_change change, const Call_stack& stack) noexcept -> void {
     const std::scoped_lock held{heap().lock};
     std::ranges::for_each(heap().admitted(interval), [&](Heap& open) noexcept {
-        const std::uint64_t allocations = change.taken != 0U ? 1U : 0U;
         open.unsized += change.sized ? 0U : 1U;
-        open.count += allocations;
         open.bytes += change.taken;
         open.live += static_cast<std::int64_t>(change.taken) - static_cast<std::int64_t>(change.released);
         open.peak = std::max(open.peak, open.live - open.base);
-        auto& site = open.site_of(stack);
+        const auto allocations = change.taken != 0U ? 1U : 0U;
+        open.count += allocations;
+        auto& site = stack.front() != nullptr && allocations != 0U ? open.attributed_site(stack) : open.sites.back();
         site.count += allocations;
         site.bytes += change.taken;
     });

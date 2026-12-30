@@ -5,7 +5,6 @@ project(rasm-bench LANGUAGES CXX)
 find_package(benchmark CONFIG REQUIRED GLOBAL)
 find_package(cpptrace CONFIG REQUIRED GLOBAL)
 find_package(glaze CONFIG REQUIRED GLOBAL)
-find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(xxHash CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -14,7 +13,7 @@ find_package(xxHash CONFIG REQUIRED GLOBAL)
 
 add_library(rasm-bench STATIC runner.cpp)
 target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES counters.hxx heap.hxx host.hxx PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES metric.hxx results.hxx runner.hxx)
-target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE cpptrace::cpptrace glaze::glaze magic_enum::magic_enum xxHash::xxhash)
+target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE cpptrace::cpptrace glaze::glaze xxHash::xxhash)
 if(APPLE)
     target_sources(rasm-bench PRIVATE host_apple.mm)
     target_frameworks(rasm-bench PRIVATE CoreFoundation Foundation IOKit)

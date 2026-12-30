@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <expected>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
@@ -15,6 +14,7 @@
 #include "catalog.hxx"
 #include "design.h"
 #include "graphics/scheduling/errors.hxx"
+#include "library.h"
 #include "records.hxx"
 
 #pragma clang assume_nonnull begin
@@ -66,12 +66,11 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
 }
 
 struct material_design {
-    material_design(std::shared_ptr<const graphics::materials::Catalog> listed, std::shared_ptr<const void> compiler, graphics::materials::Document stated, graphics::materials::Built made);
+    material_design(material_library owner, graphics::materials::Document stated, graphics::materials::Built made);
 
     material_design(material_design&&) = delete;
 
-    std::shared_ptr<const graphics::materials::Catalog> catalog;
-    std::shared_ptr<const void> host;
+    material_library library;
     graphics::materials::Document document;
     std::vector<material_variant> variants;
     graphics::materials::Graph graph;

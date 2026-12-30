@@ -257,7 +257,7 @@ extension MaterialDesign {
         try RenderingError.checkCancellation()
         let arena = RecordArena()
         defer { withExtendedLifetime((self, instance, arena)) {} }
-        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
+        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.value(request.record(in: arena)))
         let walls = instance?.walls ?? []
         let edges = Int(estimate.edges)
         let zones = walls.flatMap(\.zones)
@@ -277,7 +277,7 @@ extension MaterialDesign {
         try RenderingError.checkCancellation()
         let arena = RecordArena()
         defer { withExtendedLifetime((self, instance, arena)) {} }
-        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
+        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.value(request.record(in: arena)))
         let landings = Int(material_landing.middle.rawValue) + 1
         func read(_ room: Int) throws(RenderingError) -> [material_unit_start] {
             var starts = [material_unit_start](repeating: material_unit_start(), count: room)
@@ -288,5 +288,3 @@ extension MaterialDesign {
         return try read(landings * landings)
     }
 }
-
-extension RecordArena { @unsafe fileprivate func rows<Row>(_ count: Int) -> UnsafeMutablePointer<Row> { unsafe room(count * MemoryLayout<Row>.stride).bindMemory(to: Row.self, capacity: count) } }

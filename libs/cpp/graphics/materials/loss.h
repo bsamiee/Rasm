@@ -109,7 +109,7 @@ static_assert(sizeof(material_loss_reading) == 20U && alignof(material_loss_read
 
 static_assert(sizeof(Differential) == 12U);
 
-constant bool material_has_losses [[function_constant(3)]];
+constant bool material_has_losses [[function_constant(material_losses_constant)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -25,6 +25,7 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hxx"
 #include "rhino/text.hxx"
+#include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,16 +53,7 @@ TEST_CASE("Writing logical pixel rows respects the image origin without changing
     const auto bytes = static_cast<std::size_t>(width) * pixel_size;
     const auto stride = bytes + 2UZ;
     std::vector<std::byte> storage(stride * static_cast<std::size_t>(height), std::byte{0xFF});
-    const rhino_pixels pixels{
-        .data = storage.data(),
-        .length = storage.size(),
-        .stride = stride,
-        .region = {.x = 0, .y = 0, .width = width, .height = height},
-        .format = {},
-        .pixel_size = pixel_size,
-        .bottom_up = bottom,
-        .reserved = {}
-    };
+    const rhino_pixels pixels{.data = storage.data(), .length = storage.size(), .stride = stride, .region = {.width = width, .height = height}, .pixel_size = pixel_size, .bottom_up = bottom};
     auto rows = rhino::values::rows_of(pixels);
     REQUIRE(rows.has_value());
     std::ranges::for_each(std::views::enumerate(*rows), [](auto entry) static {
@@ -81,9 +73,7 @@ TEST_CASE("A final row lends exactly when the buffer reaches its last byte", "[r
     const auto [length, expected] =
         GENERATE(table<std::size_t, std::expected<std::size_t, rhino::values::Rhino_error>>({{23UZ, std::unexpected{rhino::values::Rhino_error::out_of_range}}, {24UZ, 2UZ}}));
     std::vector<std::byte> storage(length);
-    const rhino_pixels pixels{
-        .data = storage.data(), .length = storage.size(), .stride = 12U, .region = {.x = 0, .y = 0, .width = 3, .height = 2}, .format = {}, .pixel_size = 4U, .bottom_up = true, .reserved = {}
-    };
+    const rhino_pixels pixels{.data = storage.data(), .length = storage.size(), .stride = 12U, .region = {.width = 3, .height = 2}, .pixel_size = 4U, .bottom_up = true};
     CAPTURE(length);
     CHECK(rhino::values::rows_of(pixels).transform([](const auto& rows) static { return std::ranges::size(rows); }) == expected);
 }
@@ -116,13 +106,12 @@ TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows re
 }
 
 TEST_CASE("Counted text preserves zeros and terminated arguments reject them within the stated length", "[rhino][values]") {
-    constexpr std::array<std::uint16_t, 3> units{u'a', u'\0', u'b'};
-    const rhino_text text{.units = units.data(), .count = units.size()};
+    constexpr auto text = test::nul_split_text(3UZ);
     const auto decoded = rhino::values::wide_text(text);
     REQUIRE(decoded.has_value());
-    CHECK(rhino::values::wide_view(*decoded) == std::wstring_view{L"a\0b", units.size()});
-    CHECK(rhino::values::terminated_text({.units = units.data(), .count = 1UZ}) == ON_wString{L"a"});
-    CHECK(rhino::values::terminated_text({.units = units.data(), .count = 2UZ}) == std::unexpected{rhino::values::Rhino_error::invalid});
+    CHECK(rhino::values::wide_view(*decoded) == std::wstring_view{L"a\0b", text.count});
+    CHECK(rhino::values::terminated_text(test::nul_split_text(1UZ)) == ON_wString{L"a"});
+    CHECK(rhino::values::terminated_text(test::nul_split_text(2UZ)) == std::unexpected{rhino::values::Rhino_error::invalid});
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
 }
 

@@ -1,20 +1,17 @@
 #pragma once
 
-#include "data/parameters/parameter.h"
-#include "domain.h"
-#ifndef __METAL_VERSION__
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 
 #include "data/outcomes/borrowed.hxx"
+#include "domain.h"
 #include "fields.h"
 #include "fields.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
-#endif
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #include <objc/objc.h>
@@ -29,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/overloaded.hxx"
 #include "domain.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
@@ -37,27 +35,11 @@
 #include "world.hxx"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-extern "C" {
-#endif
-
-typedef struct simulation_standing {
-    simulation_domain domain;
-    uint32_t bodies MEANING("Bodies bound beside the record");
-    float time MEANING("Time fields are read at");
-    float interval MEANING("Time over which they are averaged");
-} simulation_standing;
-
-static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
-
-#ifndef __METAL_VERSION__
-}
-
 #pragma clang assume_nonnull begin
 
 namespace graphics::simulation {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Body_cells {
     simulation_domain domain{};
@@ -76,7 +58,7 @@ struct Walls {
 
 template <typename Scene>
 auto bodies_at(const Scene& scene, Field_moment moment) -> std::expected<Rows, field_lowered> {
-    return followed(Rows{}, scene.follows, offsetof(Scene, bodies) + 1U, data::outcomes::borrowed(scene.bodies.first, scene.bodies.count), moment);
+    return followed(Rows{}, scene.follows, offsetof(Scene, bodies) + 1U, data::outcomes::borrowed(scene.bodies), moment);
 }
 
 auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictures& pictures, const Walls& walls) -> void;
@@ -99,24 +81,16 @@ inline auto bound_after(std::size_t roles, std::span<const field_picture_slot> p
     return resources;
 }
 
-inline auto refusing(const field_lowered& lowered) -> scheduling::Failure { return scheduling::refused(refusal_of("follows.fields", lowered)).error(); }
+inline constexpr data::outcomes::Overloaded refusing{
+    [](const field_lowered& lowered) static { return scheduling::refused(refusal_of("follows.fields", lowered)).error(); },
+    [](const scheduling_refusal& refusal) static { return scheduling::refused(refusal).error(); }
+};
 
 inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std::expected<field_picture, scheduling::Failure> {
     return scheduling::required(held, "the scene of this solver keeps no such quantity", scheduling::Cause::missing).transform([&](id<MTLTexture> texture) {
         volume.picture.texture = (__bridge void*)texture;
         return volume;
     });
-}
-
-inline auto growth_quantities(std::uint32_t role, Quantity height, double time) {
-    return std::array{
-        Quantity{.role = role},
-        Quantity{.role = role, .first = 1U},
-        height,
-        Quantity{.role = role, .unit = parameter_unit_second, .first = 2U},
-        Quantity{.role = role, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time), .first = 2U},
-        Quantity{.role = role, .unit = parameter_unit_meter, .first = 3U},
-    };
 }
 
 // --- [SOLVERS]
@@ -130,11 +104,16 @@ struct Given {
 
 template <auto... Lists>
 struct Grid_problem {
-    static auto held(auto scene, const simulation_fields& follows, Held_lists& lists) {
-        scene.follows = follows;
-        scene.bodies = lists.list(scene.bodies);
-        ((scene.*Lists = lists.list(scene.*Lists)), ...);
-        return scene;
+    template <typename Scene>
+    static auto captured(const auto& given) -> std::expected<Scene, scheduling::Failure> {
+        const auto lists = std::make_shared<Held_lists>();
+        return lists->followed(given.follows).transform([&](const simulation_fields& follows) {
+            auto stated = given;
+            stated.follows = follows;
+            stated.bodies = lists->list(given.bodies);
+            ((stated.*Lists = lists->list(given.*Lists)), ...);
+            return Scene{.stated = stated, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
+        });
     }
 
     static auto pictures(const auto&) -> std::span<const field_picture_slot> { return {}; }
@@ -177,10 +156,8 @@ public:
     auto domain() const -> simulation_domain { return domain_; }
 
     auto scene(const Stated& given, double frame) const -> std::expected<Scene, scheduling::Failure> {
-        const auto lists = std::make_shared<Held_lists>();
         const auto divided = scheduling::valid({{.holds = cell_ > 0.0F, .reason = "is above zero", .control = "cell"}});
-        return divided.and_then([&] { return lists->followed(given.follows); }).and_then([&](const simulation_fields& follows) {
-            Scene made{.stated = Problem::held(given, follows, *lists), .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
+        return divided.and_then([&] { return Problem::template captured<Scene>(given); }).and_then([&](Scene made) {
             made.needs.named.append_range(Problem::given(given) | std::views::filter([](const Given& row) static { return row.texture != nil; }) | std::views::transform([](const Given& row) static {
                 return Named{.allocation = row.texture, .member = row.member};
             }));
@@ -274,5 +251,3 @@ private:
 }
 
 #pragma clang assume_nonnull end
-
-#endif

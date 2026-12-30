@@ -8,7 +8,10 @@ target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-parameters)
 target_limits(${PROJECT_NAME})
 target_presets(${PROJECT_NAME})
-target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS FILES fields/members.hxx limits.hxx vectors.hxx)
+target_sources(
+    ${PROJECT_NAME}
+    PUBLIC FILE_SET HEADERS FILES fields/members.hxx fields/strokes.hxx fields/visits.hxx limits.hxx vectors.hxx
+)
 target_link_libraries(${PROJECT_NAME} PRIVATE "$<BUILD_LOCAL_INTERFACE:rasm-outcomes>")
 
 # --- [INSTALL] --------------------------------------------------------------------------

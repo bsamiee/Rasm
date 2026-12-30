@@ -11,10 +11,9 @@ namespace {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto registered(const test::Library_session& library, rhino_text name) -> rhino_status {
-    const rhino_realtime_mode mode{.id = test::new_uuid(), .name = name, .hud = rhino_realtime_hud_flags_none, .fast_draw = false, .capture_progress = false, .reserved = {}};
-    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
-    const auto status = rhino_realtime_mode_register(
-        library.ownership.get(), &mode, {.on = [](void*, const rhino_realtime_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr}, &handle);
+    const rhino_realtime_mode mode{.id = test::new_uuid(), .name = name};
+    auto handle = test::populated_handle;
+    const auto status = rhino_realtime_mode_register(library.ownership.get(), &mode, test::ignored_callbacks<rhino_realtime_callbacks>, &handle);
     CHECK(handle == rhino_handle{});
     return status;
 }
@@ -28,8 +27,7 @@ TEST_CASE("Mode names and status text refuse an embedded NUL Rhino would cut", "
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
     CHECK(registered(library, test::nul_split_text(3UZ)) == rhino_status_invalid);
-    rhino_realtime_state state{};
-    state.status = test::nul_split_text(3UZ);
+    const rhino_realtime_state state{.status = test::nul_split_text(3UZ)};
     CHECK(rhino_realtime_state_set(library.ownership.get(), rhino_handle{}, 0U, &state) == rhino_status_invalid);
 }
 

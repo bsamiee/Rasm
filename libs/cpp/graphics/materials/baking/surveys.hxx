@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <array>
 #include <compare>
@@ -22,6 +19,7 @@
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
+#include "graphics/scheduling/objects.hxx"
 #include "steps.hxx"
 
 #pragma clang assume_nonnull begin
@@ -142,7 +140,7 @@ struct Wanted_measures {
 };
 
 struct Surveys {
-    Surveys(Recorder& into, const Domain& over, const Environment& around)
+    Surveys(Recorder& into [[clang::lifetimebound]], const Domain& over [[clang::lifetimebound]], const Environment& around [[clang::lifetimebound]])
         : recorder{into}, domain{over}, environment{around} {}
 
     Surveys(const Surveys&) = delete;
@@ -161,12 +159,6 @@ struct Surveys {
     std::vector<std::vector<std::size_t>> nodes{};
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
-
-    auto ask(Wanted_measures more) {
-        const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
-        const bool changed = std::exchange(wanted, joined) != joined;
-        return held | std::views::filter([changed](const Relief_survey& survey) { return changed && survey.external; });
-    }
 
     auto forget() -> void;
 

@@ -17,6 +17,7 @@
 #include <ranges>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace test::appearance {
@@ -108,20 +109,26 @@ auto bands(Plane image, std::size_t count) -> std::vector<Plane> {
 
 // --- [STATISTICS]
 
-auto average(const Plane& image, std::invocable<float> auto part) -> float {
-    return static_cast<float>(std::ranges::fold_left(image.values, 0.0, [&](double sum, float value) { return sum + double(part(value)); }) / static_cast<double>(image.values.size()));
+auto average(std::span<const float> samples, std::invocable<float> auto part) -> float {
+    return static_cast<float>(std::ranges::fold_left(samples, 0.0, [&](double sum, float value) { return sum + double(part(value)); }) / static_cast<double>(samples.size()));
+}
+
+auto deviation_of(const Plane& band) -> float {
+    return std::sqrt(average(band.values, [](float value) static { return value * value; })) + std::numeric_limits<float>::min();
 }
 
 auto shape(const Plane& band) -> Shape {
-    const float deviation = std::sqrt(average(band, [](float value) static { return value * value; })) + std::numeric_limits<float>::min();
-    return {.deviation = deviation, .sparsity = average(band, [](float value) static { return std::abs(value); }) / deviation, .asymmetry = std::tanh(average(band, [deviation](float value) {
-                return std::pow(value / deviation, 3.0F);
-            }))};
+    const float deviation = deviation_of(band);
+    return {
+        .deviation = deviation,
+        .sparsity = average(band.values, [](float value) static { return std::abs(value); }) / deviation,
+        .asymmetry = std::tanh(average(band.values, [deviation](float value) { return std::pow(value / deviation, 3.0F); }))
+    };
 }
 
 auto correlation(const Plane& first, const Plane& second) -> float {
-    const float first_mean = average(first, std::identity{});
-    const float second_mean = average(second, std::identity{});
+    const float first_mean = average(first.values, std::identity{});
+    const float second_mean = average(second.values, std::identity{});
     const auto [joint, one, two] = std::ranges::fold_left(std::views::zip(first.values, second.values), std::array{0.0, 0.0, 0.0}, [=](std::array<double, 3> sums, const auto& pair) {
         const auto x = double(std::get<0>(pair) - first_mean);
         const auto y = double(std::get<1>(pair) - second_mean);
@@ -130,30 +137,45 @@ auto correlation(const Plane& first, const Plane& second) -> float {
     return one > 0.0 && two > 0.0 ? static_cast<float>(joint / std::sqrt(one * two)) : 0.0F;
 }
 
-auto explained(std::span<const std::array<float, 3>> color, const Plane& channel, float threshold) -> float {
+auto distributions(Appearance& found, const Window& window, std::span<const std::array<float, 3>> color, Plane roughness) -> void {
     constexpr std::array<std::size_t, 3> steps{16U, 4U, 4U};
+    constexpr auto count = std::ranges::fold_left(steps, 1UZ, std::multiplies{});
 
     struct Bin {
         double sum{};
         double count{};
     };
 
-    const auto cuts = std::views::indices(steps.size()) | std::views::transform([&](std::size_t lane) {
+    const auto quantiles = [](std::span<const float> sorted) static {
+        std::array<float, levels> values{};
+        std::ranges::transform(std::views::indices(levels), values.begin(), [&](std::size_t at) { return sorted[(2U * at + 1U) * sorted.size() / (2U * levels)]; });
+        return values;
+    };
+    std::array<std::vector<float>, steps.size()> cuts{};
+    std::ranges::for_each(std::views::indices(steps.size()), [&](std::size_t lane) {
         auto sorted = color | std::views::transform([lane](const auto& tone) { return tone[lane]; }) | std::ranges::to<std::vector>();
         std::ranges::sort(sorted);
-        return std::views::iota(1UZ, steps[lane]) | std::views::transform([&](std::size_t at) { return sorted[at * sorted.size() / steps[lane]]; }) | std::ranges::to<std::vector>();
-    }) | std::ranges::to<std::vector>();
-    const auto level = [&](const std::array<float, 3>& tone, std::size_t lane) { return static_cast<std::size_t>(std::ranges::upper_bound(cuts[lane], tone[lane]) - cuts[lane].begin()); };
-    const float mean = average(channel, std::identity{});
-    const float variance = average(channel, [mean](float value) { return (value - mean) * (value - mean); });
-    std::vector<Bin> bins(steps[0] * steps[1] * steps[2]);
-    std::ranges::for_each(std::views::zip(color, channel.values), [&](const auto& pixel) {
-        const auto& [tone, value] = pixel;
-        Bin& bin = bins[(level(tone, 0U) * steps[1] + level(tone, 1U)) * steps[2] + level(tone, 2U)];
-        bin = {.sum = bin.sum + double(value - mean), .count = bin.count + 1.0};
+        found.levels_of[lane] = quantiles(sorted);
+        cuts[lane] = std::views::iota(1UZ, steps[lane]) | std::views::transform([&](std::size_t at) { return sorted[at * sorted.size() / steps[lane]]; }) | std::ranges::to<std::vector>();
     });
-    const double between = std::ranges::fold_left(bins, 0.0, [](double held, const Bin& bin) static { return bin.count > 0.0 ? held + bin.sum * bin.sum / bin.count : held; });
-    return std::sqrt(variance) > threshold ? static_cast<float>(between / static_cast<double>(channel.values.size()) / static_cast<double>(variance)) : unmeasured;
+    const auto level = [&](const std::array<float, 3>& tone, std::size_t lane) { return static_cast<std::size_t>(std::ranges::upper_bound(cuts[lane], tone[lane]) - cuts[lane].begin()); };
+    const auto explained = [&](std::span<const float> channel, float threshold) {
+        const float mean = average(channel, std::identity{});
+        const float variance = average(channel, [mean](float value) { return (value - mean) * (value - mean); });
+        std::array<Bin, count> bins{};
+        std::ranges::for_each(std::views::zip(color, channel), [&](const auto& pixel) {
+            const auto& [tone, value] = pixel;
+            Bin& bin = bins[(level(tone, 0U) * steps[1] + level(tone, 1U)) * steps[2] + level(tone, 2U)];
+            bin = {.sum = bin.sum + double(value - mean), .count = bin.count + 1.0};
+        });
+        const double between = std::ranges::fold_left(bins, 0.0, [](double held, const Bin& bin) static { return bin.count > 0.0 ? held + bin.sum * bin.sum / bin.count : held; });
+        return std::sqrt(variance) > threshold ? static_cast<float>(between / static_cast<double>(channel.size()) / static_cast<double>(variance)) : unmeasured;
+    };
+    const float extent = std::exp2(static_cast<float>(window.texel)) * static_cast<float>(window.side);
+    found.roughness_from_color = explained(roughness.values, 0.5F * seen_roughness);
+    found.height_from_color = window.height.empty() ? unmeasured : explained(window.height, 1.0e-6F * extent);
+    std::ranges::sort(roughness.values);
+    found.levels_of.back() = quantiles(roughness.values);
 }
 
 auto persistence(const Plane& fine, const Plane& coarse) -> float {
@@ -206,13 +228,6 @@ auto repetition(const Plane& band) -> float {
     return setup ? measured(setup.get()) : unmeasured;
 }
 
-auto quantiles(std::vector<float> values) -> std::array<float, levels> {
-    std::ranges::sort(values);
-    std::array<float, levels> found{};
-    std::ranges::transform(std::views::indices(levels), found.begin(), [&](std::size_t at) { return values[(2U * at + 1U) * values.size() / (2U * levels)]; });
-    return found;
-}
-
 // --- [COMPARISON]
 
 auto visible(float amount, float threshold) -> float { return amount / (amount + threshold); }
@@ -226,17 +241,16 @@ auto apart(std::array<float, 2> first, std::array<float, 2> second) -> float { r
 // --- [MEASUREMENT]
 
 auto measured(std::span<const Window> windows) -> Appearance {
-    const auto colors_of = [](const Window& window) static { return window.color | std::views::transform(oklab) | std::ranges::to<std::vector>(); };
-    const auto tone_of = [](const auto& lab, std::size_t side, std::size_t lane) static { return plane(side, [&, lane](std::size_t at) { return lab[at][lane]; }); };
-    const auto roughness_of = [](const Window& window) static { return plane(window.side, [&](std::size_t at) { return window.color[at][3]; }); };
     Appearance found{};
-    std::ranges::for_each(windows, [&](const Window& window) {
-        const auto lab = colors_of(window);
+    const auto colors = [](const Window& window) static { return window.color | std::views::transform(oklab) | std::ranges::to<std::vector>(); };
+    const auto roughness = [](const Window& window) static { return plane(window.side, [&](std::size_t at) { return window.color[at][3]; }); };
+    const auto measure = [&](const Window& window, const auto& lab, Plane shine) {
         const auto count = static_cast<std::size_t>(std::bit_width(window.side)) - 4U;
-        const auto lightness = bands(tone_of(lab, window.side, 0U), count);
-        const auto green = bands(tone_of(lab, window.side, 1U), count);
-        const auto blue = bands(tone_of(lab, window.side, 2U), count);
-        const auto gloss = bands(roughness_of(window), count);
+        const auto tones_of = [&](std::size_t lane) { return bands(plane(window.side, [&](std::size_t at) { return lab[at][lane]; }), count); };
+        const auto lightness = tones_of(0U);
+        const auto green = tones_of(1U);
+        const auto blue = tones_of(2U);
+        const auto gloss = bands(std::move(shine), count);
         const auto relief = window.height.empty() ? std::vector<Plane>{} : bands(Plane{.side = window.side, .values = window.height}, count);
         const auto wanted = [&](std::size_t at) {
             const int scale = window.texel + 2 + static_cast<int>(at);
@@ -253,9 +267,9 @@ auto measured(std::span<const Window> windows) -> Appearance {
             const float steepness = 2.0F * std::numbers::pi_v<float> * std::numbers::sqrt2_v<float> * std::exp2(-static_cast<float>(scale));
             found.octave[index] = {
                 .lightness = tones.deviation,
-                .green = shape(green[at]).deviation,
-                .blue = shape(blue[at]).deviation,
-                .roughness = shape(gloss[at]).deviation,
+                .green = deviation_of(green[at]),
+                .blue = deviation_of(blue[at]),
+                .roughness = deviation_of(gloss[at]),
                 .slope = heights ? heights->deviation * steepness : unmeasured,
                 .sparsity = tones.sparsity,
                 .asymmetry = tones.asymmetry,
@@ -269,34 +283,33 @@ auto measured(std::span<const Window> windows) -> Appearance {
                 .repetition = lightness[at].side >= 256U ? repetition(lightness[at]) : unmeasured
             };
         });
-    });
-    const Window& widest = windows.back();
-    const auto lab = colors_of(widest);
-    const Plane roughness = roughness_of(widest);
-    const float extent = std::exp2(static_cast<float>(widest.texel)) * static_cast<float>(widest.side);
-    const auto tones = [&](std::size_t lane) { return quantiles(tone_of(lab, widest.side, lane).values); };
-    found.roughness_from_color = explained(lab, roughness, 0.5F * seen_roughness);
-    found.height_from_color = widest.height.empty() ? unmeasured : explained(lab, Plane{.side = widest.side, .values = widest.height}, 1.0e-6F * extent);
-    found.levels_of = std::array{tones(0U), tones(1U), tones(2U), quantiles(roughness.values)};
+    };
+    std::ranges::for_each(windows.first(windows.size() - 1U), [&](const Window& window) { measure(window, colors(window), roughness(window)); });
+    const auto& widest = windows.back();
+    const auto lab = colors(widest);
+    auto shine = roughness(widest);
+    measure(widest, lab, shine);
+    distributions(found, widest, lab, std::move(shine));
     return found;
 }
 
 auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> Appearance {
     constexpr float own = 0.5F;
     Appearance unknown{};
-    unknown.levels_of[3].fill(unmeasured);
+    unknown.levels_of.back().fill(unmeasured);
     const Appearance& gloss = shine && !(shine->roughness_from_color > own) ? *shine : unknown;
     const Appearance& relief = look.height_from_color > own ? unknown : look;
     Appearance found = look;
-    found.levels_of[3] = gloss.levels_of[3];
+    found.levels_of.back() = gloss.levels_of.back();
     found.roughness_from_color = gloss.roughness_from_color;
-    std::ranges::for_each(std::views::indices(octaves), [&](std::size_t at) {
-        found.octave[at].roughness = gloss.octave[at].roughness;
-        found.octave[at].gloss_agreement = gloss.octave[at].gloss_agreement;
-        found.octave[at].slope = relief.octave[at].slope;
-        found.octave[at].relief_sparsity = relief.octave[at].relief_sparsity;
-        found.octave[at].relief_asymmetry = relief.octave[at].relief_asymmetry;
-        found.octave[at].relief_agreement = relief.octave[at].relief_agreement;
+    std::ranges::for_each(std::views::zip(found.octave, gloss.octave, relief.octave), [](auto row) static {
+        auto& [band, shine_band, relief_band] = row;
+        band.roughness = shine_band.roughness;
+        band.gloss_agreement = shine_band.gloss_agreement;
+        band.slope = relief_band.slope;
+        band.relief_sparsity = relief_band.relief_sparsity;
+        band.relief_asymmetry = relief_band.relief_asymmetry;
+        band.relief_agreement = relief_band.relief_agreement;
     });
     return found;
 }
@@ -315,17 +328,15 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
         return reference.metric * made.metric > 0.0F || ratios.empty() ? 1.0F : std::exp2(ratios[ratios.size() / 2U]);
     }();
     const auto raised = [offset](const Octave& one, const Octave& other) { return std::sqrt(visible(one.slope, seen_slope) * visible(other.slope * offset, seen_slope)); };
-    const auto levelled = [&](std::size_t from, std::size_t to, float threshold) {
-        const auto squares = std::views::iota(from * levels, to * levels) | std::views::transform([&](std::size_t index) {
-            const float gap = made.levels_of[index / levels][index % levels] - reference.levels_of[index / levels][index % levels];
-            return gap * gap;
-        });
+    const auto levelled = [&](auto channels, float threshold) {
+        const auto samples = [&](const Appearance& surface) { return surface.levels_of | channels | std::views::join; };
+        const auto squares = std::views::zip_transform([](float one, float other) static { return (one - other) * (one - other); }, samples(made), samples(reference));
         return std::sqrt(std::ranges::fold_left(squares, 0.0F, std::plus{}) / static_cast<float>(levels)) / threshold;
     };
     const auto borrowed = [](float known, float share) static { return Weighted{}.with(5.0F * std::max(0.0F, share - (std::isfinite(known) ? known : 0.5F)), 1.0F); };
     return {
-        levelled(0U, 3U, seen_color),
-        levelled(3U, 4U, 2.0F * seen_roughness),
+        levelled(std::views::take(3), seen_color),
+        levelled(std::views::drop(3), 2.0F * seen_roughness),
         over([](const Octave& one, const Octave& other, Weighted held) static {
             return held.with(spread(one.lightness, other.lightness, seen_contrast), 1.0F)
                 .with(spread(one.green, other.green, seen_contrast), 1.0F)

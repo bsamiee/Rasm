@@ -26,8 +26,8 @@ material_atlas_create(const material_library* library,
     material_atlas* _Nullable* _Nonnull atlas,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Domain a bake forms the mesh on, in the axes of the mesh, with the median width of its texels. Its textures live as long as the atlas") material_domain
-material_atlas_domain_read(const material_atlas* atlas);
+[[gnu::nothrow]] MEANING("Domain a bake forms the mesh on, in the axes of the mesh, with the median width of its texels. Its textures and continuations live as long as the atlas") material_domain
+material_atlas_domain_read(const material_atlas* atlas __attribute__((lifetimebound)));
 
 [[gnu::nothrow]] MEANING("Releases the atlas and the textures its domain refers to") void material_atlas_destroy(material_atlas* _Nullable atlas);
 

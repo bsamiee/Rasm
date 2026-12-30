@@ -35,28 +35,24 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/textures.h"
+#include "materials/answers.hxx"
 
 namespace {
 
-using material::Answer;
-using material::answered;
 using material::compiled;
 using material::design_of;
 using material::finished;
 using material::library;
 using material::made_by;
+using test::material::listed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Control {
     std::string path;
+    std::string field;
     const material_parameter* parameter;
     std::span<const std::byte> bytes;
-};
-
-struct Rows {
-    const std::byte* first;
-    std::uint32_t count;
 };
 
 struct Subject {
@@ -68,7 +64,7 @@ struct Subject {
 
 struct Changed {
     std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design;
-    Answer answer;
+    test::material::Answer answer;
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -81,14 +77,7 @@ constexpr std::array sites{
 
 // --- [INTERFACE]
 
-template <typename Item>
-auto listed(std::size_t (*read)(const material_library*, const Item**)) -> std::span<const Item> {
-    const Item* first{};
-    const auto count = read(&library(), &first);
-    return data::outcomes::borrowed(first, count);
-}
-
-auto stage_named(std::string_view name) -> const material_stage& { return *std::ranges::find(listed(material_library_stages_read), name, &material_stage::name); }
+auto stage_named(std::string_view name) -> const material_stage& { return *std::ranges::find(listed(library(), material_library_stages_read), name, &material_stage::name); }
 
 // --- [CONTROLS]
 
@@ -97,58 +86,46 @@ auto ends(std::ranges::sized_range auto values) {
     return std::move(values) | std::views::stride(stride);
 }
 
-auto controls_of(const material_stage& record, std::span<const std::byte> held, const std::string& prefix = {}, std::string_view wanted = {}) -> std::vector<Control> {
-    const auto controls_in = [&](const material_parameter& parameter) -> std::vector<Control> {
-        const auto place = held.subspan(parameter.offset);
-        const auto count = std::max(parameter.count, 1U);
-        const auto indexed = parameter.count != 0U || parameter.kind == material_parameter_kind_rows;
-        const auto name = [&](std::size_t index) { return indexed ? std::format("{}{}[{}]", prefix, parameter.name, index) : prefix + parameter.name; };
-        const auto inside = [&](const Rows& rows) {
-            const auto nested = [&](const material_stage& part) {
-                const auto entries = data::outcomes::borrowed(rows.first, std::size_t{rows.count} * part.size);
-                const auto used = [&] {
+auto visit_controls(const material_stage& record, const material_node& node, auto accept, std::string_view wanted = {}) -> void {
+    const auto visit = [&](this const auto& self, const material_stage& stage, std::span<const std::byte> held, const std::string& prefix, const std::string& field) -> void {
+        const auto included = [&](const material_parameter& parameter) {
+            return (parameter.flags & material_parameter_flags_supplied) == 0U && (wanted.empty() || wanted.substr(prefix.size()).starts_with(parameter.name));
+        };
+        std::ranges::for_each(data::outcomes::borrowed(stage.parameters, stage.parameter_count) | std::views::filter(included), [&](const material_parameter& parameter) {
+            const auto place = held.subspan(parameter.offset);
+            const bool list = parameter.kind == material_parameter_kind_rows;
+            const bool indexed = parameter.count != 0U || list;
+            const auto count = std::max(parameter.count, 1U);
+            const auto key = field + parameter.name + (indexed ? "[]" : "");
+            const auto name = [&](std::size_t index) { return indexed ? std::format("{}{}[{}]", prefix, parameter.name, index) : prefix + parameter.name; };
+            constexpr std::array scalars{material_parameter_kind_number, material_parameter_kind_color, material_parameter_kind_choice};
+            const auto width = std::ranges::contains(scalars, parameter.kind) ? std::optional{parameter_scalar_size(parameter.scalar) * parameter.lanes} : std::nullopt;
+            std::ranges::for_each(width, [&](std::size_t size) {
+                const auto selected = [&](std::size_t index) { return wanted.empty() || wanted == name(index); };
+                std::ranges::for_each(std::views::indices(std::size_t{count}) | std::views::filter(selected),
+                    [&](std::size_t index) { accept(Control{.path = name(index), .field = key, .parameter = &parameter, .bytes = place.subspan(index * size, size)}); });
+            });
+            const auto nested = list || parameter.kind == material_parameter_kind_part ? data::outcomes::borrowed(parameter.part) : std::nullopt;
+            std::ranges::for_each(nested, [&](const char& first) {
+                const auto& part = stage_named(&first);
+                const auto read = [&]<typename Value>(std::size_t offset) {
+                    std::array<std::byte, sizeof(Value)> bytes{};
+                    std::ranges::copy(place.subspan(offset, bytes.size()), bytes.begin());
+                    return std::bit_cast<Value>(bytes);
+                };
+                const std::size_t length = list ? read.template operator()<std::uint32_t>(sizeof(void*)) : count;
+                const auto entries = list ? data::outcomes::borrowed(read.template operator()<const std::byte*>(0U), length * part.size) : place.first(length * part.size);
+                const auto occupied = [&] {
                     const auto last = std::ranges::find_last_if(entries, [](std::byte value) static { return value != std::byte{}; });
                     return last.empty() ? 0UZ : 1UZ + static_cast<std::size_t>(last.begin() - entries.begin()) / part.size;
                 };
-                const auto size = parameter.kind == material_parameter_kind_part && indexed ? used() : std::size_t{rows.count};
-                return ends(std::views::indices(size))
-                       | std::views::transform([&](std::size_t index) { return controls_of(part, entries.subspan(index * part.size, part.size), name(index) + ".", wanted); })
-                       | std::views::join
-                       | std::ranges::to<std::vector>();
-            };
-            return data::outcomes::borrowed(parameter.part).transform([&](const char& first) { return nested(stage_named(&first)); }).value_or(std::vector<Control>{});
-        };
-        switch (parameter.kind) {
-        case material_parameter_kind_number:
-        case material_parameter_kind_color:
-        case material_parameter_kind_choice: {
-            const auto size = parameter_scalar_size(parameter.scalar) * parameter.lanes;
-            return std::views::indices(std::size_t{count})
-                   | std::views::transform([&](std::size_t index) { return Control{.path = name(index), .parameter = &parameter, .bytes = place.subspan(index * size, size)}; })
-                   | std::ranges::to<std::vector>();
-        }
-        case material_parameter_kind_part:
-            return inside({.first = place.data(), .count = count});
-        case material_parameter_kind_rows: {
-            std::array<std::byte, sizeof(Rows)> bytes{};
-            std::ranges::copy(place.first(bytes.size()), bytes.begin());
-            return inside(std::bit_cast<Rows>(bytes));
-        }
-        case material_parameter_kind_entry:
-        case material_parameter_kind_surface:
-        case material_parameter_kind_field:
-        case material_parameter_kind_word:
-        case material_parameter_kind_picture:
-        case material_parameter_kind_guide:
-        case material_parameter_kind_response:
-            return {};
-        }
-        std::unreachable();
+                const auto rows = ends(std::views::indices(indexed && !list ? occupied() : length));
+                const auto selected = [&](std::size_t index) { return wanted.empty() || wanted.starts_with(name(index) + "."); };
+                std::ranges::for_each(rows | std::views::filter(selected), [&](std::size_t index) { self(part, entries.subspan(index * part.size, part.size), name(index) + ".", key + "."); });
+            });
+        });
     };
-    const auto included = [&](const material_parameter& parameter) {
-        return (parameter.flags & material_parameter_flags_supplied) == 0U && (wanted.empty() || (wanted.starts_with(prefix) && wanted.substr(prefix.size()).starts_with(parameter.name)));
-    };
-    return data::outcomes::borrowed(record.parameters, record.parameter_count) | std::views::filter(included) | std::views::transform(controls_in) | std::views::join | std::ranges::to<std::vector>();
+    visit(record, data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size), {}, {});
 }
 
 auto settings(const material_parameter& parameter) -> std::flat_set<double> {
@@ -162,16 +139,14 @@ auto settings(const material_parameter& parameter) -> std::flat_set<double> {
     return std::views::concat(numbers | std::views::filter(limit), cases, std::array{0.0, static_cast<double>(mask)} | std::views::take(flags ? 2 : 0)) | std::ranges::to<std::flat_set<double>>();
 }
 
-auto past(const material_parameter& parameter) -> std::vector<double> {
+auto past(const material_parameter& parameter) {
     const bool real = parameter.scalar == parameter_scalar_float32;
     const auto [least, most] = parameter.case_count > 0U ? std::ranges::minmax(settings(parameter)) : std::ranges::minmax_result<double>{.min = parameter.least, .max = parameter.most};
     const auto next = [real](double at, double way) { return real ? static_cast<double>(std::nextafter(static_cast<float>(at), static_cast<float>(way))) : at + std::copysign(1.0, way); };
-    auto values = std::array{std::pair{least, -HUGE_VAL}, std::pair{most, HUGE_VAL}}
-                  | std::views::filter([](const auto& end) static { return std::isfinite(end.first); })
-                  | std::views::transform([&](const auto& end) { return next(end.first, end.second); })
-                  | std::ranges::to<std::vector>();
-    values.append_range(real ? std::vector{std::nan("")} : std::vector<double>{});
-    return values;
+    return std::views::concat(std::array{std::pair{least, -HUGE_VAL}, std::pair{most, HUGE_VAL}} | std::views::filter([](const auto& end) static {
+        return std::isfinite(end.first);
+    }) | std::views::transform([next](const auto& end) { return next(end.first, end.second); }),
+        real ? std::optional{std::nan("")} : std::nullopt);
 }
 
 // --- [DESIGNS]
@@ -181,12 +156,9 @@ auto place_of(const material_node& node [[clang::lifetimebound]]) -> std::string
 }
 
 auto subject_of(std::string_view look, std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design, const material_node& node) -> Subject {
-    return {
-        .look = look,
-        .design = std::move(design),
-        .place = place_of(node),
-        .controls = controls_of(stage_named(node.stage), data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size))
-    };
+    Subject subject{.look = look, .design = std::move(design), .place = place_of(node), .controls = {}};
+    visit_controls(stage_named(node.stage), node, [&](Control control) { subject.controls.push_back(std::move(control)); });
+    return subject;
 }
 
 auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
@@ -194,7 +166,7 @@ auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
     const auto laid = [](const material_stage& held, std::string_view look, std::string_view input) static { return std::format(R"({{"stage": "{}", "base": "{}"{}}})", held.name, look, input); };
     const auto joined = [&] {
         const auto plain = [](const material_stage& held) static { return held.role == material_role_substance && held.preset_count > 0U && held.presets->field_count == 0U; };
-        const auto& ground = *std::ranges::find_if(listed(material_library_stages_read), plain);
+        const auto& ground = *std::ranges::find_if(listed(library(), material_library_stages_read), plain);
         const auto below = laid(ground, ground.presets->name, {});
         return std::format("{}, {}", below, laid(stage, preset, std::format(R"(, "with": {})", below)));
     };
@@ -221,7 +193,7 @@ auto edited(const Subject& subject, const Control& control, material_edit edit) 
     const auto place = std::format("{}.{}", subject.place, control.path);
     edit.place = place.c_str();
     Changed changed{};
-    changed.answer = answered([&](void** error) { return material_design_edit(subject.design.get(), &edit, 1U, std::out_ptr(changed.design), error); });
+    changed.answer = test::material::answer(material_design_edit, subject.design.get(), &edit, 1U, std::out_ptr(changed.design));
     return changed;
 }
 
@@ -242,7 +214,7 @@ auto measured(material_program& program, const material_placement& site, std::ui
     const material_domain domain{.placement = site, .positions = fields ? &points : nullptr, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
     const auto bake = made_by<material_bake, material_bake_destroy>(material_bake_create, &program, nullptr, &domain, nullptr, 0.0F, alone);
     material_measure measure{};
-    finished([&](void** error) { return material_bake_measure(bake.get(), 0U, 0U, nullptr, nullptr, &measure, error); });
+    finished(test::material::answer(material_bake_measure, bake.get(), 0U, 0U, nullptr, nullptr, &measure));
     return std::bit_cast<std::array<std::array<float, sizeof(material_texel) / sizeof(float)>, 2>>(std::array{measure.least, measure.most});
 }
 
@@ -256,7 +228,7 @@ auto outside(material_program& program, const material_placement& site) -> std::
         const auto found = std::ranges::find_if_not(values, [&](float value) { return std::isfinite(value) && value >= channel.least - half_step && value <= channel.most + half_step; });
         return found == values.end() ? std::string{} : std::format("{} is {}, outside {} to {}; ", channel.name, *found, channel.least, channel.most);
     };
-    return listed(material_library_channels_read)
+    return listed(library(), material_library_channels_read)
            | std::views::filter([&](const material_channel& channel) { return channel.property + channel.lanes <= bounds.front().size(); })
            | std::views::transform(told)
            | std::views::join
@@ -333,28 +305,24 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
         std::optional<decltype(compiled(*subject.design))> original;
         std::array<std::optional<decltype(measured(**original, views.front(), extent))>, views.size()> baseline{};
         const auto observe = [&](material_program& program) {
-            std::ranges::for_each(std::views::indices(views.size()) | std::views::take_while([&](std::size_t) { return !visible; }), [&](std::size_t index) {
-                auto& still = baseline[index];
+            std::ranges::for_each(std::views::zip(views, baseline) | std::views::take_while([&](const auto&) { return !visible; }), [&](auto row) {
+                auto& [site, still] = row;
                 const auto before = [&] -> const auto& {
                     const auto& program_before = original ? *original : original.emplace(compiled(*subject.design));
-                    return still.emplace(measured(*program_before, views[index], extent));
+                    return still.emplace(measured(*program_before, site, extent));
                 };
-                visible = measured(program, views[index], extent) != (still ? *still : before());
+                visible = measured(program, site, extent) != (still ? *still : before());
             });
         };
         std::ranges::for_each(subject.controls, [&](const Control& control) {
-            const auto field = [](auto part) static {
-                const std::string_view name{part};
-                return name.substr(0U, name.find('['));
-            };
-            auto& observed = shown[control.path | std::views::split(']') | std::views::transform(field) | std::views::join_with(std::string_view{"[]"}) | std::ranges::to<std::string>()];
+            auto& observed = shown[control.field];
             const auto readable = [&](const material_program& program) {
                 const auto& graph = *material_program_graph_read(&program);
                 const auto same = [&](const material_node& node) { return stage == node.stage && subject.place == place_of(node); };
                 return std::ranges::any_of(data::outcomes::borrowed(graph.nodes, graph.count) | std::views::filter(same), [&](const material_node& node) {
-                    const auto controls = controls_of(record, data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size), {}, control.path);
-                    const auto own = std::ranges::find(controls, control.path, &Control::path);
-                    return own != controls.end() && !std::ranges::equal(own->bytes, control.bytes);
+                    bool changed{};
+                    visit_controls(record, node, [&](const Control& own) { changed = !std::ranges::equal(own.bytes, control.bytes); }, control.path);
+                    return changed;
                 });
             };
             const auto needed = [&](double) { return !observed || !visible; };
@@ -375,7 +343,7 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     const auto subjects = looks(record) | std::ranges::to<std::vector>();
     const auto preview = [&](const Subject& subject) { look(subject, side); };
     std::ranges::for_each(subjects, preview);
-    const auto shipped = listed(material_library_chains_read);
+    const auto shipped = listed(library(), material_library_chains_read);
     const auto needed = [&](const auto&) { return !visible || std::ranges::contains(shown | std::views::values, false); };
     std::ranges::for_each(chains | std::views::take_while(needed), [&](std::string_view name) {
         const auto chain = std::ranges::find(shipped, name, &material_chain::name);

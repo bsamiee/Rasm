@@ -11,7 +11,6 @@
 #include <glaze/core/common.hpp>
 #include <glaze/exceptions/json_exceptions.hpp>
 #include <glaze/forward.hpp>
-#include <magic_enum/magic_enum.hpp>
 #include <xxhash.h>
 
 #include <algorithm>
@@ -35,7 +34,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -48,23 +46,28 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <typename Enum>
-    requires std::is_enum_v<Enum>
-struct glz::meta<Enum> {
-    static constexpr auto keys = magic_enum::enum_names<Enum>();
-    static constexpr auto value = magic_enum::enum_values<Enum>();
-};
-
 template <>
 struct glz::meta<bench::Budget> {
     using enum bench::Budget;
-    static constexpr auto value = enumerate("latency", latency, "ceiling", ceiling, "zero-tolerance", zero_tolerance, "instructions", instructions);
+    static constexpr auto value = enumerate(latency, ceiling, "zero-tolerance", zero_tolerance, instructions);
+};
+
+template <>
+struct glz::meta<bench::Polarity> {
+    using enum bench::Polarity;
+    static constexpr auto value = enumerate(lower, higher);
+};
+
+template <>
+struct glz::meta<bench::Sampling> {
+    using enum bench::Sampling;
+    static constexpr auto value = enumerate(sampled, exact, context);
 };
 
 template <>
 struct glz::meta<bench::Unit> {
     using enum bench::Unit;
-    static constexpr auto value = enumerate("ns", nanoseconds, "nJ", nanojoules, "bytes", bytes);
+    static constexpr auto value = enumerate("ns", nanoseconds, "nJ", nanojoules, bytes);
 };
 
 namespace bench {
@@ -75,14 +78,16 @@ struct Published {
     std::string_view name;
     Metric metric;
     double Counters::* value;
-    double Counters::* per{&Counters::iterations};
+    double (*per)(const Counters&, double) noexcept = [](const Counters&, double iterations) static noexcept { return iterations; };
 };
 
 constexpr std::array published{
     Published{.name = "instructions", .metric = {.budget = Budget::instructions}, .value = &Counters::instructions},
     Published{.name = "cycles", .metric = {}, .value = &Counters::cycles},
     Published{.name = "energy_nj", .metric = {.unit = Unit::nanojoules}, .value = &Counters::energy_nj},
-    Published{.name = "p_core_ratio", .metric = {.sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = &Counters::cycles},
+    Published{
+        .name = "p_core_ratio", .metric = {.sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = [](const Counters& total, double) static noexcept { return total.cycles; }
+    },
     Published{.name = "branch_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::branch_misses},
     Published{.name = "cache_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::cache_misses},
     Published{.name = "alloc_count", .metric = {.budget = Budget::zero_tolerance}, .value = &Counters::alloc_count},
@@ -103,101 +108,94 @@ struct Running {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto change = [](double before, double after) static { return after >= before ? after - before : uncounted; };
-
-constexpr auto least = [](double held, double read) static { return std::fmin(held, read); };
-
 // --- [HEAP]
 
-auto call_site(const Allocation_site& site, double iterations) -> Call_site {
-    const cpptrace::raw_trace trace{
-        .frames = site.stack | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
-            return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;
-        }) | std::ranges::to<std::vector>()
-    };
-    return {
-        .stack = trace.resolve().frames
-                 | std::views::transform(&cpptrace::stacktrace_frame::symbol)
-                 | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
-                 | std::views::transform(cpptrace::prune_symbol)
-                 | std::ranges::to<std::vector>(),
-        .allocations = static_cast<double>(site.count) / iterations,
-        .bytes = static_cast<double>(site.bytes) / iterations
-    };
-}
+struct Heap_meter {
+    std::reference_wrapper<const Heap_recorder> recorder;
+    Heap_recording recording{};
+    std::optional<double> opened{};
+    double grown{uncounted};
+    Counters counters{};
 
-class Heap_meter {
-public:
-    explicit Heap_meter(const Heap_recorder& recorder)
-        : recorder_{recorder} {
-        recorder.clear();
+    explicit Heap_meter(const Heap_recorder& held)
+        : recorder{held} {
+        held.clear();
     }
 
-    auto resume() -> void {
-        opened_ = reset_footprint() ? footprint_bytes() : uncounted;
-        recorder_.get().start();
+    Heap_meter(Heap_meter&&) = delete;
+    auto operator=(Heap_meter&&) -> Heap_meter& = delete;
+
+    ~Heap_meter() { pause(); }
+
+    auto resume() noexcept -> void {
+        opened = reset_footprint() ? footprint_bytes() : uncounted;
+        recorder.get().start();
     }
 
-    auto pause() -> void {
-        recording_ = recorder_.get().stop();
-        grown_ = std::fmax(grown_, footprint_bytes() - opened_);
-    }
-
-    auto total() const -> Counters {
-        auto counters = recording_.counters;
-        counters.footprint_bytes = grown_;
-        return counters;
+    auto pause() noexcept -> void {
+        std::ranges::for_each(std::exchange(opened, std::nullopt), [this](double start) noexcept {
+            recording = recorder.get().stop();
+            grown = std::fmax(grown, footprint_bytes() - start);
+            counters = recording.counters;
+            counters.footprint_bytes = grown;
+        });
     }
 
     auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
         const auto sites = [&] {
-            return recording_.sites | std::views::filter([](const Allocation_site& site) static { return site.count != 0U; }) | std::views::transform([&](const Allocation_site& site) {
-                return call_site(site, static_cast<double>(state.iterations()));
+            return recording.sites | std::views::filter([](const Allocation_site& site) static {
+                return site.count != 0U;
+            }) | std::views::transform([iterations = static_cast<double>(state.iterations())](const Allocation_site& site) -> Call_site {
+                const cpptrace::raw_trace trace{
+                    .frames = site.stack | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
+                        return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;
+                    }) | std::ranges::to<std::vector>()
+                };
+                return {
+                    .stack = trace.resolve().frames
+                             | std::views::transform(&cpptrace::stacktrace_frame::symbol)
+                             | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
+                             | std::views::transform(cpptrace::prune_symbol)
+                             | std::ranges::to<std::vector>(),
+                    .allocations = static_cast<double>(site.count) / iterations,
+                    .bytes = static_cast<double>(site.bytes) / iterations
+                };
             }) | std::ranges::to<std::vector>();
         };
-        return recording_.unsized == 0U ? std::expected<Note, std::string>{Note{.sites = sites()}}
-                                        : std::unexpected{std::format("the allocator hid the size of the blocks in {} heap events", recording_.unsized)};
+        return recording.unsized == 0U ? std::expected<Note, std::string>{Note{.sites = sites()}}
+                                       : std::unexpected{std::format("the allocator hid the size of the blocks in {} heap events", recording.unsized)};
     }
-
-private:
-    std::reference_wrapper<const Heap_recorder> recorder_;
-    Heap_recording recording_{};
-    double opened_{uncounted};
-    double grown_{uncounted};
 };
 
 // --- [THREADS]
 
-class Thread_meter {
-public:
-    auto resume() -> void { began_ = sample_(); }
+struct Thread_meter {
+    std::function<Counters()> sample{Running::host->thread_counters()};
+    std::string_view thermal_state{Running::host->thermal_state()};
+    Counters overhead{std::ranges::fold_left(
+        std::views::indices(65), Counters{}, [this](const Counters& held, int) { return held.merged(spent(sample()), [](double least, double read) static { return std::fmin(least, read); }); })};
+    Counters counters{overhead.merged(overhead, std::minus{})};
+    Counters began{};
 
-    auto pause() -> void { total_ = total_.merged(spent(began_).merged(overhead_, std::minus{}), std::plus{}); }
+    auto spent(const Counters& start) const -> Counters {
+        return start.merged(sample(), [](double before, double after) static { return after >= before ? after - before : uncounted; });
+    }
 
-    auto total() const -> Counters { return total_; }
+    auto resume() -> void { began = sample(); }
+
+    auto pause() -> void { counters = counters.merged(spent(began).merged(overhead, std::minus{}), std::plus{}); }
 
     auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
-        constexpr double settled_cycles = 100'000.0;
-        constexpr double least_performance_share = 0.98;
         const std::array defects{
-            std::pair{state.threads() == 1 && total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
+            std::pair{state.threads() == 1 && counters.cycles > 100'000.0 && counters.performance_cycles < 0.98 * counters.cycles, std::string_view{"efficiency_core"}},
             std::pair{
-                std::ranges::any_of(published, [this](const Published& row) { return std::isfinite(overhead_.*row.value) && !std::isfinite(total_.*row.value); }),
+                std::ranges::any_of(published, [this](const Published& row) { return std::isfinite(overhead.*row.value) && !std::isfinite(counters.*row.value); }),
                 std::string_view{"host_stopped_counting"}
             },
-            std::pair{Running::host->thermal_state() != thermal_state_, std::string_view{"thermal_change"}}
+            std::pair{Running::host->thermal_state() != thermal_state, std::string_view{"thermal_change"}}
         };
         return Note{.defects = defects | std::views::filter(&std::pair<bool, std::string_view>::first) | std::views::values | std::ranges::to<std::vector>()};
     }
-
-private:
-    auto spent(const Counters& began) const -> Counters { return began.merged(sample_(), change); }
-
-    std::function<Counters()> sample_{Running::host->thread_counters()};
-    std::string_view thermal_state_{Running::host->thermal_state()};
-    Counters overhead_{std::ranges::fold_left(std::views::indices(64), Counters{}, [this](const Counters& held, int) { return held.merged(spent(sample_()), least); })};
-    Counters total_{overhead_.merged(overhead_, std::minus{})};
-    Counters began_{};
 };
 
 // --- [RUNNING]
@@ -214,14 +212,16 @@ auto contain(std::invocable auto operation, const std::function<void(std::string
 struct Measurement::Meter {
     std::optional<std::variant<Thread_meter, Heap_meter>> held;
 
-    static auto of(const benchmark::State& state) -> Meter {
-        const auto recorder = Running::host->recorder;
-        return !recorder ? Meter{.held{std::in_place}} : state.thread_index() == 0 ? Meter{.held{std::in_place, std::in_place_type<Heap_meter>, *recorder}} : Meter{};
-    }
+    explicit Meter(const benchmark::State& state)
+        : held{
+              !Running::host->recorder    ? decltype(held){std::in_place}
+              : state.thread_index() == 0 ? decltype(held){std::in_place, std::in_place_type<Heap_meter>, *Running::host->recorder}
+                                          : decltype(held){}
+          } {}
 };
 
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, meter_{std::make_unique<Meter>(Meter::of(state))} {}
+    : state_{state}, meter_{std::make_unique<Meter>(state)} {}
 
 Measurement::~Measurement() = default;
 
@@ -238,9 +238,8 @@ auto Measurement::pause() -> void {
 auto Measurement::publish() -> void {
     pause();
     const auto counted = [this](const auto& meter) {
-        const auto counter_of = [this, total = meter.total()](const Published& row) {
-            const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
-            const auto value = total.*row.value / per;
+        const auto counter_of = [this, &total = meter.counters](const Published& row) {
+            const auto value = total.*row.value / (row.per != nullptr ? row.per(total, static_cast<double>(state_.iterations())) : 1.0);
             const auto flags = row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads;
             return std::isfinite(value) ? std::optional{std::pair{std::string{row.name}, benchmark::Counter{value, flags}}} : std::nullopt;
         };
@@ -259,12 +258,13 @@ auto Measurement::publish() -> void {
 // --- [CACHES]
 
 Cache_eviction::Cache_eviction(std::optional<std::size_t> bytes)
-    : bytes_(bytes.value_or(std::ranges::fold_left(benchmark::CPUInfo::Get().caches, 128UZ << 20U, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) static {
+    : bytes_(bytes ? *bytes : std::ranges::fold_left(benchmark::CPUInfo::Get().caches, 128UZ << 20U, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) static {
           return std::max(held, 2UZ * static_cast<std::size_t>(std::max(cache.size, 0)));
-      }))) {}
+      })) {}
 
 auto Cache_eviction::operator()() noexcept -> void {
     std::ranges::for_each(bytes_ | std::views::stride(static_cast<std::ptrdiff_t>(std::hardware_constructive_interference_size)), [](std::byte& line) static noexcept { line = ~line; });
+    benchmark::DoNotOptimize(bytes_.data());
     benchmark::ClobberMemory();
 }
 
@@ -273,7 +273,9 @@ auto Cache_eviction::operator()() noexcept -> void {
 auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t { return XXH3_64bits(bytes.data(), bytes.size()); }
 
 auto verify(benchmark::State& state, bool holds, std::string_view failure) -> void {
-    std::ranges::for_each(std::views::repeat(std::string{failure}, holds ? 0 : 1), [&state](const std::string& reason) { state.SkipWithError(reason); });
+    const auto skip = [](benchmark::State& measured, std::string_view reason) static { measured.SkipWithError(std::string{reason}); };
+    const auto report = holds ? +[](benchmark::State&, std::string_view) static {} : +skip;
+    report(state, failure);
 }
 
 auto describe(std::string_view owner, const std::map<std::string_view, Metric>& metrics) -> void { benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(metrics)); }

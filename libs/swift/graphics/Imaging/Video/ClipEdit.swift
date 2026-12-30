@@ -313,7 +313,7 @@ extension ClipEdit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_flow: @retroactive Hashable { public func hash(into hasher: inout Hasher) { withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) } } }
+extension imaging_flow: @retroactive Hashable {}
 
 // --- [EXPORT]
 

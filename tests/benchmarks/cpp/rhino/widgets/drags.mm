@@ -8,7 +8,6 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <random>
 #include <ranges>
 #include <span>
@@ -16,6 +15,7 @@
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "rhino/geometry.h"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
@@ -47,28 +47,19 @@ struct Attract_probe {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     constexpr std::uint32_t component_count = 2U;
     std::mt19937 engine{widget_seed ^ count};
-    auto fixture = display_list_of(1U, component_count, engine, [](std::uint32_t) static { return marker_of(); });
+    auto fixture = display_list_of(1U, component_count, engine);
 
     const double radius = fixture.styles[fixture.parts[part].style].pickbox_radius / pixels_per_unit;
     const double pitch = 4.0 * radius;
     const double gap = pitch - radius;
     fixture.detents = generate_rows(count, [pitch, radius](std::uint32_t index) {
-        const auto [pair, side] = std::div(static_cast<long long>(index), 2LL);
-        return rhino_detent{.at = pitch * static_cast<double>(pair) + radius * static_cast<double>(side), .name = {}};
+        const auto pair = index / 2U;
+        return rhino_detent{.at = pitch * pair + radius * (index % 2U)};
     });
     const ON_Interval limit{fixture.detents.front().at - gap, fixture.detents.back().at + gap};
     std::ranges::for_each(fixture.components, [range = std::bit_cast<rhino_interval>(limit)](rhino_component& row) { row.range = range; });
     fixture.components[component].detents = {.first = 0U, .count = count};
-    fixture.motions = {rhino_motion{
-        .plane = rhino::values::plane_record(ON_Plane::World_xy),
-        .origin = {},
-        .spans = {},
-        .components = {.first = 0U, .count = component_count},
-        .track = 0U,
-        .axes = (1U << component_count) - 1U,
-        .kind = rhino_motion_kind_translate,
-        .flags = rhino_motion_flags_none
-    }};
+    fixture.motions = {{.plane = rhino::values::plane_record(ON_Plane::World_xy), .components = {.count = component_count}, .axes = (1U << component_count) - 1U, .kind = rhino_motion_kind_translate}};
     fixture.drags.front().motions = fixture.parts[part].motions = {.first = 0U, .count = static_cast<std::uint32_t>(fixture.motions.size())};
 
     with_scene_list(state, fixture, [&](rhino::widgets::List& held) {
@@ -105,7 +96,10 @@ struct Attract_probe {
 
         std::array<std::uint32_t, samples> captured{};
         const auto measured = measure_batch(state, static_cast<benchmark::IterationCount>(probes.size()), [&] {
-            std::ranges::for_each(std::views::indices(probes.size()), [&](std::size_t index) { captured[index] = snap(probes[index]); });
+            std::ranges::for_each(std::views::zip(probes, captured), [&](auto row) {
+                auto& [probe, result] = row;
+                result = snap(probe);
+            });
             return std::span<const std::uint32_t>{captured};
         });
         std::array<std::uint32_t, samples> expected{};

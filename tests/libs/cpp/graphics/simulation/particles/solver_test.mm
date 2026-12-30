@@ -9,7 +9,6 @@
 #include <limits>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "graphics/scheduling/ordering.hxx"
@@ -18,14 +17,15 @@
 #include "graphics/simulation/particles/solver.h"
 #include "graphics/simulation/particles/sources.h"
 #include "graphics/simulation/particles/state.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace {
 
-using Catch::Matchers::WithinRel;
-using test::metal::Operation_stage;
+using test::metal::buffer_span;
 using test::metal::Supplied;
+using test::metal::supplied;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -44,109 +44,108 @@ constexpr auto entry(std::uint32_t type, const Record& record) -> field_node {
     return {.type = type, .record = &record};
 }
 
+constexpr auto moved = entry(simulation_particle_force_move, simulation_particle_move_plain);
+
 struct Trial {
-    std::vector<field_node> sources;
+    std::vector<simulation_particle_shape_source> sources;
     std::vector<field_node> forces;
     std::uint32_t capacity;
+    double duration;
+    std::uint32_t steps;
     simulation_particle_overflow overflow{simulation_particle_overflow_wait};
-    Operation_stage stage{1U, 1U, SIMULATION_SHADERS};
-    std::vector<Supplied> before{};
+};
 
-    template <typename Item>
-    auto held(simulation_particles_role role) const [[clang::lifetimebound]] -> std::span<const Item> {
-        const auto found = std::ranges::find(before, role, &Supplied::role);
-        REQUIRE(found != before.end());
-        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(found->object));
-    }
+struct Flown {
+    std::vector<simulation_particle> living;
+    simulation_particle_store store;
+};
 
-    auto store() const -> simulation_particle_store {
-        const auto values = held<simulation_particle_store>(simulation_particles_role_store_before);
-        REQUIRE_FALSE(values.empty());
-        return values.front();
-    }
-
-    auto flown(double duration, std::uint32_t steps) -> std::vector<simulation_particle> {
-        struct Slot {
-            simulation_particles_role next;
-            simulation_particles_role before;
-            std::size_t bytes;
-        };
-
+auto flown(const Trial& trial) -> Flown {
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{1U, 1U, SIMULATION_SHADERS};
+        const auto origins = trial.sources
+                             | std::views::transform([](const simulation_particle_shape_source& source) static { return entry(simulation_particle_origin_shape, source); })
+                             | std::ranges::to<std::vector>();
         const simulation_particle_design design{
-            .medium = simulation_medium_air, .overflow = overflow, .sources = sources.data(), .source_count = sources.size(), .forces = forces.data(), .force_count = forces.size()
+            .medium = simulation_medium_air, .overflow = trial.overflow, .sources = origins.data(), .source_count = origins.size(), .forces = trial.forces.data(), .force_count = trial.forces.size()
         };
         const simulation_domain domain{
             .size = {.x = 2.0F * middle, .y = 2.0F * middle, .z = 2.0F * middle},
             .lower = {simulation_side_open, simulation_side_open, simulation_side_open},
             .upper = {simulation_side_open, simulation_side_open, simulation_side_open}
         };
-        const std::array slots{
-            Slot{.next = simulation_particles_role_particles, .before = simulation_particles_role_before, .bytes = std::size_t{capacity} * sizeof(simulation_particle)},
-            Slot{.next = simulation_particles_role_order, .before = simulation_particles_role_order_before, .bytes = graphics::scheduling::counts(capacity).bytes},
-            Slot{.next = simulation_particles_role_store, .before = simulation_particles_role_store_before, .bytes = sizeof(simulation_particle_store)},
-            Slot{.next = simulation_particles_role_homes, .before = simulation_particles_role_homes_before, .bytes = std::size_t{capacity} * sizeof(simulation_particle_home)}
+        const auto allocate = [&] {
+            return std::array{
+                stage.buffer<simulation_particle>(trial.capacity),
+                stage.buffer<std::byte>(graphics::scheduling::counts(trial.capacity).bytes),
+                stage.buffer<simulation_particle_store>(1UZ),
+                stage.buffer<simulation_particle_home>(trial.capacity)
+            };
         };
-        const auto interval = duration / steps;
-        std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t at) {
+        const std::array banks{allocate(), allocate()};
+        const auto outputs = [](const auto& bank) static {
+            const auto& [particles, order, store, homes] = bank;
+            return supplied(simulation_particles_role_particles, std::array{particles, homes, order, store});
+        };
+        const std::array next{outputs(banks.front()), outputs(banks.back())};
+        const std::array inputs{supplied(simulation_particles_role_before, banks.front()), supplied(simulation_particles_role_before, banks.back())};
+        const auto interval = trial.duration / trial.steps;
+        std::ranges::for_each(std::views::indices(trial.steps), [&](std::uint32_t at) {
             @autoreleasepool {
-                const simulation_particle_step stated{.design = &design, .domain = domain, .capacity = capacity, .time = at * interval, .interval = interval};
-                auto next =
-                    slots | std::views::transform([&](const Slot& slot) { return Supplied{.role = slot.next, .object = stage.buffer<std::byte>(slot.bytes)}; }) | std::ranges::to<std::vector>();
-                stage.run(simulation_particles_plan, stated, next, before);
-                std::ranges::transform(slots, next, next.begin(), [](const Slot& slot, const Supplied& item) static { return Supplied{.role = slot.before, .object = item.object}; });
-                before = std::move(next);
+                const simulation_particle_step stated{.design = &design, .domain = domain, .capacity = trial.capacity, .time = at * interval, .interval = interval};
+                stage.run(simulation_particles_plan, stated, next[at % next.size()], at == 0U ? std::span<const Supplied>{} : std::span<const Supplied>{inputs[(at - 1U) % inputs.size()]});
             }
         });
-        const auto particles = held<simulation_particle>(simulation_particles_role_before);
-        const auto order = held<std::uint32_t>(simulation_particles_role_order_before);
-        const auto count = store().living;
-        REQUIRE(count <= std::min<std::size_t>(capacity, order.size()));
-        return order.first(count) | std::views::transform([particles](std::uint32_t place) {
-            REQUIRE(place < particles.size());
-            return particles[place];
-        }) | std::ranges::to<std::vector>();
+        const auto& [particles_buffer, order_buffer, store_buffer, _] = banks[(trial.steps - 1U) % banks.size()];
+        const auto stores = buffer_span<const simulation_particle_store>(store_buffer);
+        REQUIRE_FALSE(stores.empty());
+        const auto stored = stores.front();
+        const auto particles = buffer_span<const simulation_particle>(particles_buffer);
+        const auto order = buffer_span<const std::uint32_t>(order_buffer);
+        REQUIRE(stored.living <= std::min<std::size_t>(trial.capacity, order.size()));
+        return {
+            .living = order.first(stored.living) | std::views::transform([particles](std::uint32_t place) {
+                REQUIRE(place < particles.size());
+                return particles[place];
+            }) | std::ranges::to<std::vector>(),
+            .store = stored
+        };
     }
-};
-
-constexpr auto moved = entry(simulation_particle_force_move, simulation_particle_move_plain);
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("a store with room left ends nothing, however many were born since", "[native][gpu][particles]") {
-    @autoreleasepool {
-        const auto kept = source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = 1e-3F, .density = 1000.0F});
-        const auto passing = source_of({.rate = 600.0F, .length = endless}, {.life = 0.1F, .radius = 1e-3F, .density = 1000.0F});
-        Trial trial{
-            .sources = {entry(simulation_particle_origin_shape, kept), entry(simulation_particle_origin_shape, passing)},
+    constexpr auto capacity = 100U;
+    const auto [living, store] = flown(
+        {.sources =
+                {source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = 1e-3F, .density = 1000.0F}),
+                    source_of({.rate = 600.0F, .length = endless}, {.life = 0.1F, .radius = 1e-3F, .density = 1000.0F})},
             .forces = {moved},
-            .capacity = 100U,
-            .overflow = simulation_particle_overflow_oldest
-        };
-        const auto living = trial.flown(1.0, 60U);
-        REQUIRE_FALSE(living.empty());
-        REQUIRE(living.size() < trial.capacity);
-        REQUIRE(trial.store().number > 500U);
-        CHECK(living.front().source == 0U);
-    }
+            .capacity = capacity,
+            .duration = 1.0,
+            .steps = 60U,
+            .overflow = simulation_particle_overflow_oldest});
+    REQUIRE_FALSE(living.empty());
+    REQUIRE(living.size() < capacity);
+    REQUIRE(store.number > 500U);
+    CHECK(living.front().source == 0U);
 }
 
 TEST_CASE("sand falls at the speed its drag balances", "[native][gpu][particles]") {
-    @autoreleasepool {
-        constexpr auto radius = 1e-4;
-        constexpr auto density = 2650.0;
-        const auto air = simulation_medium_air;
-        const auto grain = source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = static_cast<float>(radius), .density = static_cast<float>(density)});
-        Trial trial{
-            .sources = {entry(simulation_particle_origin_shape, grain)},
-            .forces = {entry(simulation_particle_force_gravity, simulation_particle_gravity_earth), entry(simulation_particle_force_air, simulation_particle_air_still), moved},
-            .capacity = 4U
-        };
-        const auto living = trial.flown(2.0, 100U);
-        REQUIRE(living.size() == 1U);
-        const auto speed = -double{living.front().velocity.y};
-        const auto reynolds = 2.0 * double{air.density} * speed * radius / double{air.viscosity};
-        CHECK_THAT(speed * (1.0 + 0.15 * std::pow(reynolds, 0.687)), WithinRel(2.0 * density * radius * radius * fall / (9.0 * double{air.viscosity}), 0.015));
-    }
+    constexpr auto radius = 1e-4;
+    constexpr auto density = 2650.0;
+    const auto air = simulation_medium_air;
+    const auto living = flown({.sources = {source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = static_cast<float>(radius), .density = static_cast<float>(density)})},
+                                  .forces = {entry(simulation_particle_force_gravity, simulation_particle_gravity_earth), entry(simulation_particle_force_air, simulation_particle_air_still), moved},
+                                  .capacity = 4U,
+                                  .duration = 2.0,
+                                  .steps = 100U})
+                            .living;
+    REQUIRE(living.size() == 1U);
+    const auto speed = -double{living.front().velocity.y};
+    const auto reynolds = 2.0 * double{air.density} * speed * radius / double{air.viscosity};
+    CHECK_THAT(speed * (1.0 + 0.15 * std::pow(reynolds, 0.687)), Catch::Matchers::WithinRel(2.0 * density * radius * radius * fall / (9.0 * double{air.viscosity}), 0.015));
 }
 
 }

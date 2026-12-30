@@ -512,13 +512,17 @@
         warm = [ "nx show projects" ];
         definition = rec {
           project.name = "rasm";
-          sandbox.environment = project.name;
+          sandbox = {
+            environment = project.name;
+            oom_machine = "xlarge";
+          };
           base.environment = "bp-builder";
           sync.history = "full";
           run = {
             github_token = true;
             pass_env = [
               "CALLER_PLATFORM"
+              "CMAKE_BUILD_PARALLEL_LEVEL"
               "CI"
               "NX_BASE"
               "NX_HEAD"

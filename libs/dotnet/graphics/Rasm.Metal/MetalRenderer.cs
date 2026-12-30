@@ -48,7 +48,11 @@ public sealed record GpuSupport {
                FrameInterpolation = read.interpolation.metal3 is not 0u,
            };
 
-    private static unsafe reconstruction_support Read(IMTLDevice device) => NativeMethods.reconstruction_support_read((void*)(nint)device.Handle);
+    private static unsafe reconstruction_support Read(IMTLDevice device) {
+        reconstruction_support support = NativeMethods.reconstruction_support_read((void*)(nint)device.Handle);
+        GC.KeepAlive(device);
+        return support;
+    }
 
     private static Option<(float Least, float Most)> Within(reconstruction_effect_support read) => read.metal3 is 0u ? None : Some((read.least_enlargement, read.most_enlargement));
 
@@ -128,6 +132,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public unsafe Fin<PixelExtent> RenderExtent(PixelExtent output, float enlargement) {
         reconstruction_size size = NativeMethods.reconstruction_render_size((void*)(nint)Device.Handle, new() { width = (uint)output.Width, height = (uint)output.Height }, enlargement);
+        GC.KeepAlive(Device);
         return PixelExtent.Validated((int)size.width, (int)size.height);
     }
 

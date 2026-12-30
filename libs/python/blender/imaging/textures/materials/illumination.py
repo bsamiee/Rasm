@@ -1,8 +1,7 @@
 """The light reflected and given off by a material in a known mixture of lamps."""
 
-import ctypes
+from collections.abc import Callable
 from functools import cache, reduce
-from typing import Protocol
 
 import msgspec
 import numpy
@@ -10,18 +9,11 @@ import numpy
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.library import LampResponse, MaterialLibrary
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class LampResponse(Protocol):
-    """Native operation that writes material gains and a color matrix for a lamp."""
-
-    def __call__(self, temperature: float, count: int, bodies: "ctypes._Pointer[ctypes.c_float]", gains: "ctypes._Pointer[ctypes.c_float]", colors: "ctypes._Pointer[ctypes.c_float]", /) -> object:
-        """Fills the response for `count` fluorescent bodies at one temperature."""
 
 
 class Lamp(msgspec.Struct, frozen=True):
@@ -36,7 +28,7 @@ class Illumination(msgspec.Struct, frozen=True):
     """Lamp mixture at the surface. Without a stated light the three primaries filter daylight."""
 
     lamps: tuple[Lamp, ...] = ()
-    response: LampResponse | None = None
+    response: Callable[[float, Plane], tuple[Plane, Plane]] | None = None
 
     def colors(self, maps: MaterialMaps, surface: OpenPBR, /, *, primaries: Plane | None = None) -> dict[str, Plane]:
         """Gives excitation and diffuse weights for the renderer's primaries, one row per Rec.709 primary. Material colors stay in Rec.709."""
@@ -44,7 +36,7 @@ class Illumination(msgspec.Struct, frozen=True):
         shifting = any(lamp.temperature > 0.0 for lamp in self.lamps) and maps.reach("metamerism").any() and maps.reach("base_metalness")[0, 0] < 1.0
         if not (glowing or shifting):
             return {}
-        bodies = numpy.ascontiguousarray(beside(surface.fluorescence, surface.fluorescence_band * 1e6), numpy.float32)
+        bodies = beside(surface.fluorescence, surface.fluorescence_band * 1e6)
         lamps = grouped((lamp.temperature, lamp.light) for lamp in self.lamps or (Lamp((1.0, 1.0, 1.0)),))
         light = numpy.array([numpy.sum(group, axis=0) for group in lamps.values()], numpy.float32)
         total = light.sum(axis=0)
@@ -52,9 +44,7 @@ class Illumination(msgspec.Struct, frozen=True):
         read = self.response or _response()
 
         def seen(temperature: float, weight: Plane, /) -> tuple[Plane, Plane]:
-            gains = numpy.empty((*bodies.shape[:2], 3), numpy.float32)
-            colors = numpy.empty((7, 3), numpy.float32)
-            read(temperature, bodies.size // 6, *(plane.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) for plane in (bodies, gains, colors)))
+            gains, colors = read(temperature, bodies)
             white = colors[:3].sum(axis=0)
             matrix = colors / numpy.where(white > 0.0, white, 1.0) if temperature > 0.0 else numpy.eye(7, 3, dtype=numpy.float32)
             return gains * weight, matrix * weight
@@ -91,5 +81,4 @@ class Illumination(msgspec.Struct, frozen=True):
 @cache
 def _response() -> LampResponse:
     """Opens the native library beside the installed listing for a bake read back from files."""
-    library = unwrap(MaterialLibrary.open())
-    return library.native.functions["material_lamp_response"]
+    return unwrap(MaterialLibrary.open()).lamp_response

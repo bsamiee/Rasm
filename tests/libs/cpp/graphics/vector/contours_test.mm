@@ -11,12 +11,13 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <vector>
 
 #include "data/parameters/vectors.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paths.h"
+#include "metal/bindings.hxx"
+#include "metal/drawing.hxx"
 #include "metal/operation.hxx"
 
 namespace {
@@ -33,34 +34,33 @@ struct Lines {
     std::vector<vector_contour> contours;
     std::vector<std::uint32_t> levels;
 
-    auto of(const vector_contour& contour) const -> std::span<const vector_curve> { return std::span{curves}.subspan(contour.first_curve, contour.curve_count); }
+    auto of(const vector_contour& contour) const [[clang::lifetimebound]] -> std::span<const vector_curve> { return std::span{curves}.subspan(contour.first_curve, contour.curve_count); }
 };
 
 auto center_of(std::uint32_t x, std::uint32_t y) -> simd_double2 { return {x + 0.5, y + 0.5}; }
 
 auto traced(const Operation_stage& stage, std::span<const float> levels, float period, float smoothness, std::initializer_list<Supplied> pictures) -> Lines {
     const vector_contours stated{
-        .frame = {.rows = {{1, 0}, {0, 1}, {0, 0}}},
+        .frame = test::vector::unmoved,
         .channels = {1, 0, 0, 0},
         .levels = levels.data(),
         .level_count = static_cast<std::uint32_t>(levels.size()),
         .period = period,
         .smoothness = smoothness,
-        .curve_capacity = side * side,
-        .path_capacity = side * side
+        .curve_capacity = stage.size.width * stage.size.height,
+        .path_capacity = stage.size.width * stage.size.height
     };
-    const auto read = [&]<typename Item>(std::type_identity<Item>, vector_contours_role role, std::uint32_t count) { return stage.items<Item>(vector_contours_plan, stated, role, count, pictures); };
-    const auto counts = read(std::type_identity<vector_contour_counts>{}, vector_contours_role_counts, 1U).front();
-    const auto paths = read(std::type_identity<vector_path>{}, vector_contours_role_paths, stated.path_capacity);
-    const auto verbs = read(std::type_identity<vector_verb>{}, vector_contours_role_verbs, stated.curve_capacity + 2U * stated.path_capacity);
-    const auto points = read(std::type_identity<packed_float2>{}, vector_contours_role_points, 3U * stated.curve_capacity + stated.path_capacity);
+    const auto counts = stage.items<vector_contour_counts>(vector_contours_plan, stated, vector_contours_role_counts, 1U, pictures).front();
+    const auto paths = stage.items<vector_path>(vector_contours_plan, stated, vector_contours_role_paths, stated.path_capacity, pictures);
+    const auto verbs = stage.items<vector_verb>(vector_contours_plan, stated, vector_contours_role_verbs, stated.curve_capacity + 2U * stated.path_capacity, pictures);
+    const auto points = stage.items<packed_float2>(vector_contours_plan, stated, vector_contours_role_points, 3U * stated.curve_capacity + stated.path_capacity, pictures);
     const vector_paths lines{
         .paths = paths.data(), .path_count = counts.path_count, .verbs = verbs.data(), .verb_count = counts.verb_count, .points = points.data(), .point_count = counts.point_count
     };
     Lines made{
         .curves = std::vector<vector_curve>(counts.curve_count),
         .contours = std::vector<vector_contour>(counts.path_count),
-        .levels = read(std::type_identity<std::uint32_t>{}, vector_contours_role_levels, stated.path_capacity)
+        .levels = stage.items<std::uint32_t>(vector_contours_plan, stated, vector_contours_role_levels, stated.path_capacity, pictures)
     };
     const auto drawn = vector_paths_outline(lines, made.curves.data(), made.contours.data(), nullptr);
     REQUIRE(drawn.contour_count == counts.path_count);

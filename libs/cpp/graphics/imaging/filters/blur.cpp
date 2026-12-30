@@ -75,7 +75,7 @@ struct Moving {
 auto repeats(imaging_blur_edge edge) -> bool { return edge == imaging_blur_edge_periodic || edge == imaging_blur_edge_mirror; }
 
 auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_frame& frame, imaging_blur_edge edge, float steadiness, float highlights) -> Pictures {
-    const auto any = plan.picture(scheduling_format_any);
+    const auto any = plan.picture();
     const auto between = plan.picture(frame.exact != 0U ? scheduling_format_rgba32_float : scheduling_format_rgba16_float);
     const auto scene = plan.supplied(imaging_blur_role_scene, any);
     const Blur_pass pass{

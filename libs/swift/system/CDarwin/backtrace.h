@@ -13,12 +13,10 @@
 #include <ptrcheck.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/cdefs.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+__BEGIN_DECLS
+OS_ASSUME_NONNULL_BEGIN
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,8 +55,5 @@ extern "C" {
     return count;
 }
 
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+OS_ASSUME_NONNULL_END
+__END_DECLS

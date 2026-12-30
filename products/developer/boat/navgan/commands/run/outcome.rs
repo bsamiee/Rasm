@@ -103,7 +103,7 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
     match (ran.mirrored.end.as_ref(), ran.outcome.cancelled) {
         _ if run.record.caller.scratch.is_some() => CopyBack::None,
         (Some(Finished { exit_code, patch_bytes: bytes @ 1.., resources, .. }), false) => {
-            let killed = match (*exit_code, resources.oom_kills_since_last_run) {
+            let killed = match (*exit_code, resources.oom_kills) {
                 (129..=192, _) => Some(format!("signal {}", exit_code - 128)),
                 (_, Some(kills @ 1..)) => Some(format!("{kills} out-of-memory kills")),
                 _ => None,
@@ -186,7 +186,7 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
 
 fn details(execution: &Execution, ran: &Ran) -> impl Iterator<Item = String> {
     let Ran { outcome, mirrored: sync::Outcome { pack_route, .. }, .. } = ran;
-    let Resources { memory_peak_bytes, memory_total_bytes, oom_kills_since_last_run, disk_free_bytes, .. } = outcome.resources;
+    let Resources { memory_peak_bytes, memory_total_bytes, oom_kills, disk_free_bytes, .. } = outcome.resources;
     let started = execution.sandbox.as_ref().is_some_and(|sandbox| sandbox.start.member);
     let waited = execution.phases.waited;
     [
@@ -194,7 +194,7 @@ fn details(execution: &Execution, ran: &Ran) -> impl Iterator<Item = String> {
         outcome.prep_seconds.map(|prep| format!("prep {prep}")),
         outcome.cpu_steal_percent.map(|percent| format!("{percent}% CPU steal")),
         memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", ByteSize(peak).as_gb(), ByteSize(total).as_gb())),
-        oom_kills_since_last_run.filter(|&kills| kills > 0).map(|kills| format!("{kills} OOM kills since last run")),
+        oom_kills.filter(|&kills| kills > 0).map(|kills| format!("{kills} OOM kills in this command")),
         disk_free_bytes.map(|free| format!("disk {:.1} GB free", ByteSize(free).as_gb())),
         started.then(|| "started the sandbox".to_owned()),
         outcome.retried.then(|| "ran again after a lost connection".to_owned()),

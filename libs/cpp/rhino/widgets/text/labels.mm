@@ -84,10 +84,9 @@ struct Flat_track {
                 const ON_2dPoint point = glyph.position + line.origin;
                 const Placed_glyph placed = lifted_at(shift.x + point.x)(shift.y + point.y);
                 anchor.glyphs.push_back(placed);
-                const auto measured = valid(glyph.ink);
-                std::ranges::for_each(measured, [&](const ON_BoundingBox& ink) {
-                    const auto corner = [&](const ON_3dPoint& tip) { box.Set(ON_3dPoint{shifted(placed.at, placed.angle, ON_2dVector{tip})}, true); };
-                    std::ranges::for_each(std::array{ink.m_min, ON_3dPoint{ink.m_min.x, ink.m_max.y, 0.0}, ink.m_max, ON_3dPoint{ink.m_max.x, ink.m_min.y, 0.0}}, corner);
+                std::ranges::for_each(valid(glyph.ink), [&](ON_BoundingBox ink) {
+                    ink.Transform(text_xform_of(placed.at, placed.angle));
+                    box.Union(ink);
                 });
                 edge(point.x);
             };
@@ -256,25 +255,14 @@ auto is_drawn(const Reader& reader) noexcept -> bool {
 
 auto is_active(const Reader& reader) noexcept -> bool {
     const rhino_style_state state = reader.placement().state;
-    return state == rhino_style_state_pressed || state == rhino_style_state_hover || reader.list().interaction.focused == reader.part();
+    return state == rhino_style_state_pressed || state == rhino_style_state_hover || reader.list().interaction.focused.part == reader.part();
 }
 
 auto shows_panel(const Resolved_style& style) -> bool { return painted(style.ink, style.opacity) || painted(style.fill, style.opacity) || (style.width > 0.0 && painted(style.stroke, style.opacity)); }
 
 auto screen_at(const View& view, const ON_3dPoint& point, std::span<const ON_PlaneEquation> sections = {}) -> std::optional<ON_2dPoint> {
-    const bool admitted = !view.projection.clip || clip_interval(*view.projection.clip, ON_Line{point, point}, sections).has_value();
+    const bool admitted = clip_interval(view.projection.clip, ON_Line{point, point}, sections).has_value();
     return admitted ? screen_point(view.device, point) : std::nullopt;
-}
-
-auto clipped_line(const View& view, const ON_Line& line, std::span<const ON_PlaneEquation> sections) -> std::optional<ON_Line> {
-    const auto span = view.projection.clip.transform([&](const ON_Xform& clip) { return clip_interval(clip, line, sections); }).value_or(std::optional{ON_Interval::ZeroToOne});
-    return span.and_then([&](const ON_Interval& kept) { return screen_line(view.device, ON_Line{line.PointAt(kept.Min()), line.PointAt(kept.Max())}); });
-}
-
-auto sections_of(const Reader& reader, const CRhinoDisplayPipeline& pipeline, const ON_Xform& frame) -> ON_SimpleArray<ON_PlaneEquation> {
-    const auto passes = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));
-    const ON_Xform inverse = (pipeline.ModelTransform() * frame).Inverse();
-    return std::ranges::contains(passes, viewport::Depth_test::Shown::always) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
 }
 
 auto projected_box(const Reader& reader, const View& view) -> ON_BoundingBox {
@@ -379,7 +367,7 @@ auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range reado
 
 auto flat_track_of(const Track& track, const View& placed, const ON_2dPoint& origin, std::span<const ON_PlaneEquation> sections) -> std::optional<Flat_track> {
     const auto sampled = polyline_of(*track.curve, track.curve->Domain());
-    const auto segment_at = [&](int index) { return clipped_line(placed, sampled->m_pline.Segment(index), sections).and_then(valid<ON_Line>); };
+    const auto segment_at = [&](int index) { return screen_line(placed.device, sampled->m_pline.Segment(index), placed.projection.clip, sections).and_then(valid<ON_Line>); };
     auto segments = std::views::indices(sampled ? sampled->m_pline.SegmentCount() : 0) | std::views::transform(segment_at) | std::ranges::to<std::vector>();
     const auto adjacent = [](const std::optional<ON_Line>& left, const std::optional<ON_Line>& right) static { return left && right && left->to.DistanceTo(right->from) <= ON_ZERO_TOLERANCE; };
     const auto chain = [&](const auto& connected) -> std::optional<Flat_track> {
@@ -406,12 +394,12 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, s
     const rhino_style& style = resolved.row;
     const ON_Xform model = reader.placement().frame.placed(copy);
     const View placed = view_in(view, model);
-    const auto sections = sections_of(reader, pipeline, model);
+    const auto sections = sections_of(reader, pipeline, pipeline.ModelTransform() * model);
     const ON_3dPoint& at = reader.cache(primitive).anchor;
     const auto place = [&](const Run& run, const ON_2dPoint& origin) {
         const auto along = places_of(reader, label.along);
         const ON_2dVector direction = along.empty() ? ON_2dVector::ZeroVector
-                                                    : clipped_line(placed, ON_Line{at, at + along.front()}, std::span{sections})
+                                                    : screen_line(placed.device, ON_Line{at, at + along.front()}, placed.projection.clip, std::span{sections})
                                                           .transform([](const ON_Line& ray) static { return ON_2dVector{ray.Direction()}; })
                                                           .value_or(ON_2dVector::ZeroVector);
         const double angle = direction.Length() > ON_ZERO_TOLERANCE ? std::remainder(std::atan2(-direction.y, direction.x), std::numbers::pi) : 0.0;
@@ -427,7 +415,8 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, s
         const auto option_at = [&](const rhino_label_place& stated) {
             const ON_2dVector shift = (dpi * std::bit_cast<ON_2dVector>(stated.offset)) + alignment_of({run.min.x, run.max.x}, heights, stated);
             return Option{
-                .anchor = flat ? flat->anchor_of(run, origin, shift, dpi * std::bit_cast<ON_2dVector>(style.inset), dpi) : anchor_of(run, shifted(origin, angle, shift), angle, style, dpi),
+                .anchor = flat ? flat->anchor_of(run, origin, shift, dpi * std::bit_cast<ON_2dVector>(style.inset), dpi)
+                               : anchor_of(run, text_xform_of(origin, angle) * ON_2dPoint{shift}, angle, style, dpi),
                 .cost = stated.cost
             };
         };
@@ -572,7 +561,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
     };
     const auto around_grip = [&] -> std::optional<std::vector<Option>> {
         const auto& interaction = reader.list().interaction;
-        const bool pointing = interaction.hovered == reader.part() && !interaction.held();
+        const bool pointing = interaction.hovered.part == reader.part() && !interaction.held();
         const bool gripped = drag_of(reader.rows(), reader.part()) || reader.row().input.kind == rhino_input_kind_choose;
         const auto place = [&] {
             return (pointing ? reader.pointer() : std::nullopt).or_else([&] { return screen_point(view.device, reader.placement().frame.origin); }).transform([&](const ON_2dPoint& at) {
@@ -587,7 +576,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
             clamped(ON_Interval{room.m_min.x + half.x, room.m_max.x - half.x}, option.anchor.at.x, option.anchor.at.x),
             clamped(ON_Interval{room.m_min.y + half.y, room.m_max.y - half.y}, option.anchor.at.y, option.anchor.at.y)
         };
-        return Option{.anchor = anchor_of(run, shifted(center, 0.0, -ON_2dVector{plate.Center()}), 0.0, style, dpi), .cost = option.cost};
+        return Option{.anchor = anchor_of(run, text_xform_of(center, 0.0) * ON_2dPoint{-ON_2dVector{plate.Center()}}, 0.0, style, dpi), .cost = option.cost};
     };
     return (drawn.IsValid() || reader.row().primitives.count == 0U
                 ? std::ranges::fold_left(primitives_of<rhino_ruler>(reader) | std::views::transform([&](std::uint32_t ruler) { return margin_of(reader, ruler, view); }) | std::views::join,
@@ -632,9 +621,11 @@ auto collect_covers(const Reader& reader, const View& view, const CRhinoDisplayP
     std::ranges::for_each(std::views::indices(weight > 0.0 ? placement.copies : 0U), [&](std::uint32_t copy) {
         const ON_Xform model = placement.frame.placed(copy);
         const View placed = view_in(view, model);
-        const auto sections = sections_of(reader, pipeline, model);
+        const auto sections = sections_of(reader, pipeline, pipeline.ModelTransform() * model);
         const auto cover = [&](const ON_Line& line) {
-            return clipped_line(placed, line, std::span{sections}).and_then(valid<ON_Line>).transform([weight](const ON_Line& segment) { return Cover{.line = segment, .weight = weight}; });
+            return screen_line(placed.device, line, placed.projection.clip, std::span{sections}).and_then(valid<ON_Line>).transform([weight](const ON_Line& segment) {
+                return Cover{.line = segment, .weight = weight};
+            });
         };
         std::ranges::for_each(reader.rows().facts[reader.part()].strokes_on(copy) | std::views::transform(traced) | std::views::join,
             [&](Stroke& stroke) { reader.evaluation().covers.append_range(stroke.lines(stroke.curve->Domain()) | std::views::transform(cover) | std::views::join); });
@@ -723,7 +714,7 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
     const ON_Xform model = pipeline.ModelTransform();
-    const auto sections = clip_planes(pipeline);
+    const auto sections = viewport::clip_planes(pipeline);
     std::ranges::for_each(unlabeled_frame_of(evaluation, model, std::span{sections}), [&](const Frame& frame) {
         const auto port = viewport::active_viewport_of(pipeline);
         const auto neighbors =
@@ -778,7 +769,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, const Draw_p
     std::ranges::for_each(drawn(Claim::readout) | std::views::join | visible_candidates, [&](const Candidate& candidate) {
         const Reader reader{list, evaluation, candidate.part};
         const Resolved_style style = readout_style_of(reader, now);
-        label(target, *evaluation.readouts[candidate.part]->run, candidate.anchor, style, reader.list().interaction.focused == candidate.part, reader.rows());
+        label(target, *evaluation.readouts[candidate.part]->run, candidate.anchor, style, reader.list().interaction.focused.part == candidate.part, reader.rows());
     });
 }
 

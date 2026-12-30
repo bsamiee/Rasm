@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <metal_stdlib>
 #include <metal_tensor>
+#include <type_traits>
 
 #include "groups.h"
 
@@ -11,31 +14,43 @@ namespace metal {
 
 namespace emulation {
 
+template <typename Tensor, bool Transposed = false>
+struct Matrix_view {
+    Tensor& tensor;
+
+    auto extent(const uint dimension) const -> uint {
+        const uint axis = Transposed ? 1U - dimension : dimension;
+        return axis < Tensor::get_rank() ? uint(tensor.get_extent(axis)) : 1U;
+    }
+
+    auto operator[](const uint column, const uint row) const -> decltype(auto) {
+        const uint x = Transposed ? row : column;
+        if constexpr (Tensor::get_rank() == 1U) {
+            return tensor[x];
+        } else {
+            return tensor[x, Transposed ? column : row];
+        }
+    }
+};
+
+struct Whole_rows {};
+
 struct Row_share {
     uint first;
     uint count;
 
-    static auto of(const uint rows, const uint part, const uint parts) -> Row_share { return {rows * part / parts, rows * (part + 1U) / parts - rows * part / parts}; }
-};
+    static auto of(const uint rows, auto) -> Row_share { return {0U, rows}; }
 
-template <typename Scope>
-struct Shared_rows;
-
-template <std::size_t Size>
-struct Shared_rows<execution_threads<Size>> {
-    static auto of(const uint rows) -> Row_share { return {0U, rows}; }
-};
-
-template <std::size_t Size>
-struct Shared_rows<execution_simdgroups<Size>> {
-    static auto of(const uint rows) -> Row_share {
-        const emulation_lane* const seat = emulation_lane_current();
-        return seat == nullptr ? Row_share{0U, rows} : Size == 1U ? Row_share::of(rows, seat->lane, seat->lanes) : Row_share::of(rows, seat->index, seat->count);
+    template <std::size_t Size>
+    static auto of(const uint rows, execution_simdgroups<Size>) -> Row_share {
+        const auto partition = [rows](const uint part, const uint parts) {
+            const auto boundary = [=](const uint at) { return uint(std::uint64_t(rows) * at / parts); };
+            const uint first = boundary(part);
+            return Row_share{first, boundary(part + 1U) - first};
+        };
+        const auto* const seat = emulation_lane_current();
+        return seat == nullptr ? Row_share{0U, rows} : Size == 1U ? partition(seat->lane, seat->lanes) : partition(seat->index, seat->count);
     }
-};
-
-struct Whole_rows {
-    static auto of(const uint rows) -> Row_share { return {0U, rows}; }
 };
 
 }
@@ -54,62 +69,52 @@ public:
 
     static constexpr auto get_rank() -> std::size_t { return Extents::rank(); }
 
+    static constexpr auto get_extent(const std::size_t axis) -> index_type { return index_type(Extents::static_extent(axis)); }
+
     auto get_capacity() const -> ushort { return ushort(owned.count * columns); }
 
     auto is_valid_element(const uint at) const -> bool { return at < owned.count * columns; }
 
     auto get_multidimensional_index(const uint at) const -> array<index_type, Extents::rank()> { return {{index_type(at % columns), index_type(owned.first + at / columns)}}; }
 
-    auto operator[](const uint at) -> Element& { return held[at]; }
+    auto operator[](this auto&& self, const uint at) -> auto& { return self.held[at]; }
 
-    auto operator[](const uint at) const -> const Element& { return held[at]; }
+    auto operator[](this auto&& self, const uint column, const uint row) -> auto& { return self[(row - self.owned.first) * columns + column]; }
 
     auto get(const uint at) const -> value_type { return is_valid_element(at) ? held[at] : value_type(); }
 
     auto set(const uint at, const value_type value) -> void { is_valid_element(at) ? void(held[at] = value) : void(); }
 
-    auto begin() -> Element* { return held; }
+    auto begin(this auto&& self) { return self.held; }
 
-    auto begin() const -> const Element* { return held; }
-
-    auto end() -> Element* { return held + get_capacity(); }
-
-    auto end() const -> const Element* { return held + get_capacity(); }
+    auto end(this auto&& self) { return self.begin() + self.get_capacity(); }
 
     auto share() const -> emulation::Row_share { return owned; }
-
-    auto at(const uint column, const uint row) -> Element& { return held[(row - owned.first) * columns + column]; }
-
-    auto at(const uint column, const uint row) const -> const Element& { return held[(row - owned.first) * columns + column]; }
 
     template <typename Other, typename Sides, typename Descriptor, typename... Tags>
     auto load(const tensor<Other, Sides, Descriptor, Tags...>& from) -> void {
         for (uint index = 0U; index < get_capacity(); ++index) {
             const auto at = get_multidimensional_index(index);
-            held[index] = [&]<std::size_t... Axis>(index_sequence<Axis...>) { return value_type(from.get(at[Axis]...)); }(make_index_sequence<Sides::rank()>{});
+            held[index] = emulation::indexed<Sides::rank()>([&](const auto... axis) { return value_type(from.get(at[axis]...)); });
         }
     }
 
     template <typename Other, typename Sides, typename Descriptor, typename... Tags>
     auto store(const tensor<Other, Sides, Descriptor, Tags...>& to) const -> void {
-        const uint height = Sides::rank() == 1U ? 1U : uint(to.get_extent(1U));
+        const emulation::Matrix_view target{to};
+        const uint height = target.extent(1U);
         const uint end = rows == 1U ? owned.count * height : min(height, owned.first + owned.count);
-        const uint width = columns == 1U ? uint(to.get_extent(0U)) : min(columns, uint(to.get_extent(0U)));
+        const uint width = columns == 1U ? target.extent(0U) : min(columns, target.extent(0U));
         for (uint row = owned.first; row < end; ++row) {
             for (uint column = 0U; column < width; ++column) {
-                const auto value = Other(at(column % columns, row % rows));
-                if constexpr (Sides::rank() == 1U) {
-                    to[column] = value;
-                } else {
-                    to[column, row] = value;
-                }
+                target[column, row] = Other((*this)[column % columns, row % rows]);
             }
         }
     }
 
 private:
     Element held[columns * rows]{};
-    emulation::Row_share owned = Layout::of(rows);
+    emulation::Row_share owned = emulation::Row_share::of(rows, Layout{});
 };
 
 template <typename T>

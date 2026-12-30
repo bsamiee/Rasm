@@ -4,7 +4,7 @@ Meaning, lifetime and cost of C++2d as the workspace compiles it. Use [functiona
 
 ## [01]-[TOOLCHAIN]
 
-Clang 23 builds every unit outside the `unreal` family with `-std=c++2d` and `-fexperimental-library` against its own libc++ headers. Windows builds pair it with Microsoft's STL, so a portable unit uses what both libraries declare. `<version>` defines a `__cpp_lib_*` macro for each library feature.
+Clang 23 builds every unit outside the `unreal` family with `-std=c++2d` and `-fexperimental-library` against libc++. Windows builds use LLVM-MinGW. `<version>` defines a `__cpp_lib_*` macro for each library feature.
 
 | [INDEX] | [LANGUAGE_FEATURE]                                       | [STATE]                                                  |
 | :-----: | :------------------------------------------------------- | :------------------------------------------------------- |

@@ -146,7 +146,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const hasSameSettings = Option.contains(yield* NxWorkspace.readOptional(join(folder, markers, preset)), settings);
             const manifest = () => statSync(join(folder, 'build.ninja'), { bigint: true, throwIfNoEntry: false })?.mtimeNs;
             const previous = hasSameSettings && args.length === 0 ? manifest() : undefined;
-            const current = previous !== undefined && (yield* fs.exists(join(folder, 'CMakeCache.txt'))) && (yield* fs.exists(join(folder, '.cmake/api/v1/reply')));
+            const current = previous !== undefined && (yield* fs.exists(join(folder, 'CMakeCache.txt'))) && (yield* NxWorkspace.listOptional(join(folder, '.cmake/api/v1/reply'))).some(String.startsWith('index-'));
             yield* hasSameSettings ? Effect.void : fs.remove(join(folder, markers), { recursive: true, force: true });
             yield* Effect.forEach([...presets.caches(preset), join(folder, markers), queries], (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queries, kind), '', { flag: 'a' }), { ...UNBOUNDED, discard: true });
@@ -247,7 +247,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.map(
                         Effect.fromOption(Option.fromUndefinedOr(directories.get(root)), () => NxError.of({ _tag: 'Unsupported', expected: `a preset providing ${root}`, actual: preset }, name)),
                         (directory) => {
-                            const own = (targetsByRoot.get(root) ?? []).filter((target) => !exclude.includes(target.name));
+                            const own = (targetsByRoot.get(root) ?? []).filter((target) => !exclude.includes(target.name) && (selected === undefined || selected.includes(target.name)));
                             const objects = own.map((target) => `${posix.join(target.paths?.build ?? '.', 'CMakeFiles', target.name)}.dir/`);
                             const locations = Array.dedupe([directory, ...own.flatMap(({ paths }) => Array.fromNullishOr(paths?.build)).map((buildPath) => resolve(folder, buildPath))]);
                             return {
@@ -401,7 +401,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const presetFiles = Array.dedupe([user, ...Record.keys(read)]);
     const indexKind = (kind: Step) => {
         const entries = new Map(Record.toEntries(read).flatMap(([file, doc]) => (doc[`${kind}Presets`] ?? []).map((preset) => [preset.name, { preset, fileDir: join(workspaceRoot, posix.dirname(file)) }] as const)));
-        return new Map(entries.keys().map((name) => [name, presetLineage(entries, name)] as const));
+        return new Map(entries.keys().map((name) => [name, Array.dedupe(presetLineage(entries, name))] as const));
     };
     const kinds = { configure: indexKind('configure'), build: indexKind('build'), test: indexKind('test'), package: indexKind('package') };
     const lineage = (kind: Step, name: string) => kinds[kind].get(name) ?? [];
@@ -449,7 +449,9 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             );
             const environment = Record.map(mergedEnv('configure', name), (text) => (text === null ? undefined : expand(text)));
             const env = (key: string) => (Record.has(environment, key) ? environment[key] : variables[key]);
-            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']].filter(Predicate.isString).flatMap((toolchain) => [resolve(binary, toolchain), resolve(sourceDir, toolchain)]);
+            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']]
+                .filter(Predicate.isString)
+                .map((toolchain) => [resolve(binary, toolchain), resolve(sourceDir, toolchain)].find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true) ?? resolve(sourceDir, toolchain));
             return [name, { binary, cache, env, environment, files, generator: presetField('configure', name, 'generator') ?? env('CMAKE_GENERATOR'), install: field('installDir') }] as const;
         }),
     );

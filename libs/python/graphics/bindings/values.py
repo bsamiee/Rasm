@@ -156,14 +156,25 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def rows(self, kind: str, /) -> "numpy.dtype[numpy.generic[object]]":
         """Type of an array whose rows are records or numbers of a kind, each vector of a record one member with its lanes."""
-        layout = self.listing.interface.records.get(kind)
-        if layout is None:
+        if kind not in self.listing.interface.records:
             return numpy.dtype(self.listing.interface.scalars[kind])
-        parts = [numpy.dtype((self.rows(member.type), (member.count,) if member.count > 1 else ())) for member in layout.fields]
-        names = [member.name for member in layout.fields]
-        if names and names == list("xyzw")[: len(names)] and len(set(parts)) == 1 and layout.size == parts[0].itemsize * len(parts):
-            return numpy.dtype((parts[0], (len(parts),)))
-        return numpy.dtype({"names": names, "formats": parts, "offsets": [member.offset for member in layout.fields], "itemsize": layout.size or 0})
+        row = self.structured(kind)
+        names = row.names or ()
+        if names and names == tuple("xyzw")[: len(names)] and all(row[name] == row[0] for name in names) and row.itemsize == row[0].itemsize * len(names):
+            return numpy.dtype((row[0], (len(names),)))
+        return row
+
+    @cached_property
+    def structured(self) -> "Callable[[str], numpy.dtype[numpy.void]]":
+        """Looks up a record's array dtype by name, keeping the declared member offsets and row size."""
+
+        @cache
+        def declared(kind: str, /) -> "numpy.dtype[numpy.void]":
+            layout = self.listing.interface.records[kind]
+            parts = [numpy.dtype((self.rows(member.type), (member.count,) if member.count > 1 else ())) for member in layout.fields]
+            return numpy.dtype({"names": [member.name for member in layout.fields], "formats": parts, "offsets": [member.offset for member in layout.fields], "itemsize": layout.size or 0})
+
+        return declared
 
     # --- [PRESETS]
 
@@ -292,6 +303,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     return Error(Fault.of(Reason.OUTSIDE, at.text, value.dtype, member=f"an array of {member.type} without gaps"))
                 element = msgspec.structs.replace(member, pointer=member.pointer - 1)
                 return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.ctype(element))))
+            case bytes() if member.type == "void" and member.pointer == 1:
+                return Ok(ctypes.cast(ctypes.c_char_p(value), ctypes.c_void_p))
             case Callable() if isinstance(value, Buffer):
                 return Ok(ctypes.c_void_p.from_buffer_copy(value).value)
             case Native(native=ctypes.Structure() as held) | (ctypes.Structure() as held) if type(held).__name__ == member.type or (member.type == "void" and listed):
@@ -414,14 +427,21 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 def to_builtins(value: object, /) -> object:
     """Converts a native value to plain Python, a record to a mapping by member and a vector to its lanes."""
     match value:
-        case ctypes.Structure():
-            names = tuple(name for name, *_ in value._fields_)
+        case ctypes.Structure() | ctypes.Union():
+            names = _field_names(type(value))
             held = tuple(to_builtins(getattr(value, name)) for name in names)
             return held if names and names == tuple("xyzw")[: len(names)] else MappingProxyType(dict(zip(names, held, strict=True)))
         case ctypes.Array():
             return tuple(map(to_builtins, value))
         case _:
             return value
+
+
+def _field_names(record: type[ctypes.Structure | ctypes.Union], /) -> tuple[str, ...]:
+    anonymous = getattr(record, "_anonymous_", ())
+    return tuple(
+        member for name, field_type, *_ in record._fields_ for member in (_field_names(field_type) if name in anonymous and issubclass(field_type, ctypes.Structure | ctypes.Union) else (name,))
+    )
 
 
 def _members(value: object, /) -> dict[str, object]:

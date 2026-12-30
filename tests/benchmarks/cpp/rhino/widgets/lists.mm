@@ -20,6 +20,7 @@
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/widgets/lists/display_lists.h"
+#include "rhino_host/evaluated_list.hxx"
 #include "scene.hxx"
 
 namespace bench::widgets {
@@ -28,11 +29,16 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr std::uint32_t list_components = 64U;
 constexpr double lift = 12.5;
 constexpr double value_shift = 1.25;
 constexpr std::uint32_t shared_programs = 16U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U) noexcept -> rhino_operation { return {.component = component, .kind = kind}; }
+
+constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .kind = rhino_operation_kind_constant}; }
 
 struct Bounds_pair {
     ON_BoundingBox updated;
@@ -40,7 +46,7 @@ struct Bounds_pair {
 };
 
 struct Values_case {
-    Display_list fixture;
+    test::Display_list fixture;
     std::vector<double> targets;
     std::ranges::minmax_result<double> expected_updated;
     std::ranges::minmax_result<double> expected_restored;
@@ -77,12 +83,11 @@ struct Placement_tree {
 
     auto parent_of(std::uint32_t part) const -> std::uint32_t { return part_at((part_at(part) - 1U) / 2U); }
 
-    auto encode(Display_list& list) const -> void {
+    auto encode(test::Display_list& list) const -> void {
         const auto multiply = factor.transform([](double scale) static { return std::array{constant(scale), operation(rhino_operation_kind_multiply)}; });
-        const auto tail = multiply.transform([](const auto& operations) static -> std::span<const rhino_operation> { return operations; }).value_or(std::span<const rhino_operation>{});
         const auto child = [&](std::uint32_t part) {
             const std::array sum{operation(rhino_operation_kind_placed, parent_of(part)), operation(rhino_operation_kind_component, components[part]), operation(rhino_operation_kind_add)};
-            return list.append_program(std::views::concat(sum, tail));
+            return list.append_program(std::views::concat(sum, multiply | std::views::join));
         };
         const auto root_part = part_at(0U);
         std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(components.size())),
@@ -112,7 +117,7 @@ auto placement_tree(std::uint32_t count, std::mt19937& engine, bool reversed, st
     return {.components = generate_rows(count, [&](std::uint32_t) { return std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine); }), .reversed = reversed, .factor = factor};
 }
 
-auto changed_case_of(Display_list fixture, std::invocable<std::span<const double>> auto coordinates) -> Values_case {
+auto changed_case_of(test::Display_list fixture, std::invocable<std::span<const double>> auto coordinates) -> Values_case {
     auto targets = fixture.values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
     const auto updated = std::ranges::minmax(coordinates(targets));
     const auto restored = std::ranges::minmax(coordinates(fixture.values));
@@ -121,7 +126,7 @@ auto changed_case_of(Display_list fixture, std::invocable<std::span<const double
 
 auto chained_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     const auto tree = placement_tree(count, engine, false, 0.5);
-    auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
+    auto fixture = display_list_of(count, list_components, engine);
     tree.encode(fixture);
     return changed_case_of(std::move(fixture), [&tree](std::span<const double> values) { return tree.coordinates(values); });
 }
@@ -129,12 +134,11 @@ auto chained_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
 auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     const auto drawn = [&engine] { return std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine); };
     const auto programs = generate_rows(shared_programs, [&](std::uint32_t index) { return Shared_program{.current = drawn(), .initial = drawn(), .scale = 0.45 + 0.02 * index}; });
-    auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
+    auto fixture = display_list_of(count, list_components, engine);
     const auto placed = generate_rows(shared_programs, [&](std::uint32_t index) { return fixture.append_program(programs[index].operations()); });
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) { fixture.parts[part].origin.x.program = placed[part % shared_programs]; });
-    return changed_case_of(std::move(fixture), [&programs](std::span<const double> values) {
-        return programs | std::views::transform([values](const Shared_program& program) { return program.coordinate(values); }) | std::ranges::to<std::vector>();
-    });
+    return changed_case_of(
+        std::move(fixture), [&programs](std::span<const double> values) { return programs | std::views::transform([values](const Shared_program& program) { return program.coordinate(values); }); });
 }
 
 }

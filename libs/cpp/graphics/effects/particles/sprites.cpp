@@ -40,12 +40,6 @@ using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Listed {
-    Resource ranked;
-    Resource entries;
-    Resource starts;
-};
-
 struct Tiles {
     effect_sprite_grid grid;
     std::uint32_t finest;
@@ -67,64 +61,62 @@ struct Tiles {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const Sprite_reads& reads) -> Listed {
-    const auto sprites = reads.sprites;
-    const auto count = reads.count;
+auto sprite_buffers(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const Sprite_drawing& reads) -> std::array<Resource, 4> {
+    const auto capacity = drawing.capacity;
     const std::vector settings{Record{tiles.grid}, Record{drawing}};
-    const auto every = grouped(plan, drawing.capacity, scheduling_group_threads, count);
-    const auto kept = plan.run(every.over({.function = "effect_sprites_visible"}),
-        counts(drawing.capacity),
-        counting({.resources = {sprites, reads.depth}, .records = settings, .reach = {Reach{}}}, drawing.capacity, count));
-    const auto sums = scheduling::summed(plan, kept, drawing.capacity, count);
-    const auto near = plan.run(every.over({.function = "effect_sprites_depths"}),
-        std::array{pairs(drawing.capacity), buffer(sizeof(std::uint32_t))},
-        counting({.resources = {sprites, sums}, .reach = {Reach{}}}, drawing.capacity, count));
-    const auto visible = near[1];
-    const auto ranked = drawing.order == effect_sprite_order_none
-                            ? near[0]
-                            : scheduling::sorted(plan, near[0], {.capacity = drawing.capacity, .first = scheduling_sort_digit_bits, .last = 32U, .descending = 0U}, visible);
-
-    const auto shown = grouped(plan, drawing.capacity, scheduling_group_threads, visible);
-    const auto crossings = plan.run(
-        shown.over({.function = "effect_sprites_crossings"}), counts(drawing.capacity), counting({.resources = {sprites, ranked}, .records = settings, .reach = {Reach{}}}, drawing.capacity, visible));
-    const auto firsts = scheduling::summed(plan, crossings, drawing.capacity, visible);
-    const auto most = drawing.capacity * drawing.tiles;
-    const auto unordered = plan.run(shown.over({.function = "effect_sprites_list"}),
-        std::array{pairs(most), buffer(sizeof(std::uint32_t))},
-        counting({.resources = {sprites, ranked, firsts}, .records = settings, .reach = {Reach{}}}, drawing.capacity, visible));
-    const auto total = unordered[1];
-    const auto [starts, entries] = scheduling::indexed(plan, unordered[0], {.capacity = most, .buckets = tiles.every}, total);
-    return {.ranked = ranked, .entries = entries, .starts = starts};
+    const auto listed_by = [&](Resource count, const char* count_function, const char* list_function, Resource source, std::uint32_t most, const auto& inputs) {
+        const auto group = grouped(plan, capacity, scheduling_group_threads, count);
+        const auto over = [&](const char* function, const auto& target, scheduling::Reads records) {
+            records.reach = {Reach{}};
+            return plan.run(group.over({.function = function}), target, counting(std::move(records), capacity, count));
+        };
+        const auto kept = over(count_function, counts(capacity), {.resources = {reads.sprites, source}, .records = settings});
+        return over(list_function, std::array{pairs(most), buffer<std::uint32_t>()}, inputs(scheduling::summed(plan, kept, capacity, count)));
+    };
+    const auto near =
+        listed_by(reads.count, "effect_sprites_visible", "effect_sprites_depths", reads.depth, capacity, [&](Resource sums) { return scheduling::Reads{.resources = {reads.sprites, sums}}; });
+    const auto ranked =
+        drawing.order == effect_sprite_order_none ? near[0] : scheduling::sorted(plan, near[0], {.capacity = capacity, .first = scheduling_sort_digit_bits, .last = 32U, .descending = 0U}, near[1]);
+    const auto most = capacity * drawing.tiles;
+    const auto unordered = listed_by(near[1], "effect_sprites_crossings", "effect_sprites_list", ranked, most, [&](Resource firsts) {
+        return scheduling::Reads{.resources = {reads.sprites, ranked, firsts}, .records = settings};
+    });
+    const auto [starts, entries] = scheduling::indexed(plan, unordered[0], {.capacity = most, .buckets = tiles.every}, unordered[1]);
+    return {reads.sprites, ranked, entries, starts};
 }
 
-auto draw(Plan& plan, const effect_sprites& settings, const scheduling_request& request, const Sprite_reads& reads, const Sprite_pictures& into) -> void {
-    auto drawing = settings;
+}
+
+// --- [INTERFACE]
+
+auto draw_sprites(Plan& plan, effect_sprites drawing, const scheduling_request& request, const Sprite_drawing& reads) -> void {
     auto& iris = drawing.bokeh.iris;
     iris.circumradius = iris.blades >= 3 && iris.squeeze > 0.0F ? imaging_iris_circumradius(iris.blades, iris.roundness) : 0.0F;
     const auto tiles = Tiles::of(drawing, request);
-    const auto listing = listed(plan, drawing, tiles, reads);
+    const auto buffers = sprite_buffers(plan, drawing, tiles, reads);
+    const std::array targets{reads.picture, reads.nearest, reads.surface, reads.motion, reads.identity};
+    const std::array sources{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission};
     std::array queued{Resource::none, Resource::none};
     std::ranges::for_each(std::views::indices(drawing.rounds), [&](std::uint32_t round) {
         const bool last = round + 1U == drawing.rounds;
-        const auto previous = std::exchange(queued, std::array{plan.scratch(pairs(last ? 1U : tiles.finest)), plan.scratch(buffer(sizeof(std::uint32_t), true))});
+        const auto previous = std::exchange(queued, std::array{plan.scratch(pairs(last ? 1U : tiles.finest)), plan.scratch(buffer<std::uint32_t>(1U, true))});
         const bool resumes = previous.back() != Resource::none;
         const auto groups = resumes ? grouped(plan, tiles.finest, 1U, previous.back()) : scheduling::Groups{.most = tiles.finest, .counted = Resource::none};
         auto grid = tiles.grid;
         grid.last = static_cast<std::uint32_t>(last);
         std::vector<scheduling_argument> arguments{};
-        const auto bind = [&](scheduling_access access) {
-            return [&, access](Resource resource) {
-                auto argument = plan.bound(arguments, resource, access);
-                std::ranges::fill(argument.reach, static_cast<std::uint16_t>(access == scheduling_access_read));
-                arguments.push_back(argument);
-            };
+        arguments.reserve(targets.size() + sources.size() + buffers.size() + queued.size() + previous.size());
+        const auto bind = [&](Resource resource, scheduling_access access) {
+            auto argument = plan.bound(arguments, resource, access);
+            std::ranges::fill(argument.reach, static_cast<std::uint16_t>(access == scheduling_access_read));
+            arguments.push_back(argument);
         };
-        std::ranges::for_each(std::array{into.picture, into.nearest, into.surface, into.motion, into.identity}, bind(resumes ? scheduling_access_updated : scheduling_access_written));
-        std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission}, bind(scheduling_access_read));
-        bind(scheduling_access_written)(queued.front());
-        bind(scheduling_access_updated)(queued.back());
-        std::ranges::for_each(std::array{reads.sprites, listing.ranked, listing.entries, listing.starts}, bind(scheduling_access_read));
-        std::ranges::for_each(std::span{previous}.first(resumes ? previous.size() : 0UZ), bind(scheduling_access_read));
+        const auto read = [&](Resource resource) { bind(resource, scheduling_access_read); };
+        std::ranges::for_each(targets, [&](Resource target) { bind(target, resumes ? scheduling_access_updated : scheduling_access_written); });
+        std::ranges::for_each(sources, read);
+        bind(queued.front(), scheduling_access_written);
+        bind(queued.back(), scheduling_access_updated);
+        std::ranges::for_each(std::views::concat(buffers, std::span{previous}.first(resumes ? previous.size() : 0UZ)), read);
         auto records = resumes ? std::vector<Record>{} : std::vector{Record{}, Record{tiles.finest}};
         records.emplace_back(grid);
         records.emplace_back(drawing);
@@ -134,50 +126,33 @@ auto draw(Plan& plan, const effect_sprites& settings, const scheduling_request& 
     });
 }
 
-}
-
-// --- [INTERFACE]
-
-auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
-        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
-        sized(request));
-}
-
-auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, Sprite_pictures into) -> Sprite_pictures {
-    into.picture = into.picture == Resource::none ? plan.scratch(plan.picture(scheduling_format_rgba16_float)) : into.picture;
-    draw(plan, drawing, request, reads, into);
-    return into;
-}
-
 namespace {
 
 auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return drawable(drawing, request).transform([&] {
-        Plan plan{request, effect_sprites_role_picture};
-        const auto wanted = [&](effect_sprites_role role, scheduling_format format) { return plan.wants(role) ? plan.result(role, plan.picture(format)) : Resource::none; };
-        const Sprite_reads reads{
-            .sprites = plan.supplied(effect_sprites_role_sprites, buffer(std::uint64_t{drawing.capacity} * sizeof(effect_sprite))),
-            .count = plan.supplied(effect_sprites_role_count, buffer(sizeof(std::uint32_t))),
-            .scene = plan.supplied(effect_sprites_role_scene),
-            .depth = plan.supplied(effect_sprites_role_depth),
-            .pictures = plan.supplied(effect_sprites_role_pictures, scheduling::standing_whole({.kind = scheduling_resource_kind_planes})),
-            .light = plan.supplied(effect_sprites_role_light),
-            .transmission = plan.supplied(effect_sprites_role_transmission),
-            .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
-            .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume})
-        };
-        draw(plan,
-            drawing,
-            request,
-            reads,
-            {.picture = plan.result(effect_sprites_role_picture, plan.picture(scheduling_format_rgba16_float)),
-                .nearest = wanted(effect_sprites_role_nearest, scheduling_format_r32_float),
-                .surface = wanted(effect_sprites_role_surface, scheduling_format_rgba16_float),
-                .motion = wanted(effect_sprites_role_motion, scheduling_format_rg16_float),
-                .identity = wanted(effect_sprites_role_identity, scheduling_format_r32_uint)});
-        return plan;
-    });
+    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
+        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
+        sized(request))
+        .transform([&] {
+            Plan plan{request, effect_sprites_role_picture};
+            draw_sprites(plan,
+                drawing,
+                request,
+                {.sprites = plan.supplied(effect_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity)),
+                    .count = plan.supplied(effect_sprites_role_count, buffer<std::uint32_t>()),
+                    .scene = plan.supplied(effect_sprites_role_scene),
+                    .depth = plan.supplied(effect_sprites_role_depth),
+                    .pictures = plan.supplied(effect_sprites_role_pictures, scheduling::standing_whole({.kind = scheduling_resource_kind_planes})),
+                    .light = plan.supplied(effect_sprites_role_light),
+                    .transmission = plan.supplied(effect_sprites_role_transmission),
+                    .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
+                    .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume}),
+                    .picture = plan.result(effect_sprites_role_picture, plan.picture(scheduling_format_rgba16_float)),
+                    .nearest = plan.wanted(effect_sprites_role_nearest, plan.picture(scheduling_format_r32_float)),
+                    .surface = plan.wanted(effect_sprites_role_surface, plan.picture(scheduling_format_rgba16_float)),
+                    .motion = plan.wanted(effect_sprites_role_motion, plan.picture(scheduling_format_rg16_float)),
+                    .identity = plan.wanted(effect_sprites_role_identity, plan.picture(scheduling_format_r32_uint))});
+            return plan;
+        });
 }
 
 }

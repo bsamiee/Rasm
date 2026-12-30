@@ -299,7 +299,7 @@ extension ColorStep {
         let table = Pass.Plan(unsafe imaging_aces_table_plan, rendering, writing: [imaging_aces_table_role.table: .texture(hues)], library: .imaging)
         let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode(table) }
         _ = try await ticket.completion()
-        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: hues.rgba32FloatTexels)])
+        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: hues.rgba32FloatTexels())])
         return inverted
             ? [Self(imaging_affine(from: shading_color_gamut.rec709, to: limit, scale: white / 100)), step, Self(imaging_affine(from: shading_color_gamut.acescg, to: shading_color_gamut.rec709))]
             : [Self(imaging_affine(from: shading_color_gamut.rec709, to: shading_color_gamut.acescg)), step, Self(imaging_affine(from: limit, to: shading_color_gamut.rec709, scale: 100 / white))]

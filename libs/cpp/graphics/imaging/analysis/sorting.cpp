@@ -53,7 +53,7 @@ auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imagi
 
 auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
     const auto count = content.extent[0] * content.extent[1];
-    const std::array ranked{scheduling::pairs(count), scheduling::buffer(std::uint64_t{count} * sizeof(std::uint32_t))};
+    const std::array ranked{scheduling::pairs(count), scheduling::buffer<std::uint32_t>(count)};
     const auto held = plan.run({.function = "imaging_row_ranks", .grid = {content.extent[1], 1U, 1U}, .unit = scheduling_unit_simdgroups, .weight = static_cast<float>(content.extent[0])},
         ranked,
         {.resources = {keys}, .records = {Record{sort}}, .reach = {row_of(sort)}});
@@ -68,7 +68,7 @@ auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imagi
 auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return scheduling::every(scheduling::sized(request), scheduling::supplies(request, imaging_row_sort_role_table, "table"), within_limits(sort)).transform([&] {
         Plan plan{request, imaging_row_sort_role_sorted};
-        const auto content = plan.picture(scheduling_format_any);
+        const auto content = plan.picture();
         const auto table = plan.supplied(imaging_row_sort_role_table, content);
         const auto keys = plan.supplied(imaging_row_sort_role_keys, content);
         plan.deliver(imaging_row_sort_role_sorted, sorted_rows(plan, table, keys == Resource::none ? table : keys, sort, content));

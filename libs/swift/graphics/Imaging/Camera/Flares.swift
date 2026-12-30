@@ -58,15 +58,14 @@ public import ShadingLayout
         writing: [imaging_flare_role: Pass.Plan.Resource] = [:], making: Set<imaging_flare_role> = []
     ) -> Pass.Plan {
         Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in
-            lamps.withUnsafeBufferPointer { lamps in
-                elements.withUnsafeBufferPointer { elements in
-                    let scene = unsafe imaging_flare_scene(
-                        flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
-                        elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1, threshold: threshold,
-                        knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
-                    return withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
-                }
+            @unsafe func plan(_ lights: UnsafePointer<imaging_lamp>, _ optics: UnsafePointer<imaging_flare_element>) -> Int {
+                var scene = unsafe imaging_flare_scene(
+                    flare: flare, lamps: .init(first: lamps.isEmpty ? nil : lights, count: UInt32(clamping: lamps.count), offset: 0),
+                    elements: .init(first: elements.isEmpty ? nil : optics, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1,
+                    threshold: threshold, knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
+                return unsafe imaging_flare_plan(&scene, request, storage, size, refusal)
             }
+            return unsafe plan(lamps, elements)
         }
     }
 }

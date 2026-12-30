@@ -49,8 +49,8 @@ struct Hit {
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || right->precedes(*left)) ? right : left; };
 
 auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
-    auto candidates = std::views::transform(std::forward<decltype(elements)>(elements), std::move(sample));
-    return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
+    auto hits = std::forward<decltype(elements)>(elements) | std::views::transform(std::move(sample)) | std::views::join;
+    return std::ranges::fold_left_first(hits, [](const auto& left, const auto& right) static { return right.precedes(left) ? right : left; });
 }
 
 auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX>;

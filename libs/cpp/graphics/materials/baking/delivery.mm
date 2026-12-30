@@ -102,7 +102,7 @@ auto Output::over(const Library& library, const material_window& stated) -> std:
 
 auto Output::size() const -> MTLSize {
     const auto target = rows != nil || planes.empty() ? rows : planes.front().texture;
-    return MTLSizeMake(target.width, target.height, 1U);
+    return {.width = target.width, .height = target.height, .depth = 1U};
 }
 
 auto Output::writable(const Library& library, MTLSize size) const -> bool {
@@ -129,14 +129,14 @@ auto Delivery::fit(double budget, std::uint32_t reduction, std::uint64_t rows) -
     std::ranges::for_each(resized, [this](std::uint32_t across) { stages_.resize(across); });
 }
 
-auto Delivery::begin(const Output& output) -> void { range_ = output.ranged ? stages_.recorder.storing.copy(std::array{unmeasured()}) : nil; }
+auto Delivery::begin(const Output& output) -> void { range_ = output.ranged ? stages_.recorder.storing().copy(std::array{unmeasured()}) : nil; }
 
 auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> _Nullable {
     const auto side = std::max<std::size_t>(step, held_rows_.width);
     const auto slices = std::max<std::size_t>(static_cast<std::size_t>(std::popcount(mask)), held_rows_.arrayLength);
     held_rows_ = held_rows_.width == side && held_rows_.arrayLength == slices
                      ? held_rows_
-                     : stages_.recorder.storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(side, side, 1U), .slices = slices});
+                     : stages_.recorder.storing().image({.format = MTLPixelFormatRGBA32Float, .extent = {.width = side, .height = side, .depth = 1U}, .slices = slices});
     return held_rows_;
 }
 
@@ -185,17 +185,17 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
     const auto stored = placed(output.base);
     auto settings = stages_.domain.region(stored, stages_.side);
     settings.rows = mask;
-    const auto planes = rows != nil ? std::span<const Plane>{output.planes} : std::span<const Plane>{};
-    const auto exported = [&](const Plane& plane) {
-        auto writing = stored.placed(Recorder::pass({.name = format_of(plane).kernel}, stored, {plane.texture, rows}, {}, settings));
-        writing.arguments.push_back({.slot = 0U, .value = bytes(plane.lanes)});
-        return writing;
-    };
-    const auto measured = filled(output.ranged ? range_ : nil).transform([&](id<MTLBuffer> range) {
-        return tile.placed(Recorder::pass(
-            {.name = "material_rows_measured"}, tile, {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}}, {{0U, range}, {3U, state}}, stages_.domain.region(tile, stages_.side)));
+    std::ranges::for_each(filled(rows), [&](id<MTLTexture> source) {
+        std::ranges::for_each(output.planes, [&](const Plane& plane) {
+            auto writing = stored.placed(Recorder::pass({.name = format_of(plane).kernel}, stored, {plane.texture, source}, {}, settings));
+            writing.arguments.push_back({.slot = 0U, .value = bytes(plane.lanes)});
+            recorder.enqueue(std::move(writing));
+        });
     });
-    std::ranges::for_each(std::views::concat(planes | std::views::transform(exported), measured), [&](const scheduling::Pass& pass) { recorder.enqueue(pass); });
+    std::ranges::for_each(filled(range_), [&](id<MTLBuffer> range) {
+        recorder.enqueue(tile.placed(Recorder::pass(
+            {.name = "material_rows_measured"}, tile, {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}}, {{0U, range}, {3U, state}}, stages_.domain.region(tile, stages_.side))));
+    });
 }
 
 auto Delivery::measured() const -> material_measure {
@@ -246,7 +246,7 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
         const auto whole = widened(output);
         const auto inner = output.window;
         const auto size = whole.size / output.reduction;
-        const auto target = [&](MTLPixelFormat format) { return stages_.recorder.image(format, size.grid()); };
+        const auto target = [&](MTLPixelFormat format) { return stages_.recorder.storing().image({.format = format, .extent = size.grid()}); };
         Output formed = output;
         formed.base = whole.first;
         std::ranges::for_each(formed.planes, [&](Plane& plane) { plane.texture = target(plane.texture.pixelFormat); });
@@ -291,7 +291,7 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
                 return imaging_carried_lane{.turn = lane.property == material_property_coverage ? imaging_turn_kept : imaging_turn_none};
             });
         });
-        stages_.recorder.enqueue<imaging_padding_plan>(asked, output.size(), given, wanted);
+        stages_.recorder.run<imaging_padding_plan>(asked, output.size(), given, wanted);
     });
 }
 

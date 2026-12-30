@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -11,6 +12,7 @@
 
 #include "graphics/imaging/painting/paint.h"
 #include "graphics/shading/surfaces/substances.h"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 
 namespace imaging {
@@ -45,10 +47,8 @@ TEST_CASE("Paint loses its water by the clock and none of its pigment, lying lev
             return std::hypot(away(x), away(y)) < radius;
         };
         const auto deposit = stage.plane([&](std::uint32_t x, std::uint32_t y) { return covered(x, y) ? std::array{4.5F, 100.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
-        const auto surface = stage.picture(imaging_paint_plan,
-            work,
-            imaging_paint_role_surface,
-            {{.role = imaging_paint_role_drawings, .object = deposit}, {.role = imaging_paint_role_drawings + 1U, .object = stage.solid({0.02F, 0.0F, 1.0F, 0.0F})}});
+        const auto surface =
+            stage.picture(imaging_paint_plan, work, imaging_paint_role_surface, test::metal::supplied(imaging_paint_role_drawings, std::array{deposit, stage.solid({0.02F, 0.0F, 1.0F, 0.0F})}));
         const auto held = std::ranges::fold_left(surface, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) * (sheet * sheet / (side * side));
         CHECK_THAT(held / (std::numbers::pi * radius * radius), Catch::Matchers::WithinRel(depth, 0.03));
     });

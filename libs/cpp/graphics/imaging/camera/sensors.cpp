@@ -66,7 +66,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
             const auto beside = joined ? around(texels(pixels)) : Reach{};
             const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
             const auto mosaic = !layered && capture.sensor.filter != imaging_sensor_filter_none;
-            const auto picture = plan.picture(scheduling_format_any);
+            const auto picture = plan.picture();
             const auto scene = plan.supplied(imaging_sensor_role_scene);
             const auto meant = [&] {
                 const auto columns = standing_whole(plane(scheduling_format_rgba32_float, request.width, 1U));

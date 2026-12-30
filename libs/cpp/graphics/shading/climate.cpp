@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "data/parameters/vectors.h"
+#include "vectors.hxx"
 #include "weather.h"
 
 namespace {
@@ -52,43 +53,42 @@ auto upright_drying(const shading_climate_light& light, double warming, double c
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <std::size_t Count, typename Operation, typename... Arrays>
-auto combine(Operation operation, const std::array<double, Count>& first, const Arrays&... rest) -> std::array<double, Count> {
-    const auto combined = [&](std::size_t at) { return operation(first[at], rest[at]...); };
-    return [&]<std::size_t... At>(std::index_sequence<At...>) { return std::array{combined(At)...}; }(std::make_index_sequence<Count>{});
-}
-
 struct Sums {
-    enum class Field : std::uint8_t { beam, north, up, north_north, north_up, up_up, sky, level, drying, warming, cooling, frosts, frosts_wet, wet, count };
-
-    std::array<double, std::to_underlying(Field::count)> values{};
-
-    auto operator[](Field field) const -> double { return values[std::to_underlying(field)]; }
+    simd_double2 toward{};
+    graphics::shading::Vector3 across{};
+    double beam{};
+    double sky{};
+    double level{};
+    double drying{};
+    double warming{};
+    double cooling{};
+    double frosts{};
+    double frosts_wet{};
+    double wet{};
 
     auto light(double turned) const -> shading_climate_light {
         constexpr auto reflected = 0.2;
         const auto held = [](double value) static { return static_cast<float>(value); };
         return {
-            .beam = held((*this)[Field::beam]),
-            .toward = {held(turned * (*this)[Field::north]), held((*this)[Field::up])},
-            .across = {.x = held((*this)[Field::north_north]), .y = held(turned * (*this)[Field::north_up]), .z = held((*this)[Field::up_up])},
-            .sky = held((*this)[Field::sky]),
-            .ground = held(reflected * (*this)[Field::level])
+            .beam = held(beam),
+            .toward = {held(turned * toward.x), held(toward.y)},
+            .across = {.x = held(across.x), .y = held(turned * across.y), .z = held(across.z)},
+            .sky = held(sky),
+            .ground = held(reflected * level)
         };
     }
 
-    auto upright() const -> double {
-        return (*this)[Field::drying] + upright_drying(light(1.0), (*this)[Field::level] > 0.0 ? (*this)[Field::warming] / (*this)[Field::level] : 0.0, (*this)[Field::cooling]);
-    }
+    auto drying_light() const -> double { return level > 0.0 ? warming / level : 0.0; }
 
-    friend auto operator+(const Sums& one, const Sums& other) -> Sums { return {.values = combine(std::plus{}, one.values, other.values)}; }
-
-    friend auto operator-(const Sums& one, const Sums& other) -> Sums { return {.values = combine(std::minus{}, one.values, other.values)}; }
-
-    friend auto operator*(const Sums& one, double scale) -> Sums {
-        return {.values = combine([scale](double value) { return value * scale; }, one.values)};
-    }
+    auto upright() const -> double { return drying + upright_drying(light(1.0), drying_light(), cooling); }
 };
+
+auto combined(const Sums& one, const Sums& other, auto operation) -> Sums {
+    const auto over = [&](auto... field) -> Sums { return {operation(one.*field, other.*field)...}; };
+    return over(&Sums::toward, &Sums::across, &Sums::beam, &Sums::sky, &Sums::level, &Sums::drying, &Sums::warming, &Sums::cooling, &Sums::frosts, &Sums::frosts_wet, &Sums::wet);
+}
+
+auto operator+(const Sums& one, const Sums& other) -> Sums { return combined(one, other, std::plus{}); }
 
 }
 
@@ -140,13 +140,13 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
         const auto scattered = std::clamp(1.39 + clearness * (-4.027 + clearness * (5.531 - 3.108 * clearness)), 0.1, 1.0);
         const auto flat_north = cos_latitude * sin_declination;
         const auto sweep_north = sin_latitude * cos_declination;
-        const auto raw = std::ranges::fold_left(std::views::indices(half_parts), std::array<double, 6>{}, [&](std::array<double, 6> sum, std::size_t part) {
+        const auto raw = std::ranges::fold_left(std::views::indices(half_parts), Sums{}, [&](const Sums& sum, std::size_t part) {
             const auto cosine = std::cos(sunset * (static_cast<double>(part) + 0.5) / half_parts);
             const auto north = flat_north - sweep_north * cosine;
             const auto up = std::max(rise + reach * cosine, 0.0);
-            return combine(std::plus{}, sum, std::array{1.0, north, up, north * north, north * up, up * up});
+            return sum + Sums{.toward = {north, up}, .across = {.x = north * north, .y = north * up, .z = up * up}};
         });
-        const auto share = raw[2] > 0.0 ? (1.0 - scattered) * level * month_days / raw[2] : 0.0;
+        const auto share = raw.toward.y > 0.0 ? (1.0 - scattered) * level * month_days / raw.toward.y : 0.0;
 
         const auto temperature = double{climate->temperature} + double{climate->temperature_season} * warm;
         const auto humidity = std::clamp(double{climate->humidity} + double{climate->humidity_season} * bright, driest, 1.0 - driest);
@@ -164,22 +164,17 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
         const auto damp = below((odds(humidity) - damp_threshold) / swinging);
         const auto rained = std::clamp(double{climate->rain_days} / (months * month_days) * (1.0 + double{climate->rain_season} * bright), 0.0, 1.0);
         return {
-            .values = std::array{
-                share * raw[0],
-                share * raw[1],
-                share * raw[2],
-                share * raw[3],
-                share * raw[4],
-                share * raw[5],
-                scattered * level * month_days,
-                level * month_days,
-                dried(std::max(deficit, 0.0), 0.0),
-                dried(0.0, absorbed_share * level / day_seconds),
-                dried(0.0, radiated),
-                frosts,
-                frosts * std::max(damp, rained),
-                damp * below((temperature - freezing) / thawing) / months
-            }
+            .toward = share * raw.toward,
+            .across = share * raw.across,
+            .beam = share * half_parts,
+            .sky = scattered * level * month_days,
+            .level = level * month_days,
+            .drying = dried(std::max(deficit, 0.0), 0.0),
+            .warming = dried(0.0, absorbed_share * level / day_seconds),
+            .cooling = dried(0.0, radiated),
+            .frosts = frosts,
+            .frosts_wet = frosts * std::max(damp, rained),
+            .wet = damp * below((temperature - freezing) / thawing) / months
         };
     };
     const auto monthly = [&]<std::size_t... Month>(std::index_sequence<Month...>) { return std::array{month_of(Month)...}; }(std::make_index_sequence<months>{});
@@ -191,15 +186,15 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
     const auto season = [&](double most, double least) { return held(most + least > 0.0 ? (most - least) / (most + least) : 0.0); };
     return {
         .light = sum.light(turned),
-        .swing = ((summer - winter) * (0.5 * months)).light(turned),
-        .drying = held(sum[Sums::Field::drying]),
-        .drying_light = held(sum[Sums::Field::level] > 0.0 ? sum[Sums::Field::warming] / sum[Sums::Field::level] : 0.0),
-        .drying_sky = held(sum[Sums::Field::cooling]),
+        .swing = combined(summer, winter, [](const auto& high, const auto& low) static { return (high - low) * (0.5 * months); }).light(turned),
+        .drying = held(sum.drying),
+        .drying_light = held(sum.drying_light()),
+        .drying_sky = held(sum.cooling),
         .drying_season = season(summer.upright(), winter.upright()),
-        .frosts = held(sum[Sums::Field::frosts]),
-        .frosts_wet = held(sum[Sums::Field::frosts_wet]),
-        .wet = held(sum[Sums::Field::wet]),
-        .wet_season = season(summer[Sums::Field::wet], winter[Sums::Field::wet])
+        .frosts = held(sum.frosts),
+        .frosts_wet = held(sum.frosts_wet),
+        .wet = held(sum.wet),
+        .wet_season = season(summer.wet, winter.wet)
     };
 }
 

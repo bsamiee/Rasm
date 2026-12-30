@@ -11,13 +11,13 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/effects/particles/sprites.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.hxx"
 #include "solver.h"
 #include "solver.hxx"
@@ -29,7 +29,6 @@ namespace {
 
 using scheduling::buffer;
 using scheduling::Plan;
-using scheduling::Record;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,21 +68,18 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
     return within("capacity", drawing.capacity, 1.0, 0x1p26).and_then([&] { return shown(drawing); }).and_then(drawable).transform([&](Shown&& made) {
         auto&& [rows, record, pictures] = std::move(made);
         Plan plan{request, simulation_particle_sprites_role_sprites};
-        const auto supplied = [&](simulation_particle_sprites_role role, std::uint64_t bytes) { return plan.supplied(role, buffer(bytes)); };
-        const auto store = supplied(simulation_particle_sprites_role_store, sizeof(simulation_particle_store));
-        const auto sprites = plan.result(simulation_particle_sprites_role_sprites, buffer(std::uint64_t{drawing.capacity} * sizeof(effect_sprite)));
-        plan.update(scheduling::grouped(plan, drawing.capacity, scheduling_group_threads, store).over({.function = "simulation_particle_sprites"}),
-            sprites,
-            {.resources =
-                    {supplied(simulation_particle_sprites_role_particles, std::uint64_t{drawing.capacity} * sizeof(simulation_particle)),
-                        supplied(simulation_particle_sprites_role_homes, std::uint64_t{drawing.capacity} * sizeof(simulation_particle_home)),
-                        plan.supplied(simulation_particle_sprites_role_order, scheduling::counts(drawing.capacity)),
-                        store,
-                        plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})},
-                .records = {Record{rows.bytes}, Record{record}},
-                .constants = {scheduling::constant(simulation_constant_followed, rows.follows ? 1U : 0U)},
-                .handles = Bound_pictures{plan, simulation_particle_sprites_role_pictures, std::move(pictures)}.handles(rows, 0U)},
-            scheduling_access_written);
+        const auto store = plan.supplied(simulation_particle_sprites_role_store, buffer<simulation_particle_store>());
+        const auto sprites = plan.result(simulation_particle_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity));
+        const auto pass = scheduling::grouped(plan, drawing.capacity, scheduling_group_threads, store).over({.function = "simulation_particle_sprites"});
+        std::vector resources{
+            plan.supplied(simulation_particle_sprites_role_particles, buffer<simulation_particle>(drawing.capacity)),
+            plan.supplied(simulation_particle_sprites_role_homes, buffer<simulation_particle_home>(drawing.capacity)),
+            plan.supplied(simulation_particle_sprites_role_order, scheduling::counts(drawing.capacity)),
+            store,
+            plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})
+        };
+        const Bound_pictures bound{plan, simulation_particle_sprites_role_pictures, std::move(pictures)};
+        plan.update(pass, sprites, bound.reads(std::move(resources), rows, record), scheduling_access_written);
         return plan;
     });
 }

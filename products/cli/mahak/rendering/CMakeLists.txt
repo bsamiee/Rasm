@@ -1,0 +1,8 @@
+project(rasm-mahak-print LANGUAGES CXX)
+
+add_library(${PROJECT_NAME} OBJECT print.cpp)
+target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES print.hxx)
+target_link_libraries(
+    ${PROJECT_NAME}
+    PRIVATE rasm-emulation rasm-imaging rasm-materials-processor rasm-outcomes rasm-scheduling-processor
+)

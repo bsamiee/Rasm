@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO.Hashing;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CoreFoundation;
@@ -203,8 +204,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         Seq<(string Records, string? Digest)> stated = Layouts(source).Filter(static row => row.Key.StartsWith("layout ", StringComparison.Ordinal))
             .Map(static row => (row.Key["layout ".Length..], row.Value)).Strict();
         return Fault.Unless(!stated.IsEmpty, MetalReason.Missing, (source, "layout digest")).Bind(_ => stated.TraverseM(row => Fault.Unless(
-            functions.Contains($"layout_{row.Digest}") && Layouts(Assembly.Load(row.Records)).Exists(held => held.Key is "layout" && string.Equals(held.Value, row.Digest, StringComparison.Ordinal)), MetalReason.Mismatch, row)).As()
+            functions.Contains($"layout_{row.Digest}") && Layouts(LoadedRecords(source, row.Records)).Exists(held => held.Key is "layout" && string.Equals(held.Value, row.Digest, StringComparison.Ordinal)), MetalReason.Mismatch, row)).As()
             .Map(static _ => unit));
+
+        static Assembly LoadedRecords(Assembly source, string name)
+            => AssemblyLoadContext.GetLoadContext(source)?.LoadFromAssemblyName(new AssemblyName(name)) ?? Assembly.Load(name);
 
         static Seq<(string Key, string? Value)> Layouts(Assembly assembly) => toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>()).Map(static held => (held.Key, held.Value));
     }

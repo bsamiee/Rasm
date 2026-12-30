@@ -22,6 +22,8 @@ struct Image_level {
     std::uint32_t depth{1U};
 
     constexpr auto bytes() const -> std::size_t { return slice * depth; }
+
+    constexpr auto occupied(std::size_t across) const -> std::size_t { return (depth - 1U) * slice + (height - 1U) * row + across; }
 };
 
 struct Image {

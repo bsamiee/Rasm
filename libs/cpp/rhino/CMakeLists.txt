@@ -12,8 +12,7 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [OBJECTS]
 
-file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.cpp" "*.mm")
-set_source_files_properties(${units} PROPERTIES LANGUAGE OBJCXX)
+file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.mm")
 add_library(${PROJECT_NAME}-objects OBJECT ${units})
 target_interface(${PROJECT_NAME}-objects)
 target_link_libraries(

@@ -117,8 +117,8 @@ public sealed unsafe class SimulationWorld : IDisposable {
     private IO<Solver<TScene>> Made<TScene>(
         TScene scene, Func<MetalRenderer, TScene, IO<BoundScene>> bind, CreateCall create, SimulationLibrary.EditCall edit, Action<nint> destroy, SimulationDomain? box = null, uint capacity = 0u)
         => (from renderer in use(_renderer.With())
-            from bound in bind(renderer, scene)
-            from made in IO.lift(() => _world.Retained(world => bound.Taken(stated => SimulationLibrary.Made((state, error) => create((simulation_world*)world, (void*)stated, state, error), typeof(TScene)))))
+            from made in bind(renderer, scene).Bind(bound => IO.lift(() => _world.Retained(world =>
+                bound.Taken(stated => SimulationLibrary.Made((state, error) => create((simulation_world*)world, (void*)stated, state, error), typeof(TScene)))))).Bracket()
             select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
 
     // --- [TIME]
@@ -178,7 +178,7 @@ public sealed unsafe class Solver<TScene> : IDisposable {
 
     public IO<Unit> Edit(TScene scene)
         => _bind(Renderer, scene).Bind(bound => IO.lift(() => Read(state => bound.Taken(stated => SimulationLibrary.Called(error => _edit((void*)state, (void*)stated, error), typeof(TScene)).Map(static _ => (nint)0)))
-            .Map(static _ => unit)));
+            .Map(static _ => unit))).Bracket();
 
     internal TResult Read<TResult>(Func<nint, TResult> read)
         => _state.Retained(state => {

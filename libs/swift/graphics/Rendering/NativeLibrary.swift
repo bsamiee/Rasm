@@ -1,5 +1,7 @@
+internal import Algorithms
 internal import Darwin
 internal import MachO.dyld
+package import SchedulingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,7 +36,7 @@ internal import Synchronization
         }
     }
 
-    @unsafe package func function<Function: Sendable>(_ name: String, as type: Function.Type, matching expected: UInt? = nil) -> Function? {
+    @unsafe private func function<Function: Sendable>(_ name: String, as type: Function.Type, matching expected: UInt? = nil) -> Function? {
         unsafe handle.withLock { pointer in
             switch unsafe dlsym(pointer, name) {
             case let address? where expected == nil || UInt(bitPattern: address) == expected: unsafe unsafeBitCast(address, to: type)
@@ -57,6 +59,29 @@ internal import Synchronization
                     unsafe provider(of: address, keepLoaded: keepLoaded).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) }
                 }
             }
+        }
+    }
+
+    @unsafe package static func interface<Verifier: Sendable, Reader: Sendable, Table: Sendable>(
+        _ prefix: String, for resource: RenderingError.Resource, in paths: [String?], verifier: Verifier.Type, reader: Reader.Type, verify: (Verifier) -> scheduling_status, read: (Reader) -> Table
+    ) throws(RenderingError) -> (library: NativeLibrary, table: Table) {
+        let symbol = "\(prefix)_interface_read"
+        var failure = RenderingError.unavailable(resource)
+        let loaded = paths.firstNonNil { path in
+            unsafe resolve("\(prefix)_interface_verify", as: verifier, in: path, keepLoaded: true).flatMap { resolved -> (NativeLibrary, Table)? in
+                switch verify(resolved.function) {
+                case .done:
+                    failure = .functionNotFound([symbol])
+                    return unsafe resolved.library.function(symbol, as: reader).map { (resolved.library, read($0)) }
+                case let status:
+                    failure = .operationFailed(status, nil)
+                    return nil
+                }
+            }
+        }
+        return switch loaded {
+        case let loaded?: loaded
+        case nil: throw failure
         }
     }
 }

@@ -7,8 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <optional>
 #include <random>
 #include <ranges>
 #include <span>
@@ -63,29 +61,18 @@ auto candidates_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, st
         const ON_2dPoint origin =
             clusters[index % clusters.size()] + ON_2dVector{std::floor(std::uniform_real_distribution<>{-44.0, 44.0}(engine)), std::floor(std::uniform_real_distribution<>{-32.0, 32.0}(engine))};
         const double depth = std::uniform_real_distribution<>{10.0, 60.0}(engine);
-        const bool pinned = index % 8U == 0U;
-        const bool readout = index % 8U == 1U;
-        const ON_2dVector size = pinned ? ON_2dVector{24.0, 24.0} : readout ? ON_2dVector{88.0, 24.0} : ON_2dVector{72.0, 20.0};
-        const std::array costs = readout ? std::array{0.0, 4.0, 8.0, 12.0} : std::array{0.0, 3.0, 6.0, 10.0};
-        return rhino::widgets::Candidate{
-            .anchor = box_at(origin, size),
-            .options = pinned ? std::vector<rhino::widgets::Option>{} : options_around(origin, size, costs),
-            .chosen = readout ? std::optional{0U} : std::nullopt,
-            .most = pinned    ? std::numeric_limits<double>::infinity()
-                    : readout ? 40.0
-                              : 30.0,
-            .depth = depth,
-            .part = index,
-            .primitive = index,
-            .priority = pinned    ? 0
-                        : readout ? 100
-                                  : static_cast<std::int32_t>(index % 5U),
-            .claim = pinned    ? rhino::widgets::Claim::handle
-                     : readout ? rhino::widgets::Claim::readout
-                               : rhino::widgets::Claim::label,
-            .verdict = rhino::widgets::Verdict::pending,
-            .stands = pinned
+        const auto moving = [&](ON_2dVector size, std::array<double, 4> costs, rhino::widgets::Candidate label) {
+            label.anchor = box_at(origin, size);
+            label.options = options_around(origin, size, costs);
+            label.depth = depth;
+            label.part = label.primitive = index;
+            return label;
         };
+        const auto role = index % 8U;
+        return role == 0U ? rhino::widgets::
+                                Candidate{.anchor = box_at(origin, ON_2dVector{24.0, 24.0}), .depth = depth, .part = index, .primitive = index, .claim = rhino::widgets::Claim::handle, .stands = true}
+               : role == 1U ? moving(ON_2dVector{88.0, 24.0}, {0.0, 4.0, 8.0, 12.0}, {.chosen = 0U, .most = 40.0, .priority = 100, .claim = rhino::widgets::Claim::readout})
+                            : moving(ON_2dVector{72.0, 20.0}, {0.0, 3.0, 6.0, 10.0}, {.most = 30.0, .priority = static_cast<std::int32_t>(index % 5U), .claim = rhino::widgets::Claim::label});
     });
 }
 

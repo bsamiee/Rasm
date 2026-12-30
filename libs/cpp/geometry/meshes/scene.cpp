@@ -6,7 +6,6 @@
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
 #include <embree4/rtcore_scene.h>
-#include <oneapi/tbb/parallel_sort.h>
 #include <xxhash.h>
 
 #include <Eigen/Core>
@@ -26,7 +25,6 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -75,16 +73,25 @@ class Living_shapes {
 public:
     auto find(const std::array<std::uint64_t, 2>& digest) -> std::shared_ptr<const Shape> {
         const std::scoped_lock held{guard_};
-        return data::outcomes::find(shapes_, digest).transform([](const std::weak_ptr<const Shape>& shape) static { return shape.lock(); }).value_or(nullptr);
+        return cached(digest);
     }
 
-    auto keep(const std::array<std::uint64_t, 2>& digest, const std::shared_ptr<const Shape>& shape) -> void {
+    auto keep(const std::array<std::uint64_t, 2>& digest, std::shared_ptr<const Shape> shape) -> std::shared_ptr<const Shape> {
         const std::scoped_lock held{guard_};
         std::erase_if(shapes_, [](const auto& entry) static { return entry.second.expired(); });
-        shapes_.insert_or_assign(digest, shape);
+        const auto store = [&] {
+            shapes_.insert_or_assign(digest, shape);
+            return std::move(shape);
+        };
+        const auto existing = cached(digest);
+        return existing != nullptr ? existing : store();
     }
 
 private:
+    auto cached(const std::array<std::uint64_t, 2>& digest) -> std::shared_ptr<const Shape> {
+        return data::outcomes::find(shapes_, digest).transform([](const std::weak_ptr<const Shape>& stored) static { return stored.lock(); }).value_or(nullptr);
+    }
+
     std::mutex guard_;
     std::map<std::array<std::uint64_t, 2>, std::weak_ptr<const Shape>> shapes_;
 };
@@ -92,18 +99,6 @@ private:
 struct Preparing {
     std::reference_wrapper<const Rows> rows;
     std::expected<std::shared_ptr<const Shape>, mesh_status> shape;
-};
-
-struct Stand {
-    const Shape* _Nullable shape{};
-    std::array<float, 12> frame{};
-    Eigen::AlignedBox3f bounds;
-};
-
-struct Passage {
-    float from{};
-    std::uint32_t left{};
-    std::optional<Hit> end;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -135,15 +130,18 @@ auto digest_of(const Rows& rows) -> std::array<std::uint64_t, 2> {
 
 auto rows_of(const mesh_body& body) -> std::optional<Rows> {
     constexpr mesh_frame meters{.x = {.x = 1.0F}, .y = {.y = 1.0F}, .z = {.z = 1.0F}, .origin = {}};
+    const bool identity = body.frame == nullptr;
     const mesh_frame frame = borrowed(body.frame).value_or(meters);
     const Eigen::Matrix3f linear = matrix_of(frame);
     const Eigen::Vector3f origin = vector_of(frame.origin);
-    const auto corner_count = 3UZ * body.triangle_count;
+    const bool bounded = body.vertex_count < absent && body.triangle_count < absent / 3U;
+    const auto corner_count = bounded ? 3UZ * body.triangle_count : 0UZ;
     const auto positions = elements(body.positions, body.vertex_count);
     const auto triangles = elements(body.triangles, corner_count);
-    const bool countable = body.vertex_count < absent && body.triangle_count < absent / 3U && positions && triangles;
+    const bool countable = bounded && positions && triangles;
     const auto solid = [&] {
-        return linear.determinant() != 0.0F && std::ranges::all_of(*positions, [&](packed_float3 position) { return (linear * vector_of(position) + origin).allFinite(); })
+        return linear.determinant() != 0.0F
+               && std::ranges::all_of(*positions, [&](packed_float3 position) { return (identity ? vector_of(position) : Eigen::Vector3f{linear * vector_of(position) + origin}).allFinite(); })
                && std::ranges::all_of(*triangles, [&](std::uint32_t vertex) { return vertex < body.vertex_count; });
     };
     const auto stated = [&] {
@@ -170,7 +168,6 @@ auto prepared(const Rows& rows, const Progress& progress) -> std::expected<std::
     const auto made = std::make_shared<Shape>();
     Shape& shape = *made;
     std::vector<Vertex_place> places(rows.positions.size());
-    std::vector<std::uint32_t> welded(places.size());
     const auto place = [&](std::size_t vertex) {
         const auto bits = [](float lane) static { return std::bit_cast<std::uint32_t>(lane + 0.0F); };
         const auto position = rows.positions[vertex];
@@ -178,18 +175,25 @@ auto prepared(const Rows& rows, const Progress& progress) -> std::expected<std::
         shape.points[vertex] = linear * vector_of(position) + origin;
     };
     const auto weld = [&] {
-        oneapi::tbb::parallel_sort(places);
-        std::ranges::for_each(places | std::views::chunk_by([](const Vertex_place& first, const Vertex_place& second) static { return first.bits == second.bits; }),
-            [&](const auto& joined) { std::ranges::for_each(joined, [&](const Vertex_place& held) { welded[held.vertex] = joined.front().vertex; }); });
+        sort_range(places);
         shape.bounds = std::ranges::fold_left(
             shape.points | std::views::take(std::max(1Z, std::ssize(places))), Eigen::AlignedBox3f{}, [](Eigen::AlignedBox3f box, const Eigen::Vector3f& point) static { return box.extend(point); });
-        return each(shape.triangles.size(), sites_per_task, progress.part(0.4), [&](std::size_t triangle) {
-            const auto corners = rows.triangles.subspan(3UZ * triangle).first<3>();
-            shape.triangles[triangle] = {welded[corners[0]], welded[corners[1]], welded[corners[2]]};
-        });
+        const auto fill = [&](const auto& vertex_of) {
+            return each(shape.triangles.size(), items_per_task, progress.part(0.4), [&](std::size_t triangle) {
+                const auto corners = rows.triangles.subspan(3UZ * triangle).first<3>();
+                shape.triangles[triangle] = {vertex_of(corners[0]), vertex_of(corners[1]), vertex_of(corners[2])};
+            });
+        };
+        const auto remap = [&] {
+            std::vector<std::uint32_t> welded(places.size());
+            std::ranges::for_each(places | std::views::chunk_by([](const Vertex_place& first, const Vertex_place& second) static { return first.bits == second.bits; }),
+                [&](const auto& joined) { std::ranges::for_each(joined, [&](const Vertex_place& held) { welded[held.vertex] = joined.front().vertex; }); });
+            return fill([&](std::uint32_t vertex) { return welded[vertex]; });
+        };
+        return std::ranges::adjacent_find(places, {}, &Vertex_place::bits) != places.end() ? remap() : fill(std::identity{});
     };
     const auto turn = [&] {
-        return each(rows.normals.size(), sites_per_task, progress.part(0.2), [&](std::size_t corner) { shape.normals[corner] = (covariant * vector_of(rows.normals[corner])).stableNormalized(); });
+        return each(rows.normals.size(), items_per_task, progress.part(0.2), [&](std::size_t corner) { shape.normals[corner] = (covariant * vector_of(rows.normals[corner])).stableNormalized(); });
     };
     shape.outward = std::copysign(1.0F, linear.determinant());
     shape.points.resize(places.size() + 1UZ, Eigen::Vector3f::Zero());
@@ -198,10 +202,7 @@ auto prepared(const Rows& rows, const Progress& progress) -> std::expected<std::
     shape.coordinates = rows.coordinates | std::views::transform([](const std::array<float, 2>& held) static { return Eigen::Vector2f{held[0], held[1]}; }) | std::ranges::to<std::vector>();
     shape.slots.assign_range(rows.slots);
     shape.parts.assign_range(rows.parts);
-    return each(places.size(), sites_per_task, progress.part(0.4), place).and_then(weld).and_then(turn).transform([&] {
-        living().keep(rows.digest, made);
-        return std::shared_ptr<const Shape>{made};
-    });
+    return each(places.size(), items_per_task, progress.part(0.4), place).and_then(weld).and_then(turn).transform([&] { return living().keep(rows.digest, made); });
 }
 
 auto shaped(std::span<const mesh_body> bodies, const Progress& progress, std::span<std::size_t> refused) -> std::expected<std::vector<std::shared_ptr<const Shape>>, mesh_status> {
@@ -289,7 +290,7 @@ auto placed(const mesh_placement& stated) -> std::optional<Placed> {
 
 auto instance_of(const Placed& body) -> std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> {
     const Eigen::Matrix<float, 3, 4> frame = body.frame();
-    std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> made{rtcNewGeometry(device().get(), RTC_GEOMETRY_TYPE_INSTANCE)};
+    std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> made{rtcNewGeometry(&device(), RTC_GEOMETRY_TYPE_INSTANCE)};
     rtcSetGeometryInstancedScene(made.get(), (*body.shape->tree).get());
     rtcSetGeometryTransform(made.get(), 0U, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, frame.data());
     return made;
@@ -301,10 +302,11 @@ auto opened(std::span<const mesh_placement> placements, const Progress& progress
     const auto scene = std::make_shared<Scene>();
     const auto grow = [&] {
         scene->bodies.assign_range(rows | std::views::join);
-        const auto shapes = scene->bodies | std::views::transform([](const Placed& body) static { return body.shape; }) | std::ranges::to<std::set>() | std::ranges::to<std::vector>();
+        auto shapes = scene->bodies | std::views::transform(&Placed::shape) | std::ranges::to<std::vector>();
+        deduplicate(shapes);
         std::vector<std::expected<void, mesh_status>> grown(shapes.size());
         return each(shapes.size(), 1UZ, progress.part(0.0), [&](std::size_t index) { grown[index] = shapes[index]->grow(progress.part(0.8 / static_cast<double>(shapes.size()))); }).and_then([&] {
-            return data::outcomes::each(grown, std::identity{});
+            return data::outcomes::each(grown);
         });
     };
     std::ranges::fill(refused, static_cast<std::size_t>(std::distance(rows.begin(), rejected)));
@@ -345,23 +347,34 @@ auto axes_along(const Eigen::Matrix<float, 3, 2>& ways, const Eigen::Vector3f& o
     return (Eigen::Matrix3f{} << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose()).finished();
 }
 
+auto textured(const Surface_point& point) -> Eigen::Matrix3f {
+    const Placed& held = point.body;
+    const Shape& shape = *held.shape;
+    const Eigen::Vector3f out = shape.normal(point.triangle, point.weights);
+    const auto from_uv = [&] {
+        const auto [scaled, determinant] = shape.rates(point.triangle, shape.mapped(point.triangle));
+        return axes_along(std::copysign(1.0F, determinant) * scaled, out);
+    };
+    return (point.ways ? axes_along(*point.ways, out) : shape.coordinates.empty() ? axes_along(tangent_basis(out), out) : from_uv()) * held.turn.transpose();
+}
+
 }
 
 // --- [TREES]
 
-auto device() -> const std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>>& {
+auto device() -> RTCDeviceTy& {
     [[clang::no_destroy]] static const std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> held{rtcNewDevice(nullptr)};
-    return held;
+    return *held;
 }
 
 auto device_outcome() -> std::expected<void, mesh_status> {
-    const auto error = rtcGetDeviceError(device().get());
+    const auto error = rtcGetDeviceError(&device());
     return require(error == RTC_ERROR_NONE, error == RTC_ERROR_CANCELLED ? mesh_status_cancelled : error == RTC_ERROR_OUT_OF_MEMORY ? mesh_status_out_of_memory : mesh_status_failed);
 }
 
 auto tree_over(std::span<const std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>> geometries, const Progress& progress)
     -> std::expected<std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>>, mesh_status> {
-    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree{rtcNewScene(device().get())};
+    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree{rtcNewScene(&device())};
     Tree_progress watched{.progress = progress};
     std::ranges::for_each(geometries, [&](const auto& geometry) {
         rtcCommitGeometry(geometry.get());
@@ -392,25 +405,13 @@ auto Shape::normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const
     return (smooth.isZero() ? face(triangle) : smooth).stableNormalized();
 }
 
-auto Shape::texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f {
-    const auto textured = [&] {
-        const auto [scaled, determinant] = rates(triangle, mapped(triangle));
-        return axes_along(std::copysign(1.0F, determinant) * scaled, out);
-    };
-    const auto plain = [&] {
-        const Eigen::Vector3f right = out.unitOrthogonal();
-        return axes_along((Eigen::Matrix<float, 3, 2>{} << right, out.cross(right)).finished(), out);
-    };
-    return coordinates.empty() ? plain() : textured();
-}
-
 auto Shape::connect(const Progress& progress) const -> std::expected<void, mesh_status> {
     return topology.make(progress, [this](const Progress& held) { return connected(*this, held); });
 }
 
 auto Shape::grow(const Progress& progress) const -> std::expected<void, mesh_status> {
     return tree.make(progress, [this](const Progress& held) {
-        const std::array geometry{std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>{rtcNewGeometry(device().get(), RTC_GEOMETRY_TYPE_TRIANGLE)}};
+        const std::array geometry{std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>{rtcNewGeometry(&device(), RTC_GEOMETRY_TYPE_TRIANGLE)}};
         rtcSetSharedGeometryBuffer(geometry[0].get(), RTC_BUFFER_TYPE_VERTEX, 0U, RTC_FORMAT_FLOAT3, points.data(), 0UZ, sizeof(points[0]), points.size() - 1UZ);
         rtcSetSharedGeometryBuffer(geometry[0].get(), RTC_BUFFER_TYPE_INDEX, 0U, RTC_FORMAT_UINT3, triangles.data(), 0UZ, sizeof(triangles[0]), triangles.size());
         return tree_over(geometry, held);
@@ -422,6 +423,12 @@ auto Shape::name_parts(const Progress& progress) const -> std::expected<void, me
 }
 
 auto Shape::way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit> {
+    struct Passage {
+        float from{};
+        std::uint32_t left{};
+        std::optional<Hit> end;
+    };
+
     constexpr std::uint32_t most_entries = 16U;
     const auto next = [&](const Passage& at) -> std::optional<Passage> {
         auto ray = ray_of(origin, direction, reach);
@@ -436,12 +443,6 @@ auto Shape::way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direct
 
 // --- [PLACES]
 
-auto Surface_point::textured() const -> Eigen::Matrix3f {
-    const Placed& held = body;
-    const Eigen::Vector3f out = held.shape->normal(triangle, weights);
-    return (ways ? axes_along(*ways, out) : held.shape->texture_axes(triangle, out)) * held.turn.transpose();
-}
-
 auto Surface_point::axes(mesh_space space) const -> Eigen::Matrix3f {
     switch (space) {
     case mesh_space_scene:
@@ -449,22 +450,31 @@ auto Surface_point::axes(mesh_space space) const -> Eigen::Matrix3f {
     case mesh_space_body:
         return body.get().turn.transpose();
     case mesh_space_raster:
-        return Eigen::Vector3f{1.0F, -1.0F, 1.0F}.asDiagonal() * textured();
+        return Eigen::Vector3f{1.0F, -1.0F, 1.0F}.asDiagonal() * textured(*this);
     }
 }
 
 auto Surface_point::part() const -> std::uint32_t {
-    const auto held = body.get().shape->part(triangle);
+    const Shape& shape = *body.get().shape;
+    const auto held = shape.parts.empty() ? (*shape.named_parts)[triangle] : shape.parts[triangle];
     return static_cast<std::uint32_t>(XXH3_64bits_withSeed(&held, sizeof(held), body.get().identity));
 }
 
 // --- [SCENES]
 
 auto moved(const Scene& before, const Scene& after) -> std::vector<Eigen::AlignedBox3f> {
+    struct Stand {
+        const Shape* _Nullable shape{};
+        std::array<float, 12> frame{};
+        Eigen::AlignedBox3f bounds;
+    };
+
     constexpr auto standing = [](const Stand& held) static { return std::tie(held.shape, held.frame); };
     const auto stands = [&](const Scene& scene) {
         auto held = scene.bodies | std::views::transform([](const Placed& body) static {
-            Stand made{.shape = body.shape.get(), .frame = {}, .bounds = body.bounds()};
+            const Eigen::Vector3f center = body.outside(body.shape->bounds.center());
+            const Eigen::Vector3f half = body.turn.cwiseAbs() * (0.5F * body.shape->bounds.sizes());
+            Stand made{.shape = body.shape.get(), .frame = {}, .bounds = {center - half, center + half}};
             Eigen::Map<Eigen::Matrix<float, 3, 4>>{made.frame.data()} = body.frame();
             return made;
         }) | std::ranges::to<std::vector>();
@@ -490,18 +500,34 @@ auto Scene::blocked(const Eigen::Vector3f& origin, const Eigen::Vector3f& direct
 }
 
 auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint32_t except, float reach) const -> std::optional<Hit> {
-    Hit found{.site = nowhere, .distance = std::numeric_limits<float>::infinity()};
-    const auto closer = [&](std::uint32_t index, std::uint32_t triangle, float radius) {
-        const Eigen::Matrix3f corners = bodies[index].corners(triangle);
-        const Eigen::Vector3f weights = nearest_weights(corners, point);
-        const float distance = (corners * weights - point).norm();
-        const bool counts = distance <= radius && index != except && (body == absent || body == index);
-        const Hit here{.site = {.body = index, .triangle = triangle, .weights = {weights.y(), weights.z()}, .coverage = 1.0F}, .distance = counts ? distance : found.distance};
-        found = std::ranges::min(found, here, {}, &Hit::distance);
-        return counts ? distance : radius;
+    const auto closest = [&](RTCSceneTy& target, const Eigen::Vector3f& query, const auto& corners_at) -> std::optional<Hit> {
+        Hit found{.site = nowhere, .distance = std::numeric_limits<float>::infinity()};
+        each_near(target, query, reach, [&](std::uint32_t index, std::uint32_t triangle, float radius) {
+            return std::invoke(corners_at, index, triangle)
+                .and_then([&](const Eigen::Matrix3f& places) -> std::optional<Hit> {
+                    const Eigen::Vector3f weights = nearest_weights(places, query);
+                    const float distance = (places * weights - query).norm();
+                    return distance <= radius ? std::optional{Hit{
+                                                    .site = {.body = body == absent ? index : body, .triangle = triangle, .weights = {weights.y(), weights.z()}, .coverage = 1.0F}, .distance = distance
+                                                }}
+                                              : std::nullopt;
+                })
+                .transform([&](const Hit& here) {
+                    found = std::ranges::min(found, here, {}, &Hit::distance);
+                    return here.distance;
+                })
+                .value_or(radius);
+        });
+        return found.site.body != absent ? std::optional{found} : std::nullopt;
     };
-    each_near(*tree, point, reach, std::ref(closer));
-    return found.site.body != absent ? std::optional{found} : std::nullopt;
+    const auto on_body = [&] {
+        const auto& held = bodies[body];
+        return closest(**held.shape->tree, held.turn.transpose() * (point - held.origin), [&](std::uint32_t, std::uint32_t triangle) { return std::optional{held.shape->corners(triangle)}; });
+    };
+    const auto on_scene = [&] {
+        return closest(*tree, point, [&](std::uint32_t index, std::uint32_t triangle) { return index != except ? std::optional{bodies[index].corners(triangle)} : std::nullopt; });
+    };
+    return body == absent ? on_scene() : body == except ? std::nullopt : on_body();
 }
 
 // --- [INTERFACE]
@@ -561,7 +587,7 @@ extern "C" mesh_status mesh_shape_edges_read(const mesh_shape* shape,
 extern "C" mesh_status mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float3* _Nullable areas) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         const auto rows = borrowed(areas, shape->held->triangles.size());
-        return each(rows.size(), sites_per_task, progress, [&](std::size_t triangle) { rows[triangle] = packed(corner_areas(shape->held->corners(static_cast<std::uint32_t>(triangle)))); });
+        return each(rows.size(), items_per_task, progress, [&](std::size_t triangle) { rows[triangle] = packed(corner_areas(shape->held->corners(static_cast<std::uint32_t>(triangle)))); });
     });
 }
 
@@ -598,8 +624,8 @@ extern "C" mesh_status mesh_sites_find(const mesh_scene* scene,
         const auto find = [&](std::span<const packed_float3> places) {
             return each(count, sites_per_task, progress, [&](std::size_t index) {
                 const auto found = scene->held->nearest(vector_of(places[index]), body, except, reach).value_or(Hit{.site = nowhere, .distance = std::numeric_limits<float>::max()});
-                put(results, index, [&] { return found.site; });
-                put(lengths, index, [&] { return found.distance; });
+                put(results, index, found.site);
+                put(lengths, index, found.distance);
             });
         };
         return require((body == absent || body < scene->held->bodies.size()) && reach >= 0.0F, mesh_status_invalid).and_then([&] { return elements(points, count); }).and_then(find);
@@ -630,12 +656,12 @@ extern "C" mesh_status mesh_sites_read(const mesh_places* places,
             const auto names = borrowed(parts, held.count);
             const auto each_read = [&](std::size_t index, const Place& at) {
                 const auto write = [&](auto output, auto fallback, const auto& read_point) { put(output, index, [&] { return at.point.transform(read_point).value_or(fallback); }); };
-                put(rows, index, [&] { return at.site; });
-                put(numbers, index, [&] { return at.chart; });
+                put(rows, index, at.site);
+                put(numbers, index, at.chart);
                 write(points, std::array<float, 4>{}, [&](const Surface_point& point) { return packed(space == mesh_space_body ? point.within() : point.place(), at.site.coverage); });
                 write(outward, std::array{0.0F, 0.0F, 1.0F, 0.0F}, [&](const Surface_point& point) { return packed(point.axes(space) * point.normal(), at.site.coverage); });
                 write(ways, std::array{1.0F, 0.0F, 0.0F, 0.0F}, [&](const Surface_point& point) {
-                    const Eigen::Matrix3f turned = point.axes(space) * point.textured().transpose();
+                    const Eigen::Matrix3f turned = point.axes(space) * textured(point).transpose();
                     return packed(turned.col(0), turned.col(2).cross(turned.col(0)).dot(turned.col(1)) < 0.0F ? -1.0F : 1.0F);
                 });
                 write(falls, std::array{0.0F, 1.0F, 0.0F, 0.0F}, [&](const Surface_point& point) {

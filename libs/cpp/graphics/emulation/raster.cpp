@@ -35,8 +35,7 @@ auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) {
 template <typename Stored>
 auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::uint64_t y, std::uint64_t z) -> std::span<Stored> {
     const auto stride = sizeof(Stored) * lanes;
-    const auto length = (level.depth - 1U) * level.slice + (level.height - 1U) * level.row + level.width * stride;
-    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), length);
+    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.occupied(level.width * stride));
     const auto pixel = bytes.subspan(z * level.slice + y * level.row + x * stride, stride);
     return data::outcomes::borrowed(static_cast<Stored*>(__builtin_assume_aligned(pixel.data(), alignof(Stored))), lanes);
 }
@@ -76,9 +75,10 @@ auto reduce(const Image_level& finer, const Image_level& coarser, std::uint32_t 
 
 auto Raster_shape::level(std::uint32_t at) const -> Image_level {
     const auto halved = [at](std::uint32_t length) { return std::cmp_less(at, std::bit_width(length)) ? length >> at : 1U; };
-    const Image_level extent{.width = halved(width), .height = halved(height), .depth = volume ? halved(depth) : depth};
-    const auto row = std::size_t{extent.width} * lanes * scalar_size(scalar);
-    return {.row = row, .slice = row * extent.height, .width = extent.width, .height = extent.height, .depth = extent.depth};
+    const auto columns = halved(width);
+    const auto rows = halved(height);
+    const auto row = std::size_t{columns} * lanes * scalar_size(scalar);
+    return {.row = row, .slice = row * rows, .width = columns, .height = rows, .depth = volume ? halved(depth) : depth};
 }
 
 auto Raster_shape::bytes() const -> std::size_t {
@@ -102,8 +102,8 @@ auto selected_levels(const Image& image, std::size_t first, std::size_t count, s
     const auto levels = data::outcomes::borrowed(image.level, image.levels);
     const auto chosen = first < levels.size() && count <= levels.size() - first ? levels.subspan(first, count) : std::span<const Image_level>{};
     const auto sliced = [&](std::size_t at) {
-        const auto slice = [at](Image_level level) {
-            const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.bytes());
+        const auto slice = [at, stride = image.lanes * scalar_size(image.scalar)](Image_level level) {
+            const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.occupied(level.width * stride));
             level.first = bytes.subspan(at * level.slice).data();
             level.depth = 1U;
             return level;
@@ -128,9 +128,12 @@ auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const 
             .depth = volume ? halved(whole.depth) : whole.depth,
             .levels = static_cast<std::uint32_t>(std::bit_width(longest)) - 1U,
         });
-        const auto levels = smaller->levels();
+        const auto levels = std::views::concat(std::views::single(whole), smaller->levels());
         with_image_scalar(picture.scalar, [&]<typename Stored>(Stored, float) {
-            std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t at) { reduce<Stored>(at > 0U ? levels[at - 1U] : whole, levels[at], picture.lanes); });
+            std::ranges::for_each(levels | std::views::pairwise, [&](const auto& pair) {
+                const auto& [finer, coarser] = pair;
+                reduce<Stored>(finer, coarser, picture.lanes);
+            });
         });
         return smaller;
     };

@@ -4,12 +4,9 @@
 #include "graphics/simulation/waves.h"
 #include "library.hxx"
 
-namespace {
+namespace test::simulation {
 
-using test::simulation::Fluid;
-using test::simulation::Library;
-using test::simulation::plume;
-using test::simulation::World;
+namespace {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -39,6 +36,8 @@ TEST_CASE_METHOD(Library, "a scene keeps the picture of a frame it names after t
     const auto first = read(followed);
     fluid.world.reach(0.4);
     CHECK(read(followed) == first);
+}
+
 }
 
 }

@@ -58,22 +58,23 @@ auto sensitivity(float density) -> std::vector<Response> {
             .features = {bell, -at * bell, std::max(point, 0.0F), std::min(point, 0.0F)}
         };
     };
-    const auto taps = std::views::iota(-radius, radius + 1) | std::views::transform(response) | std::ranges::to<std::vector>();
+    auto taps = std::views::iota(-radius, radius + 1) | std::views::transform(response) | std::ranges::to<std::vector>();
     const auto sums = std::ranges::fold_left(
         taps, Response{}, [](const Response& sum, const Response& tap) static { return Response{.color = sum.color + tap.color, .features = sum.features + simd_abs(tap.features)}; });
     const auto blue = std::hypot(sums.color.z, sums.color.w);
     const auto parts = sums.features;
-    return taps | std::views::transform([&](const Response& tap) {
+    std::ranges::transform(taps, taps.begin(), [&](const Response& tap) {
         const auto feature = tap.features;
         const auto point = parts.z > 0.0F ? feature.z / parts.z + feature.w / parts.w : 0.0F;
         return Response{.color = tap.color / simd_float4{sums.color.x, sums.color.y, blue, blue}, .features = {feature.x / parts.x, parts.y > 0.0F ? 2.0F * feature.y / parts.y : 0.0F, point, 0.0F}};
-    }) | std::ranges::to<std::vector>();
+    });
+    return taps;
 }
 
 auto planned(const imaging_difference& difference, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(difference, difference.reach, difference.pixels_per_degree).transform([&] {
         Plan plan{request, imaging_difference_role_picture};
-        const auto any = scheduling::any_size(plan.picture(scheduling_format_any));
+        const auto any = scheduling::any_size(plan.picture());
         const auto selection = plan.supplied(imaging_difference_role_selection, any);
         const auto filter = difference.pixels_per_degree > 0.0F ? sensitivity(difference.pixels_per_degree) : std::vector<Response>{};
         const auto radius = static_cast<std::uint16_t>(filter.size() / 2U);

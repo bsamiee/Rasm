@@ -1,10 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
+#include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
@@ -20,20 +21,36 @@ auto loaded(std::span<const std::byte> bytes) -> Value {
     return held;
 }
 
-inline auto step_starts(std::span<const std::byte> bytes, std::size_t most) -> std::vector<std::size_t> {
-    std::vector<std::size_t> starts;
-    starts.reserve(1UZ + std::min(most, bytes.size() / sizeof(parameter_step)));
-    const auto end = data::outcomes::iterate(0UZ, [&](std::size_t start) {
-        const auto rest = bytes.subspan(start);
-        const auto size = std::size_t{loaded<parameter_step>(rest).stride};
-        const auto next = [&] {
-            starts.push_back(start);
-            return start + size;
-        };
-        return starts.size() < most && size >= sizeof(parameter_step) && size <= rest.size() ? std::optional{next()} : std::nullopt;
-    });
-    starts.push_back(end);
-    return starts;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <std::size_t Limit>
+class Steps {
+public:
+    explicit Steps(std::span<const std::byte> bytes [[clang::lifetimebound]], std::size_t count = Limit)
+        : bytes_{bytes}, count_{data::outcomes::iterate(0UZ, [&](std::size_t index) {
+              const auto rest = bytes.subspan(starts_[index]);
+              const auto stride = loaded<parameter_step>(rest).stride;
+              const auto next = [&] {
+                  starts_[index + 1UZ] = starts_[index] + stride;
+                  return index + 1UZ;
+              };
+              return index < std::min(count, Limit) && stride >= sizeof(parameter_step) && stride <= rest.size() ? std::optional{next()} : std::nullopt;
+          })} {}
+
+    auto starts() const [[clang::lifetimebound]] -> std::span<const std::size_t> { return std::span{starts_}.first(count_ + 1UZ); }
+
+    auto operator[](std::size_t index) const -> std::span<const std::byte> { return bytes_.subspan(starts_[index], starts_[index + 1UZ] - starts_[index]); }
+
+    auto bodies() const [[clang::lifetimebound]] {
+        return std::views::indices(count_) | std::views::transform([this](std::size_t index) { return (*this)[index].subspan(sizeof(parameter_step)); });
+    }
+
+    auto bytes() const -> std::size_t { return bytes_.size(); }
+
+private:
+    std::span<const std::byte> bytes_;
+    std::array<std::size_t, Limit + 1UZ> starts_{};
+    std::size_t count_;
+};
 
 }

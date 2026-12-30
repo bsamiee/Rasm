@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
+from rasm.bindings.listing import Listing
 from rasm.bindings.values import Records
 from rasm.datablocks.evaluation.depsgraph import dynamic_overrides, evaluated_depsgraph, ObjectInstances, SceneFrame
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
@@ -126,8 +127,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     sources: Attached[FluidSource]
     bodies: Attached[FluidBody]
     parts: Attached[FluidPart]
-    numbers: Mapping[str, int]
-    look: Callable[[str, str], Mapping[str, tuple[float, ...]]]
+    listing: Listing
     box: Box
     step: float
     scale: float
@@ -144,7 +144,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def air(self) -> float:
         """Kelvin of what fills the box."""
-        return self.look("simulation_air", self.medium.name.lower())["temperature"][0]
+        return self.listing.numbers("simulation_air", self.medium.name.lower())["temperature"][0]
 
     def recording(self, addon: Addon, /) -> Generator[float, None, Outcome[Recording]]:
         """Reads detached steps, giving back the frame and camera before each pause."""
@@ -215,7 +215,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             yield len(moments) / count
 
         requested = self.quantities.union(field for moment in moments for field in moment.quantities)
-        tracked = sum(1 << self.numbers[field.value] for field in requested & {Quantity.COLOR, Quantity.MOTION})
+        numbers = self.listing.interface.cases["simulation_quantity"]
+        tracked = sum(1 << numbers[field.value] for field in requested & {Quantity.COLOR, Quantity.MOTION})
         fuel = self.fuel.name.lower() if Quantity.BURNING in requested else {"base": None}
         return Ok(
             Recording(
@@ -337,9 +338,9 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """States the matter, heat and motion a source gives the flow."""
         kind, amount, color = SourceKind(source.kind), source.amount, _three(source.color)
         base = _LOOKS[kind]
-        look = self.look("simulation_fluid_source", base)
+        look = self.listing.numbers("simulation_fluid_source", base)
         velocity = placement.to_quaternion() @ (source.velocity * self.scale) + source.follow * travel
-        moving = {"velocity": _three(velocity), "push": self.look("simulation_fluid_source", "kettle")["push"][0], "mouth": {"unsteadiness": source.unsteadiness, "seed": source.seed}}
+        moving = {"velocity": _three(velocity), "push": self.listing.numbers("simulation_fluid_source", "kettle")["push"][0], "mouth": {"unsteadiness": source.unsteadiness, "seed": source.seed}}
         name = f"patches_{index}"
 
         def given(rate: float) -> object:
@@ -349,7 +350,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         match kind:
             case SourceKind.FIRE:
                 quantities = (Quantity.TEMPERATURE, Quantity.BURNING)
-                heat = self.look("simulation_fuel", self.fuel.name.lower())["heat"][0]
+                heat = self.listing.numbers("simulation_fuel", self.fuel.name.lower())["heat"][0]
                 gives = {"rates": {**rates, "fuel": given(amount * _burner(source.flame_height * self.scale, extent) / heat)}}
             case SourceKind.WIND:
                 quantities = ()
@@ -399,11 +400,6 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
     """
 
     def built(records: Records, parts: Attached[FluidPart], settings: Attached[FluidDomain], sources: Attached[FluidSource], bodies: Attached[FluidBody], box: Box) -> _Reader:
-        @cache
-        def look(record: str, name: str) -> Mapping[str, tuple[float, ...]]:
-            values = records.listing.descriptions[record].presets[name].values
-            return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
-
         held = settings.struct(domain)
         rate = scene.render.fps / scene.render.fps_base
         lead = math.ceil(held.lead * rate)
@@ -419,8 +415,7 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
             sources=sources,
             bodies=bodies,
             parts=parts,
-            numbers=records.listing.interface.cases["simulation_quantity"],
-            look=look,
+            listing=records.listing,
             box=box,
             step=1.0 / (rate * held.substeps),
             scale=scale,

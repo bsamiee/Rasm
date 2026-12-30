@@ -25,7 +25,6 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/session.h"
-#include "rhino/viewport/displays.hxx"
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/hosts/scenes.hxx"
@@ -44,7 +43,7 @@ constexpr auto max_index = std::numeric_limits<std::uint32_t>::max();
 constexpr auto infinity = std::numeric_limits<double>::infinity();
 constexpr auto subnormal = std::numeric_limits<double>::denorm_min();
 constexpr auto nonfinite = std::numeric_limits<double>::quiet_NaN();
-constexpr auto point = test::Placed_primitive::point_at({});
+constexpr auto point = test::Placed_primitive::point_at();
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -54,72 +53,37 @@ constexpr auto placed(std::uint32_t part, std::uint32_t axis = 0U) -> rhino_oper
 
 constexpr auto program(std::uint32_t first, std::uint32_t count = 1U) -> rhino_scalar { return {.program = {.first = first, .count = count}}; }
 
-constexpr rhino_part shown_part{.xaxis = {.x = 1.0}, .yaxis = {.y = 1.0}, .shown = {.constant = 1.0}, .repeat = {.constant = 1.0}};
+constexpr auto shown_part(std::uint32_t primitives = 0U, rhino_place origin = {}) -> rhino_part {
+    return {.xaxis = {.x = 1.0}, .yaxis = {.y = 1.0}, .origin = origin, .shown = {.constant = 1.0}, .repeat = {.constant = 1.0}, .primitives = {.count = primitives}};
+}
 
-struct Statement {
-    std::vector<rhino_component> components = std::vector<rhino_component>(3U);
-    std::vector<double> values{3.25, -7.5, 14.0};
-    std::vector<rhino_operation> operations{};
-    std::vector<rhino_scalar> scalars = std::vector<rhino_scalar>(12U);
-    std::vector<rhino_piece> pieces{{.radix = 12.0}};
-    std::vector<rhino_format> formats{{.factor = -2.5, .dimension = 3, .kind = rhino_format_kind_number}};
-    std::vector<rhino_graduation> graduations{{.marks = {.count = 3U}}};
-    std::vector<rhino_stop> stops{{.color_components = {.count = 4U}}};
-    std::vector<rhino_style> styles = std::vector<rhino_style>(1U);
-    std::vector<rhino_font> fonts{
-        {.weight = std::to_underlying(ON_Font::Default.FontWeight()), .style = std::to_underlying(ON_Font::Default.FontStyle()), .stretch = std::to_underlying(ON_Font::Default.FontStretch())}
+auto statement() -> test::Display_list {
+    return {
+        .parts = {shown_part(2U)},
+        .primitives =
+            {{.data = {.path = {.curve = {.places = {.count = 6U}, .degree = 1}}}, .kind = rhino_primitive_kind_path},
+                {.data = {.ruler = {.spacing = 5.0, .tick_spacing = 3.5, .flags = rhino_ruler_flags_faces_normal}}, .kind = rhino_primitive_kind_ruler}},
+        .components = std::vector<rhino_component>(3U),
+        .values = {3.25, -7.5, 14.0},
+        .scalars = std::vector<rhino_scalar>(12U),
+        .pieces = {{.radix = 12.0}},
+        .formats = {{.factor = -2.5, .dimension = 3, .kind = rhino_format_kind_number}},
+        .graduations = {{.marks = {.count = 3U}}},
+        .stops = {{.color_components = {.count = 4U}}},
+        .styles = {{}},
+        .fonts = {test::default_font()},
+        .readout_runs = {{.format = max_index, .kind = rhino_readout_kind_text}},
+        .tracks = {{.path = {.places = {.count = 6U}, .degree = 1}}},
+        .motions =
+            {{.plane = rhino::values::plane_record(ON_xy_plane), .spans = {.count = 6U}, .components = {.count = 3U}, .axes = 7U, .kind = rhino_motion_kind_translate},
+                {.plane = rhino::values::plane_record(ON_xy_plane), .components = {.count = 1U}, .axes = 7U, .kind = rhino_motion_kind_scale}},
+        .joins = {{.component = 2U}},
+        .drags = {{}}
     };
-    std::vector<rhino_readout_run> runs{{.format = max_index, .kind = rhino_readout_kind_text}};
-    std::vector<rhino_track> tracks{{.path = {.places = {.count = 6U}, .degree = 1}}};
-    std::vector<rhino_motion> motions{
-        {.plane = rhino::values::plane_record(ON_xy_plane), .spans = {.count = 6U}, .components = {.count = 3U}, .axes = 7U, .kind = rhino_motion_kind_translate},
-        {.plane = rhino::values::plane_record(ON_xy_plane), .components = {.count = 1U}, .axes = 7U, .kind = rhino_motion_kind_scale}
-    };
-    std::vector<rhino_join> joins{{.component = 2U}};
-    std::vector<rhino_drag> drags = std::vector<rhino_drag>(1U);
-    std::vector<const void*> geometries{};
-    std::vector<rhino_primitive> primitives{
-        {.data = {.path = {.curve = {.places = {.count = 6U}, .degree = 1}}}, .kind = rhino_primitive_kind_path},
-        {.data = {.ruler = {.spacing = 5.0, .tick_spacing = 3.5, .flags = rhino_ruler_flags_faces_normal}}, .kind = rhino_primitive_kind_ruler}
-    };
-    std::vector<rhino_part> parts = drawing(2U);
-    std::uint32_t alternate{};
-
-    static auto drawing(std::uint32_t primitives, rhino_place origin = {}) -> std::vector<rhino_part> {
-        auto part = shown_part;
-        part.origin = origin;
-        part.primitives.count = primitives;
-        return {part};
-    }
-
-    auto list() const [[clang::lifetimebound]] -> rhino_display_list {
-        rhino_display_list spec{};
-        spec.scale = 1.0;
-        spec.alternate = alternate;
-        test::set_pool(spec, rhino_display_pool_components, components);
-        test::set_pool(spec, rhino_display_pool_values, values);
-        test::set_pool(spec, rhino_display_pool_operations, operations);
-        test::set_pool(spec, rhino_display_pool_scalars, scalars);
-        test::set_pool(spec, rhino_display_pool_pieces, pieces);
-        test::set_pool(spec, rhino_display_pool_formats, formats);
-        test::set_pool(spec, rhino_display_pool_graduations, graduations);
-        test::set_pool(spec, rhino_display_pool_stops, stops);
-        test::set_pool(spec, rhino_display_pool_styles, styles);
-        test::set_pool(spec, rhino_display_pool_fonts, fonts);
-        test::set_pool(spec, rhino_display_pool_readout_runs, runs);
-        test::set_pool(spec, rhino_display_pool_tracks, tracks);
-        test::set_pool(spec, rhino_display_pool_motions, motions);
-        test::set_pool(spec, rhino_display_pool_joins, joins);
-        test::set_pool(spec, rhino_display_pool_drags, drags);
-        test::set_pool(spec, rhino_display_pool_geometries, geometries);
-        test::set_pool(spec, rhino_display_pool_primitives, primitives);
-        test::set_pool(spec, rhino_display_pool_parts, parts);
-        return spec;
-    }
-};
+}
 
 struct Display : test::Library_session {
-    Statement stated{};
+    test::Display_list stated = statement();
     rhino_handle handle{};
 
     Display() {
@@ -135,7 +99,7 @@ struct Display : test::Library_session {
     }
 
     auto expect(rhino_status want) -> void {
-        const auto refused = add(stated.list());
+        const auto refused = add(stated.spec());
         CAPTURE(refused.pool, refused.row);
         CHECK(refused.status == want);
     }
@@ -176,18 +140,22 @@ TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, p
 }
 
 TEST_CASE_METHOD(Display, "A component batch must supply exactly one finite value per component", "[rhino][lists]") {
-    const auto check_refused = [this](const std::vector<double>& values, std::optional<std::uint32_t> row = std::nullopt) {
-        CAPTURE(values);
-        stated.values = values;
-        const auto refused = add(stated.list());
+    const auto refused_row = [this](auto read) {
+        CAPTURE(stated.values);
+        const auto refused = add(stated.spec());
         CHECK(refused.status == rhino_status_invalid);
         CHECK(refused.pool == rhino_display_pool_values);
-        CHECK(refused.row == row.value_or(refused.row));
+        read(refused.row);
     };
-    SECTION("A batch one value short or one value long") { check_refused(GENERATE(std::vector{3.25, -7.5}, std::vector{3.25, -7.5, 14.0, 0.0})); }
+    SECTION("A batch one value short or one value long") {
+        const auto count = stated.components.size();
+        stated.values.resize(GENERATE_COPY(count - 1UZ, count + 1UZ));
+        refused_row([](std::uint32_t) static {});
+    }
     SECTION("A nonfinite value names its own row") {
-        const auto [values, row] = GENERATE(table<std::vector<double>, std::uint32_t>({{{nonfinite, -7.5, 14.0}, 0U}, {{3.25, infinity, 14.0}, 1U}, {{3.25, -7.5, -infinity}, 2U}}));
-        check_refused(values, row);
+        const auto [row, value] = GENERATE(table<std::uint32_t, double>({{0U, nonfinite}, {1U, infinity}, {2U, -infinity}}));
+        stated.values[row] = value;
+        refused_row([row](std::uint32_t refused) { CHECK(refused == row); });
     }
 }
 
@@ -319,7 +287,7 @@ TEST_CASE_METHOD(Display, "A corrupt style reports the first offending row even 
     stated.styles.resize(first + 2U);
     stated.styles[first].font = 1U;
     stated.styles.back().approach.t1 = nonfinite;
-    const auto refused = add(stated.list());
+    const auto refused = add(stated.spec());
     CHECK(refused.status == rhino_status_out_of_range);
     CHECK(refused.pool == rhino_display_pool_styles);
     CHECK(refused.row == first);
@@ -371,7 +339,7 @@ TEST_CASE_METHOD(Display, "Only numeric readouts require a format index", "[rhin
             {rhino_readout_kind_value, 1U, rhino_status_out_of_range},
             {std::bit_cast<rhino_readout_kind>(std::uint16_t{99}), 0U, rhino_status_invalid}}));
     CAPTURE(+std::to_underlying(kind), format);
-    stated.runs = {{.format = format, .kind = kind}};
+    stated.readout_runs = {{.format = format, .kind = kind}};
     expect(want);
 }
 
@@ -403,12 +371,12 @@ TEST_CASE_METHOD(Display, "A list keeps a curve its caller changes or no longer 
     stated.primitives = {{.kind = rhino_primitive_kind_geometry}};
     stated.parts.front().primitives.count = 1U;
     stated.geometries = {static_cast<const ON_Geometry*>(&source)};
-    REQUIRE(add(stated.list()).status == rhino_status_done);
+    REQUIRE(add(stated.spec()).status == rhino_status_done);
     REQUIRE((edged ? brep->Transform(ON_Xform::TranslationTransformation(17.0, 19.0, 23.0)) : line.SetEndPoint(ON_3dPoint{17.0, 19.0, 23.0})));
     stated.geometries = {nullptr};
-    REQUIRE(define(stated.list()) == rhino_status_done);
+    REQUIRE(define(stated.spec()) == rhino_status_done);
     stated.geometries = {nullptr, nullptr};
-    CHECK(define(stated.list()) == rhino_status_out_of_range);
+    CHECK(define(stated.spec()) == rhino_status_out_of_range);
     const auto shown = bounds();
     CHECK(shown.m_min == held.m_min);
     CHECK(shown.m_max == held.m_max);
@@ -420,7 +388,7 @@ TEST_CASE("Text and program rows are taken, measured and read as a model reads t
     const auto path = GENERATE(from_range(test::seeds_of("widgets/lists/display_lists_fuzzer_seed_corpus")));
     CAPTURE(path);
     const auto found = rhino::widgets::violation(test::bytes_of(path)).transform([](rhino::widgets::Mismatch mismatch) static { return magic_enum::enum_name(mismatch); });
-    CHECK(found.value_or("") == "");
+    CHECK(found == std::nullopt);
 }
 
 TEST_CASE_METHOD(Display, "A deep postfix sum needs its final addition", "[rhino][lists]") {
@@ -430,11 +398,11 @@ TEST_CASE_METHOD(Display, "A deep postfix sum needs its final addition", "[rhino
     constexpr rhino_operation addition{.kind = rhino_operation_kind_add};
     stated.operations = std::views::concat(std::views::repeat(one, depth), std::views::repeat(addition, depth - 1U)) | std::ranges::to<std::vector>();
     stated.primitives = {point};
-    stated.parts = Statement::drawing(1U, {.x = program(0U, 2U * depth - 1U)});
+    stated.parts = {shown_part(1U, {.x = program(0U, 2U * depth - 1U)})};
     expect(rhino_status_done);
     check_drawn_at(ON_3dPoint{static_cast<double>(depth), 0.0, 0.0});
     stated.operations.back() = one;
-    CHECK(define(stated.list()) == rhino_status_invalid);
+    CHECK(define(stated.spec()) == rhino_status_invalid);
 }
 
 // --- [LISTS]
@@ -444,8 +412,8 @@ TEST_CASE_METHOD(Display, "A placement chain follows its last source and rejects
     CAPTURE(count);
     stated.operations.resize(count);
     stated.primitives = {point};
-    stated.parts = Statement::drawing(1U);
-    stated.parts.resize(count, shown_part);
+    stated.parts.assign(count, shown_part());
+    stated.parts.front().primitives.count = 1U;
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) {
         stated.operations[part] = placed((part + 1U) % count);
         stated.parts[part].origin.x = program(part);
@@ -470,7 +438,7 @@ TEST_CASE_METHOD(Display, "Authored part ranges must cover each primitive exactl
     const auto reversed = GENERATE(false, true);
     CAPTURE(split, gap, reversed);
     stated.primitives.assign(8U, point);
-    stated.parts.assign(2U, shown_part);
+    stated.parts.assign(2U, shown_part());
     stated.parts[reversed ? 1U : 0U].primitives.count = static_cast<std::uint32_t>(static_cast<int>(split) - gap);
     stated.parts[reversed ? 0U : 1U].primitives = {.first = split, .count = 8U - split};
     expect(want);
@@ -479,8 +447,7 @@ TEST_CASE_METHOD(Display, "Authored part ranges must cover each primitive exactl
 TEST_CASE_METHOD(Display, "A nonempty pool without storage reports its own identity", "[rhino][lists]") {
     const auto pool = GENERATE(from_range(magic_enum::enum_values<rhino_display_pool>()));
     CAPTURE(pool);
-    rhino_display_list list{};
-    list.scale = 1.0;
+    rhino_display_list list{.scale = 1.0};
     std::span{list.pools}[std::to_underlying(pool)].count = 1U;
     const auto refused = add(list);
     CHECK(refused.status == rhino_status_invalid);
@@ -493,13 +460,13 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     CAPTURE(axis, value);
     stated.operations = {component(0U), component(1U), component(2U)};
     stated.primitives = {test::Placed_primitive::point_at({.x = program(0U), .y = program(1U), .z = program(2U)})};
-    stated.parts = Statement::drawing(1U);
+    stated.parts = {shown_part(1U)};
     expect(rhino_status_done);
     REQUIRE(set(axis, std::array{value}) == rhino_status_done);
     SECTION("A range crosses the last component") { CHECK(set(2U, std::array{7.0, 8.0}) == rhino_status_out_of_range); }
     SECTION("The last coordinate is invalid") { CHECK(set(0U, std::array{6.0, nonfinite}) == rhino_status_invalid); }
     SECTION("A replacement has no scale") {
-        auto unscaled = stated.list();
+        auto unscaled = stated.spec();
         unscaled.scale = 0.0;
         CHECK(define(unscaled) == rhino_status_out_of_range);
     }
@@ -510,15 +477,13 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
 
 TEST_CASE("A bounds read resolves a list once after each value edit and reuses that resolve while nothing changes", "[rhino][lists]") {
     ON::Begin();
-    Statement stated{};
+    auto stated = statement();
     stated.operations = {component(0U)};
     stated.primitives = {point};
-    stated.parts = Statement::drawing(1U, {.x = program(0U)});
-    constexpr unsigned first_pool = 1U;
-    constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
-    const auto scene = std::make_shared<rhino::widgets::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+    stated.parts = {shown_part(1U, {.x = program(0U)})};
+    const auto scene = test::scene();
     constexpr rhino::widgets::Clock::time_point now{};
-    const auto handle = rhino::widgets::add_list(*scene, stated.list(), test::display_callbacks, now, std::nullopt);
+    const auto handle = rhino::widgets::add_list(*scene, stated.spec(), test::display_callbacks, now, std::nullopt);
     REQUIRE(handle.has_value());
     const auto held = scene->lists.find(*handle);
     REQUIRE(held.has_value());

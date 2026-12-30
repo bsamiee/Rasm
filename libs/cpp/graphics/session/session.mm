@@ -11,6 +11,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -36,46 +37,40 @@ using graphics::scheduling::valid;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct graphics_shaders {
-    id<MTLLibrary> library;
-};
-
-struct graphics_stream {
-    Stream frames{};
-};
+struct graphics_stream final : Stream {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-template <std::invocable<std::span<const Operation>> Work>
-auto performed(std::span<const graphics_operation> stated, Work work) {
-    const auto places = [](const graphics_operation& operation) static { return borrowed(operation.resources, operation.resource_count); };
-    auto supplied = stated | std::views::transform(places) | std::views::join;
-    auto resources = supplied | std::views::transform([](const graphics_resource& given) static {
+auto performed(std::span<const graphics_operation> stated, std::invocable<std::span<const Operation>> auto work) {
+    constexpr auto places = [](const graphics_operation& operation) static { return borrowed(operation.resources, operation.resource_count); };
+    constexpr auto bound = [](const graphics_resource& given) static {
         return Bound{.resource = given.object, .offset = given.offset, .version = given.version, .passed = given.passed, .format = given.format};
-    }) | std::ranges::to<std::vector>();
-    std::span remaining{resources};
+    };
+    const auto supplied = stated | std::views::transform(places);
+    std::vector<Bound> resources;
+    resources.reserve(std::ranges::fold_left(supplied, 0UZ, [](auto total, auto slots) static { return std::saturating_add(total, slots.size()); }));
     std::vector<Operation> ready;
     ready.reserve(stated.size());
     std::ranges::for_each(stated, [&](const graphics_operation& operation) {
-        const auto count = places(operation).size();
+        const auto slots = places(operation);
+        resources.append_range(slots | std::views::transform(bound));
         ready.push_back(
             {.planner = operation.planner,
                 .record = operation.record,
                 .request = operation.request,
-                .library = operation.shaders != nullptr ? operation.shaders->library : nil,
-                .resources = remaining.first(count),
+                .library = (__bridge id<MTLLibrary>)operation.shaders,
+                .resources = std::span{resources}.last(slots.size()),
                 .reached = borrowed(operation.reached, operation.reached_count) | std::ranges::to<std::vector<id<MTLAllocation>>>(),
-                .stream = operation.stream != nullptr ? &operation.stream->frames : nullptr});
-        remaining = remaining.subspan(count);
+                .stream = operation.stream});
     });
-    return std::invoke(std::move(work), std::span<const Operation>{ready}).transform([&](auto... made) {
-        std::ranges::for_each(std::views::zip(supplied, resources), [](auto&& row) static {
-            auto& [given, bound] = row;
-            given.object = given.object == nil ? (__bridge id<MTLResource>)CFBridgingRetain(bound.resource) : given.object;
+    return std::invoke(std::move(work), std::span<const Operation>{ready}).transform([&] {
+        std::ranges::for_each(std::views::zip(supplied | std::views::join, resources), [](auto&& row) static {
+            auto& [given, held] = row;
+            const auto output = borrowed(given.object == nil && held.resource != nil ? &given : nullptr);
+            std::ranges::for_each(output, [&](graphics_resource& slot) { slot.object = (__bridge id<MTLResource>)CFBridgingRetain(held.resource); });
         });
-        return (made, ...);
     });
 }
 
@@ -90,10 +85,10 @@ auto graphics_error_read(const void* error) noexcept -> graphics_fault {
         NSNumber* const held = number(key);
         return held != nil ? held.unsignedIntValue + 1U : 0U;
     };
+    NSNumber* const value = number(@SCHEDULING_ERROR_VALUE_KEY);
     return {
-        .operation = place(@SCHEDULING_ERROR_OPERATION_KEY), .role = place(@SCHEDULING_ERROR_ROLE_KEY), .row = place(@SCHEDULING_ERROR_ROW_KEY),
-        .limited = number(@SCHEDULING_ERROR_VALUE_KEY) != nil ? 1U : 0U, .value = number(@SCHEDULING_ERROR_VALUE_KEY).doubleValue, .least = number(@SCHEDULING_ERROR_LEAST_KEY).doubleValue,
-        .most = number(@SCHEDULING_ERROR_MOST_KEY).doubleValue
+        .operation = place(@SCHEDULING_ERROR_OPERATION_KEY), .role = place(@SCHEDULING_ERROR_ROLE_KEY), .row = place(@SCHEDULING_ERROR_ROW_KEY), .limited = value != nil ? 1U : 0U,
+        .value = value.doubleValue, .least = number(@SCHEDULING_ERROR_LEAST_KEY).doubleValue, .most = number(@SCHEDULING_ERROR_MOST_KEY).doubleValue
     };
 }
 
@@ -111,16 +106,16 @@ auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const schedulin
     });
 }
 
-auto graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error) noexcept
+auto graphics_session_prepare(graphics_session* session, const graphics_operation* _Nullable operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        return performed(borrowed(operations, count), [&](std::span<const Operation> stated) { return session->queue->prepare(stated); }).transform([&](double predicted) {
-            std::ranges::fill(borrowed(seconds), predicted);
-        });
+        return performed(borrowed(operations, count),
+            [&](std::span<const Operation> stated) { return session->queue->prepare(stated).transform([&](double predicted) { std::ranges::fill(borrowed(seconds), predicted); }); });
     });
 }
 
-auto graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error) noexcept
+auto graphics_session_run(
+    graphics_session* session, const graphics_operation* _Nullable operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
         const auto given = borrowed(submission).value_or(graphics_submission{});
@@ -129,9 +124,12 @@ auto graphics_session_run(graphics_session* session, const graphics_operation* o
     });
 }
 
-auto graphics_session_record(
-    graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error) noexcept
-    -> scheduling_status {
+auto graphics_session_record(graphics_session* session,
+    const graphics_operation* _Nullable operations,
+    size_t count,
+    scheduling_commands* commands,
+    void* _Nullable* _Nullable retained,
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
         std::ranges::fill(borrowed(retained), nullptr);
         const auto record = [&](std::span<const Operation> stated) {
@@ -153,10 +151,10 @@ auto graphics_session_destroy(graphics_session* _Nullable session) noexcept -> v
 
 auto graphics_shaders_create(graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return library_of(session->queue->device(), *source).transform([&](id<MTLLibrary> library) { *shaders = std::make_unique<graphics_shaders>(library).release(); }); });
+    return reported(error, [&] { return library_of(session->queue->device(), *source).transform([&](id<MTLLibrary> library) { *shaders = (__bridge_retained graphics_shaders*)library; }); });
 }
 
-auto graphics_shaders_destroy(graphics_shaders* _Nullable shaders) noexcept -> void { std::default_delete<graphics_shaders>{}(shaders); }
+auto graphics_shaders_destroy(graphics_shaders* _Nullable shaders) noexcept -> void { static_cast<void>((__bridge_transfer id<MTLLibrary>)shaders); }
 
 // --- [STREAMS]
 
@@ -166,12 +164,12 @@ auto graphics_stream_create() noexcept -> graphics_stream* _Nullable {
         .release();
 }
 
-auto graphics_stream_clear(graphics_stream* stream) noexcept -> void { stream->frames.clear(); }
+auto graphics_stream_clear(graphics_stream* stream) noexcept -> void { stream->clear(); }
 
-auto graphics_stream_resource_read(const graphics_stream* stream, uint32_t role) noexcept -> void* _Nullable { return (__bridge void*)stream->frames.resource(role); }
+auto graphics_stream_resource_read(const graphics_stream* stream, uint32_t role) noexcept -> void* _Nullable { return (__bridge void*)stream->resource(role); }
 
 auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nullable kept, size_t capacity) noexcept -> size_t {
-    const auto pairs = stream->frames.pairs();
+    const auto pairs = stream->pairs();
     std::ranges::for_each(std::views::zip(borrowed(kept, capacity), pairs), [](auto&& row) static {
         auto& [into, pair] = row;
         into = {.object = pair.held, .bytes = pair.bytes, .identity = pair.identity, .pair = pair.number, .role = pair.role};
@@ -179,9 +177,12 @@ auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nu
     return pairs.size();
 }
 
-auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count) noexcept -> void {
+auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* _Nullable kept, size_t count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     constexpr auto pair_of = [](const graphics_kept& row) static { return Stream::Pair{.held = row.object, .bytes = row.bytes, .identity = row.identity, .number = row.pair, .role = row.role}; };
-    stream->frames.resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
+    return reported(error, [&] -> std::expected<void, graphics::scheduling::Failure> {
+        stream->resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
+        return {};
+    });
 }
 
 auto graphics_stream_destroy(graphics_stream* _Nullable stream) noexcept -> void { std::default_delete<graphics_stream>{}(stream); }

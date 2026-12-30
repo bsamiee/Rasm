@@ -45,6 +45,7 @@ class Field(NativeType, frozen=True, kw_only=True):
     count: int = 1
     kinds: str = "field_kind"
     record: str | None = None
+    counts: str | None = None
 
 
 class Signature(msgspec.Struct, frozen=True, kw_only=True):
@@ -53,6 +54,11 @@ class Signature(msgspec.Struct, frozen=True, kw_only=True):
     result: NativeType
     parameters: tuple[Field, ...]
     roles: str | None = None
+
+    @property
+    def output(self) -> Field:
+        """The constructor's destination, before any error."""
+        return self.parameters[-2 if self.parameters[-1].name == "error" else -1]
 
 
 class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -69,16 +75,18 @@ class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def counters(self) -> Mapping[str, str]:
-        """The member that counts each list, as `volume_count` for `volumes`, or a lone `count` for those beside it."""
+        """The member that counts each list, as declared by `counts`, as `volume_count` for `volumes`, or a lone `count` for those beside it."""
         lists = tuple(field.name for field in self.fields if field.pointer or field.count > 1)
-        own = {name: counter for name in lists for counter in self.members if counter.endswith("_count") and name.startswith(counter.removesuffix("_count")[:-1])}
-        return {**(dict.fromkeys(lists, "count") if "count" in self.members else {}), **own}
+        explicit = {field.counts: field.name for field in self.fields if field.counts is not None}
+        own = {name: counter for counter in self.members if counter.endswith("_count") and counter not in explicit.values() for name in lists if name.startswith(counter.removesuffix("_count")[:-1])}
+        shared = dict.fromkeys(lists, "count") if "count" in self.members and "count" not in explicit.values() else {}
+        return {**shared, **own, **explicit}
 
     @cached_property
     def entries(self) -> Field | None:
         """The one pointer of a record that is a list by itself, a first entry with their count."""
-        pointers = tuple(field for field in self.fields if field.pointer)
-        return pointers[0] if len(pointers) == 1 and "count" in self.members else None
+        pointers = tuple(field for field in self.fields if field.pointer and self.counters.get(field.name) == "count")
+        return pointers[0] if len(pointers) == 1 else None
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
@@ -153,10 +161,14 @@ class Preset(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     responses: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
 
     @cached_property
+    def numbers(self) -> Mapping[str, tuple[float, ...]]:
+        """Numeric paths of the setting, `None` replaced by infinity."""
+        return {path: tuple(math.inf if lane is None else lane for lane in lanes) for path, lanes in self.values.items()}
+
+    @cached_property
     def stated(self) -> Mapping[str, object]:
         """The setting as a caller states it, member by member, the entries of an array under their numbers."""
-        numbers = {path: tuple(math.inf if lane is None else lane for lane in lanes) for path, lanes in self.values.items()}
-        return _nested((tuple(_STEP.findall(path)), value) for path, value in chain(numbers.items(), self.rows.items(), self.responses.items(), self.follows.items()))
+        return _nested((tuple(_STEP.findall(path)), value) for path, value in chain(self.numbers.items(), self.rows.items(), self.responses.items(), self.follows.items()))
 
 
 class Description(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -204,6 +216,10 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def descriptions(self) -> Mapping[str, Description]:
         """Described records by their native names."""
         return {record.name: record for record in self.records}
+
+    def numbers(self, record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
+        """Returns the numeric lanes of a named preset by member path."""
+        return self.descriptions[record].presets[name].numbers
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -65,13 +65,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_scalar : uint32_t
 } chart_scalar;
 
 typedef struct chart_column {
-#ifdef __METAL_VERSION__
-    const device uchar* values;
-    const device uchar* present;
-#else
-    uint64_t values MEANING("GPU address of the first number");
-    uint64_t present MEANING("GPU address of one bit for each number, set where there is one, as Arrow keeps them. 0 where none is missing");
-#endif
+    DEVICE_POINTER(uchar) values MEANING("GPU address of the first number");
+    DEVICE_POINTER(uchar) present MEANING("GPU address of one bit for each number, set where there is one, as Arrow keeps them. 0 where none is missing");
     packed_float2 origin MEANING("Taken from each number as the sum of two, so a time in seconds keeps its fraction");
     float number MEANING("Number of every row in a constant column");
     uint32_t stride PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFFU, "Bytes from one number to the next");
@@ -138,12 +133,11 @@ MEANING("Page point at a share of each scale") MEMBER(chart_frame, point(self:ac
 
 MEANING("Shares of the two scales under a point of the page") MEMBER(chart_frame, shares(self:right:down:)) static inline packed_float2 chart_frame_shares(
     const chart_frame frame, const float right, const float down) {
-    const float turn = 6.2831855F;
     const float x = right - frame.origin.x;
     const float y = down - frame.origin.y;
     const float side = frame.sweep < 0.0F ? -1.0F : 1.0F;
-    const float turned = side * (SCALAR(atan2)(y, x) - frame.start) / turn;
-    const float whole = turn / SCALAR(fabs)(frame.sweep);
+    const float turned = side * (SCALAR(atan2)(y, x) - frame.start) / math_tau;
+    const float whole = math_tau / SCALAR(fabs)(frame.sweep);
     const float ahead = (turned - SCALAR(floor)(turned)) * whole;
     const float around = ahead > 0.5F * (1.0F + whole) ? ahead - whole : ahead;
     const float outward = (SCALAR(sqrt)(x * x + y * y) - frame.extent.x) / (frame.extent.y - frame.extent.x);

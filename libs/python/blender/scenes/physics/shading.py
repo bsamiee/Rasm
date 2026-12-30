@@ -47,7 +47,7 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
     config = PyOpenColorIO.GetCurrentConfig()
 
     def built(records: Records) -> Outcome[Expr]:
-        medium = records.listing.descriptions["effect_volume"].presets[look.name.lower()].values
+        medium = records.listing.numbers("effect_volume", look.name.lower())
         read = partial(_number, medium)
         taken = read("medium.smoke.extinction") * numpy.power(0.55 / numpy.asarray((0.6114, 0.5491, 0.4642)), read("medium.smoke.exponent"))
         albedo, share = _lanes(medium, "medium.smoke.albedo"), read("medium.phase.share")
@@ -105,7 +105,7 @@ def glow_curve() -> tuple[float, ...]:
 
 def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /) -> Outcome[Expr]:
     """Light of the burning gas itself, by the bands its atoms and molecules shine in, to all sides alike."""
-    stated = records.listing.descriptions["effect_fire"].presets[fuel.light].values
+    stated = records.listing.numbers("effect_fire", fuel.light)
     read, rows = partial(_number, stated), observer()
     micrometers = rows[:, 0] * 1e-3
     bands = {path.partition(".")[0] for path in stated if path.startswith("bands[")}
@@ -128,13 +128,13 @@ def _absorbing(tint: Expr, /) -> Expr:
     return combine_xyz(*channels)
 
 
-def _number(values: Mapping[str, tuple[float | None, ...]], path: str, /) -> float:
+def _number(values: Mapping[str, tuple[float, ...]], path: str, /) -> float:
     """Reads one number of a look, 0 where it states none."""
-    return float(values.get(path, (0.0,))[0] or 0.0)
+    return values.get(path, (0.0,))[0]
 
 
-def _lanes(values: Mapping[str, tuple[float | None, ...]], path: str, /) -> NDArray[numpy.float64]:
-    return numpy.asarray([lane or 0.0 for lane in values.get(path, (0.0, 0.0, 0.0))], dtype=numpy.float64)
+def _lanes(values: Mapping[str, tuple[float, ...]], path: str, /) -> NDArray[numpy.float64]:
+    return numpy.asarray(values.get(path, (0.0, 0.0, 0.0)), dtype=numpy.float64)
 
 
 def _vector(values: NDArray[numpy.float64], /) -> tuple[float, float, float]:

@@ -1,4 +1,3 @@
-#include <benchmark/state.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -27,15 +26,14 @@ namespace {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto panels(const benchmark::State& state, float roughness, float rib) -> Work {
+auto panels(Extent extent, std::int64_t columns, float roughness, float rib) -> Work {
     struct Page {
         std::vector<effect_layer_region> regions;
         std::array<shading_light, 2> lamps;
     };
 
     constexpr float pixel = 0.5F;
-    const auto extent = extent_of(state);
-    const auto across = static_cast<std::uint32_t>(state.range(2));
+    const auto across = static_cast<std::uint32_t>(columns);
     const auto size = simd_float(simd_uint2{extent.width, extent.height}) * pixel;
     const simd_float2 cell = size / static_cast<float>(across);
     const auto panel = [across, cell](std::uint32_t at) {
@@ -102,8 +100,7 @@ auto panels(const benchmark::State& state, float roughness, float rib) -> Work {
 auto register_benchmarks() -> void {
     record_gpu_context();
     constexpr std::array<Extent, 1> page{Extent{.width = 3840U, .height = 2160U}};
-    constexpr std::array<std::int64_t, 2> grids{1, 4};
-    const Parameter across{.name = "across", .values = grids};
+    const Parameter across{.name = "across", .values = {1, 4}};
     register_plan("effects/layer/clear", std::bind_back(panels, 0.0F, 0.0F), page, across);
     register_plan("effects/layer/frosted", std::bind_back(panels, 0.5F, 0.0F), page, across);
     register_plan("effects/layer/block", std::bind_back(panels, 0.0F, 2.0F), page, across);

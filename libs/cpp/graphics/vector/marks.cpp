@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -105,8 +106,7 @@ struct Paired {
     bool closed;
 
     auto draw(Path_record& made, double share) const -> void {
-        const auto points = std::views::zip_transform([&](simd_double2 start, simd_double2 end) { return packed(start + (end - start) * share); }, from, to) | std::ranges::to<std::vector>();
-        made.polyline(points, closed);
+        made.polyline(std::views::zip_transform([share](simd_double2 start, simd_double2 end) { return packed(start + (end - start) * share); }, from, to), closed);
     }
 };
 
@@ -126,8 +126,8 @@ auto matched(const Course& first, const Course& last, float spacing) -> Paired {
 }
 
 auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend blend) -> std::expected<Path_record, scheduling_refusal> {
-    const auto first = outlined(from);
-    const auto last = outlined(to);
+    const Outlined_paths first{from};
+    const Outlined_paths last{to};
     const auto courses = std::views::zip_transform(
                              [&](const vector_contour& source, const vector_contour& target) {
                                  return std::pair{Course{.line = {first, source}, .start = double{blend.starts.x}}, Course{.line = {last, target}, .start = double{blend.starts.y}}};
@@ -167,21 +167,18 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
 
 extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = double{clearance.gap}};
-    return scheduling::stated(
-        [&] {
-            return scheduling::every(traceable(*paths), scheduling::within("width", map.width, 1, map.pixels.size())).transform([&] {
-                const auto drawn = outlined(*paths);
-                Path_record made{};
-                std::ranges::for_each(drawn.contours | std::views::transform([&](const vector_contour& row) {
-                    return Measured_contour{drawn, row};
-                }) | std::views::filter([](const Measured_contour& line) static { return line.whole() > 0; }),
-                    [&](const Measured_contour& line) { map.cut(made, line); });
-                return made;
-            });
-        },
-        storage,
-        size,
-        refusal);
+    const auto cleared = [&](const Outlined_paths& drawn) {
+        return scheduling::within("width", map.width, 1, map.pixels.size()).transform([&] {
+            const auto measured = [&](const vector_contour& row) {
+                Measured_contour line{drawn, row};
+                return line.curves.empty() ? std::nullopt : std::optional{std::move(line)};
+            };
+            Path_record made{};
+            std::ranges::for_each(drawn.contours | std::views::transform(measured) | std::views::join, [&](const Measured_contour& line) { map.cut(made, line); });
+            return made;
+        });
+    };
+    return scheduling::stated([&] { return Outlined_paths::trace(*paths).and_then(cleared); }, storage, size, refusal);
 }
 
 extern "C" auto vector_paths_blend(const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept

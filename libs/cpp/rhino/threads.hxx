@@ -34,6 +34,8 @@ struct Unfair_lock {
 
     auto lock() const noexcept -> void { os_unfair_lock_lock(&gate_); }
 
+    auto try_lock() const noexcept -> bool { return os_unfair_lock_trylock(&gate_); }
+
     auto unlock() const noexcept -> void { os_unfair_lock_unlock(&gate_); }
 
 private:

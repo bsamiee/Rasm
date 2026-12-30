@@ -6,13 +6,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <utility>
 
-#include "arguments.hxx"
 #include "boundary.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -59,7 +59,7 @@ struct Protected_region::Queue {
         contain([&retired] { retired.reset(); });
     }
 
-    auto drain(auto consume) noexcept -> void {
+    auto drain(std::invocable<std::shared_ptr<Retire_node>> auto consume) noexcept -> void {
         const Protected_region region;
         const auto* const last = tail.load(std::memory_order::relaxed);
         auto retired = last == nullptr ? nullptr : pop();

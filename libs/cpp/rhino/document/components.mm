@@ -56,24 +56,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct User_data_cursor {
-    using difference_type = std::ptrdiff_t;
-    using value_type = ON_UserData;
-
-    const ON_UserData* _Nullable current{};
-
-    auto operator*() const noexcept -> const ON_UserData& { return *current; }
-
-    auto operator++(int) noexcept -> User_data_cursor { return {.current = std::exchange(current, current->Next())}; }
-
-    auto operator++() noexcept -> User_data_cursor& {
-        (*this)++;
-        return *this;
-    }
-
-    friend auto operator==(const User_data_cursor&, const User_data_cursor&) noexcept -> bool = default;
-};
-
 struct Digest {
     ON_SHA1 hashed{};
 
@@ -104,8 +86,7 @@ struct Digest {
                                .value_or(std::span<const ON_UserString>{});
         const auto archived = [](const ON_UserData& entry) static { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); };
         return self.unordered(texts, [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
-            .unordered(std::ranges::subrange{User_data_cursor{.current = object.FirstUserData()}, User_data_cursor{}} | std::views::filter(archived),
-                [](const ON_UserData& entry) static { return Digest{} << entry; });
+            .unordered(values::linked(borrowed(object.FirstUserData()), &ON_UserData::Next) | std::views::filter(archived), [](const ON_UserData& entry) static { return Digest{} << entry; });
     }
 
     // --- [SCALARS]
@@ -268,13 +249,9 @@ namespace {
 auto hash_of(const ON_Object& object) -> std::expected<rhino_sha1, values::Rhino_error> {
     static_assert(sizeof(rhino_sha1) == sizeof(ON_SHA1_Hash::m_digest));
     const Digest identified = Digest{} << borrowed(ON_ModelComponent::Cast(&object)).transform([](const ON_ModelComponent& component) static { return component.Id(); }).value_or(ON_nil_uuid);
-    const auto as = [&]<typename Kind>(std::in_place_type_t<Kind>) { return borrowed(Kind::Cast(&object)).transform([&identified](const Kind& held) { return identified << held; }); };
-    const auto digested = as(std::in_place_type<ON_3dmObjectAttributes>)
-                              .or_else([&as] { return as(std::in_place_type<ON_DimStyle>); })
-                              .or_else([&as] { return as(std::in_place_type<ON_HatchPattern>); })
-                              .or_else([&as] { return as(std::in_place_type<ON_Linetype>); })
-                              .or_else([&as] { return as(std::in_place_type<ON_SectionStyle>); });
-    return present(digested, values::Rhino_error::mismatched).transform([](const Digest& digest) static { return std::bit_cast<rhino_sha1>(std::to_array(digest.hashed.Hash().m_digest)); });
+    const auto hash = [&identified](
+                          const auto& held) -> std::expected<rhino_sha1, values::Rhino_error> { return std::bit_cast<rhino_sha1>(std::to_array((identified << held).hashed.Hash().m_digest)); };
+    return values::visit_object<ON_3dmObjectAttributes, ON_DimStyle, ON_HatchPattern, ON_Linetype, ON_SectionStyle>(object, hash, values::Rhino_error::mismatched);
 }
 
 }
@@ -287,17 +264,19 @@ namespace {
 
 auto is_display_mode(const ON_DisplayMaterialRef& ref) -> bool { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id; }
 
-auto display_modes_of(const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& attributes) -> std::vector<rhino_display_mode_override> {
-    return std::views::indices(attributes.size())
-           | std::views::transform([&attributes](std::size_t index) {
-                 return attributes[index].get().m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
-                     return rhino_display_mode_override{
-                         .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
-                     };
-                 });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
+auto display_modes_of(std::span<const ON_3dmObjectAttributes* const> attributes) -> std::expected<std::vector<rhino_display_mode_override>, values::Rhino_error> {
+    std::vector<rhino_display_mode_override> overrides;
+    const auto append = [&](const auto& indexed) {
+        const auto& [index, lent] = indexed;
+        return present(lent, values::Rhino_error::invalid).transform([&](const ON_3dmObjectAttributes& held) {
+            overrides.append_range(held.m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
+                return rhino_display_mode_override{
+                    .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
+                };
+            }));
+        });
+    };
+    return data::outcomes::each(attributes | std::views::enumerate, append).transform([&] { return std::move(overrides); });
 }
 
 auto set_display_mode(ON_3dmObjectAttributes& attributes, const rhino_display_mode_override& stated) -> std::expected<void, values::Rhino_error> {
@@ -393,14 +372,8 @@ auto edit_attributes(ON_3dmObjectAttributes& attributes, const rhino_attributes_
 }
 
 extern "C" rhino_status rhino_attributes_display_modes_read(const ON_3dmObjectAttributes* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
-    return values::boundary(overrides, [attributes, count] {
-        return values::bounded_count<std::uint32_t>(count)
-            .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
-            .and_then([](std::span<const ON_3dmObjectAttributes* const> held) static {
-                return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return present(lent, values::Rhino_error::invalid); });
-            })
-            .transform(display_modes_of);
-    });
+    return values::boundary(overrides,
+        [attributes, count] { return values::bounded_count<std::uint32_t>(count).and_then([&](std::uint32_t) { return values::elements_of(attributes, count); }).and_then(display_modes_of); });
 }
 
 extern "C" rhino_status rhino_attributes_edit_apply(ON_3dmObjectAttributes* attributes, const rhino_attributes_edit* edit, uint32_t* decal_crc) noexcept {
@@ -515,10 +488,7 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
     return definition_index(table, id).and_then([&table](int index) { return present(table[index], values::Rhino_error::missing); }).and_then([&](const CRhinoInstanceDefinition& definition) {
         const auto read = [&](const ON_ReferencedComponentSettings& settings) {
             const auto& layers = doc.m_layer_table;
-            const auto current_layer = [&layers](int index) {
-                const auto& layer = layers[index];
-                return borrowed(layer.Index() == index && !layer.IsDeleted() ? &layer : nullptr);
-            };
+            const auto current_layer = [&layers](int index) { return live_row<&CRhinoLayerTable::LayerCount>(layers, index); };
             auto paired = std::views::indices(layers.LayerCount()) | std::views::transform(current_layer) | std::views::join | std::views::transform([&settings](const ON_Layer& current) {
                 return borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
                     return std::pair<const ON_Layer&, const ON_Layer&>{original, current};

@@ -6,7 +6,6 @@
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/widgets/hosts/scenes.h"
-#include "rhino/widgets/lists/display_lists.h"
 #include "rhino_host/headless_document.hxx"
 #include "rhino_host/library_session.hxx"
 
@@ -16,9 +15,7 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
     REQUIRE(ready());
     const auto register_list = [](const test::Library_session& library) static {
         REQUIRE(library.opened == rhino_status_done);
-        rhino_display_list spec{};
-        spec.scale = 1.0;
-        auto added = test::Display_list_registration::add(library.ownership, spec);
+        auto added = test::Display_list_registration::add(library);
         CAPTURE(added.error_or(rhino_status_done));
         REQUIRE(added.has_value());
         return *std::move(added);
@@ -28,7 +25,7 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
     auto* const session = library.ownership.get();
     const auto expect_refusal = [session](rhino_handle shown, const rhino_host_data& data, rhino_host_kind kind, rhino_status reason) {
         const rhino_host attachment{.data = data, .lists = &shown, .list_count = 1U, .kind = kind};
-        rhino_handle host{.index = 1U, .generation = 2U, .pool = 3U};
+        auto host = test::populated_handle;
         CHECK(rhino_host_add(session, &attachment, &host) == reason);
         CHECK(host == rhino_handle{});
     };

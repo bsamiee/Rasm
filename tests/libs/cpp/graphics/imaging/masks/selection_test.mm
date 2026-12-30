@@ -1,3 +1,5 @@
+#import <Metal/MTLTexture.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -7,12 +9,14 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
-#include <ranges>
 #include <span>
-#include <vector>
 
+#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/chains.hxx"
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/values.h"
+#include "metal/bindings.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
@@ -24,10 +28,9 @@ namespace imaging {
 namespace {
 
 using test::metal::Operation_stage;
-using test::metal::Supplied;
 
-auto matte(const Operation_stage& stage, std::span<const std::byte> chain, std::initializer_list<Supplied> pictures) -> std::vector<float> {
-    return stage.picture(imaging_selection_plan, imaging_selection{.fields = chain.data()}, imaging_selection_role_matte, pictures) | std::views::elements<0> | std::ranges::to<std::vector>();
+auto matte(const Operation_stage& stage, std::span<const std::byte> chain, std::initializer_list<id<MTLTexture>> pictures, imaging_selection_role first = imaging_selection_role_followed) {
+    return stage.picture<float>(imaging_selection_plan, imaging_selection{.fields = chain.data()}, imaging_selection_role_matte, test::metal::supplied(first, pictures));
 }
 
 }
@@ -41,8 +44,8 @@ TEST_CASE("A window on hue covers the primaries inside it and every hue across a
     test::metal::with_stage(hue_wheel.size(), 1U, [&](const Operation_stage& stage) {
         const auto wheel = stage.row(hue_wheel);
         const auto key = window_key(1U, imaging_measure_hue, low, high);
-        CHECK_THAT(matte(stage, chained(picture_field(wheel), key), {{.role = imaging_selection_role_followed, .object = wheel}}), Catch::Matchers::RangeEquals(kept));
-        CHECK_THAT(matte(stage, chained(picture_field(nil), key), {{.role = imaging_selection_role_picture, .object = wheel}}), Catch::Matchers::RangeEquals(kept));
+        CHECK_THAT(matte(stage, chained(picture_field(wheel), key), {wheel}), Catch::Matchers::RangeEquals(kept));
+        CHECK_THAT(matte(stage, chained(picture_field(nil), key), {wheel}, imaging_selection_role_picture), Catch::Matchers::RangeEquals(kept));
     });
 }
 
@@ -63,12 +66,8 @@ TEST_CASE("A hue, a depth and a painted holdout, each a picture of its own size,
             field_combination{.operation = field_operation_product, .first = 2U, .second = 4U, .share = 1.0F},
             picture_field(holdout),
             field_combination{.operation = field_operation_over, .first = 5U, .second = 0U, .mask = 6U, .share = 1.0F});
-        const auto held = matte(stage,
-            chain,
-            {{.role = imaging_selection_role_followed, .object = light},
-                {.role = imaging_selection_role_followed + 1U, .object = meters},
-                {.role = imaging_selection_role_followed + 2U, .object = holdout}});
-        CHECK_THAT(held, Catch::Matchers::RangeEquals(std::array{0.25F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F}, test::Tolerance{1.0 / 65535}));
+        const auto held = matte(stage, chain, {light, meters, holdout});
+        CHECK_THAT(held, Catch::Matchers::RangeEquals(std::array{0.25F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F}, test::Tolerance{.absolute = 1.0 / 65535}));
     });
 }
 
@@ -91,8 +90,7 @@ TEST_CASE("A key answers for the light a pixel holds, however much of it is cove
         auto key = window_key(1U, measure, low, high, 0.0F, alpha);
         key.answer = answer;
         key.stops = stops;
-        CHECK_THAT(matte(stage, chained(picture_field(pixel), key), {{.role = imaging_selection_role_followed, .object = pixel}}),
-            Catch::Matchers::RangeEquals(std::array{kept}, test::Tolerance{1.0 / 65535}));
+        CHECK_THAT(matte(stage, chained(picture_field(pixel), key), {pixel}), Catch::Matchers::RangeEquals(std::array{kept}, test::Tolerance{.absolute = 1.0 / 65535}));
     });
 }
 

@@ -578,8 +578,8 @@ struct Command_slot {
 
 class Edit_command final : public CRhinoCommand {
 public:
-    Edit_command(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name, std::shared_ptr<Command_slot> slot)
-        : CRhinoCommand{false, true, &plugin}, id_{id}, name_{std::move(name)}, slot_{std::move(slot)} {}
+    Edit_command(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name, Command_slot& slot)
+        : CRhinoCommand{false, true, &plugin}, id_{id}, name_{std::move(name)}, slot_{slot} {}
 
     auto CommandUUID() -> UUID override { return id_; }
 
@@ -595,7 +595,7 @@ private:
     auto execute(const CRhinoDoc& document, std::invocable auto clock) -> CRhinoCommand::result {
         const auto now = std::invoke(clock);
         const auto doc_serial = document.RuntimeSerialNumber();
-        const auto pending = slot_->pending.extract(doc_serial);
+        const auto pending = slot_.pending.extract(doc_serial);
         const std::shared_ptr<Object_binding> binding = pending.empty() ? nullptr : pending.mapped().binding.lock();
         const auto serial = binding ? pending.mapped().viewport : 0U;
         const auto current = [&] {
@@ -677,7 +677,7 @@ private:
 
     ON_UUID id_;
     ON_wString name_;
-    std::shared_ptr<Command_slot> slot_;
+    Command_slot& slot_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -695,7 +695,7 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
         ON_String product_text;
         ON_String id_text;
         const std::string class_name = std::format("{} {}", base.ClassName(), ON_UuidToString(product, product_text));
-        return values::Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(class_name.c_str(), base.ClassName(), nullptr, ON_UuidToString(id, id_text));
+        return values::process_slot<std::optional<ON_ClassId>>(id).emplace(class_name.c_str(), base.ClassName(), nullptr, ON_UuidToString(id, id_text));
     };
     const auto* const registered = ON_ClassId::ClassId(id);
     return registered == nullptr ? register_class() : *registered;
@@ -713,7 +713,7 @@ auto Widgets::intern(const ON_wString& name) -> const ON_wString& { return *name
 
 auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_part& target, unsigned int viewport) -> ON_wString {
     const ON_UUID id = uuid_of(product_, "CRhinoCommand");
-    const auto slot = values::Process_slots<Command_slot>::slot_for(id);
+    auto& slot = values::process_slot<Command_slot>(id);
     const auto register_command = [&] -> std::optional<CRhinoCommand&> {
         const CRhinoPlugInRecord* const record = CRhinoPlugIn::GetLoadedPlugIn(product_);
         return borrowed(record == nullptr ? nullptr : record->PlugIn()).and_then([&](const CRhinoPlugIn& plugin) {
@@ -723,12 +723,12 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_pa
             return borrowed<CRhinoCommand>(RhinoApp().RegisterCommand(made.get()) != 0 ? made.release() : nullptr);
         });
     };
-    slot->macro = slot->macro.or_else(
+    slot.macro = slot.macro.or_else(
         [&] { return borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
     return active_object(*binding)
         .and_then([&](const CRhinoObject& object) {
-            return slot->macro.transform([&](const ON_wString& macro) {
-                slot->pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .target = target.reference(), .owner = object.RuntimeSerialNumber(), .viewport = viewport});
+            return slot.macro.transform([&](const ON_wString& macro) {
+                slot.pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .target = target.reference(), .owner = object.RuntimeSerialNumber(), .viewport = viewport});
                 return macro;
             });
         })

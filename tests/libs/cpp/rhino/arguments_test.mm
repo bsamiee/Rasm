@@ -38,11 +38,10 @@ TEST_CASE("A borrowed array must fit in a signed byte distance before a span can
 }
 
 TEST_CASE("An absent or misaligned array denotes an empty batch only at zero length", "[rhino][decoding]") {
+    const auto [count, expected] = GENERATE(table<std::size_t, std::expected<std::size_t, rhino::values::Rhino_error>>({{0UZ, 0UZ}, {1UZ, std::unexpected{rhino::values::Rhino_error::invalid}}}));
+    const auto misaligned = GENERATE(false, true);
     const std::array<rhino_point, 2> storage{};
-    const auto* const misaligned = std::bit_cast<const rhino_point*>(std::bit_cast<std::uintptr_t>(storage.data()) + 1U);
-    const std::unexpected refused{rhino::values::Rhino_error::invalid};
-    const auto [first, count, expected] = GENERATE_COPY(table<const rhino_point*, std::size_t, std::expected<std::size_t, rhino::values::Rhino_error>>(
-        {{nullptr, 0UZ, 0UZ}, {misaligned, 0UZ, 0UZ}, {nullptr, 1UZ, refused}, {misaligned, 1UZ, refused}}));
-    CAPTURE(first == nullptr, count);
+    const auto* const first = misaligned ? std::bit_cast<const rhino_point*>(std::bit_cast<std::uintptr_t>(storage.data()) + 1U) : nullptr;
+    CAPTURE(misaligned, count);
     CHECK(rhino::values::elements_of(first, count).transform([](std::span<const rhino_point> items) static { return items.size(); }) == expected);
 }

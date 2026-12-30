@@ -1,3 +1,5 @@
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -17,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/fiber.h"
@@ -30,97 +33,16 @@ using Catch::Matchers::WithinRel;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Finish {
-    std::string_view name;
-    double tolerance = 0.03;
-    float specular = 1;
-    float ior = 1.5F;
-    float dusty = 0;
-    float metal = 0;
-    float brushed = 0;
-    float returned = 0;
-    simd_float4 haze = {1, 1, 1, 0};
-    float haze_spread = 0;
-    float haze_brushed = 0;
-    float film = 0;
-    float transmission = 0;
-    float subsurface = 0;
-    float thickness = 0;
-    float thin_wall = 0;
-    float coat = 0;
-    float coat_roughness = 0;
-    float coat_ior = 1.6F;
-    float fuzz = 0;
-
-    auto surface(float roughness) const -> shading_surface_properties {
-        auto made = shading_surface_properties_dielectric;
-        made.specular.w = specular;
-        made.ior = ior;
-        made.roughness = roughness;
-        made.diffuse_roughness = dusty;
-        made.conductor.w = metal;
-        made.anisotropy.x = brushed;
-        made.retroreflection = returned;
-        made.haze = haze;
-        made.haze_roughness = std::lerp(roughness, 1.0F, haze_spread);
-        made.haze_anisotropy.x = haze_brushed;
-        made.film_weight = film;
-        made.film_thickness = 0.4F;
-        made.transmission.w = transmission;
-        made.subsurface.w = subsurface;
-        made.thickness = thickness;
-        made.thin_wall = thin_wall;
-        made.coat.w = coat;
-        made.coat_roughness = coat_roughness;
-        made.coat_ior = coat_ior;
-        made.fuzz.w = fuzz;
-        return made;
-    }
-};
-
 struct Item {
-    Finish finish;
-    float roughness;
+    std::string_view name;
+    double tolerance;
+    shading_surface_properties surface;
     packed_float4 view;
-};
-
-struct Strike {
-    float metal;
-    float roughness;
-    float brushed = 0;
-    float coat = 0;
-    double angle;
-    double inside;
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double degree = std::numbers::pi / 180;
-
-constexpr std::array finishes{
-    Finish{.name = "dielectric"},
-    Finish{.name = "dense dielectric", .ior = 2.4F},
-    Finish{.name = "dusty dielectric", .dusty = 1},
-    Finish{.name = "metal", .metal = 1},
-    Finish{.name = "half metal", .metal = 0.5F},
-    Finish{.name = "hazy metal", .metal = 1, .haze = {1, 0.5F, 0.1F, 0.6F}, .haze_spread = 0.4F},
-    Finish{.name = "crossed metal", .tolerance = 0.1, .metal = 1, .brushed = 0.9F, .haze = {1, 1, 1, 0.5F}, .haze_brushed = -0.9F},
-    Finish{.name = "returning metal", .metal = 1, .returned = 0.5F},
-    Finish{.name = "brushed metal", .tolerance = 0.08, .metal = 1, .brushed = 0.98F},
-    Finish{.name = "filmed metal", .metal = 1, .film = 1},
-    Finish{.name = "glass", .tolerance = 0.04, .transmission = 1},
-    Finish{.name = "pane", .tolerance = 0.04, .transmission = 1, .thin_wall = 1},
-    Finish{.name = "leaf", .subsurface = 1, .thin_wall = 1},
-    Finish{.name = "marble slab", .subsurface = 1, .thickness = 0.002F},
-    Finish{.name = "coated body", .tolerance = 0.04, .coat = 1},
-    Finish{.name = "coated metal", .tolerance = 0.05, .metal = 1, .coat = 1},
-    Finish{.name = "satin coated metal", .tolerance = 0.1, .metal = 1, .coat = 1, .coat_roughness = 0.4F},
-    Finish{.name = "coated glass", .tolerance = 0.08, .transmission = 1, .coat = 1},
-    Finish{.name = "glass coated by its own index", .tolerance = 0.08, .transmission = 1, .coat = 1, .coat_ior = 1.5F},
-    Finish{.name = "fuzzy body", .tolerance = 0.08, .fuzz = 1},
-    Finish{.name = "fuzzy metal", .tolerance = 0.08, .metal = 1, .fuzz = 1},
-    Finish{.name = "fuzzy lacquer", .tolerance = 0.12, .metal = 1, .coat = 0.5F, .fuzz = 1}
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,9 +55,109 @@ auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
     return std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + double(next[1]); }) / static_cast<double>(drawn.size());
 }
 
-auto items(auto roughnesses, auto cosines) -> std::vector<Item> {
+auto surface_at(float roughness, float metal = 0, float coat = 0) -> shading_surface_properties {
+    auto surface = shading_surface_properties_dielectric;
+    surface.roughness = roughness;
+    surface.haze_roughness = roughness;
+    surface.conductor.w = metal;
+    surface.coat.w = coat;
+    surface.film_thickness = 0.4F;
+    return surface;
+}
+
+auto items(std::span<const float> roughnesses, std::span<const double> cosines) -> std::vector<Item> {
+    struct Finish {
+        std::string_view name;
+        float metal{};
+        float coat{};
+        double tolerance = 0.03;
+        void (*adjust)(shading_surface_properties&) = [](shading_surface_properties&) static {};
+    };
+
+    constexpr auto glass = [](shading_surface_properties& at) static { at.transmission.w = 1; };
+    constexpr auto fuzzy = [](shading_surface_properties& at) static { at.fuzz.w = 1; };
+    constexpr std::array finishes{
+        Finish{.name = "dielectric"},
+        Finish{.name = "dense dielectric", .adjust = [](auto& at) static { at.ior = 2.4F; }},
+        Finish{.name = "dusty dielectric", .adjust = [](auto& at) static { at.diffuse_roughness = 1; }},
+        Finish{.name = "metal", .metal = 1},
+        Finish{.name = "half metal", .metal = 0.5F},
+        Finish{
+            .name = "hazy metal",
+            .metal = 1,
+            .adjust =
+                [](auto& at) static {
+                    at.haze = {1, 0.5F, 0.1F, 0.6F};
+                    at.haze_roughness = std::lerp(at.roughness, 1.0F, 0.4F);
+                }
+        },
+        Finish{
+            .name = "crossed metal",
+            .metal = 1,
+            .tolerance = 0.1,
+            .adjust =
+                [](auto& at) static {
+                    at.anisotropy.x = 0.9F;
+                    at.haze.w = 0.5F;
+                    at.haze_anisotropy.x = -at.anisotropy.x;
+                }
+        },
+        Finish{.name = "returning metal", .metal = 1, .adjust = [](auto& at) static { at.retroreflection = 0.5F; }},
+        Finish{.name = "brushed metal", .metal = 1, .tolerance = 0.08, .adjust = [](auto& at) static { at.anisotropy.x = 0.98F; }},
+        Finish{.name = "filmed metal", .metal = 1, .adjust = [](auto& at) static { at.film_weight = 1; }},
+        Finish{.name = "glass", .tolerance = 0.04, .adjust = glass},
+        Finish{
+            .name = "pane",
+            .tolerance = 0.04,
+            .adjust =
+                [](auto& at) static {
+                    at.transmission.w = 1;
+                    at.thin_wall = 1;
+                }
+        },
+        Finish{
+            .name = "leaf",
+            .adjust =
+                [](auto& at) static {
+                    at.subsurface.w = 1;
+                    at.thin_wall = 1;
+                }
+        },
+        Finish{
+            .name = "marble slab",
+            .adjust =
+                [](auto& at) static {
+                    at.subsurface.w = 1;
+                    at.thickness = 0.002F;
+                }
+        },
+        Finish{.name = "coated body", .coat = 1, .tolerance = 0.04},
+        Finish{.name = "coated metal", .metal = 1, .coat = 1, .tolerance = 0.05},
+        Finish{.name = "satin coated metal", .metal = 1, .coat = 1, .tolerance = 0.1, .adjust = [](auto& at) static { at.coat_roughness = 0.4F; }},
+        Finish{.name = "coated glass", .coat = 1, .tolerance = 0.08, .adjust = glass},
+        Finish{
+            .name = "glass coated by its own index",
+            .coat = 1,
+            .tolerance = 0.08,
+            .adjust =
+                [](auto& at) static {
+                    at.transmission.w = 1;
+                    at.coat_ior = at.ior;
+                }
+        },
+        Finish{.name = "fuzzy body", .tolerance = 0.08, .adjust = fuzzy},
+        Finish{.name = "fuzzy metal", .metal = 1, .tolerance = 0.08, .adjust = fuzzy},
+        Finish{.name = "fuzzy lacquer", .metal = 1, .coat = 0.5F, .tolerance = 0.12, .adjust = fuzzy}
+    };
     return graphics::shading::crossed(
-        [](float roughness, const Finish& finish, double cosine) static { return Item{.finish = finish, .roughness = roughness, .view = direction(cosine, 0.4)}; }, roughnesses, finishes, cosines);
+        [](float roughness, const Finish& finish, double cosine) static {
+            Item item{.name = finish.name, .tolerance = finish.tolerance, .surface = surface_at(roughness, finish.metal, finish.coat), .view = direction(cosine, 0.4)};
+            finish.adjust(item.surface);
+            return item;
+        },
+        roughnesses,
+        finishes,
+        cosines);
 }
 
 template <std::size_t Channels>
@@ -187,12 +209,23 @@ auto exact_reflectance(std::complex<double> index, double cosine) -> double {
 }
 
 struct Surfaces : graphics::shading::Probes {
+    auto reflections(std::string_view entry, const auto& cases, auto surface, auto light, auto compare) const -> void {
+        constexpr std::size_t repeats = 64;
+        const auto column = [&](auto part) { return cases | std::views::transform(part) | std::ranges::to<std::vector>(); };
+        const auto views = column([](const auto& at) static { return direction(std::cos(at.angle * degree), 0); });
+        const auto seen = probe<std::array<float, 2>>(entry, MTLSizeMake(repeats, cases.size(), 1), column(surface), views, column(light));
+        std::ranges::for_each(std::views::indices(cases.size()), [&](std::size_t index) {
+            const auto drawn = std::span{seen}.subspan(index * repeats, repeats);
+            compare(cases[index], double(drawn.front()[0]), sampled_mean(drawn));
+        });
+    }
+
     auto albedo(const auto& surfaces, const auto& views, std::uint32_t repeats, std::uint32_t methods = 1) const {
         return averaged(probe<std::array<float, 4>>("albedo_probe", MTLSizeMake(repeats, surfaces.size(), methods), surfaces, views), repeats);
     }
 
     auto albedo(const std::vector<Item>& all, std::uint32_t repeats, std::uint32_t methods = 1) const {
-        const auto surfaces = all | std::views::transform([](const Item& item) static { return item.finish.surface(item.roughness); }) | std::ranges::to<std::vector>();
+        const auto surfaces = all | std::views::transform(&Item::surface) | std::ranges::to<std::vector>();
         return albedo(surfaces, all | std::views::transform(&Item::view) | std::ranges::to<std::vector>(), repeats, methods);
     }
 };
@@ -204,22 +237,22 @@ TEST_CASE_METHOD(Surfaces, "A white surface under uniform light returns that lig
     const auto result = albedo(all, 256U);
     std::ranges::for_each(std::views::zip(all, result), [](const auto& entry) static {
         const auto& [item, reflected] = entry;
-        CAPTURE(item.finish.name, item.roughness, item.view.z);
-        std::ranges::for_each(reflected | std::views::take(3), [&](double channel) { CHECK_THAT(channel, WithinAbs(1.0, item.finish.tolerance)); });
+        CAPTURE(item.name, item.surface.roughness, item.view.z);
+        std::ranges::for_each(reflected | std::views::take(3), [&](double channel) { CHECK_THAT(channel, WithinAbs(1.0, item.tolerance)); });
     });
 }
 
 TEST_CASE_METHOD(Surfaces, "Sampling and brute force integrate the same light, and the density of samples sums to one", "[gpu][shading][reflectance]") {
-    constexpr auto narrow = [](const Item& item) static { return item.finish.transmission > 0 && item.finish.coat > 0; };
+    constexpr auto narrow = [](const Item& item) static { return item.surface.transmission.w > 0 && item.surface.coat.w > 0; };
     auto all = items(std::array{0.5F, 1.0F}, std::array{0.4, 0.9});
     std::erase_if(all, narrow);
-    std::ranges::for_each(all, [](Item& item) static { item.finish.coat_roughness = item.roughness; });
+    std::ranges::for_each(all, [](Item& item) static { item.surface.coat_roughness = item.surface.roughness; });
     const auto result = albedo(all, 1024U, 2U);
     const auto sampled = std::span{result}.first(all.size());
     const auto uniform = std::span{result}.last(all.size());
     std::ranges::for_each(std::views::zip(all, sampled, uniform), [](const auto& entry) static {
         const auto& [item, traced, brute] = entry;
-        CAPTURE(item.finish.name, item.roughness, item.view.z);
+        CAPTURE(item.name, item.surface.roughness, item.view.z);
         CHECK_THAT(brute[1], WithinAbs(traced[1], 0.04));
         CHECK_THAT(brute[3], WithinAbs(traced[3], 0.04));
     });
@@ -244,42 +277,47 @@ TEST_CASE_METHOD(Surfaces, "Random stacks reflect the same light with view and l
     std::ranges::for_each(albedo(surfaces, views, 64U), [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
-TEST_CASE_METHOD(
-    graphics::shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[native][gpu][shading][reflectance]") {
-    constexpr std::uint32_t repeats = 64;
+TEST_CASE_METHOD(Surfaces, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[native][gpu][shading][reflectance]") {
+    struct Strike {
+        float metal;
+        float roughness;
+        float brushed = 0;
+        float coat = 0;
+        double angle;
+        double inside;
+    };
+
     const auto struck = [](const Strike& strike) static {
-        auto surface = Finish{.dusty = 0.5F, .metal = strike.metal, .brushed = strike.brushed, .coat = strike.coat, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(strike.roughness);
+        auto surface = surface_at(strike.roughness, strike.metal, strike.coat);
+        surface.diffuse_roughness = 0.5F;
+        surface.anisotropy.x = strike.brushed;
+        surface.coat_roughness = 0.1F;
+        surface.coat_ior = surface.ior;
         surface.base = {0.7F, 0.7F, 0.7F, 1};
         surface.conductor = {0.9F, 0.9F, 0.9F, strike.metal};
         return surface;
     };
     constexpr std::array strikes{
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 1, .angle = 75, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 1, .angle = 75, .inside = 16},
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 0, .angle = 85, .inside = 4},
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 0, .angle = 85, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.8F, .brushed = 0, .coat = 0, .angle = 85, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0.9F, .coat = 0, .angle = 45, .inside = 25},
-        Strike{.metal = 0, .roughness = 0.7F, .brushed = 0, .coat = 0, .angle = 85, .inside = 2},
-        Strike{.metal = 0, .roughness = 0.7F, .brushed = 0, .coat = 1, .angle = 45, .inside = -35}
+        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 16},
+        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 4},
+        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.8F, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0.9F, .angle = 45, .inside = 25},
+        Strike{.metal = 0, .roughness = 0.7F, .angle = 85, .inside = 2},
+        Strike{.metal = 0, .roughness = 0.7F, .coat = 1, .angle = 45, .inside = -35}
     };
-    const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
-    const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
-    const auto lamps = strikes | std::views::transform([](const Strike& at) static {
+    const auto lamp = [](const Strike& at) static {
         const auto toward = direction(std::cos((at.angle - at.inside) * degree), std::numbers::pi);
         return shading_light{.shape = shading_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
-    }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 2>>("lamp_probe", MTLSizeMake(repeats, strikes.size(), 1), surfaces, views, lamps);
-    std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t item) {
-        const auto drawn = std::span{result}.subspan(item * repeats, repeats);
-        CAPTURE(strikes[item].metal, strikes[item].roughness, strikes[item].brushed, strikes[item].coat, strikes[item].angle, strikes[item].inside);
-        CHECK_THAT(double(drawn.front()[0]), WithinRel(sampled_mean(drawn), 0.15));
+    };
+    reflections("lamp_probe", strikes, struck, lamp, [](const Strike& at, double direct, double sampled) static {
+        CAPTURE(at.metal, at.roughness, at.brushed, at.coat, at.angle, at.inside);
+        CHECK_THAT(direct, WithinRel(sampled, 0.15));
     });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[native][gpu][shading][reflectance]") {
-    constexpr std::uint32_t repeats = 64;
-
+TEST_CASE_METHOD(Surfaces, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[native][gpu][shading][reflectance]") {
     struct Divide {
         float roughness;
         double angle;
@@ -292,16 +330,16 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors 
         Divide{.roughness = 0.4F, .angle = 60, .middle = 46},
         Divide{.roughness = 0.4F, .angle = 75, .middle = 49}
     };
-    const auto surfaces = divides
-                          | std::views::transform([](const Divide& at) static { return Finish{.metal = 1, .coat = 1, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(at.roughness); })
-                          | std::ranges::to<std::vector>();
-    const auto views = divides | std::views::transform([](const Divide& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
-    const auto sides = divides | std::views::transform([](const Divide& at) static { return direction(-std::sin(at.middle * degree), std::numbers::pi); }) | std::ranges::to<std::vector>();
-    const auto seen = probe<std::array<float, 2>>("divided_probe", MTLSizeMake(repeats, divides.size(), 1), surfaces, views, sides);
-    std::ranges::for_each(std::views::indices(divides.size()), [&](std::size_t item) {
-        const auto drawn = std::span{seen}.subspan(item * repeats, repeats);
-        CAPTURE(divides[item].roughness, divides[item].angle);
-        CHECK_THAT(double(drawn.front()[0]), WithinAbs(sampled_mean(drawn), 0.06));
+    const auto coated = [](const Divide& at) static {
+        auto surface = surface_at(at.roughness, 1, 1);
+        surface.coat_roughness = 0.1F;
+        surface.coat_ior = surface.ior;
+        return surface;
+    };
+    const auto side = [](const Divide& at) static { return direction(-std::sin(at.middle * degree), std::numbers::pi); };
+    reflections("divided_probe", divides, coated, side, [](const Divide& at, double direct, double sampled) static {
+        CAPTURE(at.roughness, at.angle);
+        CHECK_THAT(direct, WithinAbs(sampled, 0.06));
     });
 }
 
@@ -311,7 +349,9 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a
     constexpr std::size_t bar = 4;
     constexpr float half = 0.6F;
     constexpr float distance = 2;
-    auto lacquer = Finish{.specular = 0, .coat = 1, .coat_roughness = 0.1F}.surface(0.3F);
+    auto lacquer = surface_at(0.3F, 0, 1);
+    lacquer.specular.w = 0;
+    lacquer.coat_roughness = 0.1F;
     lacquer.base = {0, 0, 0, 1};
     const auto panes = std::views::indices(side * side) | std::views::transform([](std::size_t texel) static {
         const auto barred = [](std::size_t at) static { return at < bar || at + bar >= side || (at + bar >= side / 2 && at < (side / 2) + bar); };
@@ -342,7 +382,9 @@ TEST_CASE_METHOD(
     graphics::shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[native][gpu][shading][reflectance]") {
     constexpr float thickness = 0.006F;
     constexpr float through = std::numeric_limits<float>::max();
-    const auto glass = Finish{.transmission = 1, .thickness = thickness}.surface(0.1F);
+    auto glass = surface_at(0.1F);
+    glass.transmission.w = 1;
+    glass.thickness = thickness;
     const auto view = direction(std::numbers::sqrt2 / 2, 0);
     const float bent = view.x / glass.ior;
     const float band = thickness * bent / std::sqrt(1 - (bent * bent));

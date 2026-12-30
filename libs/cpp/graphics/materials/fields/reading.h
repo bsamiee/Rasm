@@ -129,7 +129,7 @@ static inline auto sample_of(const float2 held) -> Field_sample { return Field_s
 
 static inline auto sample_of(const float3 held) -> Field_sample { return Field_sample(float4(held, 0.0F)); }
 
-#define HELD_READ(name, number, lanes, start, weight, type, member, ...) \
+#define HELD_READ(name, lanes, start, weight, type, member, ...) \
     case material_property_##name: \
         return varied(sample_of(held.member));
 #define AROUND_READ(name, ...) \

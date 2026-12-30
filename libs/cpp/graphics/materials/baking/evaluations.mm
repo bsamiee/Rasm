@@ -1,7 +1,5 @@
 #include "evaluations.hxx"
 
-#import <Metal/MTLAllocation.h>
-#import <Metal/MTLPixelFormat.h>
 #include <glaze/core/meta.hpp>
 
 #include <algorithm>
@@ -20,6 +18,8 @@
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/transients.hxx"
 
@@ -48,11 +48,11 @@ auto fit_bonds(Recorder& recorder, const Domain& domain, const Definition& defin
         };
         return part.definition->name == glz::name_v<material_units> && coursed() && std::ranges::none_of(controls, varies);
     };
-    const auto parts = parts_of(definition, {}, {}, {});
+    const auto parts = parts_of(definition, {});
     std::ranges::for_each(parts | std::views::filter(fixed), [&](const Part& part) {
         recorder.enqueue(
             {.kernel = {.name = "material_bond_fitted"},
-                .grid = MTLSizeMake(1U, 1U, 1U),
+                .grid = {.width = 1U, .height = 1U, .depth = 1U},
                 .arguments = {{.slot = 0U, .value = Range{.buffer = buffer, .offset = part.at.offset}}, {.slot = 1U, .value = bytes(domain.region({}, 0U))}},
                 .written = {buffer}});
     });
@@ -97,7 +97,7 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
         return filled(map).transform([](id<MTLTexture> held) static { return std::bit_cast<std::uint64_t>(held.gpuResourceID); }).value_or(0U);
     };
     const auto measured = measurements();
-    auto fields = nodes_;
+    auto fields = maps.empty() ? std::vector<field_node>{} : nodes_;
     std::vector<std::vector<std::byte>> supplied{};
     supplied.reserve(maps.size());
     std::ranges::for_each(maps, [&](const auto& entry) {
@@ -107,14 +107,14 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
         put(std::span{record}.subspan(offsetof(material_shelter, pieces)), handle(map.pieces));
         fields[field - 1U].record = record.data();
     });
-    const auto asked = graph_of(fields, measured);
+    const auto asked = graph_of(maps.empty() ? nodes_ : fields, measured);
     const field_storage nothing{};
     const auto length = lowered(asked, {}, results, nothing);
     Chain made{.bytes = std::vector<std::byte>(length.bytes)};
     std::vector<field_picture_slot> slots(length.pictures);
     const field_storage room{.bytes = made.bytes.data(), .capacity = made.bytes.size(), .pictures = slots.data(), .picture_capacity = slots.size()};
     const auto answer = length.refusal == field_refusal_none ? lowered(asked, {}, results, room) : length;
-    auto& outcome = recorder_.storing.outcome;
+    auto& outcome = recorder_.storing().outcome;
     outcome = std::move(outcome).and_then(
         [&] -> std::expected<void, Failure> { return answer.refusal == field_refusal_none ? std::expected<void, Failure>{} : std::unexpected{field_failure(program_->surfaces.fields, answer)}; });
     return outcome
@@ -128,11 +128,10 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
         .value_or(Chain{});
 }
 
-auto Evaluations::lower(std::size_t evaluation) -> void {
+auto Evaluations::lower(std::size_t evaluation, const Chain& made) -> void {
     auto& held = evaluations_[evaluation];
-    const auto made = chained(plan_.evaluations[evaluation].results, held.maps);
     held.kinds = made.kinds;
-    held.chain = recorder_.storing.copy(made.bytes);
+    held.chain = recorder_.storing().copy(made.bytes);
     held.textures.assign_range(made.pictures);
     std::ranges::for_each(std::views::values(held.maps), [&](const Field_maps& maps) { held.textures.append_range(std::array{filled(maps.relief), filled(maps.pieces)} | std::views::join); });
 }
@@ -168,21 +167,22 @@ auto Evaluations::plane_over(std::optional<packed_float2> frame) -> std::expecte
         const simd_float3 down = frame ? simd_float3{0.0F, pitch.y, 0.0F} : way(0.0F, 1.0F / static_cast<float>(rows));
         const simd_float3 corner = frame ? simd_float3{least.x, least.y, origin.z} : first;
         const auto levels = frame ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
-        return scheduling::texture(recorder_.storing.memory, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
-            auto grid = frame_of(domain_, extent, *program_);
-            grid.origin = packed(corner + 0.5F * (across + down));
-            grid.across = packed(across);
-            grid.down = packed(down);
-            grid.right = repeat(bounds.across, way(1.0F, 0.0F));
-            grid.below = repeat(bounds.down, way(0.0F, 1.0F));
-            return Plane{
-                .grid = grid,
-                .map =
-                    {.domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? shading_texture_wrap_clamp : bounds.across, .down = spans ? shading_texture_wrap_clamp : bounds.down},
-                        .origin = {least.x, least.y}},
-                .texture = texture
-            };
-        });
+        return scheduling::texture(recorder_.storing().memory, {.format = MTLPixelFormatRG32Float, .extent = {.width = columns, .height = rows, .depth = 1U}, .levels = levels})
+            .transform([&](id<MTLTexture> texture) {
+                auto grid = frame_of(domain_, extent, *program_);
+                grid.origin = packed(corner + 0.5F * (across + down));
+                grid.across = packed(across);
+                grid.down = packed(down);
+                grid.right = repeat(bounds.across, way(1.0F, 0.0F));
+                grid.below = repeat(bounds.down, way(0.0F, 1.0F));
+                return Plane{
+                    .grid = grid,
+                    .map =
+                        {.domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? shading_texture_wrap_clamp : bounds.across, .down = spans ? shading_texture_wrap_clamp : bounds.down},
+                            .origin = {least.x, least.y}},
+                    .texture = texture
+                };
+            });
     };
     return texel > 0.0F && size.x > 0.0F && size.y > 0.0F ? draw_on() : failure(Cause::unsupported, "a prepared map or rank distribution needs a plane with a positive pitch");
 }
@@ -190,11 +190,11 @@ auto Evaluations::plane_over(std::optional<packed_float2> frame) -> std::expecte
 auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void {
     const auto made = chained(std::span{&field, 1UZ}, {});
     const std::array output{field_output{.texture = std::bit_cast<std::uint64_t>(plane.texture.gpuResourceID), .holds = field_texel_moments, .lane = lane}};
-    const auto grid = [&](std::size_t level) { return MTLSizeMake(std::max(plane.texture.width >> level, 1UZ), std::max(plane.texture.height >> level, 1UZ), 1U); };
+    const auto grid = [&](std::size_t level) { return MTLSize{.width = std::max(plane.texture.width >> level, 1UZ), .height = std::max(plane.texture.height >> level, 1UZ), .depth = 1U}; };
     scheduling::Pass pass{
         .kernel = {.name = "material_fields_plane", .constants = {{.index = field_kinds_constant, .value = made.kinds}}},
         .grid = grid(0U),
-        .arguments = {{.slot = 0U, .value = Range{.buffer = recorder_.storing.copy(made.bytes)}}, {.slot = 1U, .value = bytes(plane.grid)}, {.slot = 2U, .value = bytes(output)}},
+        .arguments = {{.slot = 0U, .value = Range{.buffer = recorder_.storing().copy(made.bytes)}}, {.slot = 1U, .value = bytes(plane.grid)}, {.slot = 2U, .value = bytes(output)}},
         .written = {plane.texture},
     };
     pass.reached.append_range(made.pictures);
@@ -207,7 +207,7 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
 auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::size_t, Failure> {
     const auto same = [&](const Guide& held) {
         const auto& fields = program_->surfaces.fields;
-        return alike(fields[held.field - 1U], fields[stated.field - 1U]) && (domain_.spatial || held.lane == stated.lane) && std::is_eq(held.extent.x <=> stated.extent.x)
+        return fields[held.field - 1U] == fields[stated.field - 1U] && (domain_.spatial || held.lane == stated.lane) && std::is_eq(held.extent.x <=> stated.extent.x)
                && std::is_eq(held.extent.y <=> stated.extent.y);
     };
     const auto held = std::ranges::find_if(guides_, same);
@@ -223,7 +223,7 @@ auto Evaluations::prepare_guide(Guide& guide) -> void {
     const auto plane = [&](const Plane& over) {
         draw(over, guide.field, guide.lane);
         guide.pictures = {over.texture};
-        return recorder_.storing.copy(std::array{over.texture.gpuResourceID});
+        return recorder_.storing().copy(std::array{over.texture.gpuResourceID});
     };
     const auto body = [&] {
         static_assert(sizeof(field_grid) % field_alignment == 0U);
@@ -232,7 +232,7 @@ auto Evaluations::prepare_guide(Guide& guide) -> void {
         made.bytes.insert_range(made.bytes.begin(), std::as_bytes(std::span{&frame, 1UZ}));
         guide.kinds = made.kinds;
         guide.pictures = std::move(made.pictures);
-        return recorder_.storing.copy(made.bytes);
+        return recorder_.storing().copy(made.bytes);
     };
     guide.source = guide.plane ? plane(*guide.plane) : body();
 }
@@ -242,7 +242,7 @@ auto Evaluations::prepare_guide(Guide& guide) -> void {
 auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, Failure> {
     static_assert(offsetof(material_guide, map) == 0U);
     const auto& library = *program_->library;
-    const auto& definition = *library.catalog->record(node.stage);
+    const auto& definition = node.stage();
     const auto keep = [&](std::span<const Address> addresses, const Record_bytes& record) {
         return uploaded(library.queue->memory(), record).and_then([&](const Uploaded& made) {
             const auto needed = followed.followed | std::views::transform(&Followed_result::evaluation);
@@ -261,44 +261,41 @@ auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -
     });
 }
 
-auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
+auto Evaluations::open(std::shared_ptr<const Program> stated, std::uint32_t across) -> void {
     program_ = std::move(stated);
     const auto& surfaces = program_->surfaces;
-    auto& storing = recorder_.storing;
+    auto& storing = recorder_.storing();
     nodes_ = field_nodes(surfaces.fields);
-    prepared_ = false;
+    forget(true);
     plan_ = {.stages = std::vector<Followed_stage>(surfaces.nodes.size())};
     evaluations_.clear();
-    stages_.clear();
-    guides_.clear();
     shares_.clear();
     storing.outcome = storing.outcome.and_then([&] {
-        return plan_fields(nodes_, surfaces.nodes).transform_error([&](const field_lowered& answer) { return field_failure(surfaces.fields, answer); }).and_then([&](Field_plan made) {
+        return plan_fields(nodes_, surfaces.nodes).transform_error([&](const field_lowered& answer) { return field_failure(surfaces.fields, answer); }).transform([&](Field_plan made) {
             plan_ = std::move(made);
             evaluations_.resize(plan_.evaluations.size());
             shares_.resize(plan_.shares.size());
-            return each(std::views::zip(surfaces.nodes, plan_.stages), [&](const auto& entry) { return keep_stage(std::get<0>(entry), std::get<1>(entry)); });
         });
     });
+    resize(across);
 }
 
 // --- [PREPARATION]
 
 auto Evaluations::counted(std::size_t share) -> id<MTLBuffer> {
-    auto& storing = recorder_.storing;
+    auto& storing = recorder_.storing();
     const id<MTLBuffer> found = storing.copy(std::array{field_distribution{}});
-    const auto plane = plane_over(std::nullopt);
-    storing.outcome = storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
-    std::ranges::for_each(std::views::indices(plane ? 1 : 0), [&](int) {
-        const auto& drawn = *plane;
+    const auto plane = storing.outcome.and_then([&] { return plane_over(std::nullopt); });
+    storing.outcome = plane.and_then([&](const Plane& drawn) {
         draw(drawn, plan_.shares[share].field, field_lane_x);
         std::ranges::for_each(std::array{"shading_area_reached", "shading_area_counted"}, [&](const char* kernel) {
             recorder_.enqueue(
                 {.kernel = {.name = kernel},
-                    .grid = MTLSizeMake(drawn.texture.width, drawn.texture.height, 1U),
+                    .grid = {.width = drawn.texture.width, .height = drawn.texture.height, .depth = 1U},
                     .textures = {drawn.texture},
                     .arguments = {{.slot = 0U, .value = Range{.buffer = found}}}});
         });
+        return storing.outcome;
     });
     return found;
 }
@@ -307,7 +304,7 @@ auto Evaluations::prepare() -> void {
     const auto counted_fields = data::outcomes::iterate(measurements(), [this](const std::vector<field_measurement>& measured) {
         const auto asked = graph_of(nodes_, measured);
         const auto ready = [&](std::size_t share) {
-            return recorder_.storing.outcome && shares_[share] == nullptr && lowered(asked, {}, std::span{&plan_.shares[share].field, 1UZ}).refusal != field_refusal_distribution;
+            return recorder_.storing().outcome && shares_[share] == nullptr && lowered(asked, {}, std::span{&plan_.shares[share].field, 1UZ}).refusal != field_refusal_distribution;
         };
         const auto next = std::views::indices(shares_.size()) | std::views::filter(ready) | std::ranges::to<std::vector>();
         const auto counts = next | std::views::transform(std::bind_front(&Evaluations::counted, this)) | std::ranges::to<std::vector>();
@@ -317,12 +314,12 @@ auto Evaluations::prepare() -> void {
         });
         return next.empty() ? std::nullopt : std::optional{measurements()};
     });
-    prepared_ = recorder_.storing.outcome && counted_fields.size() == shares_.size();
-    std::ranges::for_each(std::views::indices(evaluations_.size()), std::bind_front(&Evaluations::lower, this));
+    prepared_ = recorder_.storing().outcome && counted_fields.size() == shares_.size();
+    std::ranges::for_each(std::views::indices(evaluations_.size()), [this](std::size_t index) { lower(index, chained(plan_.evaluations[index].results, evaluations_[index].maps)); });
     std::ranges::for_each(guides_, std::bind_front(&Evaluations::prepare_guide, this));
     std::ranges::for_each(std::views::zip(stages_, program_->surfaces.nodes, plan_.stages), [this](const auto& row) {
         const auto& [stage, node, followed] = row;
-        fit_bonds(recorder_, domain_, *program_->library->catalog->record(node.stage), node.made, followed.controls, stage.record);
+        fit_bonds(recorder_, domain_, node.stage(), node.made, followed.controls, stage.record);
         std::ranges::for_each(stage.guides, [&](const auto& entry) {
             const auto& [index, offsets] = entry;
             const auto& guide = guides_[index];
@@ -334,8 +331,10 @@ auto Evaluations::prepare() -> void {
     follow();
 }
 
-auto Evaluations::forget() -> void {
+auto Evaluations::forget(bool release) -> void {
     prepared_ = false;
+    stages_.erase(release ? stages_.begin() : stages_.end(), stages_.end());
+    guides_.erase(release ? guides_.begin() : guides_.end(), guides_.end());
     std::ranges::for_each(shares_, [](std::unique_ptr<field_distribution>& held) static { held.reset(); });
 }
 
@@ -348,25 +347,32 @@ auto Evaluations::follow() -> void {
     auto followers = std::views::zip(stages_, plan_.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
     std::ranges::for_each(followers, [&](auto entry) {
         auto& [stage, followed] = entry;
-        stage.following =
-            recorder_.storing.kept([&] { return uploaded(recorder_.storing.memory, followed_record(followed, samples, measured)).transform([](const Uploaded& held) static { return held.buffer; }); });
+        stage.following = recorder_.storing().kept(
+            [&] { return uploaded(recorder_.storing().memory, followed_record(followed, samples, measured)).transform([](const Uploaded& held) static { return held.buffer; }); });
     });
 }
 
 auto Evaluations::resize(std::uint32_t across) -> void {
+    auto& outcome = recorder_.storing().outcome;
+    outcome = std::move(outcome).and_then([&] {
+        const auto missing = std::views::zip(program_->surfaces.nodes, plan_.stages) | std::views::drop(stages_.size());
+        return each(missing, [&](const auto& entry) { return keep_stage(std::get<0>(entry), std::get<1>(entry)); });
+    });
     texels_ = std::size_t{across} * across;
     std::ranges::for_each(std::views::zip(plan_.evaluations, evaluations_), [&](auto entry) {
         auto& [stated, held] = entry;
-        held.samples = recorder_.storing.room<std::byte>(program_->library->layouts.sample * stated.results.size() * stated.samples(texels_));
+        held.samples = recorder_.storing().room<std::byte>(program_->library->layouts.sample * stated.results.size() * stated.samples(texels_));
     });
     follow();
 }
 
-auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void {
+auto Evaluations::supply(std::size_t evaluation, const std::map<std::uint32_t, Field_maps>& maps) -> void {
     auto& held = evaluations_[evaluation];
-    const bool changed = maps != held.maps;
-    held.maps = std::move(maps);
-    std::ranges::for_each(std::views::indices(changed ? 1 : 0), [this, evaluation](int) { lower(evaluation); });
+    const auto revised = held.maps != maps ? std::optional{chained(plan_.evaluations[evaluation].results, maps)} : std::nullopt;
+    std::ranges::for_each(revised, [&](const Chain& made) {
+        held.maps = maps;
+        lower(evaluation, made);
+    });
 }
 
 auto Evaluations::held_bytes() const -> Held_bytes {
@@ -379,18 +385,18 @@ auto Evaluations::held_bytes() const -> Held_bytes {
 
 // --- [PASSES]
 
-auto Evaluations::evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer> _Nullable(std::size_t)>& state) const
-    -> scheduling::Pass {
+auto Evaluations::evaluating(const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer> _Nullable(std::size_t)>& state) const -> scheduling::Pass {
     const auto& stated = plan_.evaluations[evaluation];
     const auto& own = evaluations_[evaluation];
     const Tile single{.first = tile.first, .width = 1U, .height = 1U};
-    auto pass =
-        Recorder::pass({.name = "material_fields",
-                           .constants = {{.index = 3U, .value = static_cast<std::uint32_t>(losing), .type = scheduling_constant_type_bool}, {.index = field_kinds_constant, .value = own.kinds}}},
-            stated.reach == field_reach_surface ? single : tile,
-            {},
-            {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}},
-            region);
+    auto pass = Recorder::pass({.name = "material_fields",
+                                   .constants =
+                                       {{.index = material_losses_constant, .value = static_cast<std::uint32_t>(program_->losing), .type = scheduling_constant_type_bool},
+                                           {.index = field_kinds_constant, .value = own.kinds}}},
+        stated.reach == field_reach_surface ? single : tile,
+        {},
+        {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}},
+        region);
     std::vector<material_held_surface> surfaces(stated.surfaces.empty() ? 1U : stated.surfaces.back());
     pass.reached.append_range(own.textures);
     std::ranges::for_each(stated.surfaces, [&](std::uint32_t node) {

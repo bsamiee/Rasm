@@ -271,12 +271,13 @@ auto with_snapshot(std::uint32_t document, const rhino_text& name, std::invocabl
         values::document_of(document));
 }
 
-auto with_client(std::uint32_t document, const rhino_text& name, const ON_UUID& client, std::invocable<CRhinoDocProperties&, const ON_wString&> auto use) {
+auto with_client(std::uint32_t document, const rhino_text& name, const rhino_uuid& client, std::invocable<CRhinoDocProperties&, const ON_wString&, const ON_UUID&> auto use) {
     return with_snapshot(document, name, [&](CRhinoDocProperties& properties, const ON_wString& title) {
+        const auto id = std::bit_cast<ON_UUID>(client);
         ON_SimpleArray<ON_UUID> clients;
         return require(properties.SnapshotsClients(title, clients), values::Rhino_error::declined)
-            .and_then([&] { return require(std::ranges::contains(clients, client), values::Rhino_error::missing); })
-            .and_then([&] { return std::invoke(use, properties, title); });
+            .and_then([&] { return require(std::ranges::contains(clients, id), values::Rhino_error::missing); })
+            .and_then([&] { return std::invoke(use, properties, title, id); });
     });
 }
 
@@ -334,20 +335,17 @@ extern "C" rhino_status rhino_snapshot_data_read(uint32_t document, rhino_text n
     return values::boundary(
         [=](const rhino_rows& receiver) {
             const auto table = [&] { return with_written_table(document, [&receiver](std::span<const std::uint8_t> written) { return values::answer(receiver, written); }); };
-            const auto data = [&] {
-                const auto id = std::bit_cast<ON_UUID>(client);
-                return with_client(document, name, id, [&](const CRhinoDocProperties& held, const ON_wString& title) {
-                    ON_Buffer buffer;
-                    return require(held.SnapshotsClientData(title, id, buffer), values::Rhino_error::declined)
-                        .and_then([&buffer] {
-                            return filled(std::vector<std::uint8_t>(buffer.Size()), values::Rhino_error::declined, [&buffer](std::vector<std::uint8_t>& read) {
-                                return read.empty() || (buffer.SeekFromStart(0) && buffer.Read(read.size(), read.data()) == read.size());
-                            });
-                        })
-                        .and_then([&receiver](const std::vector<std::uint8_t>& read) { return values::answer(receiver, read); });
-                });
+            const auto data = [&](const CRhinoDocProperties& held, const ON_wString& title, const ON_UUID& id) {
+                ON_Buffer buffer;
+                return require(held.SnapshotsClientData(title, id, buffer), values::Rhino_error::declined)
+                    .and_then([&buffer] {
+                        return filled(std::vector<std::uint8_t>(buffer.Size()), values::Rhino_error::declined, [&buffer](std::vector<std::uint8_t>& read) {
+                            return read.empty() || (buffer.SeekFromStart(0) && buffer.Read(read.size(), read.data()) == read.size());
+                        });
+                    })
+                    .and_then([&receiver](const std::vector<std::uint8_t>& read) { return values::answer(receiver, read); });
             };
-            return name.units == nullptr ? table() : data();
+            return name.units == nullptr ? table() : with_client(document, name, client, data);
         },
         values::receiver_of(bytes));
 }
@@ -367,10 +365,10 @@ extern "C" rhino_status rhino_snapshot_data_write(uint32_t document, rhino_text 
             };
             const auto data = [&] {
                 ON_Buffer buffer;
-                const auto id = std::bit_cast<ON_UUID>(client);
                 return require(stated.empty() || buffer.Write(stated.size(), stated.data()) == stated.size(), values::Rhino_error::out_of_memory).and_then([&] {
-                    return with_client(
-                        document, name, id, [&](CRhinoDocProperties& held, const ON_wString& title) { return require(held.SnapshotsSetClientData(title, id, buffer), values::Rhino_error::declined); });
+                    return with_client(document, name, client, [&](CRhinoDocProperties& held, const ON_wString& title, const ON_UUID& id) {
+                        return require(held.SnapshotsSetClientData(title, id, buffer), values::Rhino_error::declined);
+                    });
                 });
             };
             return name.units == nullptr ? table() : data();
@@ -379,12 +377,10 @@ extern "C" rhino_status rhino_snapshot_data_write(uint32_t document, rhino_text 
 }
 
 extern "C" rhino_status rhino_snapshot_client_partial_restore_set(uint32_t document, rhino_text name, rhino_uuid client, const bool* _Nullable partial, bool* held) noexcept {
-    return values::boundary(borrowed(held), [=, id = std::bit_cast<ON_UUID>(client)] {
-        return with_client(document, name, id, [&](CRhinoDocProperties& properties, const ON_wString& title) {
-            return require(partial == nullptr || properties.SnapshotsEnableClientForPartialRestore(title, id, *partial), values::Rhino_error::declined).transform([&] {
-                bool enabled{};
-                properties.SnapshotsIsClientEnabledForPartialRestore(title, id, enabled);
-                return enabled;
+    return values::boundary(borrowed(held), [=] {
+        return with_client(document, name, client, [&](CRhinoDocProperties& properties, const ON_wString& title, const ON_UUID& id) {
+            return require(partial == nullptr || properties.SnapshotsEnableClientForPartialRestore(title, id, *partial), values::Rhino_error::declined).and_then([&] {
+                return filled(false, values::Rhino_error::declined, [&](bool& enabled) { return properties.SnapshotsIsClientEnabledForPartialRestore(title, id, enabled); });
             });
         });
     });

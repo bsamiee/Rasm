@@ -172,6 +172,14 @@ extension RenderingError {
         }
     }
 
+    @unsafe package static func written(_ write: (UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(Self) -> Int {
+        var refusal = unsafe scheduling_refusal()
+        return switch unsafe write(&refusal) {
+        case 0: throw unsafe Self(refusal)
+        case let count: count
+        }
+    }
+
     package static func unreadable(_ url: URL?, as kind: String = "a picture") -> Self {
         let reason: Refusal.Reason = url.map { url in (try? url.checkResourceIsReachable()) == true } == false ? .missing : .malformed
         return .refused(Refusal(reason, stating: "\(url?.lastPathComponent ?? "The data") cannot be read as \(kind)"))

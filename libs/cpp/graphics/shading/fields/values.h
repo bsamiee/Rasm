@@ -184,7 +184,7 @@ MEANING("What two numbers make, a comparison turning and a least or a greatest r
     case field_operation_length:
         return SCALAR(sqrt)(first * first + second * second);
     case field_operation_heading: {
-        const float turned = PRECISE(atan2)(second, first) / 6.2831853F;
+        const float turned = PRECISE(atan2)(second, first) / math_tau;
         return turned < 0.0F ? turned + 1.0F : turned;
     }
     }

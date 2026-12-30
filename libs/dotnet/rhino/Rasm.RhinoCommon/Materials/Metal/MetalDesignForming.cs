@@ -223,7 +223,8 @@ internal sealed class MaterialPainter : ISurfacePainter {
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread
             let shown = (Hash: environment.Map(static held => held.RenderHash), Gamma: gamma)
             from stated in unless(_lit.Value == Some(shown),
-                from around in environment.Traverse(held => Around(held, gamma).Bind(light => library.Scenes.Surroundings(new SceneLighting(light())))).As()
+                from around in environment.Traverse(held => Around(held, gamma).Bind(light => Scopes.Captured(
+                    library.Scenes.Surroundings(new SceneLighting(light())), static maps => [maps.Radiance, maps.Filtered]))).As()
                 from placed in _shading.Light(around)
                 from kept in _lit.SwapIO(_ => Some(shown))
                 select unit).As()

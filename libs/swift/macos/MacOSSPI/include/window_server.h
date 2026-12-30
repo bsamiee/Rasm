@@ -23,12 +23,12 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef const struct CF_BRIDGED_TYPE(id) sls_transaction* sls_transaction_ref;
-typedef const struct CF_BRIDGED_TYPE(id) cgs_region* cgs_region_ref;
-typedef const struct CF_BRIDGED_TYPE(id) sls_window_query_result* sls_window_query_result_ref;
-typedef const struct CF_BRIDGED_TYPE(id) sls_window_iterator* sls_window_iterator_ref;
-typedef const struct CF_BRIDGED_TYPE(id) sls_managed_display_iterator* sls_managed_display_iterator_ref;
-typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_ref;
+typedef const struct CF_BRIDGED_TYPE(id) sls_transaction* sls_transaction_ref CF_SWIFT_NAME(SLSTransaction);
+typedef const struct CF_BRIDGED_TYPE(id) cgs_region* cgs_region_ref CF_SWIFT_NAME(CGSRegion);
+typedef const struct CF_BRIDGED_TYPE(id) sls_window_query_result* sls_window_query_result_ref CF_SWIFT_NAME(SLSWindowQueryResult);
+typedef const struct CF_BRIDGED_TYPE(id) sls_window_iterator* sls_window_iterator_ref CF_SWIFT_NAME(SLSWindowIterator);
+typedef const struct CF_BRIDGED_TYPE(id) sls_managed_display_iterator* sls_managed_display_iterator_ref CF_SWIFT_NAME(SLSManagedDisplayIterator);
+typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_ref CF_SWIFT_NAME(SLSSpaceIterator);
 typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* __sized_by_or_null(length) _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection);
 
 #define SLS_NOTIFICATION_PARAMETERS int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void *_Nullable context
@@ -53,7 +53,7 @@ enum : uint32_t {
 typedef struct __attribute__((swift_attr("~Copyable"), swift_attr("destroy:__skylight_owned_space_destroy"))) skylight_owned_space {
     uint64_t space_id;
     int32_t connection;
-    bool bridged;
+    skylight_space_backend backend;
 } skylight_owned_space;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,7 +95,7 @@ SPI_WEAK_SYMBOL(CGError, sls_request_notifications_for_windows, SLSRequestNotifi
 SPI_WEAK_SYMBOL(void, sl_event_set_window_location, SLEventSetWindowLocation, CGEventRef event, CGPoint location);
 SPI_WEAK_SYMBOL(const void* _Nullable, sl_event_record_pointer, SLEventRecordPointer, CGEventRef event);
 SPI_WEAK_SYMBOL(CGError, slps_post_event_record_to, SLPSPostEventRecordTo, const ProcessSerialNumber* psn, const void* record);
-[[gnu::nothrow]] bool skylight_event_authenticate(CGEventRef event, pid_t pid, uint32_t version);
+[[gnu::nothrow]] bool skylight_event_authenticate(CGEventRef event, pid_t pid, uint32_t version) CF_SWIFT_NAME(authenticateSkyLightEvent(_:pid:version:));
 
 // --- [PROCESSES]
 
@@ -225,32 +225,43 @@ SPI_WEAK_SYMBOL(CGError, sls_space_set_values, SLSSpaceSetValues, int32_t connec
 SPI_WEAK_SYMBOL(CGError, sls_space_remove_values_for_keys, SLSSpaceRemoveValuesForKeys, int32_t connection, uint64_t space, CFArrayRef keys);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, sls_space_copy_owners, SLSSpaceCopyOwners, int32_t connection, uint64_t space);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFStringRef _Nullable, sls_copy_managed_display_for_space, SLSCopyManagedDisplayForSpace, int32_t connection, uint64_t space);
-[[gnu::nothrow]] bool skylight_unmanaged_space_is_available(int32_t connection);
+[[gnu::nothrow]] bool skylight_unmanaged_space_is_available(int32_t connection) CF_SWIFT_NAME(skylight_owned_space.unmanagedIsAvailable(on:));
 [[gnu::nothrow]] CGError skylight_unmanaged_space_create(
-    int32_t connection, int32_t level, CFDictionaryRef values, CFStringRef _Nullable recovery_name, bool requires_binding, skylight_owned_space* out_space);
-[[gnu::nothrow]] CGError skylight_managed_space_create(int32_t connection, pid_t dock_pid, CFDictionaryRef values, skylight_owned_space* out_space);
-[[gnu::nothrow]] CGError skylight_native_space_create(int32_t connection, uint32_t type, pid_t dock_pid, CFDictionaryRef values, skylight_owned_space* out_space);
+    int32_t connection, int32_t level, CFDictionaryRef values, CFStringRef _Nullable recovery_name, bool requires_binding, skylight_owned_space* out_space)
+    CF_SWIFT_NAME(skylight_owned_space.createUnmanaged(connection:level:values:recoveryName:requiresBinding:space:));
+[[gnu::nothrow]] CGError skylight_managed_space_create(int32_t connection, pid_t dock_pid, CFDictionaryRef values, skylight_owned_space* out_space)
+    CF_SWIFT_NAME(skylight_owned_space.createManaged(connection:dock:values:space:));
+[[gnu::nothrow]] CGError skylight_native_space_create(int32_t connection, uint32_t type, pid_t dock_pid, CFDictionaryRef values, skylight_owned_space* out_space)
+    CF_SWIFT_NAME(skylight_owned_space.createNative(connection:type:dock:values:space:));
 [[gnu::nothrow]] void skylight_owned_space_destroy(skylight_owned_space space) CF_REFINED_FOR_SWIFT;
-[[gnu::nothrow]] CGError skylight_owned_space_remove(int32_t connection, uint64_t space_id, skylight_space_backend backend);
-[[gnu::nothrow]] CGError skylight_park_space_destroy(int32_t connection, uint64_t space_id, skylight_space_backend backend, CFStringRef recovery_name);
-[[gnu::nothrow]] CF_RETURNS_RETAINED CFArrayRef _Nullable skylight_spaces_copy(int32_t connection, uint32_t options, skylight_space_backend backend);
-[[gnu::nothrow]] CF_RETURNS_RETAINED CFStringRef _Nullable skylight_space_name_copy(int32_t connection, uint64_t space_id, skylight_space_backend backend);
-[[gnu::nothrow]] CGError skylight_space_level(int32_t connection, uint64_t space_id, skylight_space_backend backend, int32_t* out_level);
-[[gnu::nothrow]] CGError skylight_space_exists(int32_t connection, uint64_t space_id, skylight_space_backend backend, bool* out_exists);
+[[gnu::nothrow]] CGError skylight_owned_space_remove(int32_t connection, uint64_t space_id, skylight_space_backend backend) CF_SWIFT_NAME(removeSkyLightSpace(connection:space:backend:));
+[[gnu::nothrow]] CGError skylight_park_space_destroy(int32_t connection, uint64_t space_id, skylight_space_backend backend, CFStringRef recovery_name)
+    CF_SWIFT_NAME(destroySkyLightParkingSpace(connection:space:backend:recoveryName:));
+[[gnu::nothrow]] CF_RETURNS_RETAINED CFArrayRef _Nullable skylight_spaces_copy(int32_t connection, uint32_t options, skylight_space_backend backend)
+    CF_SWIFT_NAME(copySkyLightSpaces(connection:options:backend:));
+[[gnu::nothrow]] CF_RETURNS_RETAINED CFStringRef _Nullable skylight_space_name_copy(int32_t connection, uint64_t space_id, skylight_space_backend backend)
+    CF_SWIFT_NAME(copySkyLightSpaceName(connection:space:backend:));
+[[gnu::nothrow]] CGError skylight_space_level(int32_t connection, uint64_t space_id, skylight_space_backend backend, int32_t* out_level)
+    CF_SWIFT_NAME(skyLightSpaceLevel(connection:space:backend:level:));
+[[gnu::nothrow]] CGError skylight_space_exists(int32_t connection, uint64_t space_id, skylight_space_backend backend, bool* out_exists) CF_SWIFT_NAME(skyLightSpaceExists(on:space:backend:exists:));
 [[gnu::nothrow]] CGError skylight_space_add_windows(
-    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, skylight_space_membership membership, skylight_space_backend backend);
+    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, skylight_space_membership membership, skylight_space_backend backend)
+    CF_SWIFT_NAME(addSkyLightWindows(connection:to:windows:count:membership:backend:));
 [[gnu::nothrow]] CGError skylight_spaces_remove_windows(int32_t connection,
     const CGWindowID* __counted_by(window_count) _Nullable CF_NOESCAPE window_ids,
     size_t window_count,
     const uint64_t* __counted_by(space_count) _Nullable CF_NOESCAPE space_ids,
     size_t space_count,
-    skylight_space_backend backend);
+    skylight_space_backend backend) CF_SWIFT_NAME(removeSkyLightWindows(connection:windows:windowCount:from:spaceCount:backend:));
 [[gnu::nothrow]] CGError skylight_managed_space_move_windows(
-    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, bool permits_direct);
-[[gnu::nothrow]] CGError skylight_display_space_set(int32_t connection, CFStringRef display_identifier, uint64_t space_id);
-[[gnu::nothrow]] CGError skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible);
+    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, bool permits_direct)
+    CF_SWIFT_NAME(moveSkyLightWindowsToManagedSpace(connection:to:windows:count:permitsDirect:));
+[[gnu::nothrow]] CGError skylight_display_space_set(int32_t connection, CFStringRef display_identifier, uint64_t space_id) CF_SWIFT_NAME(setSkyLightCurrentSpace(connection:display:space:));
+[[gnu::nothrow]] CGError skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible)
+    CF_SWIFT_NAME(setSkyLightSpacesVisibility(connection:spaces:count:visible:));
 [[gnu::nothrow]] CFArrayRef _Nullable skylight_window_spaces_copy(
-    int32_t connection, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
+    int32_t connection, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED
+    CF_SWIFT_NAME(copySkyLightWindowSpaces(connection:windows:count:options:backend:));
 
 CF_IMPLICIT_BRIDGING_DISABLED
 CF_ASSUME_NONNULL_END

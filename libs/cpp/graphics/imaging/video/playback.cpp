@@ -4,12 +4,10 @@
 #include <array>
 #include <cmath>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -32,6 +30,7 @@ using scheduling::every;
 using scheduling::forgetting;
 using scheduling::greatest_finite;
 using scheduling::handing_on;
+using scheduling::includes;
 using scheduling::Kept;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -39,6 +38,7 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::role_mask;
 using scheduling::standing_whole;
 using scheduling::until_faded;
 using scheduling::within;
@@ -53,15 +53,9 @@ constexpr auto any_picture = standing_whole(plane(scheduling_format_any, 0U, 0U)
 struct Stage {
     std::span<const char> function;
     imaging_video_wiring wiring;
-    float seconds;
-    std::optional<Record> record{};
+    float seconds{};
     imaging_video_drive drive{imaging_video_drive_none};
     scheduling_unit unit{scheduling_unit_groups};
-};
-
-struct Route {
-    std::vector<Stage> stages;
-    imaging_video_wiring wiring;
 };
 
 struct Studio {
@@ -69,6 +63,14 @@ struct Studio {
     scheduling_resource signal;
     scheduling_resource picture;
     std::uint32_t frame;
+
+    auto reads(std::vector<Resource> resources, imaging_video_wiring wiring, std::uint32_t place, const auto&... settings) const -> Reads {
+        Reads input{.resources = std::move(resources)};
+        input.records.reserve(1U + sizeof...(settings));
+        input.records.emplace_back(imaging_video_signal{.standard = path.get().standard, .wiring = wiring, .frame = frame, .place = place, .seed = path.get().seed});
+        (input.records.emplace_back(settings), ...);
+        return input;
+    }
 };
 
 struct Sent {
@@ -87,16 +89,14 @@ auto displays(const imaging_video& video) -> bool { return video.display.screen.
 auto period_of(const imaging_video_raster& raster) -> double { return double{raster.line} * raster.lines; }
 
 auto resolved(const imaging_video& source, const scheduling_request& request) -> imaging_video {
+    const auto& raster = source.path.standard.raster;
+    const auto& tube = source.display;
+    const bool scanned = transmits(source) && tube.beam.lines.count > 0U;
     auto video = source;
-    const auto& raster = video.path.standard.raster;
-    const auto scanned = [&](imaging_display tube) {
-        tube.screen.rate = static_cast<float>(1.0 / period_of(raster));
-        tube.beam.lines = raster.active;
-        return tube;
-    };
-    video.view = std::abs(source.view.distance) > 0.0F ? source.view : imaging_display_view(source.display);
-    video.display = transmits(source) && source.display.beam.lines.count > 0U ? scanned(source.display) : source.display;
-    video.whole = scheduling::whole_of(video, request);
+    video.view = std::abs(source.view.distance) > 0.0F ? source.view : imaging_display_view(tube);
+    video.display.screen.rate = scanned ? static_cast<float>(1.0 / period_of(raster)) : tube.screen.rate;
+    video.display.beam.lines = scanned ? raster.active : tube.beam.lines;
+    video.whole = scheduling::whole_of(source, request);
     video.width = source.width > 0U ? source.width : video.whole.x;
     video.height = source.height > 0U ? source.height : video.whole.y;
     return video;
@@ -147,60 +147,41 @@ auto any_set(std::ranges::input_range auto values) -> bool {
 
 auto reach(const imaging_video_band& band, float hertz) -> float { return hertz > 0.0F ? std::max(band.lobes, 1.0F) / hertz : 0.0F; }
 
-auto rewiring(const imaging_video_standard& standard, const imaging_video_decoder& decoder, imaging_video_wiring before, imaging_video_wiring after) -> std::vector<Stage> {
+auto rewire(const imaging_video_standard& standard, const imaging_video_decoder& decoder, imaging_video_wiring before, imaging_video_wiring after, const auto& send) -> void {
     const bool crossed = before != after;
     const bool decode = crossed && before != imaging_video_wiring_component;
     const bool encode = crossed && after != imaging_video_wiring_component;
-    const auto decoded = [&] {
-        return std::vector<Stage>{
-            {.function = "imaging_video_demodulate", .wiring = before, .seconds = reach(decoder.band, decoder.band.chroma.x), .record = Record{decoder}},
-            {.function = "imaging_video_decode", .wiring = before, .seconds = reach(decoder.band, decoder.band.luma), .record = Record{decoder}}
-        };
-    };
-    auto stages = decode ? decoded() : std::vector<Stage>{};
-    const auto phase = encode && standard.carrier.system == imaging_video_color_system_secam;
-    stages.append_range(phase ? std::optional{Stage{.function = "imaging_video_phase", .wiring = after, .seconds = 0.0F, .unit = scheduling_unit_simdgroups}} : std::nullopt);
-    stages.append_range(
-        encode ? std::optional{Stage{.function = "imaging_video_encode", .wiring = after, .seconds = reach(standard.band, standard.band.chroma.y), .record = Record{standard.band}}} : std::nullopt);
-    return stages;
+    send(decode, {.function = "imaging_video_demodulate", .wiring = before, .seconds = reach(decoder.band, decoder.band.chroma.x)}, decoder);
+    send(decode, {.function = "imaging_video_decode", .wiring = before, .seconds = reach(decoder.band, decoder.band.luma)}, decoder);
+    send(encode && standard.carrier.system == imaging_video_color_system_secam, {.function = "imaging_video_phase", .wiring = after, .unit = scheduling_unit_simdgroups});
+    send(encode, {.function = "imaging_video_encode", .wiring = after, .seconds = reach(standard.band, standard.band.chroma.y)}, standard.band);
 }
 
-auto routed(const imaging_video_path& path) -> Route {
-    auto links = std::views::filter(path.links, [](const imaging_video_link& link) static { return link.copies > 0U; });
-    const auto crossed = [&](Route route, const imaging_video_link& link) {
-        const auto& channel = link.channel;
-        const auto& patch = link.patch;
-        const auto& tape = link.tape;
+auto bends(const imaging_video_patch& patch) -> bool {
+    return any_set(std::array{patch.gain, patch.bias, patch.fold, patch.smear, patch.oscillator, patch.mix, patch.product, patch.key_width, patch.pull});
+}
+
+auto routed(const imaging_video_path& path, std::ranges::input_range auto& links, imaging_video_wiring output, const auto& send) -> void {
+    auto recorded = imaging_video_wiring_component;
+    std::ranges::for_each(links, [&](const imaging_video_link& link) {
+        const auto& [patch, channel, tape, drive, copies] = link;
         const auto wiring = channel.wiring;
-        const auto recorded = tape.deviation > 0.0F ? imaging_video_wiring_component : wiring;
-        const auto stage = [&](std::span<const char> function, const auto& record, float seconds, imaging_video_drive drive = imaging_video_drive_none) {
-            return Stage{.function = function, .wiring = wiring, .seconds = seconds, .record = Record{record}, .drive = drive};
-        };
-        const auto bends = any_set(std::array{patch.gain, patch.bias, patch.fold, patch.smear, patch.oscillator, patch.mix, patch.product, patch.key_width, patch.pull});
+        const bool taped = tape.deviation > 0.0F;
+        const auto before = std::exchange(recorded, taped ? imaging_video_wiring_component : wiring);
+        const bool patched = bends(patch);
         const auto loses = any_set(std::array{channel.loss, channel.carrier_noise, channel.noise, channel.bandwidth, channel.echo, channel.beat, channel.hum});
         const auto tail = std::abs(patch.smear) > 0.0F ? imaging_video_settling * patch.smear_time : 0.0F;
         const auto ringing = channel.bandwidth > 0.0F ? 2.0F / channel.bandwidth : 0.0F;
-        const auto patched = bends ? std::optional{stage("imaging_video_patch", patch, tail, link.drive)} : std::nullopt;
-        const auto sent = loses ? std::optional{stage("imaging_video_transmit", channel, ringing)} : std::nullopt;
-        const auto deck = [&] {
-            return std::vector<Stage>{
-                {.function = "imaging_tape_record", .wiring = recorded, .seconds = tape.emphasis_time, .record = Record{tape}, .drive = link.drive},
-                {.function = "imaging_tape_play", .wiring = recorded, .seconds = imaging_video_settling * tape.emphasis_time, .record = Record{tape}, .drive = link.drive}
-            };
-        };
-        const auto copied = tape.deviation > 0.0F ? deck() : std::vector<Stage>{};
-        const auto decoded = rewiring(path.standard, tape.input, wiring, recorded);
-        const auto encoded = rewiring(path.standard, path.receiver.decoder, recorded, wiring);
-        route.stages.append_range(rewiring(path.standard, path.receiver.decoder, route.wiring, wiring) | std::views::as_rvalue);
-        const auto through = std::views::concat(patched, sent, decoded, copied);
-        route.stages.append_range(through);
-        route.stages.append_range(std::views::repeat(std::views::concat(encoded, through), link.copies - 1U) | std::views::join);
-        return Route{.stages = std::move(route.stages), .wiring = recorded};
-    };
-    auto route = std::ranges::fold_left(links, Route{.stages = {}, .wiring = imaging_video_wiring_component}, crossed);
-    const auto wiring = links.empty() ? imaging_video_wiring_component : links.back().channel.wiring;
-    route.stages.append_range(rewiring(path.standard, path.receiver.decoder, route.wiring, wiring) | std::views::as_rvalue);
-    return {.stages = std::move(route.stages), .wiring = wiring};
+        std::ranges::for_each(std::views::indices(copies), [&](std::uint32_t copy) {
+            rewire(path.standard, path.receiver.decoder, copy == 0U ? before : recorded, wiring, send);
+            send(patched, {.function = "imaging_video_patch", .wiring = wiring, .seconds = tail, .drive = drive}, patch);
+            send(loses, {.function = "imaging_video_transmit", .wiring = wiring, .seconds = ringing}, channel);
+            rewire(path.standard, tape.input, wiring, recorded, send);
+            send(taped, {.function = "imaging_tape_record", .wiring = recorded, .seconds = tape.emphasis_time, .drive = drive}, tape);
+            send(taped, {.function = "imaging_tape_play", .wiring = recorded, .seconds = imaging_video_settling * tape.emphasis_time, .drive = drive}, tape);
+        });
+    });
+    rewire(path.standard, path.receiver.decoder, recorded, output, send);
 }
 
 // --- [EARLIER]
@@ -238,14 +219,6 @@ auto studio_of(const imaging_video& video) -> Studio {
     };
 }
 
-auto signal_at(const Studio& studio, imaging_video_wiring wiring, std::size_t place) -> Record {
-    return Record{imaging_video_signal{.standard = studio.path.get().standard, .wiring = wiring, .frame = studio.frame, .place = static_cast<std::uint32_t>(place), .seed = studio.path.get().seed}};
-}
-
-auto over(std::span<const char> function, const scheduling_resource& image) -> scheduling_pass {
-    return {.function = function.data(), .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all};
-}
-
 auto along_lines(const Studio& studio, std::span<const char> function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
     return {
         .function = function.data(),
@@ -257,75 +230,80 @@ auto along_lines(const Studio& studio, std::span<const char> function, std::uint
     };
 }
 
-auto filmed(const Studio& studio, std::vector<Resource> pictures, const imaging_video_camera& camera) -> Reads {
-    return {.resources = std::move(pictures), .records = {signal_at(studio, imaging_video_wiring_component, 0U), Record{camera}}};
-}
-
-auto passed(Plan& plan, const Studio& studio, std::span<const Stage> stages, Resource input, Resource shown, std::size_t first, imaging_video_role role) -> Resource {
-    std::array<Resource, std::uint32_t{imaging_video_drive_shown} + 1U> drives{};
-    const auto scan = [&](std::uint32_t drive) {
-        const auto target = std::uint32_t{imaging_video_role_first_drive} + drive - std::uint32_t{imaging_video_drive_first};
-        const auto light = drive == imaging_video_drive_shown ? shown : plan.required(target, any_picture);
-        return light == Resource::none ? Resource::none : plan.run({.function = "imaging_video_scan"}, studio.signal, filmed(studio, {light, Resource::none, Resource::none}, {}));
-    };
-    const auto used = [&](std::uint32_t drive) { return std::ranges::contains(stages, drive, &Stage::drive); };
-    const auto names = std::views::iota(std::uint32_t{imaging_video_drive_first}, std::uint32_t{imaging_video_drive_shown} + 1U);
-    std::ranges::for_each(names | std::views::filter(used), [&](std::uint32_t drive) { drives[drive] = scan(drive); });
-    const auto made = std::ranges::fold_left(std::views::enumerate(stages), input, [&](Resource held, const auto& row) {
-        const auto& [index, stage] = row;
-        const auto taps = stage.seconds * static_cast<float>(studio.signal.extent[0]) / studio.path.get().standard.raster.line;
-        const auto groups = stage.unit == scheduling_unit_groups ? (studio.signal.extent[0] + imaging_video_lanes - 1U) / imaging_video_lanes : 1U;
-        const auto pass = along_lines(studio, stage.function, groups, stage.unit, std::clamp(taps, 1.0F, static_cast<float>(imaging_video_tap_limit)));
-        std::vector records{signal_at(studio, stage.wiring, first + static_cast<std::size_t>(index))};
-        records.append_range(stage.record);
-        return plan.run(pass, studio.signal, {.resources = {held, drives[stage.drive]}, .records = std::move(records)});
-    });
-    return plan.delivered(role, made, [&] { return resized(plan, made, studio.signal, as_role(role, studio.signal)); });
-}
-
 auto swept(Plan& plan, const Studio& studio, Resource received, imaging_video_wiring wiring, Resource light) -> void {
     const auto lines = studio.signal.extent[1];
-    const auto signal = signal_at(studio, wiring, 0U);
     const auto& path = studio.path.get();
-    const Record receiver{path.receiver};
     const auto state = standing_whole(plane(scheduling_format_rgba32_float, 3U, std::max(lines, 2U)));
     const auto timing = plan.kept(imaging_video_pair_timing, forgetting(state, until_settled(path.receiver, path.standard.raster)));
-    const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
+    const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), studio.reads({received}, wiring, 0U));
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
-        {.resources = {pulses, timing.previous}, .records = {signal, receiver}},
+        studio.reads({pulses, timing.previous}, wiring, 0U, path.receiver),
         scheduling_access_written);
-    plan.update(over("imaging_video_sweep", studio.picture), light, {.resources = {received, timing.next}, .records = {signal, receiver}}, scheduling_access_written);
+    plan.update({.function = "imaging_video_sweep"}, light, studio.reads({received, timing.next}, wiring, 0U, path.receiver), scheduling_access_written);
 }
 
 auto transmitted(Plan& plan, const Studio& studio) -> Sent {
-    const auto& [source_path, signal, picture, frame] = studio;
-    const auto& path = source_path.get();
-    const auto route = routed(path);
+    const auto& path = studio.path.get();
+    const auto& signal = studio.signal;
+    auto links = std::views::filter(path.links, [](const imaging_video_link& link) static { return link.copies > 0U; });
+    const auto wiring = links.empty() ? imaging_video_wiring_component : links.back().channel.wiring;
+    const auto driven = [](const imaging_video_link& link) static { return link.drive != imaging_video_drive_none && (link.tape.deviation > 0.0F || bends(link.patch)); };
+    const auto used = role_mask(links | std::views::filter(driven) | std::views::transform(&imaging_video_link::drive));
     const auto kept = [&](bool lasts, imaging_video_pair pair, imaging_video_role role, const scheduling_resource& image) {
         return lasts ? plan.kept(pair, as_role(role, image)) : Kept{.previous = Resource::none, .next = plan.result(role, image)};
     };
-    const auto returns = std::ranges::any_of(route.stages, [](const Stage& stage) static { return stage.drive == imaging_video_drive_shown; });
-    const auto shown = kept(returns, imaging_video_pair_shown, imaging_video_role_shown, picture);
+    const auto shown = kept(includes(used, imaging_video_drive_shown), imaging_video_pair_shown, imaging_video_role_shown, studio.picture);
     const auto held = [&](imaging_video_role role, std::invocable auto make) { return plan.holds(role) ? plan.required(role, signal) : make(); };
     const auto source = [&] {
         const bool lasts = path.camera.lag > 0.0F;
         const auto share = lasts ? std::exp(-period_of(path.standard.raster) / double{path.camera.lag}) : 0.0;
         const auto lasting = forgetting(signal, until_faded(share, double{path.standard.gamma} * std::numeric_limits<float>::digits));
         const auto [previous, next] = kept(lasts, imaging_video_pair_source, imaging_video_role_source, lasting);
-        plan.update(over("imaging_video_scan", signal),
+        plan.update({.function = "imaging_video_scan"},
             next,
-            filmed(studio, {plan.required(imaging_video_role_picture, any_picture), plan.supplied(imaging_video_role_later, any_picture), previous}, path.camera),
+            studio.reads({plan.required(imaging_video_role_picture, any_picture), plan.supplied(imaging_video_role_later, any_picture), previous}, imaging_video_wiring_component, 0U, path.camera),
             scheduling_access_written);
         return next;
     };
-    const auto wire = [&] { return passed(plan, studio, route.stages, held(imaging_video_role_source, source), shown.previous, 1U, imaging_video_role_wire); };
     const auto received = [&] {
-        const auto decoder = rewiring(path.standard, path.receiver.decoder, route.wiring, imaging_video_wiring_component);
-        return passed(plan, studio, decoder, held(imaging_video_role_wire, wire), Resource::none, route.stages.size() + 1U, imaging_video_role_received);
+        std::array<Resource, std::uint32_t{imaging_video_drive_shown} + 1U> drives{};
+        auto picture = Resource::none;
+        std::uint32_t place{1U};
+        const auto send = [&](bool active, const Stage& stage, const auto&... settings) {
+            const auto next = [&] {
+                const auto taps = stage.seconds * static_cast<float>(signal.extent[0]) / path.standard.raster.line;
+                const auto groups = stage.unit == scheduling_unit_groups ? (signal.extent[0] + imaging_video_lanes - 1U) / imaging_video_lanes : 1U;
+                const auto pass = along_lines(studio, stage.function, groups, stage.unit, std::clamp(taps, 1.0F, static_cast<float>(imaging_video_tap_limit)));
+                return plan.run(pass, signal, studio.reads({picture, drives[stage.drive]}, stage.wiring, place++, settings...));
+            };
+            picture = active ? next() : picture;
+        };
+        const auto delivered = [&](imaging_video_role role) { return plan.delivered(role, picture, [&] { return resized(plan, picture, signal, as_role(role, signal)); }); };
+        const auto wired = [&] {
+            picture = held(imaging_video_role_source, source);
+            const auto names = std::views::iota(std::uint32_t{imaging_video_drive_first}, static_cast<std::uint32_t>(drives.size()));
+            std::ranges::for_each(names | std::views::filter([&](std::uint32_t drive) { return includes(used, drive); }), [&](std::uint32_t drive) {
+                const auto target = std::uint32_t{imaging_video_role_first_drive} + drive - std::uint32_t{imaging_video_drive_first};
+                const auto light = drive == imaging_video_drive_shown ? shown.previous : plan.required(target, any_picture);
+                const auto scan = [&] {
+                    return plan.run({.function = "imaging_video_scan"}, signal, studio.reads({light, Resource::none, Resource::none}, imaging_video_wiring_component, 0U, imaging_video_camera{}));
+                };
+                drives[drive] = light == Resource::none ? Resource::none : scan();
+            });
+            routed(path, links, wiring, send);
+            return delivered(imaging_video_role_wire);
+        };
+        const auto skipped = [&] {
+            routed(path, links, wiring, [&](bool active, const Stage&, const auto&...) { place += static_cast<std::uint32_t>(active); });
+            return plan.required(imaging_video_role_wire, signal);
+        };
+        picture = plan.holds(imaging_video_role_wire) ? skipped() : wired();
+        rewire(path.standard, path.receiver.decoder, wiring, imaging_video_wiring_component, send);
+        return delivered(imaging_video_role_received);
     };
-    swept(plan, studio, held(imaging_video_role_received, received), route.wiring, shown.next);
-    return {.light = shown.next, .image = picture};
+    swept(plan, studio, held(imaging_video_role_received, received), wiring, shown.next);
+    return {.light = shown.next, .image = studio.picture};
 }
 
 // --- [DISPLAY]
@@ -349,7 +327,7 @@ auto responded(Plan& plan, const imaging_video& video, const Sent& sent) -> Kept
     const auto state = [&] {
         const auto image = standing_whole(plane(scheduling_format_rgba16_float, sent.image.extent[0], sent.image.extent[1]));
         const auto held = plan.kept(imaging_video_pair_light, forgetting(image, follows ? until_answered(response, video.interval) : 0.0));
-        plan.update(over("imaging_display_respond", image),
+        plan.update({.function = "imaging_display_respond"},
             held.next,
             {.resources = {sent.light, follows ? held.previous : Resource::none}, .records = {Record{response}, Record{video.interval}}},
             scheduling_access_written);
@@ -367,7 +345,7 @@ auto worn(Plan& plan, const imaging_video& video, Resource light) -> Resource {
         const auto height = static_cast<float>(width) * screen.face.size.y * static_cast<float>(faces.y) / (screen.face.size.x * static_cast<float>(faces.x));
         const auto image = standing_whole(plane(scheduling_format_rgba32_float, width, std::max(static_cast<std::uint32_t>(height), 1U)));
         const auto dose = plan.kept(imaging_video_pair_dose, video.wear > 0.0F ? image : handing_on(image));
-        plan.update(over("imaging_display_wear", image), dose.next, {.resources = {light, dose.previous}, .records = {Record{screen}, Record{video.wear}}}, scheduling_access_written);
+        plan.update({.function = "imaging_display_wear"}, dose.next, {.resources = {light, dose.previous}, .records = {Record{screen}, Record{video.wear}}}, scheduling_access_written);
         return dose.next;
     };
     return any_set(std::array{screen.life.x, screen.life.y, screen.life.z}) ? stood() : Resource::none;
@@ -399,7 +377,7 @@ auto shown(Plan& plan, const imaging_video& video, const Sent& sent) -> void {
     const auto landed = [&] {
         const auto lines = plane(scheduling_format_rgba16_float, video.whole.x, display.beam.lines.count * imaging_display_pictures(display.screen.wall).y);
         const auto beam = plan.kept(imaging_video_pair_light, standing_whole(plane(lines.format, lines.extent[0], 2U * lines.extent[1])));
-        plan.update(over("imaging_tube_beam", lines), beam.next, {.resources = {cells.next, supply}, .records = {Record{display}}}, scheduling_access_written);
+        plan.update(Plan::spread_over({.function = "imaging_tube_beam"}, lines), beam.next, {.resources = {cells.next, supply}, .records = {Record{display}}}, scheduling_access_written);
         return beam;
     };
     const auto halo = std::ranges::fold_left(std::views::indices(2U), reduced, [&](Resource held, std::uint32_t axis) {
@@ -407,7 +385,7 @@ auto shown(Plan& plan, const imaging_video& video, const Sent& sent) -> void {
     });
     const auto [previous, next] = scanned ? landed() : cells;
     plan.output({.function = "imaging_display_seen", .weight = scanned ? 1.0F : 4.0F * static_cast<float>(std::max(display.screen.layout.count, 1U))},
-        as_role(imaging_video_role_seen, plan.picture(scheduling_format_any)),
+        as_role(imaging_video_role_seen, plan.picture()),
         {.resources = {next, previous, halo, supply, worn(plan, video, cells.next), plan.supplied(imaging_video_role_tile, any_picture), plan.supplied(imaging_video_role_wall, any_picture)},
             .records = {Record{display}, Record{imaging_display_viewing_shown(video.view, display.screen.rate, video.seconds)}, Record{video.origin, video.whole}},
             .constants = {constant(imaging_display_constant_scanned, scanned)}});
@@ -424,9 +402,7 @@ auto planned(const imaging_video& source, const scheduling_request& request) -> 
             return Sent{.light = plan.required(imaging_video_role_shown, image), .image = image};
         };
         const auto sent = !transmits(video) || plan.holds(imaging_video_role_shown) ? given() : transmitted(plan, studio_of(video));
-        const auto fitted = [&] {
-            plan.deliver(imaging_video_role_seen, resized(plan, sent.light, sent.image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any)), video.origin, video.whole));
-        };
+        const auto fitted = [&] { plan.deliver(imaging_video_role_seen, resized(plan, sent.light, sent.image, as_role(imaging_video_role_seen, plan.picture()), video.origin, video.whole)); };
         displays(video) ? shown(plan, video, sent) : fitted();
         return plan;
     });

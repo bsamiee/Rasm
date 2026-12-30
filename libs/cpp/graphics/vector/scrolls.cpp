@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
@@ -260,7 +261,7 @@ struct Pen {
 
 struct Scroll {
     vector_scroll design;
-    std::span<const vector_paths> leaves;
+    std::span<const Outlined_paths> leaves;
     field_response widths;
     Path_record drawing{};
 
@@ -268,23 +269,21 @@ struct Scroll {
 
     auto pitch(std::uint32_t rank) const -> double { return width(rank) + double{design.clearance}; }
 
-    auto trace(const vector_paths& source, Pen pen, const Joint& joint, bool boundary = false) -> std::vector<Edge> {
-        const auto drawn = outlined(source);
-        const auto paths = borrowed(source.paths, source.path_count);
+    auto trace(const Outlined_paths& drawn, Pen pen, const Joint& joint, bool boundary = false) -> std::vector<Edge> {
+        const auto paths = drawn.paths();
         const double scale = simd_length(pen.way);
         const double radius = boundary ? 0.0 : 0.5 * width(joint.rank);
         const double tolerance = pitch(joint.rank) / 32.0;
         std::vector<Edge> edges;
         const auto append = [&](std::size_t index) {
             const auto first = drawing.samples.size();
-            const auto contours = std::span{drawn.contours}.subspan(drawn.before[index], drawn.before[index + 1UZ] - drawn.before[index]);
             double length{};
             const auto sample = [&](simd_double2 point, bool start) {
                 const packed_float4 values{0.0F, static_cast<float>(joint.rank), static_cast<float>(joint.sense), start ? 1.0F : 0.0F};
                 drawing.samples.push_back({.place = packed(point), .distance = static_cast<float>(length), .altitude = std::numbers::pi_v<float> * 0.5F, .values = values});
             };
-            std::ranges::for_each(contours, [&](const vector_contour& contour) {
-                const auto curves = std::span{drawn.curves}.subspan(contour.first_curve, contour.curve_count);
+            std::ranges::for_each(drawn.path(index), [&](const vector_contour& contour) {
+                const auto curves = drawn.pieces(contour);
                 const Edge stem{.radius = radius, .curl = joint.radius, .stem = drawing.samples.size(), .rank = joint.rank, .sense = joint.sense};
                 const auto start = pen(wide(curves.front().start));
                 sample(start, true);
@@ -336,9 +335,7 @@ struct Scroll {
             drawing.paths.push_back(row);
         };
         std::ranges::for_each(std::views::indices(paths.size()), append);
-        drawing.verbs.append_range(borrowed(source.verbs, source.verb_count));
-        drawing.points.append_range(borrowed(source.points, source.point_count) | std::views::transform([&](packed_float2 point) { return packed(pen(wide(point))); }));
-        drawing.weights.append_range(borrowed(source.weights, source.weight_count));
+        drawing.geometry(drawn.source, [&](packed_float2 point) { return packed(pen(wide(point))); });
         return edges;
     }
 
@@ -354,7 +351,7 @@ struct Scroll {
             .weights = path.weights.data(),
             .weight_count = path.weights.size()
         };
-        return trace(stroke, {}, joint);
+        return trace(Outlined_paths{stroke}, {}, joint);
     }
 
     auto curl(const Joint& joint) -> std::vector<Edge> {
@@ -384,7 +381,7 @@ struct Scroll {
         };
         const auto last = std::ranges::fold_left(std::views::indices(count), first, advance);
         auto edges = trace(path, joint);
-        const auto leaf = [&](const vector_paths& shape) {
+        const auto leaf = [&](const Outlined_paths& shape) {
             const Pen pen{.place = last.place, .way = static_cast<double>(joint.sense) * std::min(0.5 * leaf_size, eye) * Joint::normal(last.way)};
             const auto center = pen.place + pen.way;
             const auto _ = trace(shape, pen, joint);
@@ -426,7 +423,7 @@ struct Scroll {
         return room.stems().empty() ? root() : branch();
     }
 
-    auto grow(const vector_paths& region, const vector_paths& guide) -> Path_record {
+    auto grow(const Outlined_paths& region, const Outlined_paths& guide) -> Path_record {
         const auto boundary = trace(region, {}, {}, true);
         drawing = {};
         constexpr Joint trunk{.radius = std::numeric_limits<double>::max()};
@@ -453,7 +450,7 @@ struct Scroll {
                 });
             };
             const bool curls = std::abs(design.turn) > 0.0F && (room.stems().empty() || design.ranks > 1U);
-            const auto _ = data::outcomes::iterate(0UZ, [&](std::size_t count) { return curls ? next(count) : std::nullopt; });
+            data::outcomes::walk(0UZ, [&](std::size_t count) { return curls ? next(count) : std::nullopt; });
             return std::move(drawing);
         };
         return box.empty() ? std::move(drawing) : filled();
@@ -474,22 +471,19 @@ extern "C" auto vector_paths_scroll(const vector_scroll* scroll,
     void* _Nullable storage,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
-    return scheduling::stated(
-        [&] {
-            const auto shapes = borrowed(leaves, leaf_count);
-            return scheduling::every(scheduling::within_limits(*scroll),
-                scheduling::within("width_count", width_count, 0UZ, std::numeric_limits<std::uint32_t>::max()),
-                traceable(*region),
-                traceable(*guide),
-                data::outcomes::each(shapes, [](const vector_paths& leaf) static { return traceable(leaf); }))
-                .transform([&] {
-                    const field_response response{.knots = {.first = widths, .count = static_cast<std::uint32_t>(width_count)}, .blend = field_blend_smooth};
-                    return scroll->ranks == 0U ? Path_record{} : Scroll{.design = *scroll, .leaves = shapes, .widths = response}.grow(*region, *guide);
-                });
-        },
-        storage,
-        size,
-        refusal);
+    const auto grow = [&](const Outlined_paths& boundary, const Outlined_paths& stem, const std::vector<Outlined_paths>& shapes) {
+        const field_response response{.knots = {.first = widths, .count = static_cast<std::uint32_t>(width_count)}, .blend = field_blend_smooth};
+        return scroll->ranks == 0U ? Path_record{} : Scroll{.design = *scroll, .leaves = shapes, .widths = response}.grow(boundary, stem);
+    };
+    const auto draw = [&] {
+        return scheduling::every(scheduling::within_limits(*scroll), scheduling::within("width_count", width_count, 0UZ, std::numeric_limits<std::uint32_t>::max())).and_then([&] {
+            return data::outcomes::build_from<scheduling_refusal>(grow,
+                Outlined_paths::trace(*region),
+                Outlined_paths::trace(*guide),
+                data::outcomes::traverse(borrowed(leaves, leaf_count), [](const vector_paths& leaf) static { return Outlined_paths::trace(leaf); }));
+        });
+    };
+    return scheduling::stated(draw, storage, size, refusal);
 }
 
 extern "C" auto vector_scroll_waypoints(const vector_paths* paths, float unit, field_waypoint* waypoints) noexcept -> void {

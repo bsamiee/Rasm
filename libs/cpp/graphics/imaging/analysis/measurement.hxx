@@ -107,7 +107,7 @@ auto measured_rows(
     scheduling::Plan& plan, const Measured_pictures& pictures, std::span<const Placed_reading> rows, scheduling::Resource table, std::uint32_t first = 0U, const scheduling::Kept& earlier = {})
     -> scheduling::Resource;
 
-auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const imaging_followed& settings) -> scheduling::Resource;
+auto follow(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const imaging_followed& settings) -> void;
 
 auto ranked(scheduling::Plan& plan, const Measured_source& source, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table, bool parted = false)
     -> scheduling::Resource;

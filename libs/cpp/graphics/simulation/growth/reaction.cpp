@@ -11,6 +11,7 @@
 
 #include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.hxx"
@@ -112,11 +113,9 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const std::vector model{constant(simulation_reaction_constant_model, asked.model)};
 
         Plan plan{request, simulation_reaction_role_state};
-        const auto supplied = [&](simulation_reaction_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
-        const auto openness = supplied(simulation_reaction_role_openness);
-        const auto raised = supplied(simulation_reaction_role_raised);
+        const auto [openness, raised] = inputs_of(plan, cells, simulation_reaction_role_openness, simulation_reaction_role_raised);
         const auto amounts = grid_of(scheduling_format_rgba32_float, cells);
-        const auto state = plan.kept(simulation_reaction_role_state, scheduling::as_role(simulation_reaction_role_state, amounts));
+        const auto state = plan.kept(scheduling::as_role(simulation_reaction_role_state, amounts));
 
         // --- [PULSES]
 
@@ -151,11 +150,10 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
 
         // --- [STEPS]
 
+        const auto [rates, pace, grain] = inputs_of(plan, cells, simulation_reaction_role_rates, simulation_reaction_role_pace, simulation_reaction_role_grain);
         const auto prepared = plan.run({.function = "simulation_reaction_ground"},
             std::array{grid_of(scheduling_format_rgba16_float, cells), grid_of(scheduling_format_rgba16_float, cells)},
-            {.resources = {supplied(simulation_reaction_role_rates), supplied(simulation_reaction_role_pace), supplied(simulation_reaction_role_grain), openness},
-                .records = {record(legs.front())},
-                .constants = model});
+            {.resources = {rates, pace, grain, openness}, .records = {record(legs.front())}, .constants = model});
         constexpr auto padded = std::uint64_t{simulation_reaction_padded} * simulation_reaction_padded;
         const auto groups = [](std::uint32_t count) static { return (count + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
         const scheduling_pass pass{

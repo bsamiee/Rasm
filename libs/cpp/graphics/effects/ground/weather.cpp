@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <numbers>
@@ -14,7 +13,6 @@
 #include "graphics/effects/storm.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
-#include "graphics/shading/light/sources.h"
 #include "graphics/shading/weather.h"
 
 namespace graphics::effects {
@@ -103,14 +101,13 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
         const bool wet = std::ranges::any_of(settled, [](const effect_ground_spell& spell) static { return spell.rain + spell.snow > 0.0F; });
         const bool drawn = plan.wants(effect_ground_weather_role_picture);
         const auto seen = seen_scene(plan,
-            scene.view,
-            scene.whole,
+            scene,
             request,
             {.scene = effect_ground_weather_role_scene, .depth = effect_ground_weather_role_depth, .whole = effect_ground_weather_role_whole, .whole_depth = effect_ground_weather_role_whole_depth},
             wet && drawn);
         const auto normals = plan.supplied(effect_ground_weather_role_normals);
         const std::array outputs{
-            drawn ? as_role(effect_ground_weather_role_picture, plan.picture(scheduling_format_any)) : scheduling_resource{},
+            drawn ? as_role(effect_ground_weather_role_picture, plan.picture()) : scheduling_resource{},
             plan.wants(effect_ground_weather_role_settled) ? as_role(effect_ground_weather_role_settled, plan.picture(scheduling_format_rgba16_float)) : scheduling_resource{}
         };
         plan.output({.function = "effect_ground_weather_drawn", .weight = static_cast<float>(wet && drawn ? scene.steps : 1U)},
@@ -126,10 +123,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
                         seen.light,
                         seen.beyond},
                 .records = {Record{frame_of(scene, storm, seen)}, scheduling::listed(settled, effect_ground_spell{})},
-                .handles =
-                    {{.record = 0U,
-                        .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(shading_light_environment, radiance),
-                        .texture = given_whole(plan, effect_ground_weather_role_surroundings)}},
+                .handles = {surroundings<effect_ground_weather_frame>(plan, effect_ground_weather_role_surroundings)},
                 .reach = {Reach{}, around(normals == Resource::none ? 1U : 0U), Reach{}, Reach{}, Reach{}, Reach{}, Reach{}, everywhere, everywhere}});
         return plan;
     });

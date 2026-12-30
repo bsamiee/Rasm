@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <utility>
 
@@ -55,10 +54,10 @@ auto planned(const imaging_field_picture& picture, const scheduling_request& req
         within("window.top", picture.window.y, 0.0, 1.0),
         within("window.width", picture.window.z, 0.0, 1.0),
         within("window.height", picture.window.w, 0.0, 1.0),
-        within("fields.pictures", fields.header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_field_role_followed))
+        fields.fits(imaging_field_role_followed, "fields.pictures"))
         .transform([&] {
             Plan plan{request, imaging_field_role_picture};
-            auto content = plan.picture(scheduling_format_any);
+            auto content = plan.picture();
             content.levels = picture.levels;
             const auto drawn = plan.result(imaging_field_role_picture, content);
             const auto handles = fields.handles(plan, imaging_field_role_followed, 0U);
@@ -70,7 +69,7 @@ auto planned(const imaging_field_picture& picture, const scheduling_request& req
                 const scheduling_argument target{
                     .kind = scheduling_argument_kind_handle, .slot = 2U, .resource = std::to_underlying(drawn), .access = scheduling_access_written, .level = picture.levels > 1U ? level + 1U : 0U
                 };
-                plan.add({.function = "shading_fields_plane", .grid = {mip.extent[0], mip.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+                plan.add(Plan::spread_over({.function = "shading_fields_plane"}, mip),
                     {target},
                     {.records = {chain, Record{grid_of(picture, request, mip)}, Record{output}}, .constants = {kinds}, .handles = handles});
             });

@@ -7,6 +7,7 @@
 
 #include "overlay.hxx"
 #include "rhino/errors.hxx"
+#include "rhino/threads.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/interaction/drags.hxx"
 #include "rhino/widgets/interaction/events.hxx"
@@ -60,10 +61,9 @@ private:
     };
 
     struct Checkpoint {
-        Edit_sample values;
+        std::shared_ptr<const Edit_sample> values;
         std::optional<Held_snap> magnet;
         std::optional<Accepted_pointer> pointer;
-        rhino_display_pointer sampled;
         bool clamped;
         bool moved;
     };

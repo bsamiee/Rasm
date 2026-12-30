@@ -76,7 +76,8 @@ SPI_WEAK_IMPORT(AXError,
     AXUIElementRef element,
     CFArrayRef attributes,
     CFDictionaryRef _Nullable options,
-    CFTypeRef _Nullable* _Nonnull CF_RETURNS_RETAINED result);
+    CFTypeRef _Nullable* _Nonnull CF_RETURNS_RETAINED result)
+CF_SWIFT_NAME(_AXUIElementCopyHierarchy(_:_:_:_:));
 
 #define AX_HIERARCHY_KEYS(X) \
     X(ArrayAttributes) X(SkipInspectionForAttributes) X(MaxArrayCount) X(MaxDepth) X(ReturnAttributeErrors) X(TruncateStrings) X(IncompleteResult) X(ResultCount) X(ResultError) X(ResultValue)

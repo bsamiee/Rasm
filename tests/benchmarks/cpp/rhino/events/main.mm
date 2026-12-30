@@ -1,7 +1,6 @@
-#include <CoreFoundation/CFRunLoop.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
-#include <dispatch/dispatch.h>
+#include <rhinoSdkDoc.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -12,9 +11,11 @@
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "rhino/errors.h"
 #include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hxx"
-#include "rhino/session.h"
+#include "rhino/identities.h"
+#include "rhino_host/library_session.hxx"
 #include "rhino_host/runtime.hxx"
 
 using data::outcomes::borrowed;
@@ -57,23 +58,21 @@ struct Selection_tally {
 [[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
     constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const auto subscribers = static_cast<std::size_t>(state.range(0));
-    with_document(state, [&](CRhinoDoc& document, std::uint32_t serial) {
+    with_document(state, [&](CRhinoDoc& document) {
+        const auto serial = document.RuntimeSerialNumber();
         const auto added = borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
         verify(state, added.has_value(), "Rhino refused the curve for the selection changes");
         std::ranges::for_each(added, [&](const CRhinoCurveObject& curve) {
-            std::vector<Selection_tally> received;
-            with_session(state, [&](const auto& session) {
-                const Selection_tally empty{.object = curve.RuntimeSerialNumber(), .document = serial};
-                received.assign(subscribers, empty);
-                const rhino_watch watch{
-                    .kinds = rhino_event_flags_change_object_select_state, .subject = {}, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted, .reserved = 0U
-                };
+            const Selection_tally empty{.object = curve.RuntimeSerialNumber(), .document = serial};
+            std::vector received(subscribers, empty);
+            with_session(state, [&](const test::Library_session& library) {
+                const rhino_watch watch{.kinds = rhino_event_flags_change_object_select_state, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted};
                 const auto subscribe = [&](Selection_tally& total) {
                     const rhino_watch_callbacks callbacks{
                         .on = [](void* context, const rhino_event* event) static { return static_cast<Selection_tally*>(context)->receive(*event); }, .released = [](void*) {}, .context = &total
                     };
                     rhino_handle subscription{};
-                    return rhino_watch_register(session.get(), &watch, callbacks, &subscription) == rhino_status_done;
+                    return rhino_watch_register(library.ownership.get(), &watch, callbacks, &subscription) == rhino_status_done;
                 };
                 ON_SimpleArray<const CRhinoObject*> selected;
                 selected.Append(&curve);
@@ -83,14 +82,7 @@ struct Selection_tally {
                         document.SetSelectedObjects(selected, false);
                         document.SetSelectedObjects(cleared, false);
                     });
-                    const auto marker = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
-                        CFRunLoopStop(CFRunLoopGetMain());
-                    });
-                    dispatch_async(dispatch_get_main_queue(), marker);
-                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-                    const bool drained = dispatch_block_wait(marker, DISPATCH_TIME_NOW) == 0;
-                    dispatch_block_cancel(marker);
-                    return drained;
+                    return test::drain_main_queue();
                 };
                 const auto complete = [&](std::uint64_t batches) {
                     const Selection_tally whole{.object = empty.object, .document = empty.document, .selected = batches * selection_changes / 2U, .deselected = batches * selection_changes / 2U};

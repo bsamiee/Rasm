@@ -80,6 +80,18 @@ class Volume(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     texture: Texture
     native: ctypes.Structure
 
+    @property
+    def origin(self) -> tuple[float, float, float]:
+        """Origin of the volume in meters."""
+        place = self.native.place.origin
+        return float(place.x), float(place.y), float(place.z)
+
+    @property
+    def extent(self) -> tuple[float, float, float]:
+        """Extent of the volume along each axis in meters."""
+        size = self.native.extent
+        return float(size.x), float(size.y), float(size.z)
+
     def read(self) -> NDArray[numpy.float32]:
         """Copies the quantity out in the unit its record states.
 
@@ -220,7 +232,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Texture, or an `OUTSIDE` fault for a format of packed bits.
         """
         held = self._object(address, keeper)
-        return self._texture(held, (held, keeper), pages=pages)
+        return self._texture(held, (held, keeper), pages=self.object_at(pages) if pages is not None else None)
 
     def buffer(self, address: int, kind: "numpy.dtype[numpy.generic[object]]", /, *, keeper: object) -> Buffer:
         """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
@@ -276,7 +288,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         return Buffer(native=address, backing=backing, read=read)
 
-    def _texture(self, texture: _Object, backing: object, /, *, version: int = 0, pages: int | None = None) -> Outcome[Texture]:
+    def _texture(self, texture: _Object, backing: object, /, *, version: int = 0, pages: _Object | None = None) -> Outcome[Texture]:
         kind, code, storage, layers, depth, rows, columns = (
             int(held()) for held in (texture.textureType, texture.pixelFormat, texture.storageMode, texture.arrayLength, texture.depth, texture.height, texture.width)
         )
@@ -308,7 +320,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 root = parent
             buffer = root.buffer()
             source = root if buffer is None else buffer
-            data = self._copied(plane * layers * depth, source, backing, copy, *((texture,) if source is not texture else ()), *((self.object_at(pages),) if pages is not None else ()))
+            data = self._copied(plane * layers * depth, source, backing, copy, *((texture,) if source is not texture else ()), *((pages,) if pages is not None else ()))
             return numpy.frombuffer(data, scalar).reshape(shape)
 
         return Ok(Texture(native=self.address_of(texture), backing=backing, shape=shape, layered=layered, version=version, read=read))

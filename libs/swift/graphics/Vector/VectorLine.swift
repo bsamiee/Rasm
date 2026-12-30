@@ -93,13 +93,13 @@ extension VectorLine {
     }
 
     private func joints(_ stations: [(point: Point, distance: Float)]) -> [vector_joint] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let ramp = unsafe tint.map { response in unsafe response.record(in: arena) }
-        return stations.map { station in
-            let point = station.point
-            let color = unsafe ramp.map { ramp in unsafe field_response_at(ramp, point.values) } ?? point.values
-            return vector_joint(position: packed_float3(x: point.place.x, y: point.place.y, z: 0), width: point.width, values: color)
+        RecordArena.with { arena in
+            let ramp = unsafe tint.map { response in unsafe response.record(in: arena) }
+            return stations.map { station in
+                let point = station.point
+                let color = unsafe ramp.map { ramp in unsafe field_response_at(ramp, point.values) } ?? point.values
+                return vector_joint(position: packed_float3(x: point.place.x, y: point.place.y, z: 0), width: point.width, values: color)
+            }
         }
     }
 

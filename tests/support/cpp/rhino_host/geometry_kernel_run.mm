@@ -6,7 +6,6 @@
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
-#include <algorithm>
 #include <expected>
 #include <format>
 #include <optional>
@@ -31,8 +30,7 @@ private:
     auto acquire() -> void {
         const auto started =
             kernel_ || RhinoApp().IsHeadless() ? std::expected<void, int>{} : test::Geometry_kernel::open().transform([this](test::Geometry_kernel&& kernel) { kernel_.emplace(std::move(kernel)); });
-        const auto failure = started ? std::nullopt : std::optional{started.error()};
-        std::ranges::for_each(failure, [](int status) static { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
+        *started.or_else([](int status) static -> std::expected<void, int> { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
     }
 
     Catch::TestSpec documents_ = Catch::TestSpecParser{Catch::ITagAliasRegistry::get()}.parse(test::Headless_document::tags).testSpec();

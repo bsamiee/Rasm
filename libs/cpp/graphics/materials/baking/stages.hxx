@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +13,7 @@
 #include "evaluations.hxx"
 #include "formings.hxx"
 #include "graphics/materials/library.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "steps.hxx"
 #include "surveys.hxx"
@@ -32,15 +30,17 @@ struct Kept_tile {
 };
 
 struct Surface_cut {
-    std::vector<Forming_step> begun{};
+    std::size_t steps{};
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
 struct Cut_place {
     Window source{};
-    std::uint32_t reduction{};
+    std::uint32_t reduction{1U};
     bool identifying{};
-    std::vector<std::array<std::uint32_t, 4U>> tiles{};
+    std::vector<std::array<std::uint32_t, 5U>> tiles{};
+
+    static auto part(const Tile& tile, std::uint32_t copies) { return std::array{tile.first.x, tile.first.y, tile.width, tile.height, copies}; }
 
     auto operator==(const Cut_place&) const -> bool = default;
 };
@@ -61,7 +61,7 @@ struct Stages {
         decltype(Surface_cut::tiles)::key_type key;
     };
 
-    Stages(Recorder& into, const Domain& over, const Environment& around, const Surveys& measured)
+    Stages(Recorder& into [[clang::lifetimebound]], const Domain& over [[clang::lifetimebound]], const Environment& around [[clang::lifetimebound]], const Surveys& measured [[clang::lifetimebound]])
         : recorder{into}, domain{over}, environment{around}, surveys{measured} {}
 
     Stages(const Stages&) = delete;
@@ -96,10 +96,12 @@ struct Stages {
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
     Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
     std::vector<Pending_tile> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
+    std::span<const Surface_cut> borrowed{};
+    std::size_t shared_steps{};
 
     // --- [OPENING]
 
-    auto open(std::shared_ptr<const Program> stated) -> void;
+    auto open(std::shared_ptr<const Program> stated, std::size_t unchanged) -> void;
 
     auto resize(std::uint32_t across) -> void;
 
@@ -113,7 +115,7 @@ struct Stages {
 
     MEANING("Side of the largest tile that takes no more than these bytes, a multiple of reduction") auto fitting_side(double bytes, std::uint32_t reduction) const -> std::uint32_t;
 
-    auto scratch_buffer(auto& held, std::size_t size) -> id<MTLBuffer> _Nullable { return size == 0U ? nil : held.length >= size ? held : (held = recorder.storing.room<std::byte>(size)); }
+    auto scratch_buffer(auto& held, std::size_t size) -> id<MTLBuffer> _Nullable { return size == 0U ? nil : held.length >= size ? held : (held = recorder.storing().room<std::byte>(size)); }
 
     MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, shading_kernel_origin continued, std::optional<std::size_t> surface)
         -> id<MTLBuffer> _Nullable;
@@ -122,12 +124,11 @@ struct Stages {
 
     // --- [KEPT_SURFACES]
 
-    MEANING("Keeps the tiles of a source from now on, one for each time a tile is formed, after as many steps as the room takes") auto keep(
-        const Window& source, std::uint32_t reduction, std::span<const Tile> tiles, double room) -> void;
+    MEANING("Keeps each repeat of the tiles of a source after as many steps as the room takes") auto keep(Cut_place place, double room) -> void;
 
     MEANING("Lets go of the tiles that hold a surface of the program or any that follows it") auto drop(std::size_t surface) -> void;
 
-    auto keep_before(std::size_t unchanged) -> void;
+    auto keep_before(std::size_t unchanged, std::span<const Forming_step> earlier = {}) -> void;
 
     auto finish_keeping() -> void;
 
@@ -153,8 +154,8 @@ private:
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
     auto history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U>;
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;
-    auto shorten(std::size_t unchanged) -> void;
-    auto inherit(std::span<const float> depths, std::size_t unchanged) -> void;
+    auto shorten(std::size_t steps) -> void;
+    auto inherit(std::span<const float> depths, std::size_t unchanged) -> bool;
 };
 
 }

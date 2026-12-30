@@ -22,7 +22,6 @@
 #include "rhino/identities.h"
 #include "rhino/input/getters.h"
 #include "rhino/registrations.hxx"
-#include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/hosts/entries.hxx"
 #include "rhino/widgets/hosts/overlay.hxx"
@@ -51,18 +50,18 @@ constexpr test::Top_view top{.port = {200, 200}, .pixels_per_unit = 10.0, .eye =
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto grips_at(CRhinoViewport& viewport, std::span<const test::Placed_primitive> grips, const test::Evaluated_list& options = {}) -> std::shared_ptr<List> {
+auto grips_at(CRhinoViewport& viewport, std::span<const test::Placed_primitive> grips, test::Display_list data = {}) -> std::shared_ptr<List> {
     REQUIRE(top.bind(viewport));
-    auto placed = test::evaluated_list(viewport, 12.0, grips, options);
+    auto placed = test::evaluated_list(viewport, 12.0, grips, std::move(data));
     REQUIRE(placed.has_value());
     return *std::move(placed);
 }
 
 auto choices(CRhinoViewport& viewport, double current, rhino_part_flags action = rhino_part_flags_disabled) -> std::shared_ptr<List> {
     const std::array grips{
-        test::Placed_primitive{.input = test::Placed_primitive::command(rhino_input_kind_choose)},
-        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_choose, 1.0)},
-        test::Placed_primitive{.origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .flags = action}
+        test::Placed_primitive{.input = {.kind = rhino_input_kind_choose}},
+        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = {.choice = 1.0, .kind = rhino_input_kind_choose}},
+        test::Placed_primitive{.origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = {.kind = rhino_input_kind_press}, .flags = action}
     };
     return grips_at(viewport, grips, {.components = {{}}, .values = {current}});
 }
@@ -74,7 +73,7 @@ struct Attached_overlay {
 };
 
 auto attach(const std::shared_ptr<List>& list, const Binding& binding = {}) -> Attached_overlay {
-    const auto state = std::make_shared<Scene>(std::make_shared<viewport::Displays>(1U), 1U + viewport::Displays::pool_count, 2U + viewport::Displays::pool_count);
+    const auto state = test::scene();
     const auto installed = state->lists.add([&](rhino_handle key) {
         list->state = state;
         list->handle = key;
@@ -148,7 +147,7 @@ TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and ev
 TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns navigation keys without claiming text entry", test::Headless_document::tags) {
     REQUIRE(ready());
     CRhinoViewport viewport;
-    const auto list = grips_at(viewport, std::array{test::Placed_primitive{.input = test::Placed_primitive::command(rhino_input_kind_press)}});
+    const auto list = grips_at(viewport, std::array{test::Placed_primitive{.input = {.kind = rhino_input_kind_press}}});
     const auto [state, overlay, host] = attach(list, {.owner = ON_CreateId(), .document = serial()});
     const auto claimed = [this] {
         rhino_input_state keyboard{};
@@ -169,7 +168,7 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
     ON::Begin();
     CRhinoViewport viewport;
     const auto grip = [](double depth, bool offers) static {
-        return test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, depth}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.count = offers ? 1U : 0U}};
+        return test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, depth}, .input = {.kind = rhino_input_kind_press}, .secondary = {.count = offers ? 1U : 0U}};
     };
     const auto list = grips_at(viewport, std::array{grip(8.0, secondary), grip(2.0, !secondary)});
     CRhinoDisplayPipeline pipeline{viewport};

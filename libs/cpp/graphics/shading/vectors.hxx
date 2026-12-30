@@ -40,4 +40,10 @@ struct Vector3 {
     auto length() const -> double { return std::sqrt(dot(*this)); }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto packed(simd_float3 value) -> packed_float3 { return {.x = value.x, .y = value.y, .z = value.z}; }
+
+constexpr auto unpacked(packed_float3 value) -> simd_float3 { return {value.x, value.y, value.z}; }
+
 }

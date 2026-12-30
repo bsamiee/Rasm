@@ -78,7 +78,7 @@ EMULATION_EXPORTED extern const Kernel_list emulation_kernels;
 #undef EMULATION_EXPORTED
 
 struct Registration {
-    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*_Nonnull run)(const Bindings& bindings, std::array<std::uint32_t, 3U> first, std::uint32_t width));
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, decltype(Kernel::run) run);
 
     Registration(Registration&&) = delete;
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <ranges>
 #include <utility>
 
@@ -13,9 +14,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
-#include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
-#include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/fluids/poisson.hxx"
@@ -44,8 +43,8 @@ struct Tank {
     std::array<std::uint32_t, 3> cells{std::to_array(frame.cells)};
     std::uint32_t size;
     scheduling_resource volume{grid_of(scheduling_format_rgba32_float, cells)};
-    scheduling_resource particles{buffer(std::uint64_t{frame.count} * sizeof(simulation_particle))};
-    scheduling_resource affine{buffer(std::uint64_t{frame.count} * sizeof(simulation_liquid_affine))};
+    scheduling_resource particles{buffer<simulation_particle>(frame.count)};
+    scheduling_resource affine{buffer<simulation_liquid_affine>(frame.count)};
     Resource walls{plan.supplied(simulation_liquid_role_openness, grid_of(scheduling_format_any, cells))};
     Resource moving{plan.supplied(simulation_liquid_role_velocity, grid_of(scheduling_format_any, cells))};
     Resource container{plan.supplied(simulation_liquid_role_container)};
@@ -120,8 +119,8 @@ struct Tank {
     }
 
     auto evolved() const -> Parcels {
-        const auto points = plan.kept(simulation_liquid_role_particles, as_role(simulation_liquid_role_particles, particles));
-        const auto motion = plan.kept(simulation_liquid_role_affine, as_role(simulation_liquid_role_affine, affine));
+        const auto points = plan.kept(as_role(simulation_liquid_role_particles, particles));
+        const auto motion = plan.kept(as_role(simulation_liquid_role_affine, affine));
         const auto seed = [&] {
             const auto start = blank();
             plan.update(over("simulation_liquid_seed"), std::array{start.points, start.affine}, {.records = {Record{frame}}}, scheduling_access_written);
@@ -158,7 +157,7 @@ auto planned(const simulation_liquid_step& step, scheduling_request request) -> 
         .and_then([&](Rows rows) {
             auto pictures = pictures_in(rows);
             constexpr auto first = simulation_liquid_role_openness + 1U;
-            return within("sources.fields", pictures.size(), 0U, 64U - first).transform([&] {
+            return within("sources.fields", pictures.size(), 0U, std::numeric_limits<decltype(request.wanted)>::digits - first).transform([&] {
                 constexpr auto fields = scheduling::role_mask(simulation_liquid_role_grid, simulation_liquid_role_distance, simulation_liquid_role_dye);
                 request.wanted = request.wanted == 0U ? fields : request.wanted;
                 Plan plan{request, simulation_liquid_role_grid};
@@ -166,17 +165,9 @@ auto planned(const simulation_liquid_step& step, scheduling_request request) -> 
                 const auto sea = plan.supplied(simulation_liquid_role_sea, grid_of(scheduling_format_any, {cells[0], cells[2], 1U}));
                 const auto supply = [&] {
                     const Bound_pictures bound{plan, first, std::move(pictures)};
-                    rows.bytes.resize(std::max(rows.bytes.size(), sizeof(simulation_row)));
                     const auto flow = plan.scratch(volume);
                     const auto dye = plan.scratch(volume);
-                    run(plan,
-                        "simulation_liquid_sources",
-                        cells,
-                        {flow, dye},
-                        {.resources = {sea},
-                            .records = {Record{frame}, Record{rows.count}, Record{rows.bytes}},
-                            .constants = {scheduling::constant(simulation_constant_followed, rows.follows ? 1U : 0U)},
-                            .handles = bound.handles(rows, 2U)});
+                    run(plan, "simulation_liquid_sources", cells, {flow, dye}, bound.reads({sea}, frame, rows.count, rows));
                     return std::pair{flow, dye};
                 };
                 const auto [flow, dye] = rows.count > 0U || sea != Resource::none ? supply() : std::pair{Resource::none, Resource::none};

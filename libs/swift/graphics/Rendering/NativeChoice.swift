@@ -1,5 +1,5 @@
 internal import Containers
-internal import Encoding
+package import Encoding
 internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -38,7 +38,7 @@ extension NativeChoice {
         }
     }
 
-    var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
+    package var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
 
     init(stated: JSONValue) throws(RenderingError) {
         switch Self(Self.cases.number(stated)) {

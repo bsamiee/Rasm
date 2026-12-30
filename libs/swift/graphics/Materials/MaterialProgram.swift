@@ -36,7 +36,7 @@ public import VectorLayout
             unsafe domain.positions = try positions.map(library.unretained)
             unsafe domain.charts = try charts.map(library.unretained)
             unsafe domain.slots = try slots.map(library.unretained)
-            unsafe (domain.continuations, domain.continuation_count) = (UnsafePointer(arena.list(continuations)), continuations.count)
+            unsafe (domain.continuations, domain.continuation_count) = (arena.buffer(continuations), continuations.count)
             unsafe (domain.width, domain.height, domain.across, domain.down) = (UInt32(clamping: width), UInt32(clamping: height), across, down)
             unsafe (domain.overlap, domain.feather, domain.stretch) = (overlap, feather, stretch)
             unsafe (domain.padding, domain.slot) = (UInt32(clamping: padding), slot)
@@ -95,7 +95,7 @@ public import VectorLayout
                 let paths = unsafe vector_paths(
                     paths: arena.copy(drawing.paths), path_count: drawing.paths.count, verbs: arena.copy(drawing.verbs), verb_count: drawing.verbs.count, points: arena.copy(drawing.points),
                     point_count: drawing.points.count, weights: arena.copy(drawing.weights), weight_count: drawing.weights.count, samples: nil, sample_count: 0)
-                unsafe outline.drawing = arena.stored(material_drawing(paths: arena.copy(CollectionOfOne(paths)), units: arena.buffer(drawing.units), rule: drawing.rule, flatness: drawing.flatness))
+                unsafe outline.drawing = arena.value(material_drawing(paths: arena.value(paths), units: arena.buffer(drawing.units), rule: drawing.rule, flatness: drawing.flatness))
             }
             return unsafe outline
         }

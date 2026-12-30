@@ -91,9 +91,9 @@ struct Fitted_curve {
     bool straight;
 
     static auto of(const Cubic& curve, std::span<const simd_double2> places, std::vector<double> shares, bool straight = false) -> Fitted_curve {
-        const auto strays = std::views::zip_transform([&](simd_double2 place, double t) { return simd_distance(curve.at(t), place); }, places, shares) | std::ranges::to<std::vector>();
-        const auto farthest = std::ranges::max_element(strays);
-        return {.curve = curve, .shares = std::move(shares), .farthest = static_cast<std::size_t>(farthest - strays.begin()), .stray = *farthest, .straight = straight};
+        const auto errors = std::views::indices(shares.size()) | std::views::transform([&](std::size_t at) { return std::pair{at, simd_distance(curve.at(shares[at]), places[at])}; });
+        const auto [farthest, stray] = std::ranges::max(errors, {}, &std::pair<std::size_t, double>::second);
+        return {.curve = curve, .shares = std::move(shares), .farthest = farthest, .stray = stray, .straight = straight};
     }
 };
 
@@ -155,11 +155,11 @@ auto deviation(const std::ranges::sized_range auto& values) -> double {
     return std::sqrt(mean(values | std::views::transform([middle = mean(values)](double value) { return (value - middle) * (value - middle); })));
 }
 
-auto steps_of(std::span<const simd_double2> places) -> std::vector<double> {
-    return places | std::views::adjacent_transform<2>([](simd_double2 from, simd_double2 to) static { return simd_distance(from, to); }) | std::ranges::to<std::vector>();
+auto steps_of(std::span<const simd_double2> places) {
+    return places | std::views::adjacent_transform<2>([](simd_double2 from, simd_double2 to) static { return simd_distance(from, to); });
 }
 
-auto median(std::vector<double> values) -> double {
+auto median(std::span<double> values) -> double {
     const auto middle = values.begin() + std::ssize(values) / 2;
     std::ranges::nth_element(values, middle);
     return *middle;
@@ -186,7 +186,7 @@ auto arm(std::ranges::view auto run, double reach) -> Arm {
 auto corners_of(std::span<const simd_double2> places, const vector_smoothing& smoothing) -> std::vector<std::size_t> {
     constexpr auto straight = 0.1;
     constexpr auto lasting = 0.75;
-    const auto steps = steps_of(places);
+    auto steps = steps_of(places) | std::ranges::to<std::vector>();
     const auto distances = totals(steps);
     const auto least = std::max(8 * double{smoothing.tolerance}, steps.empty() ? 0.0 : 4 * median(steps));
     const auto turned = [&](std::size_t index, double reach) {
@@ -257,7 +257,7 @@ auto smoothed(std::span<const simd_double2> places, std::span<const double> time
 
 // --- [CURVES]
 
-auto projected(const Cubic& curve, std::span<const simd_double2> places, std::span<const double> shares) -> std::vector<double> {
+auto projected(const Cubic& curve, std::span<const simd_double2> places, const std::ranges::sized_range auto& shares) -> std::vector<double> {
     auto made = std::views::zip_transform(
                     [&](simd_double2 place, double t) {
                         const auto velocity = curve.velocity(t);
@@ -276,7 +276,7 @@ auto projected(const Cubic& curve, std::span<const simd_double2> places, std::sp
 auto line_through(std::span<const simd_double2> places) -> Fitted_curve {
     const auto third = (places.back() - places.front()) / 3;
     const Cubic line{.controls = {places.front(), places.front() + third, places.back() - third, places.back()}};
-    return Fitted_curve::of(line, places, projected(line, places, std::vector<double>(places.size(), 0.0)), true);
+    return Fitted_curve::of(line, places, projected(line, places, std::views::repeat(0.0, places.size())), true);
 }
 
 auto cubic_through(std::span<const simd_double2> places, std::span<const double> shares, const Ends& ends) -> Cubic {
@@ -305,8 +305,8 @@ auto curves_through(std::span<const simd_double2> places, const Ends& ends, doub
         return Fitted_curve::of(curve, places, std::move(shares));
     };
     const auto distances = totals(steps_of(places));
-    const auto stated = distances | std::views::transform([&](double distance) { return share_of(distance, distances.back()); }) | std::ranges::to<std::vector>();
-    const auto best = std::ranges::fold_left(std::views::indices(rounds), drawn(stated), [&](Fitted_curve held, int) {
+    auto stated = distances | std::views::transform([&](double distance) { return share_of(distance, distances.back()); }) | std::ranges::to<std::vector>();
+    const auto best = std::ranges::fold_left(std::views::indices(rounds), drawn(std::move(stated)), [&](Fitted_curve held, int) {
         return held.stray > tolerance && held.stray <= 8 * tolerance ? drawn(projected(held.curve, places, held.shares)) : std::move(held);
     });
     const auto split = [&] {
@@ -430,12 +430,11 @@ struct Stretch {
         }) | std::ranges::to<std::vector>();
         const auto straight = double{hand.duration} * std::pow(std::max(whole, shortest) / stated, double{hand.lengthening});
         const auto times = std::views::zip_transform(
-                               [&](double length, double slow) {
-                                   return std::hypot(straight * (whole > 0 ? length / whole : 1.0 / static_cast<double>(count)), hand.bending > 0.0F ? length * slow / double{hand.bending} : 0.0);
-                               },
-                               lengths,
-                               slowness_of(lengths, turns))
-                           | std::ranges::to<std::vector>();
+            [&](double length, double slow) {
+                return std::hypot(straight * (whole > 0 ? length / whole : 1.0 / static_cast<double>(count)), hand.bending > 0.0F ? length * slow / double{hand.bending} : 0.0);
+            },
+            lengths,
+            slowness_of(lengths, turns));
         return {.curves = curves, .distances = totals(lengths), .times = totals(times)};
     }
 
@@ -446,7 +445,7 @@ struct Stretch {
         const auto count = fifths * std::max(static_cast<std::size_t>(std::ceil(times.back() / longest)), std::size_t{1});
         const auto share = [count](std::size_t step) { return static_cast<double>(step) / static_cast<double>(count); };
         const auto speeds = std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) { return between(pace, static_cast<double>(fifths) * share(step)); });
-        const auto passed = totals(speeds | std::views::adjacent_transform<2>([](double from, double to) static { return std::midpoint(from, to); }) | std::ranges::to<std::vector>());
+        const auto passed = totals(speeds | std::views::adjacent_transform<2>([](double from, double to) static { return std::midpoint(from, to); }));
         const auto chord = curves.back().at(1) - curves.front().at(0);
         const auto arch = distances.back() > 0 ? bow * simd_length(chord) * double{hand.unit} / distances.back() * simd_double2{-chord.y, chord.x} : simd_double2{0, 0};
         return std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) {
@@ -531,18 +530,16 @@ struct Held_pen {
     }
 };
 
-auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_record {
+auto drawn_by_hand(const Outlined_paths& outlines, const vector_hand& hand) -> Path_record {
     constexpr auto followed = 0.1;
-    const auto [curves, contours, before] = outlined(paths);
-    const auto cubics = curves | std::views::transform(Cubic::of) | std::ranges::to<std::vector>();
+    const auto cubics = outlines.curves | std::views::transform(Cubic::of) | std::ranges::to<std::vector>();
     const bool strays = hand.bow > 0.0F || hand.wobble > 0.0F;
     const auto unit = double{hand.unit};
     Path_record made{};
-    std::ranges::for_each(std::views::enumerate(borrowed(paths.paths, paths.path_count)), [&](const auto& entry) {
+    std::ranges::for_each(std::views::enumerate(outlines.paths()), [&](const auto& entry) {
         const auto& [index, path] = entry;
-        const auto place = static_cast<std::size_t>(index);
-        const auto own = std::span{contours}.subspan(before[place], before[place + 1U] - before[place]);
-        const auto seed = seed_of(path, std::span{curves}.subspan(own.empty() ? curves.size() : own.front().first_curve));
+        const auto own = outlines.path(static_cast<std::size_t>(index));
+        const auto seed = seed_of(path, outlines.pieces(own));
         const Draws draws{.seed = seed ^ shading_mixed_word(hand.seed)};
         const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, Lane::pressure), 0.1);
         const auto verbs = made.verbs.size();
@@ -571,10 +568,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
         made.paths.push_back(
             {.verb_count = strays ? static_cast<std::uint32_t>(made.verbs.size() - verbs) : path.verb_count, .sample_count = static_cast<std::uint32_t>(made.samples.size() - samples), .seed = seed});
     });
-    const auto given = strays ? vector_paths{} : paths;
-    made.verbs.append_range(borrowed(given.verbs, given.verb_count));
-    made.points.append_range(borrowed(given.points, given.point_count));
-    made.weights.append_range(borrowed(given.weights, given.weight_count));
+    made.geometry(strays ? vector_paths{} : outlines.source);
     return made;
 }
 
@@ -591,10 +585,6 @@ auto readable(std::span<const vector_pen_sample> samples, const vector_smoothing
     });
 }
 
-auto drawable(const vector_paths& paths, const vector_hand& hand) -> std::expected<void, scheduling_refusal> {
-    return every(within_limits(hand), within("unit", hand.unit, least_normal, greatest_finite), traceable(paths));
-}
-
 // --- [MEASURED_HANDS]
 
 auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing& smoothing, const vector_hand& usual) -> Seen_stroke {
@@ -608,8 +598,8 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     const auto column = [&](auto value) { return samples | std::views::transform([value](const vector_pen_sample& sample) { return double{std::invoke(value, sample)}; }); };
     const auto times = column([started = samples.front().time](const vector_pen_sample& sample) { return double{sample.time} - double{started}; }) | std::ranges::to<std::vector>();
     const auto pressures = column(&vector_pen_sample::pressure) | std::ranges::to<std::vector>();
-    const auto middle = std::span{pressures}.subspan(pressures.size() / 4U, pressures.size() / 2U);
-    const auto level = median(middle | std::ranges::to<std::vector>());
+    auto middle = std::span{pressures}.subspan(pressures.size() / 4U, pressures.size() / 2U) | std::ranges::to<std::vector>();
+    const auto level = median(middle);
     const auto pressed = [level](double end) { return [least = std::midpoint(end, level)](double pressure) { return pressure >= least; }; };
     const auto risen = std::ranges::find_if(pressures, pressed(pressures.front())) - pressures.begin();
     const auto fallen = std::ranges::find_last_if(pressures, pressed(pressures.back())).begin() - pressures.begin();
@@ -689,7 +679,7 @@ auto measured(const vector_hand& usual, const vector_paths& strokes, const vecto
     const auto of = [](auto member) { return [member](const Seen_stroke& stroke) { return double{stroke.hand.*member}; }; };
     const auto usually = [&](auto keeps, auto value, float otherwise) {
         auto values = among(keeps, value);
-        return values.empty() ? otherwise : static_cast<float>(median(std::move(values)));
+        return values.empty() ? otherwise : static_cast<float>(median(values));
     };
     auto hand = usual;
     const auto take = [&](auto keeps, auto... members) { ((hand.*members = usually(keeps, of(members), usual.*members)), ...); };
@@ -728,7 +718,12 @@ extern "C" auto vector_paths_fit(
 
 extern "C" auto vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return scheduling::stated([&] { return drawable(*paths, *hand).transform([&] { return drawn_by_hand(*paths, *hand); }); }, storage, size, refusal);
+    const auto draw = [&] {
+        return every(within_limits(*hand), within("unit", hand->unit, least_normal, greatest_finite))
+            .and_then([&] { return Outlined_paths::trace(*paths); })
+            .transform([&](const Outlined_paths& outlines) { return drawn_by_hand(outlines, *hand); });
+    };
+    return scheduling::stated(draw, storage, size, refusal);
 }
 
 extern "C" auto vector_hand_measured(const vector_hand usual, const vector_paths strokes, const vector_smoothing smoothing) noexcept -> vector_hand { return measured(usual, strokes, smoothing); }

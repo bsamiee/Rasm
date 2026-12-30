@@ -16,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -96,6 +97,34 @@ auto eased(double time, const std::array<double, 4>& controls) -> double {
     return height;
 }
 
+}
+
+auto point_style_of(rhino_point_style style) noexcept -> std::expected<ERhinoPointStyle, values::Rhino_error> {
+    static constexpr std::array styles{
+        RPS_SQUARE,
+        RPS_CONTROL_POINT,
+        RPS_ACTIVE_POINT,
+        RPS_X,
+        RPS_CIRCLE,
+        RPS_ROUND_CONTROL_POINT,
+        RPS_ROUND_ACTIVE_POINT,
+        RPS_TRIANGLE,
+        RPS_HEART,
+        RPS_CHEVRON,
+        RPS_CLOVER,
+        RPS_TAG,
+        RPS_ASTERISK,
+        RPS_PIN,
+        RPS_ARROW_TAIL_OFF_POINT,
+        RPS_ARROW_TIP_OFF_POINT,
+        RPS_DIAMOND,
+        RPS_DIAMOND_CONTROL_POINT
+    };
+    const bool dot = std::cmp_equal(style, std::to_underlying(RPS_VARIABLE_DOT)) || std::cmp_equal(style, std::to_underlying(RPS_ROUND_DOT));
+    const bool indexed = style >= 0 && std::cmp_less(style, styles.size());
+    return require(indexed || dot || style == 1000, values::Rhino_error::invalid).transform([=] {
+        return indexed ? styles[static_cast<std::size_t>(style)] : dot ? static_cast<ERhinoPointStyle>(style) : RPS_SQUARE;
+    });
 }
 
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
@@ -282,7 +311,7 @@ auto engaged(const Reader& reader) -> bool {
     const Rows& rows = reader.rows();
     const Interaction& interaction = reader.list().interaction;
     const std::uint32_t group = reader.row().group;
-    return std::ranges::any_of(std::array{interaction.hovered, interaction.held(), interaction.focused}, std::bind_front(in_group, std::cref(rows), group));
+    return std::ranges::any_of(std::array{interaction.hovered.part, interaction.held(), interaction.focused.part}, std::bind_front(in_group, std::cref(rows), group));
 }
 
 auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool {
@@ -365,7 +394,7 @@ auto readout_state_of(const Reader& reader) -> rhino_style_state {
     const rhino_style_state state = reader.placement().state;
     const auto refused = [&](const rhino_readout_run& run) { return evaluate(reader, run.refused) > 0.0 && evaluate(reader, run.unless) <= 0.0; };
     const bool fault = std::ranges::any_of(slice(reader.rows().readout_runs, reader.row().readout), refused);
-    const bool focused = reader.list().interaction.focused == reader.part() && state == rhino_style_state_idle;
+    const bool focused = reader.list().interaction.focused.part == reader.part() && state == rhino_style_state_idle;
     return fault ? rhino_style_state_faulted : focused ? rhino_style_state_focused : state;
 }
 

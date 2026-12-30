@@ -177,15 +177,19 @@ constexpr constant float decades_per_stop = 0.30103F;
 
 enum Film_curve_row : uint { film_curve_row_developed = 0U, film_curve_row_image = 1U, film_curve_row_count = 2U };
 
+struct Film_lamp {
+    float2 center;
+    float falloff;
+    float flare;
+};
+
 struct Film_process_values {
     metal::float3x4 exposing;
     metal::float3x3 transmitting;
     metal::float3x3 casting;
     float4 aim;
     float4 reciprocity;
-    float2 center;
-    float falloff;
-    float flare;
+    Film_lamp lamp;
 };
 
 struct Film_stage_values {
@@ -198,7 +202,7 @@ struct Film_stage_values {
 
 template <typename Values>
 union Film_texels {
-    static constexpr constant uint count = uint(sizeof(Values) / sizeof(float4));
+    static constexpr constant uint count = uint((sizeof(Values) + sizeof(float4) - 1U) / sizeof(float4));
 
     Values values;
     float4 texels[count];
@@ -210,26 +214,22 @@ struct Film_table {
 
     // --- [VALUES]
 
-    template <typename Values>
-    [[gnu::always_inline]] auto values(const uint first) const -> Values {
+    template <typename Value, size_t Offset>
+    [[gnu::always_inline]] auto field(const uint base = 0U) const -> Value {
         return [&]<uint... Next>(metal::integer_sequence<uint, Next...>) __attribute__((always_inline)) {
-            return Film_texels<Values>{.texels = {texels.read(uint2(film_curve_width + first + Next, film_values_row))...}}.values;
-        }(metal::make_integer_sequence<uint, Film_texels<Values>::count>{});
+            return Film_texels<Value>{.texels = {texels.read(uint2(film_curve_width + base + uint(Offset / sizeof(float4)) + Next, film_values_row))...}}.values;
+        }(metal::make_integer_sequence<uint, Film_texels<Value>::count>{});
     }
 
-    [[gnu::always_inline]] auto process() const -> Film_process_values { return values<Film_process_values>(0U); }
+    static constexpr auto stage_base(const imaging_film_stage_kind stage) -> uint { return Film_texels<Film_process_values>::count + uint(stage) * Film_texels<Film_stage_values>::count; }
 
-    [[gnu::always_inline]] auto developing(const imaging_film_stage_kind stage) const -> Film_stage_values {
-        return values<Film_stage_values>(Film_texels<Film_process_values>::count + uint(stage) * Film_texels<Film_stage_values>::count);
-    }
-
-    auto dyes(const imaging_film_stage_kind stage, const float4 image) const -> float3 { return developing(stage).dyes * image; }
+    auto dyes(const imaging_film_stage_kind stage, const float4 image) const -> float3 { return field<metal::float4x3, __builtin_offsetof(Film_stage_values, dyes)>(stage_base(stage)) * image; }
 
     // --- [EXPOSURE]
 
     auto exposed(const float3 color) const -> float4 {
         constexpr float most = float(HALF_MAX);
-        return metal::max(process().exposing * metal::clamp(color, -most, most), 0.0F);
+        return metal::max(field<metal::float3x4, __builtin_offsetof(Film_process_values, exposing)>() * metal::clamp(color, -most, most), 0.0F);
     }
 
     auto spectral(const imaging_film_light light, const float wavelength) const -> float4 {
@@ -241,7 +241,7 @@ struct Film_table {
     }
 
     auto recorded(const float4 exposure, const float flicker = 0.0F, const float4 before = 0.0F) const -> float4 {
-        const float4 taken = metal::max(exposure, 0.0F) * metal::exp2(flicker) * process().reciprocity + metal::max(before, 0.0F);
+        const float4 taken = metal::max(exposure, 0.0F) * metal::exp2(flicker) * field<float4, __builtin_offsetof(Film_process_values, reciprocity)>() + metal::max(before, 0.0F);
         return metal::min(taken, float(HALF_MAX));
     }
 
@@ -249,7 +249,7 @@ struct Film_table {
 
     auto along(const imaging_film_stage_kind stage, const Film_curve_row kind, const float4 exposure) const -> float4 {
         const uint row = film_curve_row_count * uint(stage) + kind;
-        const float2 range = developing(stage).span;
+        const float2 range = field<float2, __builtin_offsetof(Film_stage_values, span)>(stage_base(stage));
         const float4 place = metal::saturate((metal::log10(metal::max(exposure, FLT_MIN)) - range.x) / (range.y - range.x)) * float(film_curve_width - 1U);
         const uint4 low = uint4(place);
         const uint4 high = metal::min(low + 1U, film_curve_width - 1U);
@@ -258,18 +258,19 @@ struct Film_table {
     }
 
     auto inhibitor(const imaging_film_stage_kind stage, const float4 exposure) const -> float4 {
-        const Film_stage_values film = developing(stage);
-        return film.inhibition * along(stage, film_curve_row_developed, exposure + film.flash);
+        const uint base = stage_base(stage);
+        const float4 flash = field<float4, __builtin_offsetof(Film_stage_values, flash)>(base);
+        return field<metal::float4x4, __builtin_offsetof(Film_stage_values, inhibition)>(base) * along(stage, film_curve_row_developed, exposure + flash);
     }
 
     auto developed(const imaging_film_stage_kind stage, const float4 exposure, const float4 inhibitor) const -> float4 {
-        return along(stage, film_curve_row_image, (exposure + developing(stage).flash) * metal::exp10(-inhibitor));
+        return along(stage, film_curve_row_image, (exposure + field<float4, __builtin_offsetof(Film_stage_values, flash)>(stage_base(stage))) * metal::exp10(-inhibitor));
     }
 
     // --- [LATTICES]
 
     auto interpolated(const uint first, const imaging_film_stage_kind stage, const float3 dye) const -> float4 {
-        const float3 at = (safe_div(dye, developing(stage).fullest) + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin);
+        const float3 at = (safe_div(dye, field<float3, __builtin_offsetof(Film_stage_values, fullest)>(stage_base(stage))) + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin);
         const float3 place = metal::saturate(at) * float(imaging_film_lattice_points - 1);
         const uint3 low = metal::min(uint3(place), uint(imaging_film_lattice_points - 2));
         return tetrahedral(place - float3(low), [&](const uint3 offset) {
@@ -279,18 +280,20 @@ struct Film_table {
     }
 
     auto printed(const float4 dye, const float4 burn = 0.0F) const -> float4 {
-        const float4 aim = process().aim;
+        const float4 aim = field<float4, __builtin_offsetof(Film_process_values, aim)>();
         const float4 light = interpolated(0U, imaging_film_stage_kind_camera, dye.xyz) - dye.w + decades_per_stop * float4(burn.xyz, metal::dot(burn.xyz, float3(1.0F / 3.0F)));
         return metal::min(metal::exp10(aim + metal::exp2(burn.w) * (light - aim)), float(HALF_MAX));
     }
 
-    auto transmitted(const imaging_film_stage_kind stage, const float4 dye) const -> float3 { return process().transmitting * metal::exp10(interpolated(1U, stage, dye.xyz).xyz - dye.w); }
+    auto transmitted(const imaging_film_stage_kind stage, const float4 dye) const -> float3 {
+        return field<metal::float3x3, __builtin_offsetof(Film_process_values, transmitting)>() * metal::exp10(interpolated(1U, stage, dye.xyz).xyz - dye.w);
+    }
 
     auto projected(const float3 light, const float2 place) const -> float3 {
-        const Film_process_values lamp = process();
+        const Film_lamp lamp = field<Film_lamp, __builtin_offsetof(Film_process_values, lamp)>();
         const float2 apart = place - lamp.center;
         const float share = lamp.falloff > 0.0F ? metal::exp(-0.5F * metal::length_squared(apart) / (lamp.falloff * lamp.falloff)) : 1.0F;
-        return share * (lamp.casting * light) * (1.0F - lamp.flare) + lamp.flare;
+        return share * (field<metal::float3x3, __builtin_offsetof(Film_process_values, casting)>() * light) * (1.0F - lamp.flare) + lamp.flare;
     }
 
     auto operator()(const float3 color) const -> float3 {

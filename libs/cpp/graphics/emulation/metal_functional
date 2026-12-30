@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <metal_stdlib>
 
 namespace metal {

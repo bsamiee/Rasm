@@ -2,12 +2,6 @@
 
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum rhino_status : uint32_t {
@@ -22,9 +16,3 @@ typedef enum rhino_status : uint32_t {
     rhino_status_out_of_memory,
     rhino_status_failed
 } rhino_status;
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif

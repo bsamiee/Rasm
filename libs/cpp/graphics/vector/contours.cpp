@@ -23,6 +23,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "paths.h"
+#include "rows.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -36,7 +37,6 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::within;
 using scheduling::within_limits;
@@ -86,7 +86,7 @@ auto crossed(const vector_contours& contours) -> std::uint32_t {
 }
 
 auto traced(Plan plan, const vector_contours& contours, const scheduling_request& request) -> Plan {
-    const auto picture = plane(scheduling_format_any, request.width, request.height);
+    const auto picture = plan.picture();
     const auto field = plan.required(vector_contours_role_field, picture);
     const auto slopes = plan.supplied(vector_contours_role_slopes, picture);
     const auto ruled = plan.holds(vector_contours_role_slopes);
@@ -109,23 +109,23 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
 
     const auto sizes = plan.run(over_cells("vector_contour_sizes"), scheduling::counts(cells), {.resources = {field, slopes}, .records = records});
     const auto levels_per_cell = contours.period > 0.0F ? cell_most_levels : contours.level_count;
-    const auto loose = Rows{plan, cells}.summed(plan, sizes, curves, cell_edges * levels_per_cell);
+    const auto loose = Rows{plan, cells}.summed(sizes, curves, cell_edges * levels_per_cell);
     const auto pieces = plan.run(over_cells("vector_contour_pieces"),
-        std::array{buffer(std::uint64_t{curves} * sizeof(vector_curve)), buffer(std::uint64_t{curves} * sizeof(Chain_link)), buffer(std::uint64_t{curves} * sizeof(Contour_mark))},
+        std::array{buffer<vector_curve>(curves), buffer<Chain_link>(curves), buffer<Contour_mark>(curves)},
         {.resources = {field, slopes, loose.count, loose.starts}, .records = records});
-    const auto chains = chained(plan, loose, pieces[1], paths, ruled, crossed(contours));
+    const auto chains = chained(loose, pieces[1], paths, ruled, crossed(contours));
     const auto& rows = chains.rows;
-    const auto closed = plan.run(rows.groups.over({.function = "vector_contour_closes"}), scheduling::counts(paths), rows.reads({chains.contours}));
+    const auto closed = rows.run({.function = "vector_contour_closes"}, scheduling::counts(paths), {.resources = {chains.contours}});
     const auto closes = scheduling::summed(plan, closed, paths, rows.count);
     const std::array results{
-        scheduling::as_role(vector_contours_role_paths, buffer(std::uint64_t{paths} * sizeof(vector_path))),
-        scheduling::as_role(vector_contours_role_verbs, buffer((std::uint64_t{curves} + 2U * std::uint64_t{paths}) * sizeof(vector_verb))),
-        scheduling::as_role(vector_contours_role_points, buffer((std::uint64_t{stride} * curves + paths) * sizeof(packed_float2))),
-        scheduling::as_role(vector_contours_role_levels, buffer(std::uint64_t{paths} * sizeof(std::uint32_t)))
+        scheduling::as_role(vector_contours_role_paths, buffer<vector_path>(paths)),
+        scheduling::as_role(vector_contours_role_verbs, buffer<vector_verb>(curves + 2U * std::uint64_t{paths})),
+        scheduling::as_role(vector_contours_role_points, buffer<packed_float2>(std::uint64_t{stride} * curves + paths)),
+        scheduling::as_role(vector_contours_role_levels, buffer<std::uint32_t>(paths))
     };
-    plan.output(loose.groups.over({.function = "vector_contour_paths"}), results, loose.reads({chains.places, chains.contours, closes, pieces[0], pieces[2]}, {Record{curved}}));
+    loose.output({.function = "vector_contour_paths"}, results, {.resources = {chains.places, chains.contours, closes, pieces[0], pieces[2]}, .records = {Record{curved}}});
     plan.output({.function = "vector_contour_totals", .grid = {1U, 1U, 1U}},
-        scheduling::as_role(vector_contours_role_counts, buffer(sizeof(vector_contour_counts))),
+        scheduling::as_role(vector_contours_role_counts, buffer<vector_contour_counts>()),
         {.resources = {loose.count, rows.count, chains.firsts, closes}, .records = {Record{curved}}});
     return plan;
 }

@@ -2,9 +2,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <ranges>
@@ -12,6 +12,7 @@
 #include "graphics/effects/water/precipitation.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/weather.h"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 
 namespace effects {
@@ -55,7 +56,7 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
 
 auto mean_cover(const effect_precipitation_scene& scene, const test::metal::Operation_stage& stage, std::initializer_list<test::metal::Supplied> supplied = {}) -> double {
     const auto pixels = stage.picture(effect_precipitation_plan, scene, effect_precipitation_role_picture, supplied);
-    return std::ranges::fold_left(pixels, 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; }) / static_cast<double>(pixels.size());
+    return std::ranges::fold_left(pixels | std::views::elements<3>, 0.0, std::plus{}) / static_cast<double>(pixels.size());
 }
 
 }
@@ -63,14 +64,14 @@ auto mean_cover(const effect_precipitation_scene& scene, const test::metal::Oper
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Rain hides the share of a flat view its drops cross", "[gpu][precipitation]") {
-    @autoreleasepool {
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
         auto scene = rain_seen(0.2F, 0.1F);
         scene.view.camera.lens.kind = shading_camera_projection_orthographic;
         scene.view.camera.lens.size = {4.0F, 4.0F};
         const double section = 0.5 * double{shading_weather_extinction(scene.storm.spells[0].fall)};
         const double reach = double{scene.look.farthest} - double{scene.look.nearest};
-        CHECK_THAT(mean_cover(scene, {side, side}), WithinRel(1.0 - std::exp(-section * double{scene.look.count} * reach), 0.08));
-    }
+        CHECK_THAT(mean_cover(scene, stage), WithinRel(1.0 - std::exp(-section * double{scene.look.count} * reach), 0.08));
+    });
 }
 
 TEST_CASE("The drops Marshall and Palmer counted in a shower of 8 mm an hour leave 0.51 of the contrast of a hill 500 m away", "[gpu][precipitation]") {

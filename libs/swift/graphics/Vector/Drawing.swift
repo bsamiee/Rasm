@@ -3,7 +3,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import ParametersLayout
 public import Rendering
-internal import SchedulingLayout
 public import ShadingLayout
 internal import Synchronization
 public import VectorLayout
@@ -244,35 +243,35 @@ struct VectorRows {
     // --- [BLOCK]
 
     func written(in encoding: shading_color_encoding, process: vector_process, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let outlines = unsafe vector_paths(
-            paths: arena.list(paths), path_count: paths.count, verbs: arena.list(verbs), verb_count: verbs.count, points: arena.list(points), point_count: points.count, weights: arena.list(weights),
-            weight_count: weights.count, samples: nil, sample_count: 0)
-        let drawing = unsafe vector_drawing(
-            paths: outlines, nodes: arena.list(nodes), node_count: nodes.count, shapes: arena.list(shapes), shape_count: shapes.count, groups: arena.list(groups), group_count: groups.count,
-            instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
-            stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, stations: arena.list(stations), station_count: stations.count, paints: arena.list(paints),
-            paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
-            sites: arena.list(tables.sites), site_count: tables.sites.count, levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks,
-            process: process)
-        var changed = vector_change()
-        var refusal = unsafe scheduling_refusal()
-        func write(into room: UnsafeMutableRawBufferPointer?) -> Int {
-            previous.withUnsafeBytes { held in
-                withUnsafePointer(to: drawing) { drawing in unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room?.baseAddress, room?.count ?? 0, &refusal) }
+        try RecordArena.with { arena throws(RenderingError) in
+            let outlines = unsafe vector_paths(
+                paths: arena.list(paths), path_count: paths.count, verbs: arena.list(verbs), verb_count: verbs.count, points: arena.list(points), point_count: points.count,
+                weights: arena.list(weights), weight_count: weights.count, samples: nil, sample_count: 0)
+            let drawing = unsafe vector_drawing(
+                paths: outlines, nodes: arena.list(nodes), node_count: nodes.count, shapes: arena.list(shapes), shape_count: shapes.count, groups: arena.list(groups), group_count: groups.count,
+                instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
+                stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, stations: arena.list(stations), station_count: stations.count, paints: arena.list(paints),
+                paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
+                sites: arena.list(tables.sites), site_count: tables.sites.count, levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks,
+                process: process)
+            var changed = vector_change()
+            let stride = MemoryLayout<SIMD4<UInt32>>.stride
+            func filled(_ count: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
+                var block = [SIMD4<UInt32>](repeating: .zero, count: count)
+                let bytes = try block.withUnsafeMutableBytes { room throws(RenderingError) in
+                    try unsafe RenderingError.written { refusal in
+                        previous.withUnsafeBytes { held in
+                            withUnsafePointer(to: drawing) { drawing in
+                                unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room.isEmpty ? nil : room.baseAddress, room.count, refusal)
+                            }
+                        }
+                    }
+                }
+                let needed = (bytes + stride - 1) / stride
+                return try needed <= count ? (needed == count ? block : Array(block.prefix(needed))) : filled(needed)
             }
+            return (block: try filled(previous.count), changed: changed)
         }
-        func filled(_ count: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
-            var block = [SIMD4<UInt32>](repeating: .zero, count: count)
-            let needed = block.withUnsafeMutableBytes { room in unsafe write(into: room) } / MemoryLayout<SIMD4<UInt32>>.stride
-            switch needed {
-            case 0: throw unsafe RenderingError(refusal)
-            case count: return block
-            default: return try filled(needed)
-            }
-        }
-        return (block: try filled(previous.count), changed: changed)
     }
 }
 

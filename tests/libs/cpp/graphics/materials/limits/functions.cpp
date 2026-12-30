@@ -33,26 +33,10 @@ auto octaves(const shading_octaves& spectrum) -> std::uint32_t {
     return octave_fold(0U, spectrum, [](const uint held, const auto) { return held + 1U; });
 }
 
-auto mixed(const Surface& first, const Surface& second, const float share) -> Surface {
-    return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(shading_surface_properties, first), __builtin_bit_cast(shading_surface_properties, second), share));
-}
+auto mixed(const shading_surface_properties& first, const shading_surface_properties& second, const float share) -> shading_surface_properties { return phase_mixed(first, second, share); }
 
-auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> Pressed {
-    const material_marks struck{
-        .clustering = {.reach = float3(2.5F, 2.5F, 0.0F), .contrast = marks.contrast},
-        .share = marks.share,
-        .size = 1.0F,
-        .least = 0.5F,
-        .abundance = 1.0F,
-        .depth = 0.25F,
-        .easing = marks.easing,
-        .stretch = marks.stretch,
-        .turn = 0.5F,
-        .evenness = marks.evenness,
-        .halvings = marks.halvings,
-        .seed = 7U
-    };
-    const Dual<2> rise = struck.landed(location(at, texel)).rise;
+auto pressed(const material_marks& marks, const std::array<float, 2> at, const float texel) -> Pressed {
+    const Dual<2> rise = marks.landed(location(at, texel)).rise;
     return {.depth = -rise.value, .steepness = (metal::length_squared(rise.slope) + rise.slope_variance()) / (texel * texel)};
 }
 
@@ -74,13 +58,7 @@ auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<
     return {normal.x, normal.y, normal.z};
 }
 
-auto damp_height(const Wall wall, const float years) -> float {
-    return material_capillary_height(
-        {.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = packed_float2(wall.evaporation, 0.0F), .open = packed_float2(1.0F, 0.0F)},
-        years,
-        0.0F,
-        0.0F);
-}
+auto damp_height(const material_capillary_rise& wall, const float years) -> float { return material_capillary_height(wall, years, 0.0F, 0.0F); }
 
 auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }
 

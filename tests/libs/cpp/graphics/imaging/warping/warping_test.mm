@@ -1,3 +1,5 @@
+#import <Metal/MTLTexture.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -11,10 +13,14 @@
 #include <ranges>
 #include <vector>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/warping/maps.h"
 #include "graphics/imaging/warping/resampling.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "metal/buffer.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
@@ -30,34 +36,35 @@ using test::metal::Operation_stage;
 
 // --- [RECORDS]
 
-auto padded(const auto&... parts) -> std::vector<std::byte> {
-    constexpr auto alignment = sizeof(parameter_step);
-    auto bytes = graphics::scheduling::Record{parts...}.bytes;
-    bytes.resize((bytes.size() + alignment - 1U) / alignment * alignment);
-    return bytes;
+template <typename... Maps>
+auto chained(const Maps&... maps) -> std::vector<std::byte> {
+    constexpr parameter_step moment{.stride = (sizeof(parameter_step) + ... + sizeof(Instruction<Maps>))};
+    return graphics::scheduling::Record{moment, Instruction<Maps>{.parameters = maps}...}.bytes;
 }
-
-auto stepped(const auto&... parts) -> std::vector<std::byte> {
-    const auto body = padded(parts...);
-    return padded(parameter_step{.stride = static_cast<std::uint32_t>(sizeof(parameter_step) + body.size()), .reserved = {}}, body);
-}
-
-auto chained(const auto&... maps) -> std::vector<std::byte> { return stepped(stepped(maps)...); }
 
 constexpr auto map_of(imaging_warp_map_kind kind, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_map {
     return {.kind = kind, .share = 1.0F, .across = edge, .down = edge, .fields = 0U};
 }
 
-auto listed(imaging_warp_map_kind kind, const auto& rows) -> std::vector<std::byte> {
-    return padded(padded(imaging_warp_rows{.map = map_of(kind), .count = static_cast<std::uint32_t>(rows.size())}), rows);
+template <typename Row, std::size_t Count>
+auto listed(imaging_warp_map_kind kind, const std::array<Row, Count>& rows) {
+    struct List {
+        struct alignas(sizeof(parameter_step)) {
+            imaging_warp_rows rows;
+        } header;
+
+        std::array<Row, Count> items;
+    };
+
+    return List{.header = {.rows = {.map = map_of(kind), .count = Count}}, .items = rows};
 }
 
-constexpr auto homography(std::array<packed_float4, 4> rows, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_homography {
-    return {.map = map_of(imaging_warp_map_kind_homography, edge), .matrix = {.rows = {rows[0], rows[1], rows[2], rows[3]}}};
+constexpr auto homography(packed_float4x4 matrix, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_homography {
+    return {.map = map_of(imaging_warp_map_kind_homography, edge), .matrix = matrix};
 }
 
 constexpr auto shifted(float right, float down = 0.0F, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_homography {
-    return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge);
+    return homography({.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge);
 }
 
 constexpr imaging_warp_sampling clamped{
@@ -81,7 +88,7 @@ auto chain_over(const Operation_stage& stage, const std::vector<std::byte>& mome
     return {.sampling = sampling, .moments = moment.data(), .bytes = moment.size()};
 }
 
-auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, id<MTLTexture> picture, std::vector<id<MTLResource>> reached = {}) -> std::vector<std::array<float, 4>> {
+auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, id<MTLTexture> picture, const auto&... reached) -> std::vector<std::array<float, 4>> {
     const imaging_warp_frame frame{.picture = texture_table(picture)};
     constexpr auto content = imaging_warp_content_color;
     auto warp = chain_over(stage, moment);
@@ -89,8 +96,7 @@ auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, 
     warp.frame_count = 1U;
     warp.contents = &content;
     warp.plane_count = 1U;
-    reached.push_back(picture);
-    return stage.picture(imaging_warp_plan, warp, imaging_warp_role_plane, {}, {}, reached);
+    return stage.picture(imaging_warp_plan, warp, imaging_warp_role_plane, {}, {}, {reached..., picture});
 }
 
 }
@@ -138,7 +144,7 @@ TEST_CASE("Moves read at nearest sampling take each pixel whole", "[native][gpu]
             .gain = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
             .sampling = shading_texture_filter_nearest
         };
-        const auto shown = warped(stage, chained(swapped), stage.plane([&](std::uint32_t x, std::uint32_t) { return color(x); }), {moves});
+        const auto shown = warped(stage, chained(swapped), stage.plane([&](std::uint32_t x, std::uint32_t) { return color(x); }), moves);
         stage.each_pixel(shown, [&](std::uint32_t x, std::uint32_t, const auto& texel) {
             CAPTURE(x);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(color(x ^ 1U), test::Tolerance{.absolute = 1e-4}));
@@ -151,14 +157,14 @@ TEST_CASE("Moves read at nearest sampling take each pixel whole", "[native][gpu]
 TEST_CASE("The bound of a tile holds what its pixels read through each kind of map, and little more", "[native][gpu][warp]") {
     constexpr std::uint32_t side = 64U;
     constexpr std::uint32_t tile = 32U;
-    const auto leaning = homography({{{0.8F, 0.1F, 0.02F, 0.001F}, {-0.1F, 0.7F, 0, 0}, {0, 0, 1, 0}, {3, 5, 0, 1}}});
+    constexpr auto leaning = homography({.rows = {{0.8F, 0.1F, 0.02F, 0.001F}, {-0.1F, 0.7F, 0, 0}, {0, 0, 1, 0}, {3, 5, 0, 1}}});
     const std::array strokes{
         imaging_warp_stroke{.center = {0.4F, 0.5F}, .travel = {0.05F, 0.02F}, .radius = 0.2F, .falloff = 2.0F},
         imaging_warp_stroke{.center = {0.5F, 0.6F}, .radius = 0.2F, .turn = -0.5F, .falloff = 2.0F, .frozen = 0.8F},
         imaging_warp_stroke{.center = {0.6F, 0.4F}, .radius = 0.2F, .pressure = 0.4F, .turn = 0.5F, .falloff = 2.0F, .restored = 0.5F}
     };
     constexpr float quarter = std::numbers::pi_v<float> / 2.0F;
-    const std::vector moments{
+    const std::array moments{
         chained(leaning),
         chained(leaning, listed(imaging_warp_map_kind_strokes, strokes)),
         chained(imaging_warp_lens{

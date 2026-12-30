@@ -5,14 +5,14 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
-#include "poisson.hxx"
+#include "graphics/simulation/grids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint pressure_axis [[function_constant(pressure_constant_axis)]];
-constant uint pressure_cells [[function_constant(pressure_constant_cells)]];
-constant uint pressure_forward [[function_constant(pressure_constant_forward)]];
-constant uint pressure_inverse [[function_constant(pressure_constant_inverse)]];
+constant uint pressure_axis [[function_constant(simulation_pressure_axis)]];
+constant uint pressure_cells [[function_constant(simulation_pressure_cells)]];
+constant uint pressure_forward [[function_constant(simulation_pressure_forward)]];
+constant uint pressure_inverse [[function_constant(simulation_pressure_inverse)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ struct Spectral_axis {
         };
         return line(held, onward ? 1.0F : -1.0F, [&](const uint at) { return onward ? axis.extended(axis.shuffled(at), sampled) : axis.wave(at, coefficient); });
     });
-    each_share<pressure_longest_line>(line.size, line.worker, [&](const uint at) {
+    each_share<shading_fourier_longest>(line.size, line.worker, [&](const uint at) {
         const uint cell = pressure_inverse != 0U ? axis.landed(at) : at;
         const auto write = [&] {
             const float4 value = pressure_inverse != 0U ? axis.alternated(cell) / float(line.size) * waves(at) : axis.coefficient(cell, waves);

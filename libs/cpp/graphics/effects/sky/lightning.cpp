@@ -172,7 +172,7 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const Draws draws{lightning.channel.bends};
     const auto seconds = double{lightning.seconds};
     const auto shutter = double{lightning.shutter};
-    const auto rows = grown(lightning.channel, data::outcomes::borrowed(lightning.way, lightning.way_count));
+    auto rows = grown(lightning.channel, data::outcomes::borrowed(lightning.way, lightning.way_count));
     const auto struck = std::ranges::fold_left(rows, 0.0, [](double held, const field_branch_station& to) static { return to.order > 0U ? held : std::max(held, double{to.arrival}); });
     const auto kept = [&](double start, float fall) {
         const auto time = std::max(double{fall}, 1e-9);
@@ -192,9 +192,9 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const auto shine = [&](const Sum& sum, double share) {
         return Shine{.flash = static_cast<float>((share * sum.flash) + leading), .afterglow = static_cast<float>(share * double{flash.afterglow} * sum.afterglow)};
     };
-    std::vector<field_branch_station> stood(rows.size());
-    stood.resize(field_branches_trim(rows.data(), rows.size(), static_cast<float>(std::min(seconds + shutter, struck)), nullptr, stood.data(), stood.size()));
-    return {.rows = std::move(stood), .shines = {shine(whole, 1.0), shine(first, double{flash.forks})}, .widest = std::ranges::max(rows | std::views::transform(&field_branch_station::radius))};
+    const auto widest = std::ranges::max(rows | std::views::transform(&field_branch_station::radius));
+    rows.resize(field_branches_trim(rows.data(), rows.size(), static_cast<float>(std::min(seconds + shutter, struck)), nullptr, rows.data(), rows.size()));
+    return {.rows = std::move(rows), .shines = {shine(whole, 1.0), shine(first, double{flash.forks})}, .widest = widest};
 }
 
 auto light_of(const effect_lightning& lightning, const packed_float3& hot, const Bolt& bolt) -> std::array<packed_float3, 2> {
@@ -249,19 +249,16 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
             const auto& from = rows[to.parent - 1U];
             const auto length = to.distance - from.distance;
             const auto radius = 0.5F * (from.radius + to.radius);
-            held.length += length;
-            held.area += radius * length * (to.order > 0U ? std::sqrt(radius / bolt.widest) : 1.0F);
-            return held;
+            const auto area = radius * length * (to.order > 0U ? std::sqrt(radius / bolt.widest) : 1.0F);
+            return Piece{.first = first, .last = last, .length = held.length + length, .area = held.area + area};
         });
     };
     const auto grows = [&](std::size_t row) { return rows[row].parent > 0U; };
     const auto goes_on = [&](std::size_t before, std::size_t row) { return row == before + 1U && rows[row].parent == row && rows[row].order == rows[before].order; };
-    const auto shown = std::views::indices(rows.size()) | std::views::filter(grows) | std::ranges::to<std::vector>();
-    const auto paths = shown
-                       | std::views::chunk_by(goes_on)
-                       | std::views::transform([&](const auto& path) { return measured(path.front(), path.back()); })
-                       | std::views::filter([&](const Piece& path) { return sent(path) > 0.0F; })
-                       | std::ranges::to<std::vector>();
+    auto paths = std::views::indices(rows.size()) | std::views::filter(grows) | std::views::chunk_by(goes_on) | std::views::transform([&](const auto& path) {
+        return measured(path.front(), path.back());
+    }) | std::ranges::to<std::vector>();
+    std::erase_if(paths, [&](const Piece& path) { return !(sent(path) > 0.0F); });
 
     std::vector<std::size_t> tubes(paths.size());
     const auto places = std::views::indices(paths.size());
@@ -287,10 +284,10 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
     };
     std::vector<shading_light> lamps;
     std::ranges::for_each(places, [&](std::size_t path) {
-        const auto [first, last] = std::pair{paths[path].first, paths[path].last + 1U};
-        lamps.append_range(std::views::indices(tubes[path]) | std::views::transform([&](std::size_t tube) {
-            return lamp(measured(first + ((last - first) * tube / tubes[path]), first + ((last - first) * (tube + 1U) / tubes[path]) - 1U));
-        }));
+        const auto& piece = paths[path];
+        const auto boundary = [&](std::size_t tube) { return piece.first + ((piece.last + 1U - piece.first) * tube / tubes[path]); };
+        lamps.append_range(
+            std::views::indices(tubes[path]) | std::views::transform([&](std::size_t tube) { return lamp(tubes[path] == 1U ? piece : measured(boundary(tube), boundary(tube + 1U) - 1U)); }));
     });
     return lamps;
 }
@@ -310,12 +307,10 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
         auto seen = lightning;
         seen.view = shading_camera_part(lightning.view, {}, request.width, request.height);
         Plan plan{request, effect_lightning_role_picture};
-        const auto content = plan.picture(scheduling_format_any);
-        const auto scene = plan.supplied(effect_lightning_role_scene, content);
-        const auto depth = plan.supplied(effect_lightning_role_depth, content);
+        const auto content = plan.picture();
         plan.output({.function = "effect_lightning", .weight = 4.0F},
             as_role(effect_lightning_role_picture, content),
-            {.resources = {scene, depth}, .records = {block_of(seen)}, .reach = {scheduling::Reach{}}});
+            {.resources = {plan.supplied(effect_lightning_role_scene), plan.supplied(effect_lightning_role_depth)}, .records = {block_of(seen)}, .reach = {scheduling::Reach{}}});
         return plan;
     });
 }

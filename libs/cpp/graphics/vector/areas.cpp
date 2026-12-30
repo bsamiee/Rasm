@@ -210,28 +210,23 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
 }
 
 auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Outline_tree, scheduling_refusal> {
-    const auto traced = [&] -> std::expected<Outline_tree, scheduling_refusal> {
-        const auto [curves, contours, before] = outlined(paths);
-        const auto rounding = finest_of(curves);
+    return Outlined_paths::trace(paths, flatness).and_then([&](const Outlined_paths& drawn) {
+        const auto rounding = finest_of(drawn.curves);
         const auto seam = 4 * rounding;
         const auto finest = std::max(double{flatness}, rounding);
         Outline_tree record{.seam = static_cast<float>(seam)};
         std::ranges::for_each(std::views::indices(paths.path_count), [&](std::size_t path) {
-            std::vector<Quadratic> pieces{};
-            std::ranges::for_each(std::span{contours}.subspan(before[path], before[path + 1U] - before[path]),
-                [&](const vector_contour& contour) { pieces.append_range(closed_pieces(std::span{curves}.subspan(contour.first_curve, contour.curve_count), finest)); });
-            const Edges edges{std::move(pieces)};
+            const Edges edges{drawn.closed(drawn.path(path), finest) | std::views::join | std::ranges::to<std::vector>()};
             const Exposure exposure{.edges = edges, .rule = rule, .clearance = 0x1p-16 * seam};
             const auto kept = edges.all() | std::views::transform([&](const Quadratic& edge) { return exposure.exposed(edge); }) | std::views::join | std::ranges::to<std::vector>();
             record.leaves.append_range(kept | std::views::transform([&](const Quadratic& edge) {
                 const auto source = static_cast<std::uint32_t>(path);
                 return std::array{edge.part(0, 0.5).leaf(source), edge.part(0.5, 1).leaf(source)};
             }) | std::views::join);
-            std::ranges::for_each(areas.subspan(std::min(path, areas.size())) | std::views::take(1), [&](vector_area& area) { area = spread_of(kept); });
+            std::ranges::for_each(data::outcomes::at(areas, path), [&](vector_area& area) { area = spread_of(kept); });
         });
         return within("paths.points", record.leaves.size(), 0.0, field_tree_leaf_limit).transform([&] { return std::move(record); });
-    };
-    return traceable(paths, flatness).and_then(traced);
+    });
 }
 
 // --- [HATCHES]
@@ -507,10 +502,8 @@ struct Hatcher {
 };
 
 auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, vector_fill_rule rule) -> std::expected<Path_record, scheduling_refusal> {
-    const auto drawn = outlined(area);
-    const auto outline = drawn.contours | std::views::transform([&, flatness = finest_of(drawn.curves)](const vector_contour& contour) {
-        return closed_pieces(std::span{drawn.curves}.subspan(contour.first_curve, contour.curve_count), flatness);
-    }) | std::views::join | std::ranges::to<std::vector>();
+    const Outlined_paths drawn{area};
+    const auto outline = drawn.closed(drawn.contours, finest_of(drawn.curves)) | std::views::join | std::ranges::to<std::vector>();
     return data::outcomes::fold(std::views::enumerate(hatches), Path_record{}, [&](Path_record made, const auto& entry) {
         const auto& [index, hatch] = entry;
         const auto row = static_cast<std::uint32_t>(index + 1);

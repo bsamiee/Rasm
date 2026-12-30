@@ -58,8 +58,8 @@ auto reach_of(const imaging_spans& spans, std::uint32_t follows) -> Reach {
 }
 
 auto levels_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& frame, const Pictures& pictures) -> Resource {
-    const auto content = plane(scheduling_format_rg16_float, frame.width, frame.height);
-    const scheduling_pass pass{.function = "imaging_sort_levels", .grid = {frame.width, frame.height, 1U}, .cut = scheduling_axis_flags_all};
+    const auto content = as_role(imaging_sort_role_levels, plan.picture(scheduling_format_rg16_float));
+    constexpr scheduling_pass pass{.function = "imaging_sort_levels"};
     const auto read = [&](Resource previous) {
         return Reads{
             .resources = {pictures.scene, pictures.mask, previous, pictures.motion},
@@ -68,12 +68,13 @@ auto levels_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& f
         };
     };
     const auto steadied = [&] {
-        const auto kept = plan.kept(pair_of_levels, as_role(imaging_sort_role_levels, content));
+        const auto kept = plan.kept(pair_of_levels, content);
         plan.update(pass, kept.next, read(kept.previous), scheduling_access_written);
         return kept.next;
     };
-    const bool steady = !plan.holds(imaging_sort_role_levels) && (sort.spans.margin > 0.0F || sort.hold > 0.0F);
-    return steady ? steadied() : plan.run(pass, as_role(imaging_sort_role_levels, content), read(Resource::none));
+    const bool held = plan.holds(imaging_sort_role_levels);
+    const bool steady = sort.spans.margin > 0.0F || sort.hold > 0.0F;
+    return steady && !held ? steadied() : held || sort.motion != nullptr || plan.wants(imaging_sort_role_levels) ? plan.run(pass, content, read(Resource::none)) : Resource::none;
 }
 
 auto headings_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& frame, Resource motion) -> Resource {
@@ -81,24 +82,24 @@ auto headings_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame&
     const auto cells = [](std::uint32_t pixels) static { return (pixels + side - 1U) / side; };
     auto content = plane(scheduling_format_rgba16_float, cells(frame.width), cells(frame.height));
     content.step = side;
-    const scheduling_pass pass{.function = "imaging_sort_headings", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all};
     const auto kept = plan.kept(pair_of_headings, content);
-    plan.update(
-        pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(imaging_sort_heading_cell + 1U)}}, scheduling_access_written);
+    plan.update({.function = "imaging_sort_headings"},
+        kept.next,
+        {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(imaging_sort_heading_cell + 1U)}},
+        scheduling_access_written);
     return kept.next;
 }
 
 auto move_pixels(Plan& plan,
-    scheduling_pass pass,
+    const scheduling_resource& grid,
     const imaging_sort& sort,
     const imaging_sort_frame& frame,
     const Pictures& pictures,
     imaging_sort_path path,
     std::array<Resource, 2> found,
     std::array<Reach, 3> reach) -> void {
-    pass.function = "imaging_sort_moves";
-    pass.cut = scheduling_axis_flags_all;
-    plan.update(pass,
+    const auto weight = path == imaging_sort_path_field ? std::min(2.0F * static_cast<float>(pictures.reach.across), float{imaging_sort_walk_taps}) : 0.0F;
+    plan.update(Plan::spread_over({.function = "imaging_sort_moves", .weight = weight}, grid),
         pictures.outputs,
         {.resources = {pictures.scene, found[0], found[1], pictures.shares},
             .records = {Record{sort.spans}, Record{frame}},
@@ -111,14 +112,14 @@ auto sort_lines(Plan& plan, const imaging_sort& sort, imaging_sort_frame frame, 
     const auto along = frame.upright != 0U ? frame.height : frame.width;
     const auto breadth = frame.upright != 0U ? frame.width : frame.height;
     const auto band = std::clamp(band_texels / along, 1U, breadth);
-    std::ranges::for_each(std::views::indices((breadth - 1U) / band + 1U), [&](std::uint32_t index) {
-        frame.first = index * band;
-        const auto table = plane(scheduling_format_rgba32_float, along, std::min(band, breadth - frame.first));
+    std::ranges::for_each(std::views::indices(breadth) | std::views::stride(band), [&](std::uint32_t first) {
+        frame.first = first;
+        const auto table = plane(scheduling_format_rgba32_float, along, std::min(band, breadth - first));
         const auto keys = plan.run({.function = "imaging_sort_keys"},
             table,
             {.resources = {levels, pictures.scene, pictures.mask}, .records = {Record{sort.spans}, Record{frame}}, .reach = {pictures.reach, pictures.reach, pictures.reach}});
         const auto sorted = sorted_rows(plan, keys, keys, {.channel = 0}, table);
-        move_pixels(plan, {.grid = {along, table.extent[1], 1U}}, sort, frame, pictures, imaging_sort_path_lines, {sorted}, {pictures.reach});
+        move_pixels(plan, table, sort, frame, pictures, imaging_sort_path_lines, {sorted}, {pictures.reach});
     });
 }
 
@@ -127,8 +128,7 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
     const auto path = follows ? motion_span(*sort.motion, scheduling::includes(request.held, imaging_sort_role_motion)) : std::expected<void, scheduling_refusal>{};
     return scheduling::every(within_limits(sort, sort.spans.margin, sort.spans.angle, sort.hold, sort.interval), path).transform([&] {
         Plan plan{request, imaging_sort_role_picture};
-        const auto any = plan.picture(scheduling_format_any);
-        const auto asked = [&](imaging_sort_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
+        const auto any = plan.picture();
         const imaging_sort_frame frame{
             .origin = sort.origin,
             .width = request.width,
@@ -141,26 +141,23 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
         };
         const Pictures pictures{
             .scene = plan.required(imaging_sort_role_scene, any),
-            .mask = plan.supplied(imaging_sort_role_mask, any),
-            .shares = plan.supplied(imaging_sort_role_share, any),
+            .mask = plan.supplied(imaging_sort_role_mask),
+            .shares = plan.supplied(imaging_sort_role_share),
             .motion = follows ? plan.supplied(imaging_sort_role_motion, plane(scheduling_format_any, 0U, 0U)) : Resource::none,
-            .outputs = {asked(imaging_sort_role_moves, plan.picture(scheduling_format_rg32_float)), asked(imaging_sort_role_picture, any)},
+            .outputs = {plan.wanted(imaging_sort_role_moves, plan.picture(scheduling_format_rg32_float)), plan.wanted(imaging_sort_role_picture, any)},
             .reach = reach_of(sort.spans, frame.follows)
         };
-        const bool leveled = follows || sort.spans.margin > 0.0F || sort.hold > 0.0F || plan.wants(imaging_sort_role_levels) || plan.holds(imaging_sort_role_levels);
-        scheduling_pass pass{.grid = {request.width, request.height, 1U}};
         const auto shuffled = [&] {
-            const auto moves = plan.required(imaging_sort_role_moves, plan.picture(scheduling_format_any));
-            move_pixels(plan, pass, sort, frame, pictures, imaging_sort_path_held, {moves}, {everywhere});
+            const auto moves = plan.required(imaging_sort_role_moves, any);
+            move_pixels(plan, any, sort, frame, pictures, imaging_sort_path_held, {moves}, {everywhere});
         };
         const auto walked = [&](Resource levels) {
             const auto cells = around(static_cast<std::uint16_t>(pictures.reach.across / imaging_sort_heading_cell + 1U));
             const auto headings = headings_of(plan, sort, frame, pictures.motion);
-            pass.weight = std::min(2.0F * static_cast<float>(pictures.reach.across), float{imaging_sort_walk_taps});
-            move_pixels(plan, pass, sort, frame, pictures, imaging_sort_path_field, {levels, headings}, {pictures.reach, pictures.reach, cells});
+            move_pixels(plan, any, sort, frame, pictures, imaging_sort_path_field, {levels, headings}, {pictures.reach, pictures.reach, cells});
         };
         const auto made = [&] {
-            const auto levels = leveled ? levels_of(plan, sort, frame, pictures) : Resource::none;
+            const auto levels = levels_of(plan, sort, frame, pictures);
             follows ? walked(levels) : sort_lines(plan, sort, frame, pictures, levels);
         };
         plan.holds(imaging_sort_role_moves) ? shuffled() : made();

@@ -21,6 +21,7 @@
 #include "rhino/errors.h"
 #include "rhino/viewport/depth.h"
 #include "rhino_host/runtime.hxx"
+#include "rhino_host/top_view.hxx"
 
 namespace bench {
 
@@ -105,7 +106,7 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             const auto meshes = std::views::concat(std::views::single(ramp.get()), markers | std::views::transform(&std::unique_ptr<ON_Mesh>::get));
             const auto objects = meshes | std::views::enumerate | std::views::transform([](const auto& entry) static {
                 const auto& [index, mesh] = entry;
-                return rhino_depth_object{.geometry = mesh, .mesh_parameters = nullptr, .id = ramp_id + static_cast<std::uint32_t>(index), .reserved = 0U};
+                return rhino_depth_object{.geometry = mesh, .id = ramp_id + static_cast<std::uint32_t>(index)};
             }) | std::ranges::to<std::vector>();
             return rhino_depth_scene_create(&projection, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
         };
@@ -117,22 +118,8 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             std::vector<std::uint32_t> ids(pixels);
             const auto boundaries =
                 std::views::indices(bands + 1U) | std::views::transform([height](std::uint32_t index) { return static_cast<std::uint32_t>(std::uint64_t{height} * index / bands); });
-            const auto slices = boundaries | std::views::pairwise_transform([&](std::uint32_t top, std::uint32_t end) {
-                const auto start = std::size_t{width} * top;
-                const auto rows = end - top;
-                const auto count = std::size_t{width} * rows;
-                return rhino_depth_request{
-                    .area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
-                    .comparison = rhino_depth_comparison_nearer,
-                    .facing = rhino_depth_facing_both,
-                    .depths = std::span{depths}.subspan(start, count).data(),
-                    .ids = std::span{ids}.subspan(start, count).data(),
-                    .count = count,
-                    .cancellation = {},
-                    .workers = 1U,
-                    .bands_per_worker = 1U
-                };
-            }) | std::ranges::to<std::vector>();
+            const test::Depth_image image{.depths = depths, .ids = ids, .width = width, .workers = 1U, .bands_per_worker = 1U};
+            const auto slices = boundaries | std::views::pairwise_transform([&image](std::uint32_t top, std::uint32_t end) { return image.band(top, end - top); }) | std::ranges::to<std::vector>();
             bool rendered = true;
             const auto render_band = [&ready](const rhino_depth_request& band) { return rhino_depth_scene_sample(&ready, &band) == rhino_status_done; };
             verify(state, measure(state, [&] { return rendered = std::ranges::all_of(slices, render_band) && rendered; }), "rhino_depth_scene_sample refused a band of the scene");

@@ -200,7 +200,7 @@ typedef struct vector_view {
 
 typedef struct vector_viewing {
     const void* drawing MEANING("Block of vector_drawing_write");
-    const vector_view* views;
+    const vector_view* _Nullable views;
     size_t view_count;
     const void* _Nullable counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
                                          "that moves is counted once");

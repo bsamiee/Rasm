@@ -127,14 +127,13 @@ internal sealed class StreamCache : IDisposable {
 
     private static unsafe int First(int number, int held, Func<int, (uint Earlier, ulong Carried)> counted) {
         using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
-        return (int)((delegate* unmanaged<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)NativeMethods.Export(nameof(Planners.scheduling_first_frame)))(
+        return (int)((delegate* unmanaged[Cdecl]<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)NativeMethods.Export(nameof(Planners.scheduling_first_frame)))(
             (ulong)number, (ulong)held, &Counted, (void*)GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe uint Counted(void* context, ulong frame, ulong* carried) {
-        Func<int, (uint Earlier, ulong Carried)> counted = GCHandle<Func<int, (uint Earlier, ulong Carried)>>.FromIntPtr((nint)context).Target;
-        (uint earlier, *carried) = Try.lift(() => counted((int)frame)).Run().IfFail(static _ => (0u, 0UL));
+        (uint earlier, *carried) = Try.lift(() => GCHandle<Func<int, (uint Earlier, ulong Carried)>>.FromIntPtr((nint)context).Target((int)frame)).Run().IfFail(static _ => (0u, 0UL));
         return earlier;
     }
 

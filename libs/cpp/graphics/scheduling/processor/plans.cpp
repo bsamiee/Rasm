@@ -12,14 +12,18 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/emulation/formats.hxx"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/raster.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 
 #pragma clang assume_nonnull begin
@@ -89,36 +93,36 @@ struct Pass_storage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, std::string> {
-    const auto run_pass = [&](const emulation::Kernel& executable) -> std::expected<void, std::string> {
+auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, Failure> {
+    const auto run_pass = [&](const emulation::Kernel& executable) {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
-        const auto bind = [&](const scheduling_argument& argument) { return storage.bind(argument, held); };
-        const bool bound = std::ranges::all_of(arguments | std::views::filter(std::not_fn(named)), bind) && std::ranges::all_of(arguments | std::views::filter(named), bind);
+        const auto bind = [&](const scheduling_argument& argument) {
+            return data::outcomes::require(storage.bind(argument, held), [&] { return failure(Cause::failed, std::format("{} names a mip level or plane outside its texture", pass.function)); });
+        };
         std::ranges::for_each(borrowed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
-        const bool decided = pass.group[0] == 0U;
-        const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
-        const std::array<std::uint32_t, 3U> stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
-        bindings.group = executable.group[0] != 0U ? executable.group : decided ? lanes : stated;
-        std::ranges::copy(pass.origin, bindings.origin.begin());
+        bindings.origin = std::to_array(pass.origin);
         const auto counted = [&] {
             std::array<std::uint32_t, 3U> grid{};
             const auto source = held[pass.counted - 1U].buffer.subspan(pass.counted_offset, sizeof(grid));
             std::ranges::copy(source, std::as_writable_bytes(std::span{grid}).begin());
             return grid;
         };
-        const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
-        const bool groups = pass.unit != scheduling_unit_threads;
-        std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        return bound ? emulation::dispatch(executable, bindings, workers) : std::unexpected{std::format("{} names a mip level or plane outside its texture", pass.function)};
+        return each(std::views::concat(arguments | std::views::filter(std::not_fn(named)), arguments | std::views::filter(named)), bind).and_then([&] {
+            const std::array stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
+            const auto size = dispatch_size(pass.unit, pass.counted > 0U ? counted() : std::to_array(pass.grid), pass.group[0] != 0U ? std::optional{stated} : std::nullopt, executable);
+            bindings.grid = size.grid;
+            bindings.group = size.group;
+            return emulation::dispatch(executable, bindings, workers).transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
+        });
     };
     const auto kernel = emulation::kernel_named(pass.function);
-    return pass.draw != nullptr                              ? std::unexpected{std::format("{} draws, which needs a GPU", pass.function)}
-           : pass.chain != nullptr || pass.linked_count > 0U ? std::unexpected{std::format("{} is linked from parts, which needs a Metal compiler", pass.function)}
+    return pass.draw != nullptr                              ? failure(Cause::failed, std::format("{} draws, which needs a GPU", pass.function))
+           : pass.chain != nullptr || pass.linked_count > 0U ? failure(Cause::failed, std::format("{} is linked from parts, which needs a Metal compiler", pass.function))
            : kernel                                          ? run_pass(*kernel)
-                                                             : std::unexpected{std::format("{} is no kernel this library was built with", pass.function)};
+                                                             : failure(Cause::failed, std::format("{} is no kernel this library was built with", pass.function));
 }
 
 }
@@ -140,32 +144,30 @@ auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape {
 
 // --- [PLANS]
 
-auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers) -> std::expected<void, std::string> {
+auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers) -> std::expected<void, Failure> {
     std::deque<emulation::Raster> rasters;
     std::deque<std::vector<std::byte>> buffers;
-    std::vector<Held> held;
-    held.reserve(plan.resource_count);
     const auto resources = borrowed(plan.resources, plan.resource_count);
-    const auto place = [&](const scheduling_resource& resource) -> std::expected<void, std::string> {
-        const auto found = std::ranges::find(supplied, resource.role, &Supplied::role);
+    const auto place = [&](const scheduling_resource& resource) -> std::expected<Held, Failure> {
         const bool required = resource.source == scheduling_source_caller || resource.source == scheduling_source_previous;
         const auto claimed = [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == resource.role; };
         const bool available = resource.source == scheduling_source_next && std::ranges::none_of(resources, claimed);
-        const bool given = found != supplied.end() && (required || available);
-        const auto store = [&] {
-            const auto& placed = held.emplace_back(given ? Held{.image = found->image, .buffer = borrowed(static_cast<std::byte*>(found->buffer), resource.bytes)}
-                                                   : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
-                                                                                                      : Held{.image = &rasters.emplace_back(shape_of(resource)).image()});
-            const auto prepare = [&](const scheduling_plan& made) {
-                std::vector<Supplied> known{Supplied{.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()}};
-                known.append_range(supplied);
-                return run(made, known, workers);
-            };
-            return resource.source == scheduling_source_prepared && resource.made != nullptr ? prepare(*resource.made) : std::expected<void, std::string>{};
-        };
-        return required && !given ? std::unexpected{std::format("the plan reads role {}, which nothing supplies", resource.role)} : store();
+        const auto given = required || available ? data::outcomes::find(supplied, resource.role, &Supplied::role) : std::nullopt;
+        const auto missing = [&] { return failure(Cause::failed, std::format("the plan reads role {}, which nothing supplies", resource.role)); };
+        return data::outcomes::require(!required || given, missing).and_then([&] {
+            const auto placed = given                                              ? Held{.image = given->image, .buffer = borrowed(static_cast<std::byte*>(given->buffer), resource.bytes)}
+                                : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
+                                                                                   : Held{.image = &rasters.emplace_back(shape_of(resource)).image()};
+            const auto made = resource.source == scheduling_source_prepared ? borrowed(resource.made) : std::nullopt;
+            return each(made, [&](const scheduling_plan& nested) {
+                const Supplied output{.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()};
+                return run(nested, std::views::concat(std::views::single(output), supplied) | std::ranges::to<std::vector>(), workers);
+            }).transform([&] { return placed; });
+        });
     };
-    return each(resources, place).and_then([&] { return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); }); });
+    return data::outcomes::traverse(resources, place).and_then([&](const std::vector<Held>& held) {
+        return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); });
+    });
 }
 
 }

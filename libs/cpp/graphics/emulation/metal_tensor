@@ -1,6 +1,13 @@
 #pragma once
 
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <mdspan>
 #include <metal_stdlib>
+#include <numeric>
+#include <type_traits>
+#include <utility>
 
 namespace metal {
 
@@ -108,17 +115,17 @@ public:
             tensor<Element, Sides, Descriptor, tensor_offset, Tags...>,
             tensor<Element, Sides, Descriptor, Tags...>>;
         const auto remaining = [&](rank_type axis) { return Sides::static_extent(axis) == dynamic_extent ? get_extent(axis) - origin[axis] : index_type(Sides::static_extent(axis)); };
-        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return Slice(first + offset(origin), Sides(remaining(Axis)...), steps); }(make_index_sequence<get_rank()>{});
+        return emulation::indexed<get_rank()>([&](const auto... axis) { return Slice(first + offset(origin), Sides(remaining(axis)...), steps); });
     }
 
 private:
     static constexpr auto dimensions(const auto along) -> strides_type {
-        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return strides_type{{index_type(along(Axis))...}}; }(make_index_sequence<get_rank()>{});
+        return emulation::indexed<get_rank()>([&](const auto... axis) { return strides_type{{index_type(along(axis))...}}; });
     }
 
     template <typename Index>
     constexpr auto contains(const array<Index, get_rank()>& at) const -> bool {
-        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return ((at[Axis] >= 0 && std::cmp_less(at[Axis], get_extent(Axis))) && ...); }(make_index_sequence<get_rank()>{});
+        return emulation::indexed<get_rank()>([&](const auto... axis) { return ((at[axis] >= 0 && std::cmp_less(at[axis], get_extent(axis))) && ...); });
     }
 
     template <typename Index>

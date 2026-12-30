@@ -11,7 +11,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +29,6 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr float traced_share = 3.0F;
 constexpr float level = 0.5F;
 constexpr shading_camera_view ahead{
     .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = shading_camera_projection_rectilinear, .size = {2.0F, 2.0F}}},
@@ -47,20 +45,21 @@ auto submit(id<MTLCommandBuffer> commands) -> std::expected<double, std::string>
 }
 
 auto light_of(id<MTLCommandQueue> queue, id<MTLTexture> picture) -> std::expected<double, std::string> {
-    const auto row = picture.width * sizeof(Texel);
-    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
+    const auto region = test::metal::level_region(picture, 0U);
+    const auto row = region.size.width * sizeof(Texel);
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * region.size.height options:MTLResourceStorageModeShared];
     const id<MTLCommandBuffer> commands = [queue commandBuffer];
     const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
     const auto read = [&](id<MTLBuffer> _Nonnull destination) -> std::expected<double, std::string> {
         [encoder copyFromTexture:picture
                          sourceSlice:0U
                          sourceLevel:0U
-                        sourceOrigin:MTLOriginMake(0U, 0U, 0U)
-                          sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
+                        sourceOrigin:region.origin
+                          sourceSize:region.size
                             toBuffer:destination
                    destinationOffset:0U
               destinationBytesPerRow:row
-            destinationBytesPerImage:row * picture.height];
+            destinationBytesPerImage:destination.length];
         [encoder endEncoding];
         return submit(commands).transform([&](double) {
             const auto texels = test::metal::buffer_span<const Texel>(destination);
@@ -74,23 +73,16 @@ auto light_of(id<MTLCommandQueue> queue, id<MTLTexture> picture) -> std::expecte
 
 auto measure_view(benchmark::State& state, id<MTLDevice> device, bool interpolates) -> std::expected<bool, std::string> {
     const auto extent = extent_of(state);
-    const auto size = reconstruction_render_size(device, {.width = extent.width, .height = extent.height}, traced_share);
+    const auto size = reconstruction_render_size(device, {.width = extent.width, .height = extent.height}, 3.0F);
     const Extent traced{.width = size.width, .height = size.height};
-    const auto noisy = [&](std::uint32_t frame) {
-        std::mt19937 engine{frame};
-        std::uniform_real_distribution<float> light{0.0F, 2.0F * level};
-        return picture_of(device, traced, [&](std::uint32_t, std::uint32_t) {
-            const auto drawn = light(engine);
-            return Texel::of(drawn, drawn, drawn);
-        });
-    };
-    const auto even = [&](float red, float green, float blue) { return picture_of(device, traced, [paint = Texel::of(red, green, blue)](std::uint32_t, std::uint32_t) { return paint; }); };
+    const auto rendered = [&](std::uint32_t seed) { return picture_of(device, traced, noisy(seed, level, level)); };
+    const auto even = [&](Texel paint) { return picture_of(device, traced, [paint](std::uint32_t, std::uint32_t) { return paint; }); };
     NS_VALID_UNTIL_END_OF_SCOPE const id<MTLTexture> depth = traced.texture(device, MTLPixelFormatR32Float);
     test::metal::write_texels(depth, std::vector(traced.pixels(), level));
-    const auto output = [&] { return extent.texture(device, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
+    const auto output = [&] { return extent.texture(device, test::metal::pixel_format<decltype(Texel::lanes)>, MTLStorageModePrivate); };
     const id<MTLCommandQueue> queue = [device newCommandQueue];
-    const std::array<id<MTLTexture>, 2> colors{noisy(0U), noisy(1U)};
-    const std::array<id<MTLTexture>, 5> planes{even(0, 0, 0), even(level, level, level), even(0, 0, 1), even(1, 0, 0), output()};
+    const std::array colors{rendered(0U), rendered(1U)};
+    const std::array planes{even(gray(0)), even(gray(level)), even(Texel::of(0, 0, 1)), even(Texel::of(1, 0, 0)), output()};
     const auto& [motion, albedo, normal, roughness, enlarged] = planes;
     const id<MTLTexture> shown = interpolates ? output() : enlarged;
     const auto made = [](id<MTLTexture> texture) static { return texture != nil; };
@@ -101,19 +93,12 @@ auto measure_view(benchmark::State& state, id<MTLDevice> device, bool interpolat
     const auto draw = [&](id<MTLTexture> color, bool reset) -> std::expected<double, std::string> {
         @autoreleasepool {
             const id<MTLCommandBuffer> commands = [queue commandBuffer];
-            const reconstruction_frame frame{.color = color, .output = enlarged, .motion = motion, .depth = depth, .guides = &guides, .view = ahead, .reset = reset};
-            const auto encode = [&](const reconstruction_frame& stated) {
-                return call<reconstruction_scaler_encode>(scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr));
+            const auto encode = [&](id<MTLTexture> source, id<MTLTexture> target, const reconstruction_interval* _Nullable timing) {
+                const reconstruction_frame frame{.color = source, .output = target, .motion = motion, .depth = depth, .guides = &guides, .interval = timing, .view = ahead, .reset = reset};
+                return call<reconstruction_scaler_encode>(scaler.get(), &frame, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr));
             };
-            const auto interpolate = [&] {
-                auto between = frame;
-                between.color = enlarged;
-                between.output = shown;
-                between.interval = &interval;
-                return encode(between);
-            };
-            const auto written = commands != nil ? encode(frame) : std::expected<void, std::string>{std::unexpect, "Cannot create a reconstruction command buffer"};
-            return written.and_then([&] { return interpolates ? interpolate() : std::expected<void, std::string>{}; }).and_then([&] { return submit(commands); });
+            const auto written = commands != nil ? encode(color, enlarged, nullptr) : std::expected<void, std::string>{std::unexpect, "Cannot create a reconstruction command buffer"};
+            return written.and_then([&] { return interpolates ? encode(enlarged, shown, &interval) : std::expected<void, std::string>{}; }).and_then([&] { return submit(commands); });
         }
     };
     std::size_t drawn{};

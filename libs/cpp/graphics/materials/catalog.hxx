@@ -33,6 +33,7 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "library.h"
+#include "loss.h"
 #include "stage.h"
 
 #pragma clang assume_nonnull begin
@@ -46,6 +47,8 @@ namespace graphics::materials {
 struct Address {
     std::size_t list{};
     std::size_t offset{};
+
+    auto operator==(const Address&) const -> bool = default;
 };
 
 struct Picture_slot {
@@ -57,8 +60,7 @@ struct Picture_slot {
 };
 
 struct List_link {
-    std::size_t block;
-    std::size_t offset;
+    Address at;
     std::size_t target;
 };
 
@@ -86,6 +88,8 @@ struct Record_bytes {
 
     auto linked() -> void;
 
+    auto list(const Address& place, std::vector<std::byte> bytes = {}) -> std::size_t;
+
     auto list_at(const Address& place) const -> std::size_t;
 
     auto at(this auto& self [[clang::lifetimebound]], const Address& place) { return std::span{place.list == 0U ? self.record : self.lists[place.list - 1U]}.subspan(place.offset); }
@@ -98,8 +102,10 @@ struct Entry {
     std::string source{};
 };
 
+struct Definition;
+
 struct Node {
-    std::string stage{};
+    std::reference_wrapper<const Definition> definition;
     std::string place{};
     Record_bytes made{};
     std::optional<Record_bytes> standard{};
@@ -107,6 +113,12 @@ struct Node {
     std::vector<std::string> stated{};
     std::uint32_t before{};
     std::uint32_t second{};
+
+    auto stage() const [[clang::lifetimebound]] -> const Definition& { return definition.get(); }
+
+    auto repeats(const Node& earlier) const -> bool;
+
+    auto operator==(const Node& other) const -> bool { return before == other.before && repeats(other); }
 };
 
 struct Graph {
@@ -156,6 +168,8 @@ struct Definition {
     std::vector<const Definition* _Nullable> parts{};
     std::deque<Preset> looks{};
     std::vector<material_preset> presets{};
+    material_loss loss{material_loss_none};
+    std::string span_kernel{};
 
     auto preset(std::string_view wanted) const [[clang::lifetimebound]] -> std::optional<const material_preset&>;
 
@@ -309,11 +323,9 @@ auto joined(const std::string& path, std::string_view key) -> std::string;
 
 auto indexed(const std::string& path, std::size_t index) -> std::string;
 
-auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, const std::string& place) -> std::vector<Part>;
+auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at = {}, std::optional<const std::string&> place = {}) -> std::vector<Part>;
 
 // --- [COMPARISON]
-
-auto alike(const Node& one, const Node& other) -> bool;
 
 auto holds(const Definition& definition, const auto& wanted) -> bool {
     return std::ranges::any_of(definition.parameters, wanted) || std::ranges::any_of(definition.parts, [&](const Definition* _Nullable part) { return part != nullptr && holds(*part, wanted); });
@@ -321,10 +333,13 @@ auto holds(const Definition& definition, const auto& wanted) -> bool {
 
 // --- [LIBRARIES]
 
-auto catalog_of(const material_library& library) -> std::shared_ptr<const Catalog>;
-
-auto host_of(const material_library& library) -> std::shared_ptr<const void>;
+struct Library;
 
 }
+
+struct material_library {
+    std::shared_ptr<const graphics::materials::Catalog> catalog;
+    std::shared_ptr<const graphics::materials::Library> state;
+};
 
 #pragma clang assume_nonnull end

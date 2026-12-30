@@ -43,7 +43,7 @@ public static class Growth {
         fixed (field_branch_station* stations = rows.Span) {
             nuint count = SimulationNative.simulation_branches_grow(&scene, &tree, stations, tree.most, &refusal);
             Seq<(Vector3 Position, float Radius, uint Parent)> trunk = baseHeight > 0f ? [(Vector3.Zero, radius, 0u)] : [];
-            return count is 0 ? refusal.Refused(nameof(Tree)) : trunk + toSeq(rows.Span[..(int)count].ToArray())
+            return count is 0 ? refusal.Refused(nameof(Tree)) : trunk + LanguageExt.Seq.createRange<field_branch_station>(rows.Span[..(int)count])
                 .Map(row => (Position: row.position, Radius: row.radius, Parent: row.parent + (uint)trunk.Count)).Strict();
         }
     }

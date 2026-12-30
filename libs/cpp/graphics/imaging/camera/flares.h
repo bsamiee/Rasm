@@ -11,6 +11,7 @@
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
+#include "aperture.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
@@ -271,7 +272,10 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     return present(float3(source.point, stated(imaging_anchor_flags_foremost) ? 0.0F : source.depth), present(source.point));
 }
 
-static inline auto falloff_power(const float share, const float power) -> float { return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : metal::powr(share, power); }
+template <typename T>
+static inline auto falloff_power(const T share, const float power) -> T {
+    return metal::select(T(0.0F), power == 0.0F ? T(1.0F) : metal::powr(metal::max(share, T(0.0F)), T(power)), share > 0.0F);
+}
 
 // --- [ELEMENTS]
 
@@ -363,7 +367,7 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
     };
     const auto spikes = [&] {
         const bool stated = element.spikes > 0U;
-        const float blades = float(metal::max(3, iris.blades));
+        const float blades = float(imaging_iris_blades(iris));
         const float repeats = stated ? 0.5F * float(element.spikes) : iris.blades % 2 == 0 ? 0.5F * blades : blades;
         const float bent = stated ? 0.0F : repeats * metal::asin(metal::saturate(metal::abs(iris.roundness)) * metal::sinpi(1.0F / blades));
         const float slit = repeats * (metal::min(safe_div(view.radius, distance, M_PI_F), M_PI_F) + 0.5F * seen);
@@ -374,9 +378,7 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
     };
     const float3 left = metal::saturate(1.0F - safe_div(float3(distance), copy.size * view.pupil.channels().rgb, float3(1.0F)));
     const auto thinned = [&](const float shape) { return shape > 0.0F ? metal::powr(shape, element.sharpness) : 0.0F; };
-    const auto lit = [&] {
-        return float3(falloff_power(left.r, element.falloff), falloff_power(left.g, element.falloff), falloff_power(left.b, element.falloff)) * (thinned(rays()) + thinned(spikes()));
-    };
+    const auto lit = [&] { return falloff_power(left, element.falloff) * (thinned(rays()) + thinned(spikes())); };
     return {metal::any(left > 0.0F) ? lit() : float3(0.0F), distance / copy.size};
 }
 
@@ -439,17 +441,18 @@ template <typename Glass, typename Colors>
             return flare_opening(view, element, copy, glass);
         }
     };
+    const bool grid = element.pitch > 0.0F;
     const auto drawn = [&] {
         return fold(copies, float3(0.0F), [&](const uint index, const float3 held) {
             const float2 draw = unit_draws(int4(int(index), 0, 0, 0), field).xy;
-            const float2 cell = element.pitch > 0.0F ? float2(uint2(index % across, index / across)) - float(across / 2U) : float2(0.0F);
-            const float even = element.pitch > 0.0F ? metal::length(cell) * M_SQRT2_F / float(across) : (float(index) + 0.5F + variation * (draw.y - 0.5F)) / float(copies.count);
+            const float2 cell = grid ? float2(uint2(index % across, index / across)) - float(across / 2U) : float2(0.0F);
+            const float even = grid ? metal::length(cell) * M_SQRT2_F / float(across) : (float(index) + 0.5F + variation * (draw.y - 0.5F)) / float(copies.count);
             const float along = copies.count > 1U ? metal::saturate(even) : 0.0F;
-            const float place = element.pitch > 0.0F ? element.first : metal::mix(element.first, element.last, falloff_power(along, element.spacing));
+            const float place = grid ? element.first : metal::mix(element.first, element.last, falloff_power(along, element.spacing));
             const float scale = 1.0F - variation * draw.x;
             const float2 step = element.pitch * (rotation(turn) * cell);
             const float2 drawn_out = 0.5F * element.growth * step;
-            const float size = scale * grown * (element.pitch > 0.0F ? 1.0F : 1.0F + element.growth * along);
+            const float size = scale * grown * (grid ? 1.0F : 1.0F + element.growth * along);
             const float2 middle = place * view.lamp + float2(element.offset) + step;
             const Flare_shade shade =
                 shaded({segment_offset(view.at - middle, -drawn_out, drawn_out), middle, size * element.size, size * element.width, size * element.softness, scale, metal::copysign(1.0F, place)});

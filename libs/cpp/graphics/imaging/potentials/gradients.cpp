@@ -47,7 +47,7 @@ auto raised(const Potential& asked, Plan& plan, const scheduling_resource& resul
         height.format = scheduling_format_r32_float;
         return plan.run({.function = "imaging_poisson_raised"}, level == 0U ? result : height, {.resources = {fine, coarse}});
     };
-    return spread_levels(gather(0U, Resource::none), count, count, gather, join).front().joined;
+    return spread_levels(gather(0U, Resource::none), count, gather, join);
 }
 
 auto settled(const Potential& asked, Plan& plan, const scheduling_resource& result) -> Resource {
@@ -111,7 +111,7 @@ auto planned(const imaging_poisson_problem& problem, const scheduling_request& r
         .joints = plan.supplied(imaging_poisson_role_joints)
     };
     return asked.accepted().transform([&] {
-        plan.deliver(imaging_poisson_role_result, asked.solved(plan, plan.picture(scheduling_format_any)));
+        plan.deliver(imaging_poisson_role_result, asked.solved(plan, plan.picture()));
         return std::move(plan);
     });
 }

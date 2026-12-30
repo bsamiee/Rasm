@@ -28,6 +28,7 @@
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "displays.hxx"
+#include "passes.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -40,6 +41,7 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hxx"
 #include "rhino/threads.hxx"
+#include "rhino/views.h"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;
@@ -49,18 +51,6 @@ using data::outcomes::Overloaded;
 using data::outcomes::present;
 using data::outcomes::require;
 using data::outcomes::traverse;
-
-namespace rhino::viewport {
-
-namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr double pixels_per_inch = 96.0;
-
-}
-
-}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -112,15 +102,8 @@ auto drawable(ON_2iSize size) -> bool {
     return size.cx > 0 && size.cy > 0 && static_cast<std::uint64_t>(size.cx) * static_cast<std::uint64_t>(size.cy) <= max_pixels;
 }
 
-auto read_picture(const CRhinoDib& image, std::optional<ON_2iSize> size, const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& read)
-    -> std::expected<void, values::Rhino_error> {
-    return values::read_dib_pixels(image, std::nullopt, [&](const rhino_pixels& block) {
-        return require(!size || (block.region.width == size->cx && block.region.height == size->cy), values::Rhino_error::mismatched).and_then([&] { return read(block); });
-    });
-}
-
 auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size) -> std::expected<void, values::Rhino_error> {
-    return read_picture(image, size, [&receiver](const rhino_pixels& block) { return values::answer(receiver, block); });
+    return values::read_dib_pixels(image, [&receiver](const rhino_pixels& block) { return values::answer(receiver, block); }, size);
 }
 
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
@@ -194,11 +177,17 @@ auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
 
 namespace {
 
-auto density_of(const CRhinoDisplayPipeline& pipeline) -> double { return pipeline.DpiScale() > 0.0F ? static_cast<double>(pipeline.DpiScale()) : 1.0; }
+struct Scale {
+    static constexpr double pixels_per_inch = 96.0;
+    double density;
+    std::optional<const CRhinoPrintInfo&> print{borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo())};
+    double dpi{print.transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density)};
 
-auto dots_per_inch(const CRhinoDisplayPipeline& pipeline) -> double {
-    return borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo()).transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density_of(pipeline));
-}
+    explicit Scale(float factor)
+        : density{factor > 0.0F ? static_cast<double>(factor) : 1.0} {}
+
+    auto pixels() const -> double { return dpi / (pixels_per_inch * density); }
+};
 
 auto dots_per_page_unit(const CRhinoDisplayPipeline& pipeline) -> std::optional<double> {
     const ON_Viewport& camera = pipeline.VP();
@@ -214,24 +203,16 @@ auto dots_per_page_unit(const CRhinoDisplayPipeline& pipeline) -> std::optional<
     return detail ? detail.and_then(across) : active_viewport_of(pipeline).and_then(on_page);
 }
 
-auto dots_per_millimeter(const CRhinoDisplayPipeline& pipeline) -> double {
+auto dots_per_millimeter(const CRhinoDisplayPipeline& pipeline) -> std::optional<double> {
     const auto unit = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& document) static {
         return ON::UnitScale(document.Properties().PageUnitsAndTolerances().m_unit_system, ON::LengthUnitSystem::Millimeters);
     });
-    const auto on_page = unit.and_then([&](double millimeters) { return dots_per_page_unit(pipeline).transform([millimeters](double dots) { return dots / millimeters; }); });
-    return on_page.value_or(dots_per_inch(pipeline) * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches));
-}
-
-auto dots_per_width(const CRhinoDisplayPipeline& pipeline, std::optional<double> thickness) -> double {
-    const auto printed = [&](const CRhinoPrintInfo& print) {
-        return dots_per_inch(pipeline) * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches) * print.m_print_width_scale;
-    };
-    return borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo()).transform(printed).or_else([&thickness] { return thickness; }).value_or(dots_per_millimeter(pipeline));
+    return unit.and_then([&](double millimeters) { return dots_per_page_unit(pipeline).transform([millimeters](double dots) { return dots / millimeters; }); });
 }
 
 }
 
-auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double { return dots_per_inch(pipeline) / (pixels_per_inch * density_of(pipeline)); }
+auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double { return Scale{pipeline.DpiScale()}.pixels(); }
 
 namespace {
 
@@ -240,14 +221,18 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_
         double scale = 0.0;
         return viewport.IsThickDisplayActive(&scale) ? std::optional{scale} : std::nullopt;
     });
+    const Scale scale{pipeline.DpiScale()};
+    const double physical = scale.dpi * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches);
+    const double paper = dots_per_millimeter(pipeline).value_or(physical);
+    const double width = scale.print ? physical * scale.print->m_print_width_scale : thickness.value_or(paper);
     const auto channel = borrowed(pipeline.ChannelAttrs());
     const bool auxiliary = pipeline.InQuickDrawSurface();
     const bool overlay = channel && !channel->m_bFramebufferCleared;
     return {
         .thickness_scale = thickness.value_or(0.0),
-        .pixel_scale = pixel_scale_of(pipeline),
-        .paper_scale = dots_per_millimeter(pipeline) / density_of(pipeline),
-        .width_scale = dots_per_width(pipeline, thickness) / density_of(pipeline),
+        .pixel_scale = scale.pixels(),
+        .paper_scale = paper / scale.density,
+        .width_scale = width / scale.density,
         .print_info = nullptr,
         .device = nullptr,
         .command_queue = nullptr,
@@ -265,7 +250,7 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_
             values::Row{.encoded = rhino_frame_flags_requires_complete_draw, .decoded = pipeline.RequiresCompleteDraw()},
             values::Row{.encoded = rhino_frame_flags_auxiliary_pass, .decoded = auxiliary},
             values::Row{.encoded = rhino_frame_flags_overlay_redraw, .decoded = !auxiliary && overlay},
-            values::Row{.encoded = rhino_frame_flags_printing, .decoded = CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr},
+            values::Row{.encoded = rhino_frame_flags_printing, .decoded = scale.print.has_value()},
             values::Row{.encoded = rhino_frame_flags_view_capture, .decoded = pipeline.InViewCapture()}
         }),
         .reserved = 0U
@@ -324,10 +309,7 @@ auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std:
 }
 
 auto clip_planes_of(const CRhinoDisplayPipeline& pipeline) -> std::vector<rhino_frame_plane> {
-    const auto enabled = borrowed(pipeline.Engine())
-                             .transform([](const CRhinoDisplayEngine& engine) static { return engine.UseClipPlanes() ? engine.GetEnabledClipPlanes(nullptr) : ON_SimpleArray<ON_PlaneEquation>{}; })
-                             .value_or(ON_SimpleArray<ON_PlaneEquation>{});
-    return enabled
+    return clip_planes(pipeline)
            | std::views::transform([](const ON_PlaneEquation& plane) static { return rhino_frame_plane{.x = plane.x, .y = plane.y, .z = plane.z, .w = plane.d}; })
            | std::ranges::to<std::vector>();
 }
@@ -344,12 +326,10 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
                 return require(pipeline.CopyDepthBufferTo(drawn, true, image.inverts_depth), values::Rhino_error::declined).and_then([&] { return deliver_image(drawn, receiver); });
             },
             [&](magic_enum::enum_constant<rhino_frame_image_kind_selection>) {
-                return require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
-                    .and_then([&] { return present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
-                    .and_then([&](const CRhinoDib& map) {
-                        drawn = map;
-                        return deliver_image(drawn, receiver);
-                    });
+                return selection_map_of(pipeline).and_then([&](const CRhinoDib& map) {
+                    drawn = map;
+                    return deliver_image(drawn, receiver);
+                });
             },
             [&](magic_enum::enum_constant<rhino_frame_image_kind_mask>) {
                 const ON_2iSize size{image.width, image.height};
@@ -550,10 +530,7 @@ auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline,
     const Clipping clipping = std::invoke(next, prior);
     const auto changed = borrowed(clipping.same_planes(prior) ? nullptr : &clipping);
     std::ranges::for_each(changed, [&](const Clipping& held) {
-        frame.remember([&pipeline, prior] {
-            prior.apply(pipeline);
-            return all<values::Rhino_error>();
-        });
+        frame.remember([&pipeline, prior] { prior.apply(pipeline); });
         held.apply(pipeline);
     });
 }
@@ -574,10 +551,9 @@ auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::spa
     });
 }
 
-auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> std::expected<void, values::Rhino_error> {
+auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> void {
     std::ranges::for_each(side.kept(pipeline),
         [&](const ON_PlaneEquation& kept) { replace_clipping(frame, pipeline, [&](const Clipping& prior) { return prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()); }); });
-    return all<values::Rhino_error>();
 }
 
 auto set_clipping(CRhinoDisplayPipeline& pipeline, const CRhinoDisplayEngine& engine, bool enabled) -> std::expected<void, values::Rhino_error> {
@@ -660,7 +636,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
                     });
                 })
                 .and_then([&] { return apply_when(!path.empty(), [&] { clip_as(*frame, pipeline, path); }); })
-                .and_then([&] { return apply_when(side, [&](const Side& stated) { return keep_side(*frame, pipeline, stated); }); })
+                .and_then([&] { return apply_when(side, [&](const Side& stated) { keep_side(*frame, pipeline, stated); }); })
                 .and_then([&] {
                     return apply_when(
                         set(rhino_frame_push_flags_disables_color_write), [&] { return frame->acquire([&engine] { engine.PushColorWriting(false); }, [&engine] { engine.PopColorWriting(); }); });

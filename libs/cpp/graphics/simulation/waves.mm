@@ -6,6 +6,8 @@
 #include <cstdint>
 
 #include "bodies.hxx"
+#include "data/parameters/parameter.h"
+#include "domain.h"
 #include "domain.hxx"
 #include "fields.hxx"
 

@@ -47,12 +47,6 @@ struct Stated {
     int digits;
 };
 
-struct Kind {
-    rhino_format_kind kind;
-    auto (*writer)(const Stated& stated) -> std::function<std::optional<ON_wString>(double)>;
-    auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DOCUMENTS]
@@ -335,12 +329,24 @@ auto item_value(const Stated& stated, const ON_wString& text, const ON_ParseSett
 
 // --- [FORMATS]
 
+struct Kind {
+    rhino_format_kind kind{};
+    decltype(&length_writer) writer{};
+    decltype(&length_value) read{};
+    auto (*scale)(const rhino_format& format) -> double = [](const rhino_format&) static { return 1.0; };
+};
+
 constexpr std::array kinds{
-    Kind{.kind = rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
-    Kind{.kind = rhino_format_kind_angle, .writer = &angle_writer, .read = &angle_value},
-    Kind{.kind = rhino_format_kind_number, .writer = &number_writer, .read = &factored_value},
-    Kind{.kind = rhino_format_kind_split, .writer = &split_writer, .read = &split_value},
-    Kind{.kind = rhino_format_kind_item, .writer = &item_writer, .read = &item_value}
+    Kind{.kind = rhino_format_kind_length, .writer = length_writer, .read = length_value},
+    Kind{
+        .kind = rhino_format_kind_angle,
+        .writer = angle_writer,
+        .read = angle_value,
+        .scale = [](const rhino_format& format) static { return ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(format)); }
+    },
+    Kind{.kind = rhino_format_kind_number, .writer = number_writer, .read = factored_value, .scale = [](const rhino_format& format) static { return format.factor; }},
+    Kind{.kind = rhino_format_kind_split, .writer = split_writer, .read = split_value},
+    Kind{.kind = rhino_format_kind_item, .writer = item_writer, .read = item_value}
 };
 
 static_assert(indexed(kinds, &Kind::kind));
@@ -375,19 +381,7 @@ auto digit_of(wchar_t character) -> std::optional<int> {
     return before >= 0 ? std::optional{before % set_size} : std::nullopt;
 }
 
-auto scale_of(const rhino_format& format) -> double {
-    switch (format.kind) {
-    case rhino_format_kind_angle:
-        return ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(format));
-    case rhino_format_kind_number:
-        return format.factor;
-    case rhino_format_kind_length:
-    case rhino_format_kind_split:
-    case rhino_format_kind_item:
-        return 1.0;
-    }
-    __builtin_verbose_trap("drawing", "format kind outside rhino_format_kind");
-}
+auto scale_of(const rhino_format& format) -> double { return kinds[format.kind].scale(format); }
 
 auto format(const Rows& rows, const rhino_format& format, double value, std::optional<const CRhinoDoc&> document, ON::active_space space) -> ON_wString {
     return writer_of(stated_of(rows, format, document, space))(value);

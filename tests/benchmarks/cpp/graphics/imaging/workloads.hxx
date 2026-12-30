@@ -23,8 +23,6 @@ inline constexpr auto delivery = std::span{frames}.last(1U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto gray(float light) -> Texel { return Texel::of(light, light, light); }
-
 constexpr auto evenly(Texel paint) {
     return [paint](std::uint32_t, std::uint32_t) { return paint; };
 }
@@ -39,14 +37,20 @@ constexpr auto unchanged(Texel paint, float tolerance = 0.02F) {
     };
 }
 
+template <typename Role, std::same_as<Given>... Inputs>
+auto preserved(Plan plan, Role source, Role target, Texel paint, float tolerance = 0.02F, Inputs... inputs) -> Work {
+    return {.plan = std::move(plan), .given = {Given{.role = source, .content = evenly(paint)}, std::move(inputs)...}, .wanted = target, .expected = unchanged(paint, tolerance)};
+}
+
 inline auto shaded(std::uint32_t x, std::uint32_t y) -> Texel {
     const auto wave = [](std::uint32_t at, float period) static { return 0.5F + (0.5F * std::sin(static_cast<float>(at) / period)); };
     return Texel::of(wave(x, 97.0F), wave(y, 71.0F), wave(x + y, 131.0F));
 }
 
 inline auto varied(std::span<const Texel> texels) -> bool {
-    return std::ranges::all_of(texels, [](const Texel& texel) static { return std::ranges::all_of(texel.lanes, [](_Float16 lane) static { return std::isfinite(float{lane}); }); })
-           && std::ranges::any_of(texels, [first = texels.front().lanes](const Texel& texel) { return texel.lanes != first; });
+    const auto pixels = texels | std::views::transform(&Texel::lanes);
+    return std::ranges::all_of(pixels | std::views::join, [](_Float16 lane) static { return std::isfinite(float{lane}); })
+           && std::ranges::adjacent_find(pixels, std::ranges::not_equal_to{}) != pixels.end();
 }
 
 template <typename Role, std::same_as<Given>... Inputs>

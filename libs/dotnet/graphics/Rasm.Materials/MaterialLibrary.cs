@@ -37,7 +37,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     internal delegate (scheduling_status Status, T Value) LibraryCall<T>(material_library* library, void** error);
 
-    private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.material_interface_verify(NativeMethods.InterfaceDigest), static () => (nint)NativeMethods.material_interface_read()));
+    private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read()));
 
     private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open().RunSafe());
 
@@ -83,8 +83,8 @@ public abstract unsafe class MaterialLibrary : IDisposable {
                     })
                     select library).Bracket());
 
-    internal static nint Matched(scheduling_status status, Func<nint> read)
-        => status is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}");
+    internal static nint Matched(ulong expected, Func<ulong, scheduling_status> verify, Func<nint> read)
+        => verify(expected) is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{expected:X16}");
 
     internal static Vector3 Daylight(shading_surface_properties surface)
         => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
@@ -112,7 +112,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject));
 
-    internal Fin<T> Created<T>(LibraryCall<nint> call, object subject, Func<nint, T> create) => Called(call, subject).Map(create);
+    internal Fin<T> Created<T>(LibraryCall<nint> call, object subject, Func<nint, T> create) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject).Map(create));
 
     private static Fin<T> Answered<T>(material_interface* table, material_library* library, LibraryCall<T> call, object subject) {
         void* error = null;

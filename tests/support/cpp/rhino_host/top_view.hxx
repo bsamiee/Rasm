@@ -4,11 +4,41 @@
 #include <rhinoSdkViewport.h>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <span>
+
+#include "rhino/buffers.h"
+#include "rhino/viewport/depth.h"
 
 namespace test {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Depth_image {
+    std::span<double> depths;
+    std::span<std::uint32_t> ids;
+    std::uint32_t width;
+    std::uint32_t workers;
+    std::uint32_t bands_per_worker;
+
+    auto band(std::uint32_t top, std::uint32_t rows, rhino_cancellation cancellation = {}) const -> rhino_depth_request {
+        const auto first = std::size_t{top} * width;
+        const auto count = std::size_t{rows} * width;
+        return {
+            .area = {.y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
+            .comparison = rhino_depth_comparison_nearer,
+            .facing = rhino_depth_facing_both,
+            .depths = depths.subspan(first, count).data(),
+            .ids = ids.subspan(first, count).data(),
+            .count = count,
+            .cancellation = cancellation,
+            .workers = workers,
+            .bands_per_worker = bands_per_worker
+        };
+    }
+};
 
 struct Top_view {
     std::array<int, 2> port;

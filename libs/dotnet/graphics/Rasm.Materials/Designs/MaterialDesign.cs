@@ -83,18 +83,18 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             _document = new(() => Optional(JsonNode.Parse(Text)));
             Graph = library.Table->design_graph_read(Native);
             Seed = Graph->seed;
-            Fields = Laid(Graph->fields, (int)Graph->field_count);
-            Steps = Laid(Graph->nodes, (int)Graph->count);
+            Fields = Laid(Graph->fields, checked((int)Graph->field_count));
+            Steps = Laid(Graph->nodes, checked((int)Graph->count));
             _index = new(() => {
                 Seq<MaterialStep> all = Steps + Fields;
                 return (all.Choose(static step => step.Name.Map(name => (Key: name, Step: step))) + all.Map(static step => (Key: step.Place, Step: step)))
                     .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Step, StringComparer.Ordinal);
             });
-            Images = Seq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count))
+            Images = Seq(new ReadOnlySpan<material_image>(Graph->images, checked((int)Graph->image_count)))
                 .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u) {
-                    Page = (int)image.page, Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
+                    Page = checked((int)image.page), Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
                 }).Strict();
-            States = Seq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count))
+            States = Seq(new ReadOnlySpan<material_variant>(Graph->variants, checked((int)Graph->variant_count)))
                 .Map(static state => (MaterialLibrary.Text(state.name), MaterialRefusal.Approval(state.approved))).Strict();
         }
 
@@ -116,7 +116,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
         private MaterialRecord Record(material_node node) {
             string name = MaterialLibrary.Text(node.stage);
-            return Library.Listing.Record(name).IfNone(() => new MaterialRecord(name, name, (int)node.size));
+            return Library.Listing.Record(name).IfNone(() => new MaterialRecord(name, name, checked((int)node.size)));
         }
     }
 

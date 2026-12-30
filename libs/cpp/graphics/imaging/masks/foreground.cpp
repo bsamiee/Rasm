@@ -38,6 +38,7 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::role_mask;
 using scheduling::standing_whole;
 using scheduling::supplies;
 using scheduling::until_faded;
@@ -61,14 +62,14 @@ auto coverage(Plan& plan, const imaging_foreground& settings, Resource picture, 
     const bool lasts = share > 0.0 && settings.halvings == 0U && !plan.holds(imaging_foreground_role_previous);
     const auto found = [&] {
         const auto content = as_role(role, plan.picture(lasts || settings.halvings > 0U || !plan.wants(role) ? scheduling_format_r16_float : scheduling_format_any));
-        const auto kept = lasts ? plan.kept(role, forgetting(content, until_faded(share, half_digits)))
+        const auto kept = lasts ? plan.kept(forgetting(content, until_faded(share, half_digits)))
                                 : Kept{.previous = share > 0.0 ? plan.supplied(imaging_foreground_role_previous, standing_whole(any_size(content))) : Resource::none, .next = plan.result(content)};
-        const auto motion = kept.previous == Resource::none ? Resource::none : plan.supplied(imaging_foreground_role_motion, any_size(plan.picture(scheduling_format_any)));
+        const auto motion = kept.previous == Resource::none ? Resource::none : plan.supplied(imaging_foreground_role_motion, any_size(plan.picture()));
         const auto reach = settings.reach * shorter_side(settings);
         fit_coverage(plan, settings, reach, reaches * reach, {.picture = picture, .matte = matte, .before = kept.previous, .motion = motion}, kept.next);
         return kept.next;
     };
-    const auto held = plan.supplied(role, standing_whole(any_size(plan.picture(scheduling_format_any))));
+    const auto held = plan.supplied(role, standing_whole(any_size(plan.picture())));
     const bool fits = share > 0.0 || settings.reach > 0.0F || settings.behind != 0U || plan.wants(role);
     return held != Resource::none ? held : fits ? found() : matte;
 }
@@ -131,16 +132,17 @@ auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, 
         return downsampled(plan, change, halved(area), levels);
     };
     plan.output({.function = "imaging_foreground_compose"},
-        as_role(imaging_foreground_role_composed, plan.picture(scheduling_format_any)),
+        as_role(imaging_foreground_role_composed, plan.picture()),
         {.resources = {cutout, scene, settings.spill > 0.0F ? exchanged() : Resource::none},
             .records = {Record{settings}, Record{level}},
             .reach = {around(1U), around(1U), around(scheduling::texels(std::exp2(std::ceil(level))))}});
 }
 
 auto planned(const imaging_foreground& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const bool resumes = includes(request.held, imaging_foreground_role_front) || includes(request.held, imaging_foreground_role_back);
-    const bool coarse = includes(request.held, imaging_foreground_role_light) || includes(request.held, imaging_foreground_role_mask);
-    const bool gathers = includes(request.wanted, imaging_foreground_role_light) || includes(request.wanted, imaging_foreground_role_mask);
+    constexpr auto samples = role_mask(imaging_foreground_role_light, imaging_foreground_role_mask);
+    const bool resumes = (request.held & role_mask(imaging_foreground_role_front, imaging_foreground_role_back)) != 0U;
+    const bool coarse = (request.held & samples) != 0U;
+    const bool gathers = (request.wanted & samples) != 0U;
     return every(scheduling::sized(request, settings.halvings == 0U ? double{shading_grid_longest_side} : double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         scheduling::inside_whole(settings, request),
         motion_span(settings.motion,
@@ -156,7 +158,7 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
         settings.reach > 0.0F ? within_limits(settings, settings.tolerance, settings.subject, settings.backdrop) : std::expected<void, scheduling_refusal>{})
         .transform([&] {
             Plan plan{request, imaging_foreground_role_cutout};
-            const auto any = plan.picture(scheduling_format_any);
+            const auto any = plan.picture();
             const bool shown = plan.wants(imaging_foreground_role_cutout);
             const auto scene = plan.wants(imaging_foreground_role_composed) ? std::optional{any_size(any)} : std::nullopt;
             const auto picture = plan.required(imaging_foreground_role_picture, any);
@@ -195,7 +197,7 @@ auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reach, f
         return std::tuple{certainty, guided(plan, filter, {.picture = source.back(), .guide = source.front(), .weights = certainty}), shading_kernel_origin{.x = grid.extent[0], .y = grid.extent[1]}};
     };
     const auto [certainty, sums, extent] = reach > 0.0F ? fitted() : std::tuple{Resource::none, Resource::none, shading_kernel_origin{}};
-    plan.update({.function = "imaging_matte_coverage", .grid = {whole.extent[0], whole.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+    plan.update({.function = "imaging_matte_coverage"},
         coverage,
         {.resources = {pictures.picture, pictures.matte, certainty, sums, pictures.before, pictures.motion},
             .records = {Record{settings}, Record{kept_share(settings)}, Record{extent}},

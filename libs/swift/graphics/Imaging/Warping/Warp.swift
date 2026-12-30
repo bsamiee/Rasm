@@ -175,12 +175,10 @@ extension ImageWarp {
             }
         }
         let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
-        return Pass.Plan(size: size, writing: writing, library: .imaging, reaching: encoded.reads + pictures) { request, storage, bytes, refusal in
-            let arena = RecordArena()
-            let warp = unsafe imaging_warp(
+        return unsafe Pass.Plan(imaging_warp_plan, size: size, writing: writing, library: .imaging, reaching: encoded.reads + pictures) { arena in
+            unsafe imaging_warp(
                 sampling: encoded.sampling, moments: arena.copy(encoded.moments), bytes: encoded.moments.count, frames: arena.list(frames), frame_count: frames.count,
                 contents: arena.list(planes.map(\.content)), plane_count: planes.count, placement: placement, regions: tiles)
-            return withExtendedLifetime(arena) { withUnsafePointer(to: warp) { warp in unsafe imaging_warp_plan(warp, request, storage, bytes, refusal) } }
         }
     }
 

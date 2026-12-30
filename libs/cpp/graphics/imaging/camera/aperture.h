@@ -85,6 +85,7 @@ typedef struct imaging_iris_boundary {
 #ifdef __METAL_VERSION__
     auto apothem() const -> float { return scale / (1.0F + curvature); }
 
+    auto area() const -> float;
     auto operator()(float angle) const -> float;
     auto outline(float2 point) const -> float2;
 #endif
@@ -106,12 +107,13 @@ MEANING("Angle an edge faces, along which its light bends the farthest") static 
 
 MEANING("Distance from the middle to the edge of one blade in a direction, the largest number where it never meets it") static inline float imaging_iris_reach(
     const imaging_iris_boundary boundary, const float angle, const int32_t blade) {
-    const float turned = angle - imaging_iris_facing(boundary, blade);
+    const packed_float2 even = {0.0F, 0.0F};
+    const packed_float2 strayed = boundary.nearby > 0 ? imaging_iris_strayed(boundary.iris, blade) : even;
+    const float turned = angle - (boundary.sector * (STATIC_CAST(float, blade) + 0.5F) + boundary.phase + strayed.x);
     const float sine = boundary.curvature * SCALAR(sin)(turned);
     const float inside = 1.0F - sine * sine;
     const float met = boundary.curvature * SCALAR(cos)(turned) + SCALAR(sqrt)(inside > 0.0F ? inside : 0.0F);
-    const float out = boundary.nearby > 0 ? 1.0F + imaging_iris_strayed(boundary.iris, blade).y : 1.0F;
-    return inside >= 0.0F && met > __FLT_EPSILON__ ? out * boundary.scale / met : __FLT_MAX__;
+    return inside >= 0.0F && met > __FLT_EPSILON__ ? (1.0F + strayed.y) * boundary.scale / met : __FLT_MAX__;
 }
 
 MEANING("Distance from the middle to the rim in a direction") static inline float imaging_iris_rim(const imaging_iris_boundary boundary, const float angle) {
@@ -141,7 +143,7 @@ MEANING("Straight parts that follow the rim closely enough for waves that turn s
     const uint32_t stated = STATIC_CAST(uint32_t, imaging_iris_blades(boundary.iris));
     const uint32_t blades = stated < STATIC_CAST(uint32_t, imaging_iris_most_blades) ? stated : STATIC_CAST(uint32_t, imaging_iris_most_blades);
     const uint32_t most = STATIC_CAST(uint32_t, imaging_iris_most_blades) / blades;
-    const float needed = SCALAR(ceil)(3.14159265F * SCALAR(sqrt)(turned) / STATIC_CAST(float, blades));
+    const float needed = SCALAR(ceil)(0.5F * math_tau * SCALAR(sqrt)(turned) / STATIC_CAST(float, blades));
     const uint32_t curved = needed < STATIC_CAST(float, most) ? STATIC_CAST(uint32_t, needed > 1.0F ? needed : 1.0F) : most;
     return boundary.sector == 0.0F ? STATIC_CAST(uint32_t, imaging_iris_most_blades) : blades * (boundary.iris.roundness != 0.0F ? curved : 1U);
 }
@@ -151,9 +153,10 @@ MEANING("Corner of the rim as so many straight parts follow it, counted around f
     const uint32_t each = boundary.nearby > 0 ? count / STATIC_CAST(uint32_t, imaging_iris_blades(boundary.iris)) : 1U;
     const uint32_t parts = each > 1U ? each : 1U;
     const int32_t blade = STATIC_CAST(int32_t, at / parts);
-    const float along = STATIC_CAST(float, at % parts) / STATIC_CAST(float, parts);
+    const uint32_t step = at % parts;
     const float first = boundary.nearby > 0 ? imaging_iris_meeting(boundary, blade) : 0.0F;
-    const float angle = boundary.nearby > 0 ? first + along * (imaging_iris_meeting(boundary, blade + 1) - first) : boundary.phase + 6.28318531F * STATIC_CAST(float, at) / STATIC_CAST(float, count);
+    const float angle = boundary.nearby > 0 ? (step > 0U ? first + STATIC_CAST(float, step) / STATIC_CAST(float, parts) * (imaging_iris_meeting(boundary, blade + 1) - first) : first)
+                                            : boundary.phase + math_tau * STATIC_CAST(float, at) / STATIC_CAST(float, count);
     const float rim = boundary.nearby > 0 ? imaging_iris_reach(boundary, angle, blade) : imaging_iris_rim(boundary, angle);
     const packed_float2 corner = {rim * SCALAR(cos)(angle) / boundary.iris.squeeze, rim * SCALAR(sin)(angle)};
     return corner;
@@ -178,7 +181,7 @@ MEANING("Blades on each side of a direction whose edges can still lie nearer tha
 }
 
 MEANING("The rim of an opening, ready to be measured in any direction") static inline imaging_iris_boundary imaging_iris_bounds(const imaging_iris iris) {
-    const float half_turn = 3.14159265F / STATIC_CAST(float, imaging_iris_blades(iris));
+    const float half_turn = 0.5F * math_tau / STATIC_CAST(float, imaging_iris_blades(iris));
     const bool round = iris.roundness >= 1.0F;
     const bool uneven = !round && (iris.skew > 0.0F || iris.play > 0.0F);
     const float roundness = iris.roundness > -1.0F ? iris.roundness : -1.0F;
@@ -187,7 +190,7 @@ MEANING("The rim of an opening, ready to be measured in any direction") static i
     const float root = SCALAR(sqrt)(1.0F - chord * chord);
     const float curvature = roundness > 0.0F ? (1.0F - roundness) * (1.0F + roundness) / (root + roundness * apothem) : root - roundness * apothem;
     const float sector = 2.0F * half_turn;
-    const float period = uneven ? 6.28318531F : sector;
+    const float period = uneven ? math_tau : sector;
     const imaging_iris_boundary boundary = {
         .iris = iris,
         .sector = round ? 0.0F : sector,
@@ -211,23 +214,24 @@ inline auto imaging_iris_boundary::outline(const float2 point) const -> float2 {
     return float2(safe_div(metal::length(point), rim), rim);
 }
 
-static inline auto iris_circular(const imaging_iris iris) -> bool { return iris.roundness >= 1.0F; }
+inline auto imaging_iris_boundary::area() const -> float {
+    const auto uneven = [&] {
+        const float half_sector = 0.5F * sector;
+        const float squared = fold(Steps<2U * uint(imaging_iris_most_blades)>(2U * uint(imaging_iris_blades(iris))), 0.0F, [&](const uint part, const float held) {
+            const float2 angles = phase + half_sector * (float(part) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
+            return held + metal::length_squared(float2((*this)(angles.x), (*this)(angles.y)));
+        });
+        return 0.25F * half_sector * squared;
+    };
+    const float obstruction = metal::saturate(iris.obstruction);
+    return (nearby > 0 ? uneven() : M_PI_F) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
+}
 
 // --- [AREAS]
 
 MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(const imaging_iris iris)
     -> float {
-    const imaging_iris_boundary boundary = imaging_iris_bounds(iris);
-    const auto uneven = [&] {
-        const float half_sector = 0.5F * boundary.sector;
-        const float squared = fold(Steps<2U * uint(imaging_iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint part, const float held) {
-            const float2 angles = boundary.phase + half_sector * (float(part) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
-            return held + metal::length_squared(float2(boundary(angles.x), boundary(angles.y)));
-        });
-        return 0.25F * half_sector * squared;
-    };
-    const float obstruction = metal::saturate(iris.obstruction);
-    return (boundary.nearby > 0 ? uneven() : M_PI_F) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
+    return imaging_iris_bounds(iris).area();
 }
 
 static inline auto iris_point(const imaging_iris iris, const float2 square) -> float2 {

@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -14,6 +15,7 @@
 
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
+#include "metal/bindings.hxx"
 #include "metal/compute.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"

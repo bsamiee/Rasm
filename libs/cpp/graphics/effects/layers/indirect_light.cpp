@@ -112,7 +112,7 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
                 .records = {settings},
                 .reach = {around(static_cast<std::uint16_t>(2U * held.spacing))}});
         plan.output({.function = "effect_indirect_light_join"},
-            as_role(effect_indirect_light_role_picture, plan.picture(scheduling_format_any)),
+            as_role(effect_indirect_light_role_picture, plan.picture()),
             {.resources = {scene, arriving, walls}, .records = {settings}, .reach = {Reach{}}});
         return plan;
     });

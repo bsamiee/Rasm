@@ -53,6 +53,8 @@ public sealed unsafe class RowReceiver<T> : IDisposable {
             int length = checked((int)count);
             _acquired = geometry is null ? [] : new GeometryBase?[length];
             return _read(rows, length, index => {
+                if (geometry is null)
+                    return Fault.Of(RhinoReason.Missing, _subject, index);
                 nint address = geometry[index];
                 geometry[index] = 0;
                 GeometryBase? adopted = Native.AdoptedGeometry(address);
@@ -263,6 +265,12 @@ public static unsafe class Native {
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
 
+    internal static IO<Seq<T>> SessionRows<TRow, T>(object subject, Func<TRow, T> read, RowsEntry<rhino_session> entry) where TRow : unmanaged
+        => IO.lift(() => Session.Native.Bind(session => {
+            using RowReceiver<Seq<T>> rows = RowReceiver.Of(subject, read);
+            return rows.Take(session.Invoke<byte>(subject, (native, _) => entry(native, rows.Rows)));
+        })).OnMainThread;
+
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
             IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => {
@@ -287,11 +295,15 @@ public static unsafe class Native {
     // --- [CALLBACKS]
 
     public static rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rhino_status>> on, [CallerMemberName] string member = "") where TContext : class
-        => Try.lift(() => GCHandle<object>.FromIntPtr((nint)context).Target is TContext held ? on(held) : Fault.Of(RhinoReason.Mismatched, typeof(TContext))).Run()
-            .IfFail(error => Session.Failed(error, member).Return(rhino_status.declined));
+        => Try.lift(() => context is not null && GCHandle<object>.FromIntPtr((nint)context).Target is TContext held
+                ? on(held) : Fault.Of(RhinoReason.Mismatched, typeof(TContext))).Run()
+            .IfFail(error => Report(error, member).Return(rhino_status.declined));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    public static void Released(void* context) => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
+    public static void Released(void* context)
+        => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Report(error, nameof(Released))));
+
+    private static Unit Report(Error error, string member) => ignore(Try.lift(() => Session.Failed(error, member)).Run());
 
     private static Unit Freed(GCHandle<object> context) {
         using GCHandle<object> held = context;
@@ -319,5 +331,5 @@ public static unsafe class RowReceiver {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     internal static rhino_status Received(void* context, void* rows, nuint count, ON_Geometry** geometry)
-        => GCHandle<Delivery>.FromIntPtr((nint)context).Target?.Invoke(rows, count, (nint*)geometry) ?? rhino_status.invalid;
+        => context is null ? rhino_status.invalid : Try.lift(() => GCHandle<Delivery>.FromIntPtr((nint)context).Target?.Invoke(rows, count, (nint*)geometry) ?? rhino_status.invalid).Run().IfFail(rhino_status.failed);
 }

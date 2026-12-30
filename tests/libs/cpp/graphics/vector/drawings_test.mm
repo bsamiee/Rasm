@@ -23,12 +23,13 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
-#include "graphics/vector/drawing.hxx"
+#include "graphics/vector/canvas.hxx"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
 #include "metal/buffer.hxx"
+#include "metal/drawing.hxx"
 #include "testing/tolerance.hxx"
 
 namespace {
@@ -36,10 +37,8 @@ namespace {
 using Catch::Matchers::RangeEquals;
 using test::Tolerance;
 using test::vector::Canvas;
-using test::vector::cubic_at;
 using test::vector::Drawing;
 using test::vector::Outline;
-using test::vector::rendered;
 using test::vector::unmoved;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -66,6 +65,11 @@ struct Bounded {
 
 constexpr auto overlap = [](float pixel, float start, float end) static { return std::max(0.0F, std::min(pixel + 1, end) - std::max(pixel, start)); };
 
+auto cubic_at(const std::array<simd_double2, 4>& controls, double t) -> simd_double2 {
+    const double left = 1 - t;
+    return left * left * left * controls[0] + 3 * left * left * t * controls[1] + 3 * left * t * t * controls[2] + t * t * t * controls[3];
+}
+
 auto traced(const std::array<simd_double2, 4>& controls) -> std::vector<simd_double2> {
     constexpr int steps = 384;
     return std::views::indices(steps + 1) | std::views::transform([&](int step) { return cubic_at(controls, static_cast<double>(step) / steps); }) | std::ranges::to<std::vector>();
@@ -87,6 +91,20 @@ auto from_segment(simd_double2 at, simd_double2 start, simd_double2 end) -> doub
     return simd_distance(at, start + std::clamp(simd_dot(at - start, along) / simd_length_squared(along), 0.0, 1.0) * along);
 }
 
+template <auto Output = &vector_results::color>
+auto rendered(const Drawing& drawing) {
+    @autoreleasepool {
+        const auto& [width, height] = drawing.view.extent;
+        const Canvas canvas{width, height};
+        const auto picture = canvas.prepared(drawing);
+        const auto target = canvas.target();
+        vector_results results{};
+        results.*Output = target;
+        Canvas::draw(*picture, results);
+        return test::metal::texels(target);
+    }
+}
+
 template <int Side = 32>
 auto share_of(simd_double2 corner, const auto& inside) -> double {
     const auto inked = std::ranges::count_if(std::views::indices(Side * Side), [&](int sample) {
@@ -100,10 +118,7 @@ template <int Side = 32>
 auto check_alpha(const Drawing& drawing, const auto& inside, Tolerance tolerance = sampled) -> void {
     const auto& [width, height] = drawing.view.extent;
     const auto alpha = rendered(drawing) | std::views::elements<3>;
-    const auto expected = std::views::indices(std::size_t{width} * height) | std::views::transform([&](std::size_t pixel) {
-        const auto row = pixel / width;
-        return share_of<Side>(simd_double2{static_cast<double>(pixel % width), static_cast<double>(row)}, inside);
-    });
+    const auto expected = test::metal::sampled(width, height, [&](std::uint32_t x, std::uint32_t y) { return share_of<Side>(simd_double2{static_cast<double>(x), static_cast<double>(y)}, inside); });
     CHECK_THAT(alpha, RangeEquals(expected, tolerance));
 }
 
@@ -144,7 +159,7 @@ auto bounded_drawings() -> std::vector<Bounded> {
     const simd_double2 across{std::cos(0.42), std::sin(0.42)};
     const simd_double2 down{-across.y, across.x};
     const auto boxes = [](Drawing& drawing) static {
-        const auto ink = drawing.solid(1, 1, 1, 0.5F);
+        const auto ink = drawing.solid({1, 1, 1, 0.5F});
         drawing.group({.clip = drawing.path(Outline::rectangle(8, 6, 32, 34))}, [&] {
             drawing.draw(Outline::rectangle(2, 10, 14, 20), ink);
             drawing.draw(Outline::rectangle(16, 10, 36, 20), ink);
@@ -182,8 +197,8 @@ TEST_CASE("Fill and stroke share the exact area their edges cut from a pixel", "
     CAPTURE(width, edge);
     Drawing drawing{13U, 16U, simd_float4{0, 0, 1, 0.25F}};
     const auto box = drawing.path(Outline::rectangle(static_cast<double>(edge), 4, 8, 8));
-    drawing.draw(box, drawing.solid(1, 0, 0, 0.5F));
-    drawing.stroke(box, drawing.solid(0, 1, 0, 0.5F), {.width = width, .miter_limit = 4});
+    drawing.draw(box, drawing.solid({1, 0, 0, 0.5F}));
+    drawing.stroke(box, drawing.solid({0, 1, 0, 0.5F}), {.width = width, .miter_limit = 4});
     const auto pixels = rendered(drawing);
     std::ranges::for_each(std::views::indices(6UZ), [&](std::size_t column) {
         const auto left = static_cast<float>(column);
@@ -210,7 +225,7 @@ TEST_CASE("A path drawn over itself is covered once, level runs included", "[nat
     Drawing drawing{32U, 16U};
     drawing.stroke(Outline::line(bend) + Outline::line(bend), drawing.solid(), {.width = 2.2F, .start = {.cap = vector_cap_round}, .end = {.cap = vector_cap_round}, .join = vector_join_round});
     check_alpha(drawing, [&](simd_double2 at) {
-        return std::ranges::any_of(bend | std::views::adjacent_transform<2>([at](simd_double2 start, simd_double2 end) { return from_segment(at, start, end) <= 1.1; }), std::identity{});
+        return std::ranges::contains(bend | std::views::adjacent_transform<2>([at](simd_double2 start, simd_double2 end) { return from_segment(at, start, end) <= 1.1; }), true);
     });
 }
 
@@ -308,8 +323,7 @@ TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of gro
             [&] {
                 std::ranges::for_each(elements, [&](const Element& element) {
                     const auto [box, tone, opacity] = element;
-                    const auto color = simd_float(tone);
-                    drawing.draw(Outline::rectangle(box.x, box.y, box.z, box.w), drawing.solid(color.x, color.y, color.z, static_cast<float>(opacity)), shading_blend_mode_multiply);
+                    drawing.draw(Outline::rectangle(box.x, box.y, box.z, box.w), drawing.solid(simd_make_float4(simd_float(tone), static_cast<float>(opacity))), shading_blend_mode_multiply);
                 });
             })
         .opacity = static_cast<float>(group_opacity);
@@ -348,7 +362,7 @@ TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[
     drawing.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb};
     const auto sheet = drawing.path(Outline::rectangle(0, 0, 16, 16));
     drawing.group({.clip = vector_none, .mask_source = source, .mask_count = 1U, .mask_weights = weights}, [&] {
-        drawing.draw(sheet, drawing.solid(static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), 0.5F));
+        drawing.draw(sheet, drawing.solid(simd_make_float4(simd_float(color), 0.5F)));
         drawing.draw(sheet, drawing.solid());
     });
     check_colors(drawing, [=](float, float) { return std::array{expected, expected, expected, expected}; }, Tolerance{.absolute = 1e-4});
@@ -360,10 +374,10 @@ TEST_CASE("Masks multiply their opacity over the area all shapes share", "[nativ
     Drawing drawing{12U, 8U, simd_float4{0, 0, 1, 0.25F}};
     drawing.group({.clip = vector_none, .mask_count = 3U}, [&] {
         drawing.group({.clip = vector_none, .mask_count = 1U}, [&] {
-            drawing.draw(Outline::rectangle(0, 1.25, 12, 4), drawing.solid(1, 1, 1, 0.5F));
-            drawing.draw(Outline::rectangle(2.25, 0, 6, 8), drawing.solid(1, 1, 1, opacity));
+            drawing.draw(Outline::rectangle(0, 1.25, 12, 4), drawing.solid({1, 1, 1, 0.5F}));
+            drawing.draw(Outline::rectangle(2.25, 0, 6, 8), drawing.solid({1, 1, 1, opacity}));
         });
-        drawing.draw(Outline::rectangle(0, 0, 12, 8), drawing.solid(1, 0, 0, 0.5F));
+        drawing.draw(Outline::rectangle(0, 0, 12, 8), drawing.solid({1, 0, 0, 0.5F}));
     });
     check_colors(
         drawing,
@@ -392,10 +406,10 @@ TEST_CASE("Shapes show nothing in tiles their mask surrounds without reaching", 
 
 TEST_CASE("Strokes stay above an opaque layer in tiles their fill leaves empty", "[native][gpu][vector]") {
     Drawing drawing{40U, 24U};
-    drawing.draw(Outline::rectangle(0, 0, 40, 24), drawing.solid(0, 0, 1));
+    drawing.draw(Outline::rectangle(0, 0, 40, 24), drawing.solid({0, 0, 1, 1}));
     const auto box = drawing.path(Outline::rectangle(16, 8, 8, 8));
-    drawing.draw(box, drawing.solid(1, 0, 0));
-    drawing.stroke(box, drawing.solid(0, 1, 0), {.width = 4, .miter_limit = 4});
+    drawing.draw(box, drawing.solid({1, 0, 0, 1}));
+    drawing.stroke(box, drawing.solid({0, 1, 0, 1}), {.width = 4, .miter_limit = 4});
     check_colors(drawing, [](float x, float y) static {
         const auto within = [=](float margin) { return x >= 16 - margin && x < 24 + margin && y >= 8 - margin && y < 16 + margin; };
         return within(-2) ? std::array<float, 4>{1, 0, 0, 1} : within(2) ? std::array<float, 4>{0, 1, 0, 1} : std::array<float, 4>{0, 0, 1, 1};
@@ -412,7 +426,8 @@ TEST_CASE("Painter order holds past the shapes of one group, the steps of one di
     Drawing drawing{45U, 29U, simd_float4{0, 0, 0, 1}};
     std::ranges::for_each(std::views::indices(layers), [&](std::uint32_t layer) {
         const auto at = simd_double(corner(layer));
-        drawing.draw(Outline::rectangle(at.x, at.y, 32, 24), drawing.solid(level(layer), level(layer), level(layer), opacity(layer)));
+        const auto grey = level(layer);
+        drawing.draw(Outline::rectangle(at.x, at.y, 32, 24), drawing.solid({grey, grey, grey, opacity(layer)}));
     });
     check_colors(
         drawing,
@@ -429,7 +444,7 @@ TEST_CASE("Painter order holds past the shapes of one group, the steps of one di
 
 TEST_CASE("Dissolve shows whole ink or the untouched page, at the rate of its opacity", "[native][gpu][vector]") {
     Drawing drawing{64U, 64U, simd_float4{0, 0, 1, 1}};
-    drawing.draw(Outline::rectangle(0, 0, 64, 64), drawing.solid(1, 0, 0, 0.25F), shading_blend_mode_dissolve);
+    drawing.draw(Outline::rectangle(0, 0, 64, 64), drawing.solid({1, 0, 0, 0.25F}), shading_blend_mode_dissolve);
     const auto pixels = rendered(drawing);
     const auto marked = std::ranges::count(pixels, std::array<float, 4>{1, 0, 0, 1});
     CHECK(marked + std::ranges::count(pixels, std::array<float, 4>{0, 0, 1, 1}) == std::ssize(pixels));
@@ -453,7 +468,7 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
             .across = shading_texture_wrap_clamp,
             .kind = vector_paint_kind_radial});
     drawing.stops = {{.color = {0, 0, 0, 1}, .position = 0}, {.color = {1, 1, 1, 1}, .position = 1}};
-    Canvas::each_pixel(rendered(drawing), drawing.view.extent[0], [&](std::uint32_t x, std::uint32_t y, const auto& pixel) {
+    test::metal::each_texel(rendered(drawing), drawing.view.extent[0], [&](std::uint32_t x, std::uint32_t y, const auto& pixel) {
         const simd_double2 at = (simd_double2{static_cast<double>(x), static_cast<double>(y)} + 0.5) * unit - 1.25;
         const auto beside = [&](double t) { return std::abs(simd_distance(at, focus * (1 - t)) - (least + t * growth)) < unit; };
         const double square = simd_length_squared(focus) - growth * growth;
@@ -510,15 +525,14 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
     const auto pixels = rendered(drawing);
     const auto& mesh = drawing.mesh;
     const auto surface = [&](double u, double v) {
-        const auto edge = [&](std::size_t from, std::size_t to) {
-            return cubic_at(std::array{simd_double(mesh[from].position), simd_double(mesh[from].trailing), simd_double(mesh[to].leading), simd_double(mesh[to].position)}, u);
+        const auto boundary = [&](std::size_t from, std::size_t to, auto first, auto last, double t) {
+            return cubic_at({simd_double(mesh[from].position), simd_double(mesh[from].*first), simd_double(mesh[to].*last), simd_double(mesh[to].position)}, t);
         };
-        const auto side = [&](std::size_t from, std::size_t to) {
-            return cubic_at(std::array{simd_double(mesh[from].position), simd_double(mesh[from].bottom), simd_double(mesh[to].top), simd_double(mesh[to].position)}, v);
-        };
+        const auto edge = [&](std::size_t from) { return boundary(from, from + 1U, &vector_mesh_point::trailing, &vector_mesh_point::leading, u); };
+        const auto side = [&](std::size_t from) { return boundary(from, from + 2U, &vector_mesh_point::bottom, &vector_mesh_point::top, v); };
         const auto flat = simd_mix(
             simd_mix(simd_double(corners[0]), simd_double(corners[1]), simd_double2{u, u}), simd_mix(simd_double(corners[2]), simd_double(corners[3]), simd_double2{u, u}), simd_double2{v, v});
-        return edge(0, 1) * (1 - v) + edge(2, 3) * v + side(0, 2) * (1 - u) + side(1, 3) * u - flat;
+        return edge(0) * (1 - v) + edge(2) * v + side(0) * (1 - u) + side(1) * u - flat;
     };
     std::ranges::for_each(std::views::indices(256), [&](int at) {
         const int x = 8 + at % 16;
@@ -539,7 +553,7 @@ TEST_CASE("Distance, direction and coverage are those of the outline all nodes l
     Drawing drawing{side, side};
     draw(drawing);
     drawing.view.spread = static_cast<float>(reach);
-    Canvas::each_pixel(rendered<&vector_results::distance>(drawing), side, [&](std::uint32_t x, std::uint32_t y, const auto& pixel) {
+    test::metal::each_texel(rendered<&vector_results::distance>(drawing), side, [&](std::uint32_t x, std::uint32_t y, const auto& pixel) {
         const simd_double2 corner{static_cast<double>(x), static_cast<double>(y)};
         const auto [away, right, down, covered] = pixel;
         const simd_double4 found = simd_double(simd_float4{away, right, down, covered});

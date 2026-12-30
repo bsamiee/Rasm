@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 public import Denoising
@@ -34,15 +33,18 @@ internal import Synchronization
     }
 
     public let queue: any MTLCommandQueue
+    private let binary: NativeLibrary
     private let interface: denoising_interface
     private let filter: denoising_filter
     private let schedule: FrameSchedule
     private let worker = DispatchQueue(label: String(reflecting: Denoiser.self), qos: .userInitiated)
 
     public init(queue: any MTLCommandQueue, library: URL? = nil, limit: Duration = .seconds(20)) throws(RenderingError) {
-        let interface = try denoising_interface.loaded(from: library)
+        let (binary, interface) = try denoising_interface.loaded(from: library)
+        defer { withExtendedLifetime(binary) {} }
         unsafe filter = try RenderingError.made(.denoiser) { made throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe interface.filter_create(queue, made, error) } }
         self.queue = queue
+        self.binary = binary
         self.interface = interface
         schedule = FrameSchedule(depth: 1, limit: limit)
     }
@@ -54,7 +56,7 @@ internal import Synchronization
         }
     }
 
-    deinit { unsafe interface.filter_destroy(filter) }
+    deinit { withExtendedLifetime((binary, queue)) { unsafe interface.filter_destroy(filter) } }
 
     @concurrent public func denoise(_ request: Request, after producers: [GPUSubmission] = [], progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
         try await GPUSubmission.awaitSuccess(of: producers)
@@ -70,6 +72,7 @@ internal import Synchronization
 
     @concurrent public func reach(guides: denoising_guides = .noisy) async throws(RenderingError) -> denoising_reach {
         try await schedule.run(on: worker) { [self] () throws(RenderingError) in
+            defer { withExtendedLifetime(self) {} }
             var reach = denoising_reach()
             try unsafe RenderingError.settling { error in unsafe interface.filter_reach_read(filter, guides, &reach, error) }
             return reach
@@ -99,35 +102,29 @@ internal import Synchronization
 
 extension denoising_interface {
     private static let name = "librasm-denoising.dylib"
-    private static let found = Mutex<Self?>(nil)
+    private static let found = Mutex<(library: NativeLibrary, table: Self)?>(nil)
 
-    fileprivate static func loaded(from library: URL?) throws(RenderingError) -> Self {
+    fileprivate static func loaded(from library: URL?) throws(RenderingError) -> (library: NativeLibrary, table: Self) {
         switch library {
         case let library?: try opened([library.path(percentEncoded: false)])
         case nil:
             try found.withLock { held throws(RenderingError) in
-                let folders = [Bundle.main.privateFrameworksURL, Bundle.main.executableURL?.deletingLastPathComponent()].compactMap(\.self)
-                let beside = folders.map { folder in Optional(folder.appending(component: name).path(percentEncoded: false)) }
-                let table: Self =
-                    switch held {
-                    case let table?: table
-                    case nil: try opened([nil, "@rpath/\(name)", name] + beside)
-                    }
-                held = table
-                return table
+                switch held {
+                case let loaded?: return loaded
+                case nil:
+                    let folders = [Bundle.main.privateFrameworksURL, Bundle.main.executableURL?.deletingLastPathComponent()].compactMap(\.self)
+                    let beside = folders.map { folder in Optional(folder.appending(component: name).path(percentEncoded: false)) }
+                    let loaded = try opened([nil, "@rpath/\(name)", name] + beside)
+                    held = loaded
+                    return loaded
+                }
             }
         }
     }
 
-    private static func opened(_ paths: [String?]) throws(RenderingError) -> Self {
-        let table = paths.firstNonNil { path in
-            unsafe NativeLibrary.resolve("denoising_interface_verify", as: denoising_interface_verifier.self, in: path, keepLoaded: true).flatMap { resolved in
-                unsafe resolved.function(interfaceDigestForDenoising) == .done ? resolved.library.function("denoising_interface_read", as: denoising_interface_reader.self)?().pointee : nil
-            }
-        }
-        return switch table {
-        case let table?: table
-        case nil: throw .unavailable(.denoiser)
-        }
+    private static func opened(_ paths: [String?]) throws(RenderingError) -> (library: NativeLibrary, table: Self) {
+        try unsafe NativeLibrary.interface(
+            "denoising", for: .denoiser, in: paths, verifier: denoising_interface_verifier.self, reader: denoising_interface_reader.self, verify: { $0(interfaceDigestForDenoising) },
+            read: { unsafe $0().pointee })
     }
 }

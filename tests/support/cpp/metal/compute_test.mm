@@ -145,8 +145,10 @@ TEST_CASE("Slices and depth planes keep their own texels, and a read under anoth
         CAPTURE(volume);
         const auto harness = checked(Compute_harness::open());
         constexpr NSUInteger planes = 2U;
-        const auto texels = std::views::iota(1U, 13U) | std::views::transform([](std::uint32_t at) static { return at * 0x01020304U; }) | std::ranges::to<std::vector>();
         const auto extent = MTLSizeMake(3U, 2U, volume ? planes : 1U);
+        const auto count = extent.width * extent.height;
+        const auto texels =
+            std::views::indices(count * planes) | std::views::transform([](NSUInteger at) static { return static_cast<std::uint32_t>(at + 1U) * 0x01020304U; }) | std::ranges::to<std::vector>();
         const auto bytes = std::as_bytes(std::span{texels});
         const Texture_layout layout{.slices = volume ? std::nullopt : std::optional{planes}, .volume = volume};
         const auto made = checked(harness.texture(extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, bytes, layout));
@@ -154,7 +156,7 @@ TEST_CASE("Slices and depth planes keep their own texels, and a read under anoth
             CAPTURE(plane);
             const auto region = MTLRegionMake3D(0U, 0U, volume ? plane : 0U, extent.width, extent.height, 1U);
             const auto slice = volume ? std::nullopt : std::optional{plane};
-            CHECK_THAT(checked(harness.read_texture<std::uint32_t>(made, region, 0U, slice)), Catch::Matchers::RangeEquals(std::span{texels}.subspan(plane * 6U, 6U)));
+            CHECK_THAT(checked(harness.read_texture<std::uint32_t>(made, region, 0U, slice)), Catch::Matchers::RangeEquals(std::span{texels}.subspan(plane * count, count)));
             CHECK_FALSE(harness.read_texture<float>(made, region, 0U, slice).has_value());
         });
         CHECK_FALSE(harness.texture(extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, bytes.first(bytes.size() - sizeof(std::uint32_t)), layout).has_value());
@@ -170,23 +172,14 @@ TEST_CASE("Depth-tested rendering feeds compute", "[gpu]") {
         const auto harness = checked(Compute_harness::open());
         const auto extent = MTLSizeMake(3U, 2U, 1U);
         const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead));
-        MTLTextureDescriptor* const buried = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:extent.width height:extent.height mipmapped:NO];
-        buried.storageMode = MTLStorageModePrivate;
-        buried.usage = MTLTextureUsageRenderTarget;
-        const id<MTLTexture> depth = [harness.device() newTextureWithDescriptor:buried];
-        REQUIRE(depth != nil);
+        const auto depth = checked(harness.texture(extent, MTLPixelFormatDepth32Float, MTLTextureUsageRenderTarget));
         const auto draw = [&](MTLCompareFunction comparison, BOOL writes, std::array<float, 4> color, MTLColorWriteMask mask = MTLColorWriteMaskAll) {
-            MTLDepthStencilDescriptor* const descriptor = [MTLDepthStencilDescriptor new];
-            descriptor.depthCompareFunction = comparison;
-            descriptor.depthWriteEnabled = writes;
-            const id<MTLDepthStencilState> state = [harness.device() newDepthStencilStateWithDescriptor:descriptor];
-            REQUIRE(state != nil);
             return Render_draw{
                 .vertex_entry = "covering_vertex",
                 .fragment_entry = "solid_fragment",
                 .fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(color))}},
                 .targets = {{.write_mask = mask}},
-                .depth_stencil_state = state
+                .depth_stencil_state = checked(harness.depth_state(comparison, writes))
             };
         };
         const Render_pass render{

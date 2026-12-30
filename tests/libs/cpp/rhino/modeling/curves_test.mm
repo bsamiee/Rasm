@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "geometry.hxx"
+#include "rhino/errors.h"
 #include "rhino/modeling/curves.h"
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
@@ -32,17 +33,13 @@ struct Offset_path {
     ON_NurbsCurve path;
 
     explicit Offset_path(const ON_Plane& plane)
-        : surface{plane} {
-        REQUIRE(surface.SetExtents(0, ON_Interval{0.0, 4.0}, true));
-        REQUIRE(surface.SetExtents(1, ON_Interval{0.0, 10.0}, true));
+        : surface{test::sheet(plane)} {
         const ON_Line line{surface.PointAt(2.0, 2.0), surface.PointAt(2.0, 8.0)};
         REQUIRE(ON_LineCurve{line, 0.0, 1.0}.GetNurbForm(path) != 0);
     }
 
     auto offset(std::span<const rhino_height> heights) const -> rhino_curve_offset {
-        return {
-            .surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance, .max_control_points = 0U, .max_refinements = 10U, .reserved = 0U, .cancellation = {}
-        };
+        return {.surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance, .max_refinements = 10U};
     }
 };
 
@@ -51,13 +48,9 @@ auto surface_nodes(const std::array<ON_2dPoint, Count>& coordinates, std::array<
     std::array<rhino_surface_node, Count> nodes{};
     std::ranges::transform(std::views::indices(Count), nodes.begin(), [&](std::size_t index) {
         const auto& point = coordinates[index];
-        return rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = static_cast<double>(index), .node = -1, .fixed = std::ranges::contains(fixed, index), .reserved = {}};
+        return rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = static_cast<double>(index), .node = -1, .fixed = std::ranges::contains(fixed, index)};
     });
     return nodes;
-}
-
-constexpr auto curve_options(std::span<const double> tolerances, int levels) -> rhino_surface_curve_options {
-    return {.tolerances = tolerances.data(), .max_samples = 0U, .fitting_tolerance = 0.0, .levels = levels, .periodic = false, .reserved = {}};
 }
 
 }
@@ -127,7 +120,7 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
         REQUIRE(surface.SetCV(static_cast<int>(index), 1, point + ON_3dVector{0.0, 10.0, 0.0}));
     });
     const auto nodes = surface_nodes(std::array{ON_2dPoint{0.1, 0.1}, ON_2dPoint{0.3, 0.45}, ON_2dPoint{0.5, 0.8}, ON_2dPoint{0.7, 0.5}, ON_2dPoint{0.9, 0.2}}, std::array{0UZ, 2UZ, 4UZ});
-    const auto options = curve_options({}, levels);
+    const rhino_surface_curve_options options{.levels = levels};
     std::vector<rhino_surface_node> path;
     path.reserve(refined);
     REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::collecting_rows<rhino_surface_node>(path), nullptr) == rhino_status_done);
@@ -155,7 +148,7 @@ TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a
     nodes[nodes.size() / 2U].parameter = middle;
     unsigned publications{};
     const std::array<double, std::numeric_limits<int>::digits> tolerances{accuracy};
-    const auto options = curve_options(tolerances, levels);
+    const rhino_surface_curve_options options{.tolerances = tolerances.data(), .levels = levels};
     CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::counting_rows(publications), nullptr) == reason);
     CHECK(publications == 0U);
 }

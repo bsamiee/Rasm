@@ -265,14 +265,13 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
         [&getter]<typename Shape>(const Shape& shape) { return require(getter.Constrain(shape), values::Rhino_error::declined); },
         [&getter, &guide](const ON_Plane& plane) { return require(getter.Constrain(plane, guide.elevator != 0), values::Rhino_error::declined); },
         [&](const Geometric& geometric) {
-            const ON_Geometry& geometry = *geometric.shape;
             const bool offset = std::fabs(geometric.offset) > 0.0;
             const bool has_face = geometric.face >= 0;
             const bool has_isocurves = geometric.wire_density >= 0;
-            const auto plain = [&](const auto& held) {
+            const auto plain = [&](const One_of<ON_Curve, ON_Surface> auto& held) {
                 return require(!offset && !has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] { return require(getter.Constrain(held, off), values::Rhino_error::declined); });
             };
-            const auto with_offset = [&](const auto& held) {
+            const auto with_offset = [&](const One_of<ON_Mesh, ON_SubD> auto& held) {
                 return require(!has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] {
                     return require(offset ? getter.ConstrainEx(held, off, geometric.offset) : getter.Constrain(held, off), values::Rhino_error::declined);
                 });
@@ -287,14 +286,7 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
                     return require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined);
                 });
             };
-            return borrowed(ON_Curve::Cast(&geometry))
-                .transform(plain)
-                .or_else([&] { return borrowed(ON_BrepFace::Cast(&geometry)).transform(face); })
-                .or_else([&] { return borrowed(ON_Surface::Cast(&geometry)).transform(plain); })
-                .or_else([&] { return borrowed(ON_Brep::Cast(&geometry)).transform(brep); })
-                .or_else([&] { return borrowed(ON_Mesh::Cast(&geometry)).transform(with_offset); })
-                .or_else([&] { return borrowed(ON_SubD::Cast(&geometry)).transform(with_offset); })
-                .value_or(std::unexpected{values::Rhino_error::mismatched});
+            return values::visit_object<ON_Curve, ON_BrepFace, ON_Surface, ON_Brep, ON_Mesh, ON_SubD>(*geometric.shape, Overloaded{plain, face, brep, with_offset}, values::Rhino_error::mismatched);
         },
         [&](Construction_plane) {
             return require(getter.ConstrainToConstructionPlane(guide.sets(rhino_guide_flags_through_base), guide.sets(rhino_guide_flags_projects_snaps)), values::Rhino_error::declined);

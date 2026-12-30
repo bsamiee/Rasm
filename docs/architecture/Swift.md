@@ -130,7 +130,7 @@ Targets SwiftPM declares by kind serve library modules and sit in the category o
 - A compiled Clang target publishes `include/` by default. Set `publicHeadersPath` when public headers already have a common root. Keep private headers outside the exported set
 - A `.systemLibrary` target starts at the folder containing `module.modulemap`. Its headers describe existing declarations. The module map alone supplies no implementation
 - Platform symbols no SDK module exports take one header-only `.systemLibrary` per platform, so its clients link no private framework
-- Private framework calls share one weak-linked Objective-C++ `<Platform>SPI` target (`include/module.modulemap` and `.apinotes`), kept `internal`
+- Private framework calls share one internal, weak-linked Objective-C++ `<Platform>SPI` target with Swift names on its declarations
 - Modules declaring macros take one `.macro` target in their category folder, as each macro target builds an executable linking swift-syntax
 - Macros more than one module expands sit in the lowest module they all import, so one macro target serves them
 - Build tool plugins and their executables sit in the field category of the sources they compile, one plugin serving every module holding them

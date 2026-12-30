@@ -5,75 +5,38 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <numbers>
 #include <ranges>
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "graphics/vector/generated_paths.hxx"
+#include "graphics/vector/outlines.h"
 #include "graphics/vector/paths.h"
+#include "metal/drawing.hxx"
 
 namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr float side = 100;
-constexpr float radius = 20;
-constexpr simd_double2 middle{50, 50};
+constexpr double side = 100;
+constexpr double radius = 20;
+constexpr simd_double2 middle{side / 2, side / 2};
 
-struct Plate {
-    static constexpr float weight = std::numbers::sqrt2_v<float> / 2;
-    static constexpr float low = side / 2 - radius;
-    static constexpr float high = side / 2 + radius;
-
-    std::array<vector_verb, 10> verbs{
-        vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close, vector_verb_move, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_conic
-    };
-    std::array<packed_float2, 13> points{
-        {{0, 0}, {side, 0}, {side, side}, {0, side}, {high, side / 2}, {high, high}, {side / 2, high}, {low, high}, {low, side / 2}, {low, low}, {side / 2, low}, {high, low}, {high, side / 2}}
-    };
-    std::array<float, 4> weights{weight, weight, weight, weight};
-    vector_path path{.verb_count = 10U, .sample_count = 0U, .seed = 0U};
-
-    auto outline() const -> vector_paths {
-        return {
-            .paths = &path,
-            .path_count = 1U,
-            .verbs = verbs.data(),
-            .verb_count = verbs.size(),
-            .points = points.data(),
-            .point_count = points.size(),
-            .weights = weights.data(),
-            .weight_count = weights.size()
-        };
-    }
-};
-
-struct Hatched_plate {
-    std::vector<std::max_align_t> storage;
-
-    static auto of(const Plate& plate, const vector_hatch& hatch) -> Hatched_plate {
-        const auto area = plate.outline();
-        const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, nullptr, 0U, nullptr);
-        REQUIRE(size > 0U);
-        Hatched_plate made{.storage = std::vector<std::max_align_t>(size / sizeof(std::max_align_t) + 1U)};
-        REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, made.storage.data(), size, nullptr) == size);
-        return made;
-    }
-
-    auto paths() const -> const vector_paths& { return *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths))); }
-
-    auto lines() const -> std::vector<std::array<simd_double2, 2>> {
-        std::vector<vector_curve> curves(vector_paths_outline(paths(), nullptr, nullptr, nullptr).curve_count);
-        REQUIRE(vector_paths_outline(paths(), curves.data(), nullptr, nullptr).curve_count == curves.size());
+auto hatched(const vector_hatch& hatch, simd_double2 offset = simd_double2{0, 0}) {
+    const auto plate = test::vector::Outline::rectangle(-offset.x, -offset.y, side, side) + test::vector::Outline::circle(middle - offset, radius, false);
+    const auto write = [&](const vector_paths& area, void* room, std::size_t size) { return vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, room, size, nullptr); };
+    return test::vector::generated(plate, write, [](const vector_paths& paths) static {
+        std::vector<vector_curve> curves(vector_paths_outline(paths, nullptr, nullptr, nullptr).curve_count);
+        REQUIRE(vector_paths_outline(paths, curves.data(), nullptr, nullptr).curve_count == curves.size());
         return curves
                | std::views::transform([](const vector_curve& curve) static { return std::array{simd_double(simd_float2(curve.start)), simd_double(simd_float2(curve.end))}; })
                | std::ranges::to<std::vector>();
-    }
-};
+    });
+}
 
 auto on_outline(simd_double2 at) -> bool {
-    const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - static_cast<double>(side)), std::abs(at.y - static_cast<double>(side))});
-    return edge < 1e-3 || std::abs(simd_distance(at, middle) - static_cast<double>(radius)) < 1e-3;
+    const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - side), std::abs(at.y - side)});
+    return edge < 1e-3 || std::abs(simd_distance(at, middle) - radius) < 1e-3;
 }
 
 }
@@ -83,9 +46,6 @@ auto on_outline(simd_double2 at) -> bool {
 TEST_CASE("A hatch that starts far away draws the same strokes wherever its area is measured from", "[vector]") {
     static constexpr simd_double2 moved{7.5, -12.25};
     constexpr simd_double2 start{312000.7, -188000.3};
-    const Plate plate{};
-    Plate beside{};
-    std::ranges::for_each(beside.points, [](packed_float2& point) static { point = {point.x - static_cast<float>(moved.x), point.y - static_cast<float>(moved.y)}; });
     vector_hatch hatch{
         .family = {.angle = 0.3F, .spacing = 5, .shift = 2, .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .unevenness = 0.3F, .leaning = 0.02F, .pressure = {1, 1}}},
         .drift = 0.02F,
@@ -95,10 +55,10 @@ TEST_CASE("A hatch that starts far away draws the same strokes wherever its area
         .seed = 5,
         .start = {start.x, start.y}
     };
-    const auto before = Hatched_plate::of(plate, hatch).lines();
+    const auto before = hatched(hatch);
     hatch.start[0] -= moved.x;
     hatch.start[1] -= moved.y;
-    const auto after = Hatched_plate::of(beside, hatch).lines();
+    const auto after = hatched(hatch, moved);
     REQUIRE_FALSE(before.empty());
     REQUIRE(after.size() == before.size());
     std::ranges::for_each(std::views::zip(before, after), [](const auto& pair) static {
@@ -113,7 +73,7 @@ TEST_CASE("Dashes and dots keep the places a drafting pattern gives them on ever
     const auto& family = hatch.family;
     const auto angle = static_cast<double>(family.angle);
     const simd_double2 heading{std::cos(angle), std::sin(angle)};
-    const auto lines = Hatched_plate::of(Plate{}, hatch).lines();
+    const auto lines = hatched(hatch);
     REQUIRE(!lines.empty());
     std::ranges::for_each(lines, [&](const auto& line) {
         const auto place = [&](simd_double2 at) {

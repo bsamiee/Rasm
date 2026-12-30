@@ -10,8 +10,10 @@
 
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/numerics/fourier.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/grids.h"
 
 namespace graphics::simulation {
 
@@ -46,23 +48,23 @@ auto longest_line(const simulation_domain& domain, const std::array<std::uint32_
 auto solve_spectrally(Plan& plan, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, const imaging::Multigrid::Equation& equation) -> void {
     constexpr auto bundle = 4U;
     const auto lines = lines_of(domain, cells);
-    auto axes = std::views::indices(3U) | std::views::filter([&](std::uint32_t axis) { return lines[axis] > 0U; });
+    auto axes = std::views::indices(static_cast<std::uint32_t>(lines.size())) | std::views::filter([&](std::uint32_t axis) { return lines[axis] > 0U; });
     const auto middle = std::ranges::distance(axes) - 1;
     const auto place = [&](auto leg) { return leg % 2 == 0 ? equation.source : equation.solution; };
     std::ranges::for_each(std::views::enumerate(std::views::concat(axes, axes | std::views::reverse | std::views::drop(1))), [&](const auto& entry) {
         const auto& [leg, axis] = entry;
         const auto rows = (cells[axis == 0U ? 1U : 0U] + bundle - 1U) / bundle * cells[axis == 2U ? 1U : 2U];
-        const Fourier_grid grid{.length = lines[axis], .rows = rows, .samples = pressure_longest_line};
+        const Fourier_grid grid{.length = lines[axis], .rows = rows, .samples = shading_fourier_longest};
         grid.transform(plan,
             "simulation_pressure_transform",
             place(leg + 1),
             place(leg),
             {.records = {Record{domain}},
                 .constants = {
-                    constant(pressure_constant_axis, axis),
-                    constant(pressure_constant_cells, cells[axis]),
-                    constant(pressure_constant_forward, leg <= middle ? 1U : 0U),
-                    constant(pressure_constant_inverse, leg >= middle ? 1U : 0U)
+                    constant(simulation_pressure_axis, axis),
+                    constant(simulation_pressure_cells, cells[axis]),
+                    constant(simulation_pressure_forward, leg <= middle ? 1U : 0U),
+                    constant(simulation_pressure_inverse, leg >= middle ? 1U : 0U)
                 }});
     });
 }

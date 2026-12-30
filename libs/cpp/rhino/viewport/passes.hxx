@@ -4,6 +4,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -15,9 +16,9 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
-#include "frames.h"
 #include "rhino/errors.hxx"
 #include "rhino/threads.hxx"
+#include "rhino/views.h"
 
 namespace graphics::scheduling {
 
@@ -85,17 +86,15 @@ public:
 
 private:
     struct Compiled {
-        __weak id<MTLFunction> _Nullable vertex{};
-        __weak id<MTLFunction> _Nullable fragment{};
-        id<MTLRenderPipelineState> _Nullable state{};
+        __weak id<MTLFunction> _Nullable vertex;
+        __weak id<MTLFunction> _Nullable fragment;
+        id<MTLRenderPipelineState> _Nonnull state;
         MTLBlendFactor destination{};
         MTLPrimitiveTopologyClass topology{};
         Pass::Format format{};
     };
 
-    auto compiled(const Pass::Format& format, const Stage& stage) const -> Compiled;
-
-    auto cached(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>>;
+    auto pipeline(const Pass::Format& format, const Stage& stage) -> std::expected<id<MTLRenderPipelineState>, values::Rhino_error>;
 
     id<MTLDevice> _Nonnull device_;
     std::array<std::array<id<MTLDepthStencilState>, 2>, magic_enum::enum_count<Depth_test::Shown>()> depths_;
@@ -111,7 +110,24 @@ auto metal_clip(const ON_4dPoint& point) -> simd_float4;
 
 auto metal_clip(const ON_Xform& projection) -> packed_float4x4;
 
-auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
+auto read_frame(CRhinoDisplayPipeline& pipeline, double tolerance, bool draws, std::optional<rhino_frame_pass&> pass) -> std::expected<rhino_frame, values::Rhino_error>;
+
+auto draw_in_pass(CRhinoDisplayPipeline& pipeline, std::invocable<const Pass&> auto&& draw) -> std::expected<void, values::Rhino_error> {
+    rhino_frame_pass pass{};
+    return read_frame(pipeline, ON_ZERO_TOLERANCE, true, pass).and_then([&](const rhino_frame& frame) {
+        return std::invoke(draw,
+            Pass{
+                .encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder,
+                .format =
+                    {.samples = frame.raster_sample_count,
+                        .colors = {static_cast<MTLPixelFormat>(frame.color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame.color_pixel_formats[1])},
+                        .depth = static_cast<MTLPixelFormat>(frame.depth_pixel_format),
+                        .stencil = static_cast<MTLPixelFormat>(frame.stencil_pixel_format)},
+                .frame = frame,
+                .metadata = pass
+            });
+    });
+}
 
 auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_error;
 

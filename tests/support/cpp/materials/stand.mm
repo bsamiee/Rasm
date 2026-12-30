@@ -26,10 +26,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "answers.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -39,8 +39,11 @@
 #include "library.hxx"
 #include "metal/buffer.hxx"
 #include "metal/compute.hxx"
+#include "photograph.hxx"
 
 using data::outcomes::each;
+using test::appearance::float_bitmap;
+using test::appearance::owned;
 using test::material::accepted;
 using test::material::answer;
 using test::metal::Compute_error;
@@ -58,7 +61,6 @@ constexpr auto samples_at_once = 64U;
 constexpr auto rows_at_once = 8U;
 constexpr auto surrounding_side = 2048U;
 constexpr auto degree = std::numbers::pi_v<float> / 180.0F;
-constexpr CGBitmapInfo float_bitmap = static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | static_cast<CGBitmapInfo>(kCGBitmapFloatComponents) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Host);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,8 +79,8 @@ struct Shown_design {
 };
 
 struct Drawing {
-    std::string shot;
-    std::string light;
+    NSString* shot;
+    NSString* light;
     NSDictionary* stated;
     NSDictionary* rig;
 };
@@ -97,11 +99,6 @@ struct Stand {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [JSON]
-
-template <typename Reference>
-auto owned(Reference created) -> std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>> {
-    return std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>>{created};
-}
 
 auto loaded(const std::filesystem::path& file) -> std::expected<NSData*, Compute_error> {
     NSError* error = nil;
@@ -317,7 +314,11 @@ auto shot_of(NSDictionary* stated, float side) -> material_shot {
     return shot;
 }
 
-auto lit(Stand& stand, const std::string& name, NSDictionary* light) -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
+auto stem_of(const Drawing& drawing) -> std::string { return std::format("{}-{}", text(drawing.shot), text(drawing.light)); }
+
+auto lit(Stand& stand, const Drawing& drawing) -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
+    const auto name = text(drawing.light);
+    NSDictionary* const light = drawing.rig;
     return data::outcomes::present(data::outcomes::find(stand.lightings, name), [&] {
         NSDictionary* const lamp = light[@"distant_lamp"];
         const auto facing = number(lamp, @"irradiance_facing_it");
@@ -344,7 +345,7 @@ auto drawings(const Stand& stand, const Shown_design& design) -> std::vector<Dra
                  NSDictionary* const stated = shots[shot];
                  return std::views::concat(names(stated[@"lights"]), names([extra isEqualToString:shot] ? once[@"lights"] : nil))
                         | std::views::filter([rigs, transmits](NSString* light) { return rigs[light][@"only_where"] == nil || transmits.boolValue; })
-                        | std::views::transform([shot, stated, rigs](NSString* light) { return Drawing{.shot = text(shot), .light = text(light), .stated = stated, .rig = rigs[light]}; });
+                        | std::views::transform([shot, stated, rigs](NSString* light) { return Drawing{.shot = shot, .light = light, .stated = stated, .rig = rigs[light]}; });
              })
            | std::views::join
            | std::ranges::to<std::vector>();
@@ -367,14 +368,14 @@ auto draw_all(Stand& stand, const Shown_design& design, std::span<const Drawing>
                 shape.surface_count = 1U;
                 return shape;
             }) | std::ranges::to<std::vector>();
-            return lit(stand, drawing.light, drawing.rig).and_then([&](const std::shared_ptr<material_lighting>& lighting) {
+            return lit(stand, drawing).and_then([&](const std::shared_ptr<material_lighting>& lighting) {
                 const auto placed = scene ? accepted(answer(material_scene_edit, scene.get(), shapes.data(), shapes.size(), nullptr))
                                           : stand.library.scene(shapes).transform([&](std::shared_ptr<material_scene> made) { scene = std::move(made); });
                 return placed.and_then([&] { return rgba_texture(stand.library.device(), size, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, "Cannot allocate a picture"); })
                     .and_then([&](id<MTLTexture> radiance) {
                         const auto shot = shot_of(drawing.stated, design.side);
                         const material_picture picture{.radiance = radiance};
-                        const auto stem = std::format("{}-{}", drawing.shot, drawing.light);
+                        const auto stem = stem_of(drawing);
                         return each(starts, [&](std::uint32_t first) {
                             auto next = shot;
                             next.sampling.samples = std::min(samples_at_once, stand.samples - first);
@@ -453,12 +454,12 @@ auto state_captures(const Stand& stand, const Shown_design& design, std::span<co
         NSString* const rig = drawing.rig[@"rig"];
         NSNumber* const elevation = drawing.stated[@"elevation"];
         return @{
-            @"file" : ns_string(std::format("{}-{}.png", drawing.shot, drawing.light)),
+            @"file" : ns_string(stem_of(drawing) + ".png"),
             @"view" : view,
             @"form" : form,
-            @"light" : ns_string(drawing.light),
+            @"light" : drawing.light,
             @"rig" : rig,
-            @"setting" : ns_string(drawing.shot),
+            @"setting" : drawing.shot,
             @"width" : @(number(drawing.stated, @"across") * design.side),
             @"elevation" : elevation,
             @"distance" : @(number(drawing.stated, @"distance") * design.side)

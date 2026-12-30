@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -8,12 +9,11 @@
 #include <ranges>
 
 #include "graphics/imaging/relief/padding.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace imaging {
-
-using test::metal::Supplied;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -27,12 +27,8 @@ TEST_CASE("Padding copies every plane from the nearest covered texel within its 
         const auto second = stage.target();
         stage.run(imaging_padding_plan,
             imaging_padding{.threshold = 0.5F, .reach = 2U},
-            std::array{Supplied{.role = imaging_padding_role_padded, .object = first}, Supplied{.role = imaging_padding_role_padded + 1U, .object = second}},
-            std::array{
-                Supplied{.role = imaging_padding_role_mask, .object = mask},
-                Supplied{.role = imaging_padding_role_planes, .object = numbered(1.0F)},
-                Supplied{.role = imaging_padding_role_planes + 1U, .object = numbered(-2.0F)}
-            });
+            test::metal::supplied(imaging_padding_role_padded, std::array{first, second}),
+            test::metal::supplied(imaging_padding_role_mask, std::array{mask, numbered(1.0F), numbered(-2.0F)}));
         const auto copied = test::metal::texels(first);
         const auto scaled = test::metal::texels(second);
         std::ranges::for_each(std::views::indices(donors.size()), [&](std::size_t at) {

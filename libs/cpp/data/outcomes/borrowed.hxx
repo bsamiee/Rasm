@@ -26,6 +26,8 @@ constexpr auto borrowed(Item* _Nullable first [[clang::lifetimebound]], std::siz
 #pragma clang unsafe_buffer_usage end
 }
 
+constexpr auto borrowed(const auto& rows [[clang::lifetimebound]]) noexcept -> decltype(borrowed(rows.first, std::size_t{rows.count})) { return borrowed(rows.first, rows.count); }
+
 template <typename Item, std::size_t Extent>
 constexpr auto at(std::span<Item, Extent> rows, std::size_t index) noexcept -> std::optional<Item&> {
     return index < rows.size() ? std::optional<Item&>{rows[index]} : std::nullopt;

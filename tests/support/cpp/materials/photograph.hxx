@@ -1,13 +1,23 @@
 #pragma once
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+
+#include <concepts>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "appearance.hxx"
 
 namespace test::appearance {
+
+inline constexpr CGBitmapInfo float_bitmap =
+    static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | static_cast<CGBitmapInfo>(kCGBitmapFloatComponents) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Host);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +27,11 @@ struct Photographed {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::convertible_to<CFTypeRef> Reference>
+auto owned(Reference created) {
+    return std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>>{created};
+}
 
 auto photographed(const std::filesystem::path& folder) -> std::expected<Photographed, std::string>;
 

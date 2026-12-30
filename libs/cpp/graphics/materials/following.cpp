@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -19,18 +21,21 @@
 #include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "forming.h"
 #include "graphics/materials/fields/place.h"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/fields/surface_readings.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/shading/climate.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/preparation.h"
+#include "graphics/shading/weather.h"
 #include "library.h"
 #include "records.hxx"
 #include "slots.h"
@@ -69,25 +74,6 @@ constexpr std::array surface_field_members<material_vine_reading>{
     field_member{.kind = field_member_kind_made, .offset = __builtin_offsetof(material_vine_reading, paths.path.waypoints), .size = sizeof(field_waypoint)}
 };
 
-constexpr decltype(field_type::made) vine_tree = [](const void* record, void* _Nullable bytes) static { return field_kind_type(field_kind_stroke)->made(record, bytes); };
-
-#define SURFACE_FIELD_TYPE(type) \
-    field_type{ \
-        .name = #type, \
-        .size = static_cast<std::uint32_t>(sizeof(type)), \
-        .derived = 0U, \
-        .members = surface_field_members<type>.data(), \
-        .member_count = surface_field_members<type>.size(), \
-        .constant = std::is_same_v<type, material_setting> ? material_setting_constant : nullptr, \
-        .moving = nullptr, \
-        .reach = nullptr, \
-        .made = std::is_same_v<type, material_setting>        ? material_setting_made \
-                : std::is_same_v<type, material_vine_reading> ? vine_tree \
-                                                              : nullptr \
-    },
-constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
-#undef SURFACE_FIELD_TYPE
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #define SURFACE_FIELD_KIND(type) type##_index,
@@ -96,9 +82,119 @@ enum class Surface_field : std::uint8_t { SURFACE_FIELDS(SURFACE_FIELD_KIND) };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LISTS]
+// --- [CLIMATE]
 
-auto count_at(const Record_bytes& record, const Address& at) -> std::size_t { return got<std::uint32_t>(record.at({.list = at.list, .offset = at.offset + sizeof(void*)})); }
+auto upright(float bearing) -> packed_float3 { return {.x = std::cos(bearing), .y = 0.0F, .z = std::sin(bearing)}; }
+
+constexpr auto stands(const material_place& place) -> bool { return place.north.x != 0.0F || place.north.y != 0.0F || place.north.z != 0.0F; }
+
+auto opened(const packed_float4& storm) -> packed_float4 {
+    constexpr auto coming = 4.0F * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+    const auto each = storm.w > 0.0F ? 1.0F / storm.w : 0.0F;
+    return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
+}
+
+auto brought(const material_place& place, const material_setting& setting) -> packed_float4 {
+    const auto& climate = place.climate;
+    const auto annual = [&] { return shading_climate_year_of(&climate); };
+    switch (setting.quantity) {
+    case material_setting_quantity_years:
+        return {1.0F, 0.0F, climate.rain_days, 0.0F};
+    case material_setting_quantity_light:
+    case material_setting_quantity_drying:
+    case material_setting_quantity_rain:
+        return setting.on(place, upright(place.bearing), annual);
+    case material_setting_quantity_storm: {
+        const auto lasting = climate.rain_rate > 0.0F ? 1000.0F * climate.rain / climate.rain_rate : 0.0F;
+        const auto share = climate.rain_days > 0.0F ? 1.0F / climate.rain_days : 0.0F;
+        const bool around = stands(place);
+        const auto normal = around ? packed_float3{.x = 1.0F} : upright(place.bearing);
+        auto wind = climate;
+        wind.rain_constancy = around ? 0.0F : climate.rain_constancy;
+        const auto [fallen, way] = shading_climate_rain_on(wind, normal, shading_weather_wind_height);
+        const auto depth = share * fallen * (1.0F - place.shelter);
+        const auto dried = [&] {
+            const auto year = annual();
+            return share * lasting / shading_climate_year_hours * (around ? shading_climate_drying_around(&year) : shading_climate_drying_on(year, normal));
+        };
+        return {depth * (way.x * normal.z - way.z * normal.x), -depth * way.y, lasting > 0.0F ? dried() : 0.0F, depth};
+    }
+    case material_setting_quantity_frost: {
+        const auto year = annual();
+        return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
+    }
+    case material_setting_quantity_air: {
+        const auto year = annual();
+        return {climate.temperature + setting.season * climate.temperature_season, std::clamp(climate.humidity + setting.season * climate.humidity_season, 0.0F, 1.0F), year.wet, year.wet_season};
+    }
+    case material_setting_quantity_fallout:
+        return {climate.sulfur, climate.chloride, climate.dust, climate.sulfide};
+    }
+    __builtin_verbose_trap("place", "a setting answers a quantity no case names");
+}
+
+// --- [FIELDS]
+
+constexpr decltype(field_type::made) standings = [](const void* setting, void* _Nullable bytes) static noexcept -> field_made {
+    const auto held = got<material_setting>(borrowed(static_cast<const std::byte*>(setting), sizeof(material_setting)));
+    const auto places = borrowed(held.places);
+    const auto size = places.size() * sizeof(material_standing);
+    const auto made = borrowed(static_cast<std::byte*>(bytes), size);
+    std::ranges::for_each(std::views::indices(made.size() / sizeof(material_standing)), [&](std::size_t index) {
+        const auto& place = places[index];
+        put(made.subspan(index * sizeof(material_standing)), material_standing{.place = place, .year = shading_climate_year_of(&place.climate)});
+    });
+    return {.bytes = size, .count = static_cast<std::uint32_t>(places.size())};
+};
+
+constexpr decltype(field_type::constant) climate_value = [](const void* setting, const packed_float4*, std::size_t, packed_float4* value) static noexcept -> std::uint32_t {
+    const auto held = got<material_setting>(borrowed(static_cast<const std::byte*>(setting), sizeof(material_setting)));
+    const auto places = borrowed(held.places);
+    const bool faces = held.quantity == material_setting_quantity_drying || held.quantity == material_setting_quantity_rain;
+    const bool even = held.quantity != material_setting_quantity_light && !(faces && std::ranges::any_of(places, stands));
+    const auto settled = [&] {
+        struct Total {
+            packed_float4 values{};
+            float weight{};
+        };
+
+        const bool pours = held.quantity == material_setting_quantity_storm;
+        const bool counts = held.quantity == material_setting_quantity_years;
+        const packed_float4 ended{0.0F, counts && !places.empty() && held.span.y != 0.0F ? std::max(places.back().until - held.span.y, 0.0F) : 0.0F, 0.0F, 0.0F};
+        const auto total = std::ranges::fold_left(places, Total{.values = ended}, [&](const Total& sum, const material_place& place) {
+            const auto amount = material_place_years(place.since, place.until, held.span) * (pours ? place.climate.rain_days : 1.0F);
+            const auto added = [&] {
+                const auto answer = brought(place, held);
+                return Total{.values = sum.values + amount * (answer * material_setting_weights(held.quantity, answer)), .weight = sum.weight + amount};
+            };
+            return amount > 0.0F ? added() : sum;
+        });
+        const auto mean = counts ? total.values : total.weight > 0.0F ? total.values / total.weight : packed_float4{};
+        return pours ? opened(mean) : material_setting_mean(held.quantity, mean);
+    };
+    *value = even ? settled() : packed_float4{};
+    return even ? 1U : 0U;
+};
+
+// --- [SURFACES]
+
+constexpr decltype(field_type::made) vine_tree = [](const void* record, void* _Nullable bytes) static { return field_kind_type(field_kind_stroke)->made(record, bytes); };
+
+#define SURFACE_FIELD_TYPE(type) \
+    field_type{ \
+        .name = #type, \
+        .size = static_cast<std::uint32_t>(sizeof(type)), \
+        .members = surface_field_members<type>.data(), \
+        .member_count = surface_field_members<type>.size(), \
+        .constant = std::is_same_v<type, material_setting> ? climate_value : nullptr, \
+        .made = std::is_same_v<type, material_setting>        ? standings \
+                : std::is_same_v<type, material_vine_reading> ? vine_tree \
+                                                              : nullptr \
+    },
+constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
+#undef SURFACE_FIELD_TYPE
+
+// --- [LISTS]
 
 auto shared_types() {
     return std::views::iota(field_kind_none + 1U, std::uint32_t{field_kind_added})
@@ -119,9 +215,7 @@ auto grown(Record_bytes record, const field_type& type, const field_member& memb
         std::vector<std::byte> tree(rows.bytes);
         type.made(stated, tree.data());
         const auto authored = record.list_at(list);
-        const auto target = authored != 0U ? authored : record.lists.size() + 1U;
-        record.links.insert(record.links.end(), authored == 0U ? 1U : 0U, List_link{.block = list.list, .offset = list.offset, .target = target});
-        record.lists.resize(std::max(record.lists.size(), target));
+        const auto target = authored != 0U ? authored : record.list(list);
         record.lists[target - 1U] = std::move(tree);
         put(record.at(list).subspan(sizeof(void*)), rows.count);
         record.linked();
@@ -165,15 +259,15 @@ auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint3
     return both;
 }
 
-auto merged(const Surface_reads& one, const Surface_reads& other) -> Surface_reads {
+auto merged(const Surface_reads& one, const Surface_reads& other, bool once = false) -> Surface_reads {
     return {
         .reader = one.reader != 0U ? one.reader : other.reader,
         .formed = one.formed != 0U ? one.formed : other.formed,
         .uneven = one.uneven != 0U ? one.uneven : other.uneven,
-        .following = one.following || other.following,
+        .following = one.following || other.following || (once && other.reader != 0U),
         .named = united(one.named, other.named),
         .measured = united(one.measured, other.measured),
-        .once = united(one.once, other.once),
+        .once = united(one.once, once ? other.measured : other.once),
     };
 }
 
@@ -211,11 +305,7 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
     const auto followed = [&](const Surface_reads& held, const field_control& control) {
         const auto lays = [&](const field_member& laid) { return laid.kind == field_member_kind_laid && control.rows == 0U && control.offset - laid.offset < laid.size; };
         const bool once = control.reach != field_reach_texel || std::ranges::any_of(borrowed(type.members, type.member_count), lays);
-        const auto& source = earlier[control.field - 1U];
-        auto read = source;
-        read.following = read.following || (once && read.reader != 0U);
-        read.once = once ? source.measured : source.once;
-        return merged(held, read);
+        return merged(held, earlier[control.field - 1U], once);
     };
     return std::ranges::fold_left(controls_of(node), own, followed);
 }
@@ -322,7 +412,7 @@ struct Planner {
 auto field_nodes(std::span<const Node> fields) -> std::vector<field_node> {
     const auto types = std::views::concat(shared_types(), surface_field_types);
     return fields | std::views::transform([&](const Node& node) {
-        const auto found = std::ranges::find(types, node.stage, &field_type::name);
+        const auto found = std::ranges::find(types, node.stage().name, &field_type::name);
         return field_node{
             .type = found != types.end() ? 1U + static_cast<std::uint32_t>(found - types.begin()) : std::uint32_t{field_kind_none},
             .control_count = static_cast<std::uint32_t>(node.made.controls.size()),
@@ -380,7 +470,7 @@ auto guides_in(const Definition& definition, const Record_bytes& record) -> std:
                    | std::views::transform([at, offset = held.offset](std::size_t entry) { return Address{.list = at.list, .offset = at.offset + offset + entry * sizeof(material_guide)}; });
         }) | std::views::join;
     };
-    return parts_of(definition, record, {}, {}) | std::views::transform(guides) | std::views::join | std::views::filter([&](const Address& at) {
+    return parts_of(definition, record) | std::views::transform(guides) | std::views::join | std::views::filter([&](const Address& at) {
         return got<material_guide>(record.at(at)).field != 0U;
     }) | std::ranges::to<std::vector>();
 }
@@ -391,7 +481,7 @@ auto field_failure(std::span<const Node> fields, const field_lowered& answer) ->
                                                   : Failure{refused(material_refusal_unfit, place, reason_of(answer)).error()};
 }
 
-auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, Failure> {
+auto lowerable(std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, Failure> {
     const auto nodes = field_nodes(fields);
     return plan_fields(nodes, stages)
         .and_then([&](const Field_plan& plan) {
@@ -403,7 +493,7 @@ auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<c
                 return answer.refusal == field_refusal_picture ? std::expected<void, field_lowered>{} : accepted(answer).transform([](const field_lowered&) static {});
             };
             const auto guided = [&](const Node& node) {
-                return each(guides_in(*catalog.record(node.stage), node.made), [&](const Address& at) {
+                return each(guides_in(node.stage(), node.made), [&](const Address& at) {
                     const auto field = got<material_guide>(node.made.at(at)).field;
                     return fits(std::span{&field, 1UZ});
                 });
@@ -422,15 +512,11 @@ auto settled(std::span<const Node> fields, const field_control& control, std::sp
 }
 
 auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> std::expected<Record_bytes, Failure> {
-    const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
+    const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.at.list == 0U; }) | std::views::transform([&](const List_link& link) {
         auto& rows = record.lists[link.target - 1U];
-        const auto count = count_at(record, {.offset = link.offset});
+        const auto count = got<std::uint32_t>(record.at(link.at).subspan(sizeof(void*)));
         return field_list{
-            .rows = rows.data(),
-            .place = static_cast<std::uint32_t>(link.offset) + 1U,
-            .count = static_cast<std::uint32_t>(count),
-            .size = static_cast<std::uint32_t>(rows.size() / std::max(count, 1UZ)),
-            .reserved = 0U
+            .rows = rows.data(), .place = static_cast<std::uint32_t>(link.at.offset) + 1U, .count = count, .size = static_cast<std::uint32_t>(rows.size() / std::max(count, 1U)), .reserved = 0U
         };
     }) | std::ranges::to<std::vector>();
     const field_storage storage{.record = record.record.data(), .lists = lists.data(), .list_count = lists.size()};
@@ -453,7 +539,7 @@ auto followed_record(const Followed_stage& stage, std::span<const Field_samples>
     const auto placed = [&](const field_control& control) {
         const auto held = std::ranges::find_if(
             measurements, [&](const field_measurement& measured) { return measured.field == stage.followed[control.field - 1U].field && measured.measure == control.response.measure; });
-        return borrowed(control.response.knots.first, control.response.knots.count) | std::views::transform([&](field_knot knot) {
+        return borrowed(control.response.knots) | std::views::transform([&](field_knot knot) {
             knot.at = held != measurements.end() ? field_distribution_value(held->distribution, knot.at) : knot.at;
             return knot;
         }) | std::ranges::to<std::vector>();
@@ -470,16 +556,13 @@ auto followed_record(const Followed_stage& stage, std::span<const Field_samples>
     }};
     Record_bytes made{};
     made.record.assign_range(std::as_bytes(std::span{whole}));
-    made.links = {{.block = 0U, .offset = offsetof(material_following, controls), .target = 1U}, {.block = 0U, .offset = offsetof(material_following, followed), .target = 2U}};
-    const auto keep = [&](const auto& rows) { made.lists.emplace_back(std::from_range, std::as_bytes(std::span{rows})); };
-    keep(controls);
-    keep(followed);
-    std::ranges::for_each(std::views::enumerate(stage.controls), [&](const auto& row) -> void {
-        const auto& [index, control] = row;
-        const auto place = static_cast<std::size_t>(index) * sizeof(field_control) + offsetof(field_control, response.knots.first);
-        made.links.insert(made.links.end(), control.response.knots.count != 0U ? 1U : 0U, List_link{.block = 1U, .offset = place, .target = made.lists.size() + 1U});
-        keep(placed(control));
-    });
+    const auto keep = [&](Address at, const auto& rows) { made.lists[made.list(at) - 1U].assign_range(std::as_bytes(std::span{rows})); };
+    keep({.offset = offsetof(material_following, controls)}, controls);
+    const auto list = made.lists.size();
+    keep({.offset = offsetof(material_following, followed)}, followed);
+    const auto has_knots = [&](std::size_t index) { return stage.controls[index].response.knots.count != 0U; };
+    std::ranges::for_each(std::views::indices(stage.controls.size()) | std::views::filter(has_knots),
+        [&](std::size_t index) { keep({.list = list, .offset = index * sizeof(field_control) + offsetof(field_control, response.knots.first)}, placed(stage.controls[index])); });
     return made;
 }
 

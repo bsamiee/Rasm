@@ -1,8 +1,8 @@
-#include "bodies.hxx"
 #include "domain.h"
 #include "fields.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "grids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

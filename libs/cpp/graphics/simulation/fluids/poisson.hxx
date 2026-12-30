@@ -1,26 +1,11 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#else
 #include <array>
 #include <cstdint>
 
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.h"
-
-extern "C" {
-#endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { pressure_longest_line = 1024 };
-
-typedef enum pressure_constant : uint32_t { pressure_constant_axis, pressure_constant_cells, pressure_constant_forward, pressure_constant_inverse } pressure_constant;
-
-#ifndef __METAL_VERSION__
-}
 
 #pragma clang assume_nonnull begin
 
@@ -37,5 +22,3 @@ auto solve_spectrally(scheduling::Plan& plan, const simulation_domain& domain, c
 }
 
 #pragma clang assume_nonnull end
-
-#endif

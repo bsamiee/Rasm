@@ -4,11 +4,11 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <span>
 
@@ -47,7 +47,8 @@ auto new_block(std::size_t size, const void* caller, std::align_val_t alignment 
 }
 
 auto delete_block(void* block, std::align_val_t alignment = {}) noexcept -> void {
-    std::ranges::for_each(bench::open_interval(), [=](std::uint64_t open) noexcept { bench::record(open, {.taken = 0U, .released = size_of(block, alignment)}, {}); });
+    const auto open = block != nullptr ? bench::open_interval() : std::nullopt;
+    std::ranges::for_each(open, [=](std::uint64_t interval) noexcept { bench::record(interval, {.taken = 0U, .released = size_of(block, alignment)}, {}); });
     alignment == std::align_val_t{} ? std::free(block) : _aligned_free(block);
 }
 

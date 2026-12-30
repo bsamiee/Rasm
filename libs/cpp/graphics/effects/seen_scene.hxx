@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -42,7 +43,7 @@ struct Seen_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto given_whole(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Resource { return plan.supplied(role, scheduling::standing_whole(plan.picture(scheduling_format_any))); }
+inline auto given_whole(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Resource { return plan.supplied(role, scheduling::standing_whole(plan.picture())); }
 
 inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std::uint32_t whole, bool wide) -> scheduling::Resource {
     const auto softened = [&] {
@@ -55,10 +56,14 @@ inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std
     return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : picture;
 }
 
-inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated, const shading_camera_view& whole, const scheduling_request& request, const Scene_roles& roles, bool mirrors)
-    -> Seen_scene {
-    const auto view = shading_camera_part(stated, {}, request.width, request.height);
-    const auto entire = whole.camera.lens.width != 0U ? whole : stated;
+template <typename Frame>
+auto surroundings(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Handle {
+    return {.record = 0U, .offset = offsetof(Frame, surroundings.radiance), .texture = given_whole(plan, role)};
+}
+
+inline auto seen_scene(scheduling::Plan& plan, const auto& scene, const scheduling_request& request, const Scene_roles& roles, bool mirrors) -> Seen_scene {
+    const auto view = shading_camera_part(scene.view, {}, request.width, request.height);
+    const auto& entire = scene.whole.camera.lens.width != 0U ? scene.whole : scene.view;
     const bool wide = plan.holds(roles.whole) && (!roles.whole_depth || plan.holds(*roles.whole_depth) || !plan.holds(roles.depth));
     const auto picture = plan.supplied(roles.scene);
     const auto depth = plan.supplied(roles.depth);

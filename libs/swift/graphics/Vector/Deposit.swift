@@ -20,7 +20,7 @@ public import VectorLayout
     public var page: vector_page
     public var heights: (any MTLTexture)? = nil
     public var color: SIMD4<Float>
-    public var frame: packed_float3x2 = packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
+    public var frame: packed_float3x2 = .unplaced
 
     // --- [PASSES]
 

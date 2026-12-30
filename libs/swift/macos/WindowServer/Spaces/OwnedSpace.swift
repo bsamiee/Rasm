@@ -125,18 +125,6 @@ extension skylight_owned_space {
             }
         }
     }
-
-    var backend: skylight_space_backend { .init(bridged: bridged) }
-}
-
-extension skylight_space_backend {
-    init(bridged: Bool) {
-        self =
-            switch bridged {
-            case true: .fallback
-            case false: .native
-            }
-    }
 }
 
 extension ServerConnection {

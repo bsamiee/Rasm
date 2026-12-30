@@ -6,6 +6,7 @@
 #include <expected>
 #include <limits>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -49,7 +50,7 @@ auto accepted(const imaging_motion_blur_scene& scene, const scheduling_request& 
 
 auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles) -> float {
     constexpr auto places = 5U;
-    const auto& [right, down, forward, corner] = pose.rows;
+    const auto& [right, down, _, corner] = pose.rows;
     const auto moved = [&](std::uint32_t index) {
         const auto row = index / places;
         const auto column = index % places;
@@ -61,16 +62,17 @@ auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles)
     return std::ranges::max(std::views::indices(places * places) | std::views::transform(moved));
 }
 
-auto read_around(const imaging_motion_blur_scene& scene, const imaging_motion_tiles& tiles) -> std::vector<Reach> {
-    const auto offsets = borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); });
-    return scene.blur.motion.moment == 0.0F ? motion_reach(tiles, std::ranges::fold_left(offsets, 0.0F, std::ranges::max)) : std::vector<Reach>{};
+auto read_around(const imaging_motion_blur& blur, std::span<const packed_float4x4> poses, const imaging_motion_tiles& tiles) -> std::vector<Reach> {
+    const auto offsets = poses | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); });
+    return blur.motion.moment == 0.0F ? motion_reach(tiles, std::ranges::fold_left(offsets, 0.0F, std::ranges::max)) : std::vector<Reach>{};
 }
 
 auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(scene, request).transform([&] {
         Plan plan{request, imaging_motion_blur_role_picture};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const auto tiles = motion_tiles(scene, request, imaging_shutter_span(scene.blur.shutter, scene.blur.light), scene.blur.reach);
+        const auto poses = borrowed(scene.poses, scene.blur.poses);
         const auto motion = plan.supplied(imaging_motion_blur_role_motion, any_size(any));
         const auto choices = motion != Resource::none ? motion_choices(plan, scene.blur.motion, tiles, motion) : Resource::none;
         plan.output({.function = "imaging_motion_blur_expose", .weight = static_cast<float>(scene.blur.taps)},
@@ -82,8 +84,8 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
                         plan.supplied(imaging_motion_blur_role_depth),
                         plan.supplied(imaging_motion_blur_role_behind),
                         plan.supplied(imaging_motion_blur_role_exposed)},
-                .records = {Record{scene.blur}, Record{tiles, borrowed(scene.poses, scene.blur.poses)}},
-                .reach = read_around(scene, tiles)});
+                .records = {Record{scene.blur}, Record{tiles, poses}},
+                .reach = read_around(scene.blur, poses, tiles)});
         return plan;
     });
 }

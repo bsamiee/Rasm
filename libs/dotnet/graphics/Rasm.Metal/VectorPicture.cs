@@ -82,9 +82,12 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         vector_results results = default;
         vector_results* written = &results;
         ((void**)written)[(uint)role] = (void*)(nint)target.Handle;
-        lock (_using)
-            return Traced(rows, textures, role, waits: stream.Purpose is not CommandPurpose.Lent).Bind(trace => trace.Picture.Retained(address =>
+        lock (_using) {
+            Fin<Unit> drawn = Traced(rows, textures, role, waits: stream.Purpose is not CommandPurpose.Lent).Bind(trace => trace.Picture.Retained(address =>
                 GraphicsSession.Written(stream, nameof(VectorDrawing), (commands, retained, error) => NativeMethods.vector_picture_draw((vector_picture*)address, written, commands, retained, error))));
+            GC.KeepAlive(target);
+            return drawn;
+        }
     }
 
     // --- [TRACING]
@@ -97,7 +100,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             let textures = paints.Map(static row => (row.Paint, Texture: row.Lease.Detached())).Strict()
             from shown in IO.lift(() => {
                 lock (_using)
-                    return Shown(rows, textures, partly).Map(trace => {
+                    return Traced(rows, textures, Primary(rows.Source), waits: true, partly).Map(trace => {
                         Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> prior = _paints;
                         (_traced, _paints) = (Some(trace), paints);
                         return prior.Iter(static row => row.Lease.Dispose()).Return(Place(trace.Shown));
@@ -111,19 +114,28 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                 return _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Bind(static held => held.Lease.Retain());
         }).Bind(found => found.Match(Some: IO.pure, None: () => renderer.Rendered(row.Stored).Bind(frame => IO.lift(() => renderer.Textures.Leased(frame)))));
 
-    private Fin<Trace> Shown(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, bool partly) {
-        return _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Match(Some: Changed, None: () =>
-            Traced(rows, textures, Primary(rows.Source), waits: true).Map(static trace => trace with { Shown = trace.Whole, Pending = None }));
+    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, vector_picture_role role, bool waits, bool partly = false) {
+        using PinnedMemory pins = new();
+        (vector_drawing drawing, vector_view whole, UInt128 digest) = rows.Stated(pins, textures);
+        Fin<Trace> result = _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Match(Some: Changed, None: Full);
+        GC.KeepAlive(textures);
+        return result;
 
-        Fin<Trace> Changed(Trace held) {
-            using PinnedMemory pins = new();
-            (vector_drawing drawing, vector_view whole, _) = rows.Stated(pins, textures);
-            return from exchanged in Exchanged(rows, drawing, whole)
-                   let pending = held.Pending.Map(before => Joined(before, exchanged.Change))
-                   let part = pending.Map(change => NativeMethods.vector_view_changed(whole, change)).IfNone(whole)
-                   from prepared in Place(part).Traverse(_ => Prepared(exchanged.Trace.Picture, part, Primary(rows.Source))).As()
-                   select exchanged.Trace with { Shown = part, Pending = pending };
-        }
+        Fin<Trace> Full()
+            => _traced.Filter(held => held.Digest == digest).Map(held => Fin.Succ(held with { Shown = held.Whole, Pending = None })).IfNone(() =>
+                from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
+                from exchanged in Exchanged(rows, drawing, whole)
+                from prepared in Prepared(exchanged.Trace.Picture, whole, role)
+                let trace = exchanged.Trace with { Digest = digest }
+                let traced = ignore(_traced = Some(trace))
+                select trace);
+
+        Fin<Trace> Changed(Trace held)
+            => from exchanged in Exchanged(rows, drawing, whole)
+               let pending = held.Pending.Map(before => Joined(before, exchanged.Change))
+               let part = pending.Map(change => NativeMethods.vector_view_changed(whole, change)).IfNone(whole)
+               from prepared in Place(part).Traverse(_ => Prepared(exchanged.Trace.Picture, part, role)).As()
+               select exchanged.Trace with { Shown = part, Pending = pending };
 
         static vector_change Joined(vector_change before, vector_change after) {
             (Vector4 least, Vector4 greatest) = (Vector4.Min(before.bounds, after.bounds), Vector4.Max(before.bounds, after.bounds));
@@ -142,18 +154,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             return _traced.ToFin(Fault.Of(MetalReason.Missing, nameof(Prepare)));
     }
 
-    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, vector_picture_role role, bool waits) {
-        using PinnedMemory pins = new();
-        (vector_drawing drawing, vector_view view, UInt128 digest) = rows.Stated(pins, textures);
-        return _traced.Filter(held => held.Digest == digest).Map(Fin.Succ).IfNone(() =>
-            from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
-            from exchanged in Exchanged(rows, drawing, view)
-            from prepared in Prepared(exchanged.Trace.Picture, view, role)
-            let trace = exchanged.Trace with { Digest = digest }
-            let traced = ignore(_traced = Some(trace))
-            select trace);
-    }
-
     private Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
         vector_view* shown = &view;
         return Called(picture, nameof(VectorView), (address, error) => {
@@ -165,7 +165,9 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     private static Fin<Unit> Called(NativeResource picture, object subject, PictureCall call)
         => picture.Retained(address => {
             void* error = null;
-            return call((vector_picture*)address, &error).Answered(error, subject);
+            scheduling_status status = call((vector_picture*)address, &error);
+            GC.KeepAlive(call);
+            return status.Answered(error, subject);
         });
 
     private Fin<(Trace Trace, vector_change Change)> Exchanged(VectorRows rows, vector_drawing drawing, vector_view view) {

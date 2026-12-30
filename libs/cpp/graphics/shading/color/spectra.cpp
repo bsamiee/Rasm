@@ -72,12 +72,12 @@ auto shading_lamp_rendering(shading_lamp lamp) noexcept -> shading_lamp_colors {
 
 auto shading_lamp_viewed(shading_viewing_lamp viewing) noexcept -> shading_lamp_colors {
     const auto [color, black] = shading_lamp_rendering(viewing.emitter);
-    const auto stimulus = [](const packed_float3 shown) static { return shading_transformed(shading_color_gamut_rec709.to_xyz, shown); };
-    const auto white = stimulus({.x = color.c0.x + color.c1.x + color.c2.x, .y = color.c0.y + color.c1.y + color.c2.y, .z = color.c0.z + color.c1.z + color.c2.z});
-    const packed_float3x3 moved = shading_composed(
-        shading_color_gamut_rec709.from_xyz, shading_composed(shading_white_matrix(white, stimulus({.x = 1.0F, .y = 1.0F, .z = 1.0F}), viewing.adaptation), shading_color_gamut_rec709.to_xyz));
+    constexpr packed_float3 white{.x = 1.0F, .y = 1.0F, .z = 1.0F};
+    const auto& [to_xyz, from_xyz] = shading_color_gamut_rec709;
+    const auto source = shading_transformed(to_xyz, shading_transformed(color, white));
+    const auto moved = shading_composed(from_xyz, shading_composed(shading_white_matrix(source, shading_transformed(to_xyz, white), viewing.adaptation), to_xyz));
     const auto seen = [&](const packed_float3 shown) { return shading_transformed(moved, shown); };
-    return {.color = {.c0 = seen(color.c0), .c1 = seen(color.c1), .c2 = seen(color.c2)}, .black = {seen(black[0]), seen(black[1]), seen(black[2]), seen(black[3])}};
+    return {.color = shading_composed(moved, color), .black = {seen(black[0]), seen(black[1]), seen(black[2]), seen(black[3])}};
 }
 
 // --- [FLUORESCENCE]

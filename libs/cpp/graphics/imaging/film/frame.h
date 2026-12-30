@@ -48,18 +48,59 @@ typedef struct SUBJECT(form) imaging_film_frame {
     static constexpr constant float darkest = 3.2F;
     static constexpr constant float contrast = 3.0F;
 
-    auto straight() const -> imaging_film_frame;
-    MEANING("Pixels from the corner of the frame to the film under a place") auto cells(float2 place) const -> float2;
-    MEANING("Um from the middle of the frame to the film under a place") auto point(float2 place) const -> float2;
-    MEANING("The same from the middle of the frame that has come to lie there") auto passing(float2 place) const -> float2;
-    auto texel(float2 point) const -> float2;
-    auto strip(float2 point, float period, int first = 0) const -> Film_place;
-    auto after(int first, float2 point) const -> float2;
-    auto picture(float2 film) const -> Film_picture;
+    static auto rotated_extent(const metal::float2x2 turned, const float2 extent) -> float2 { return metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * extent; }
+
+    auto axes() const -> metal::float2x2 { return rotation(gauge.travel); }
+
+    auto straight() const -> imaging_film_frame { return with<&imaging_film_frame::motion>(*this, imaging_film_motion{}); }
+
+    MEANING("Pixels from the corner of the frame to the film under a place") auto cells(const float2 place) const -> float2 {
+        const float2 aside = 0.5F * motion.reduction * float2(gauge.picture) + float2(motion.shift);
+        return (place + float2(float(origin.x), float(origin.y))) * (1.0F + motion.reduction) - aside / pixel;
+    }
+
+    MEANING("Um from the middle of the frame to the film under a place") auto point(const float2 place) const -> float2 { return cells(place) * pixel - 0.5F * float2(gauge.picture); }
+
+    MEANING("The same from the middle of the frame that has come to lie there") auto passing(const float2 place) const -> float2 {
+        const metal::float2x2 turned = axes();
+        const float2 film = turned * point(place);
+        const float passed = metal::rint(film.y / gauge.pitch) - metal::rint((turned * straight().point(place)).y / gauge.pitch);
+        return metal::transpose(turned) * float2(film.x, film.y - gauge.pitch * passed);
+    }
+
+    auto texel(const float2 at) const -> float2 { return ((at + float2(motion.shift)) / (1.0F + motion.reduction) + 0.5F * float2(gauge.picture)) / pixel - float2(float(origin.x), float(origin.y)); }
+
+    auto strip(const float2 at, const float period, const int first = 0) const -> Film_place {
+        constexpr float parts = 256.0F;
+        const long turn = long(parts * period);
+        const long travelled = (long(index) - long(first)) * long(parts * gauge.pitch);
+        const long past = (travelled % turn + turn) % turn;
+        return {axes() * at + float2(0.0F, float(past) / parts), int((travelled - past) / turn)};
+    }
+
+    auto after(const int first, const float2 at) const -> float2 { return axes() * at + float2(0.0F, float(long(index) - long(first)) * gauge.pitch); }
+
+    auto picture(const float2 film) const -> Film_picture {
+        const metal::float2x2 turned = axes();
+        const float2 framed(film.x, film.y - gauge.pitch * metal::rint(film.y / gauge.pitch));
+        const float2 covered = metal::saturate(0.5F + (0.5F * rotated_extent(turned, float2(gauge.picture)) - metal::abs(framed)) / pixel);
+        return {texel(metal::transpose(turned) * framed), covered.x * covered.y};
+    }
+
     auto draws(uint stream) const -> uint;
     auto drift(uint stream, float pace) const -> float;
-    auto density(float3 light) const -> float3;
-    auto shown(float4 color, float3 held, float3 changed) const -> float4;
+
+    auto density(const float3 light) const -> float3 {
+        const float3 seen = metal::clamp(-metal::log10(metal::max(light, FLT_MIN)), 0.0F, darkest);
+        return stage == imaging_film_stage_kind_camera ? (darkest - seen) / contrast : seen;
+    }
+
+    auto shown(const float4 color, const float3 held, const float3 changed) const -> float4 {
+        const auto seen = [&](const float3 film) { return stage == imaging_film_stage_kind_camera ? metal::clamp(darkest - contrast * film, 0.0F, darkest) : film; };
+        const float3 gain = metal::exp10(seen(held) - seen(changed));
+        const float3 light = metal::max(color.rgb, color.a * metal::exp10(-darkest));
+        return float4(light * gain - (light - color.rgb) * metal::min(gain, 1.0F), color.a);
+    }
 #endif
 } imaging_film_frame;
 
@@ -69,7 +110,12 @@ typedef struct SUBJECT(form) imaging_film_span {
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which it comes in, and over which it goes") USUAL(0.0F, 48.0F);
 
 #ifdef __METAL_VERSION__
-    auto level(float frames) const -> float;
+    auto level(const float frames) const -> float {
+        const float since = frames - float(first) + 0.5F;
+        const float inside = count > 0U ? metal::min(since, float(count) - since) : since;
+        const bool endless = first == 0 && count == 0U && fade == 0.0F;
+        return fade > 0.0F ? metal::saturate(inside / fade) : float(endless || inside >= 0.0F);
+    }
 #endif
 } imaging_film_span;
 
@@ -157,65 +203,8 @@ MEMBER(imaging_film_frame, printed(self:on:enlargement:)) static inline imaging_
 
 #ifdef __METAL_VERSION__
 
-inline auto imaging_film_frame::straight() const -> imaging_film_frame { return with<&imaging_film_frame::motion>(*this, imaging_film_motion{}); }
-
-inline auto imaging_film_frame::cells(const float2 place) const -> float2 {
-    const float2 aside = 0.5F * motion.reduction * float2(gauge.picture) + float2(motion.shift);
-    return (place + float2(float(origin.x), float(origin.y))) * (1.0F + motion.reduction) - aside / pixel;
-}
-
-inline auto imaging_film_frame::point(const float2 place) const -> float2 { return cells(place) * pixel - 0.5F * float2(gauge.picture); }
-
-inline auto imaging_film_frame::passing(const float2 place) const -> float2 {
-    const metal::float2x2 axes = rotation(gauge.travel);
-    const float2 film = axes * point(place);
-    const float passed = metal::rint(film.y / gauge.pitch) - metal::rint((axes * straight().point(place)).y / gauge.pitch);
-    return metal::transpose(axes) * float2(film.x, film.y - gauge.pitch * passed);
-}
-
-inline auto imaging_film_frame::texel(const float2 point) const -> float2 {
-    return ((point + float2(motion.shift)) / (1.0F + motion.reduction) + 0.5F * float2(gauge.picture)) / pixel - float2(float(origin.x), float(origin.y));
-}
-
-inline auto imaging_film_frame::strip(const float2 point, const float period, const int first) const -> Film_place {
-    constexpr float parts = 256.0F;
-    const long turn = long(parts * period);
-    const long travelled = (long(index) - long(first)) * long(parts * gauge.pitch);
-    const long past = (travelled % turn + turn) % turn;
-    return {rotation(gauge.travel) * point + float2(0.0F, float(past) / parts), int((travelled - past) / turn)};
-}
-
-inline auto imaging_film_frame::after(const int first, const float2 point) const -> float2 { return rotation(gauge.travel) * point + float2(0.0F, float(long(index) - long(first)) * gauge.pitch); }
-
-inline auto imaging_film_frame::picture(const float2 film) const -> Film_picture {
-    const metal::float2x2 axes = rotation(gauge.travel);
-    const float2 framed(film.x, film.y - gauge.pitch * metal::rint(film.y / gauge.pitch));
-    const float2 half_frame = 0.5F * metal::float2x2(metal::abs(axes[0]), metal::abs(axes[1])) * float2(gauge.picture);
-    const float2 covered = metal::saturate(0.5F + (half_frame - metal::abs(framed)) / pixel);
-    return {texel(metal::transpose(axes) * framed), covered.x * covered.y};
-}
-
 inline auto imaging_film_frame::draws(const uint stream) const -> uint { return imaging_film_draws(*this, stream); }
 
 inline auto imaging_film_frame::drift(const uint stream, const float pace) const -> float { return imaging_film_drift(*this, stream, pace); }
-
-inline auto imaging_film_frame::density(const float3 light) const -> float3 {
-    const float3 seen = metal::clamp(-metal::log10(metal::max(light, FLT_MIN)), 0.0F, darkest);
-    return stage == imaging_film_stage_kind_camera ? (darkest - seen) / contrast : seen;
-}
-
-inline auto imaging_film_frame::shown(const float4 color, const float3 held, const float3 changed) const -> float4 {
-    const auto seen = [&](const float3 film) { return stage == imaging_film_stage_kind_camera ? metal::clamp(darkest - contrast * film, 0.0F, darkest) : film; };
-    const float3 gain = metal::exp10(seen(held) - seen(changed));
-    const float3 light = metal::max(color.rgb, color.a * metal::exp10(-darkest));
-    return float4(light * gain - (light - color.rgb) * metal::min(gain, 1.0F), color.a);
-}
-
-inline auto imaging_film_span::level(const float frames) const -> float {
-    const float since = frames - float(first) + 0.5F;
-    const float inside = count > 0U ? metal::min(since, float(count) - since) : since;
-    const bool endless = first == 0 && count == 0U && fade == 0.0F;
-    return fade > 0.0F ? metal::saturate(inside / fade) : float(endless || inside >= 0.0F);
-}
 
 #endif

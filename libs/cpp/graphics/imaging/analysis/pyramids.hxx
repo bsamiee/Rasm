@@ -56,8 +56,8 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
         return total + std::uint64_t{level.extent[0]} * level.extent[1];
     });
     arguments.push_back({.kind = scheduling_argument_kind_texture, .slot = imaging_pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}});
-    arguments.push_back(scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated));
-    arguments.push_back(scheduling::storage(3U, plan.scratch(scheduling::buffer(std::max(cells, std::uint64_t{1}) * sizeof(packed_float4))), scheduling_access_updated));
+    arguments.push_back(scheduling::storage(2U, plan.scratch(scheduling::buffer<std::uint32_t>(1U, true)), scheduling_access_updated));
+    arguments.push_back(scheduling::storage(3U, plan.scratch(scheduling::buffer<packed_float4>(std::max(cells, std::uint64_t{1}))), scheduling_access_updated));
     settings.ceiling = std::max(settings.ceiling, format_ceiling(content.format));
     settings.region.right = settings.region.left + static_cast<std::int32_t>(content.extent[0]);
     settings.region.bottom = settings.region.top + static_cast<std::int32_t>(content.extent[1]);

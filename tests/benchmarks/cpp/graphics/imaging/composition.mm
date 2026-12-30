@@ -1,5 +1,3 @@
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,20 +13,18 @@
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/values.h"
+#include "graphics/shading/textures.h"
 #include "metal/runner.hxx"
 #include "workloads.hxx"
 
 namespace bench::imaging {
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -42,8 +38,15 @@ constexpr auto both(std::uint32_t first, std::uint32_t second) -> field_combinat
     return {.operation = field_operation_product, .first = first, .second = second, .first_lane = field_lane_x, .second_lane = field_lane_x, .mask_lane = field_lane_x, .share = 1.0F};
 }
 
-constexpr auto blend_in(shading_blend_mode mode) -> shading_blend_settings {
-    return {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}};
+constexpr auto layer(shading_blend_mode mode, float opacity) -> imaging_layer {
+    return {
+        .picture = {.handle = 1U},
+        .blending = {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+        .opacity = opacity,
+        .alpha = shading_blend_operator_source_over,
+        .crop_middle = {0.5F, 0.5F},
+        .crop_size = {1.0F, 1.0F}
+    };
 }
 
 auto laid_plan(std::vector<imaging_layer> layers) -> Plan {
@@ -86,8 +89,8 @@ auto face_nearby() -> std::vector<std::byte> {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto selected(const benchmark::State& state) -> Work {
-    const auto width = extent_of(state).width;
+auto selected(Extent extent) -> Work {
+    const auto width = extent.width;
     return {
         .plan = {imaging_selection_plan, face_nearby(), [](const std::vector<std::byte>& chain) static { return imaging_selection{.fields = chain.data()}; }},
         .given =
@@ -103,28 +106,20 @@ auto selected(const benchmark::State& state) -> Work {
     };
 }
 
-auto titled(const benchmark::State& state) -> Work {
+auto titled(Extent extent) -> Work {
     constexpr auto columns = 8U;
     constexpr auto reduction = 4.0F;
     constexpr auto ground = 0.2F;
     constexpr auto title = 0.8F;
-    const auto [width, height] = extent_of(state);
+    const auto [width, height] = extent;
     const auto pane = [width, height](std::uint32_t index) {
-        const auto across = (static_cast<float>(index % columns) + 0.5F) / static_cast<float>(columns);
-        const auto row = index / columns;
-        const auto down = (static_cast<float>(row) + 0.5F) / static_cast<float>(columns);
-        return imaging_layer{
-            .picture = {.handle = 1U},
-            .mask = {.handle = 2U},
-            .blending = blend_in(shading_blend_mode_normal),
-            .opacity = 0.78F,
-            .alpha = shading_blend_operator_source_over,
-            .placed = 1U,
-            .corner = 24.0F,
-            .frame = {.rows = {{reduction, 0.0F}, {0.0F, reduction}, {-reduction * across * static_cast<float>(width), -reduction * down * static_cast<float>(height)}}},
-            .crop_middle = {0.5F, 0.5F},
-            .crop_size = {1.0F, 1.0F}
-        };
+        const auto offset = [](std::uint32_t cell, std::uint32_t span) static { return -reduction * ((static_cast<float>(cell) + 0.5F) / static_cast<float>(columns)) * static_cast<float>(span); };
+        auto placed = layer(shading_blend_mode_normal, 0.78F);
+        placed.mask.handle = 2U;
+        placed.placed = 1U;
+        placed.corner = 24.0F;
+        placed.frame = {.rows = {{reduction, 0.0F}, {0.0F, reduction}, {offset(index % columns, width), offset(index / columns, height)}}};
+        return placed;
     };
     return {
         .plan = laid_plan(std::views::indices(40U) | std::views::transform(pane) | std::ranges::to<std::vector>()),
@@ -140,17 +135,14 @@ auto titled(const benchmark::State& state) -> Work {
     };
 }
 
-auto stacked(const benchmark::State& state, shading_blend_mode mode) -> Work {
+auto stacked(Extent, std::int64_t pictures, shading_blend_mode mode) -> Work {
     constexpr auto opacity = 0.75F;
     constexpr auto ground = 0.2F;
     constexpr auto light = 0.8F;
-    const auto count = static_cast<std::size_t>(state.range(2));
+    const auto count = static_cast<std::size_t>(pictures);
     const auto left = (light - ground) * std::pow(1.0F - opacity, static_cast<float>(count));
     return {
-        .plan = laid_plan(std::vector(count,
-            imaging_layer{
-                .picture = {.handle = 1U}, .blending = blend_in(mode), .opacity = opacity, .alpha = shading_blend_operator_source_over, .crop_middle = {0.5F, 0.5F}, .crop_size = {1.0F, 1.0F}
-            })),
+        .plan = laid_plan(std::vector(count, layer(mode, opacity))),
         .given = {{.role = imaging_layers_role_ground, .content = evenly(ground)}, {.role = imaging_layers_role_laid, .content = evenly(light)}},
         .wanted = imaging_layers_role_picture,
         .expected = unchanged(gray(light - left))
@@ -164,7 +156,7 @@ auto stacked(const benchmark::State& state, shading_blend_mode mode) -> Work {
 auto register_composition() -> void {
     register_plan("imaging/masks/selection", selected, frame);
     register_plan("imaging/color/titles", titled, frame);
-    const Parameter pictures{.name = "pictures", .values = stack_heights};
+    const Parameter pictures{.name = "pictures", .values = {1, 8}};
     register_plan("imaging/color/layers/normal", std::bind_back(stacked, shading_blend_mode_normal), frame, pictures);
     register_plan("imaging/color/layers/luminosity", std::bind_back(stacked, shading_blend_mode_luminosity), frame, pictures);
 }

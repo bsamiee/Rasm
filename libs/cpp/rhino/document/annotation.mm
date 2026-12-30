@@ -3,7 +3,9 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +25,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -31,6 +32,7 @@
 
 #include "annotation.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "rhino/arguments.hxx"
@@ -202,32 +204,19 @@ auto core_font(const ON_Font& font, double em_size, bool tabular) {
     auto face = owned_cf(font.AppleCTFont(em_size, substituted));
     const auto numbered = [&] {
         const auto descriptor = owned_cf(CTFontCopyFontDescriptor(face.get()));
-        constexpr int spacing = kNumberSpacingType;
-        constexpr int monospaced = kMonospacedNumbersSelector;
-        const auto type = owned_cf(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &spacing));
-        const auto selector = owned_cf(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &monospaced));
-        const auto selected = owned_cf(CTFontDescriptorCreateCopyWithFeature(descriptor.get(), type.get(), selector.get()));
+        const auto selected = owned_cf(CTFontDescriptorCreateCopyWithFeature(descriptor.get(), (__bridge CFNumberRef) @(kNumberSpacingType), (__bridge CFNumberRef) @(kMonospacedNumbersSelector)));
         return owned_cf(CTFontCreateCopyWithAttributes(face.get(), 0.0, nullptr, selected.get()));
     };
     return filled(tabular && face ? numbered() : std::move(face), values::Rhino_error::missing, [](const auto& held) static { return static_cast<bool>(held); });
 }
 
 auto attributed_text(CFStringRef text, CTFontRef font, bool kerning, double tracking) {
-    const auto attributes = owned_cf(CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
-    CFDictionarySetValue(attributes.get(), kCTFontAttributeName, font);
-    CFDictionarySetValue(attributes.get(), kCTForegroundColorFromContextAttributeName, kCFBooleanTrue);
-    const auto numbers = std::array{
-        std::pair{kCTKernAttributeName, kerning ? std::optional<double>{} : std::optional{0.0}},
-        std::pair{kCTTrackingAttributeName, std::fpclassify(tracking) == FP_ZERO ? std::optional<double>{} : std::optional{tracking}}
-    };
-    std::ranges::for_each(numbers, [&attributes](const auto& entry) {
-        const auto& [key, value] = entry;
-        std::ranges::for_each(value, [&](double amount) {
-            const auto number = owned_cf(CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &amount));
-            CFDictionarySetValue(attributes.get(), key, number.get());
-        });
-    });
-    return owned_cf(CFAttributedStringCreate(kCFAllocatorDefault, text, attributes.get()));
+    NSMutableDictionary<NSString*, id>* const attributes = [NSMutableDictionary dictionary];
+    attributes[(__bridge NSString*)kCTFontAttributeName] = (__bridge id)font;
+    attributes[(__bridge NSString*)kCTForegroundColorFromContextAttributeName] = @YES;
+    attributes[(__bridge NSString*)kCTKernAttributeName] = kerning ? nil : @0.0;
+    attributes[(__bridge NSString*)kCTTrackingAttributeName] = std::fpclassify(tracking) == FP_ZERO ? nil : @(tracking);
+    return owned_cf(CFAttributedStringCreate(kCFAllocatorDefault, text, (__bridge CFDictionaryRef)attributes));
 }
 
 }
@@ -521,10 +510,8 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
                                         usingBlock:^(NSString*, NSRange range, NSRange, BOOL* stop) {
                                             const double position = std::exchange(baseline, baseline - line_space);
                                             const auto line = [&] { return values::unpooled_catch(values::outcome_of, [&] { return shape(range, position); }); };
-                                            result = (range.length == 0U ? std::expected<void, values::Rhino_error>{} : line()).or_else([stop](values::Rhino_error refusal) {
-                                                *stop = YES;
-                                                return std::expected<void, values::Rhino_error>{std::unexpected{refusal}};
-                                            });
+                                            result = range.length == 0U ? std::expected<void, values::Rhino_error>{} : line();
+                                            *stop = !result;
                                         }];
                 return result.and_then([&] { return write_mesh(out, shaped.placed); });
             });
@@ -834,63 +821,55 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, const rhino
 
 namespace {
 
-struct Drawing {
-    std::array<ON_3dPoint, 4> text{};
-    std::array<ON_Line, 3> lines{};
-    std::array<ON_Arc, 2> arcs{};
-    std::array<bool, 3> lined{};
-    std::array<bool, 2> arced{};
-    bool has_text{};
-};
+template <typename Row, std::size_t Count, typename Record, std::regular_invocable<const Row&> Encode>
+auto encode_drawn(const std::array<Row, Count>& rows, const std::array<bool, Count>& drawn, std::span<Record, Count> records, Encode encode) -> std::uint32_t {
+    auto visible = std::views::indices(Count) | std::views::filter([&drawn](std::size_t index) { return drawn[index]; });
+    const auto written = std::ranges::transform(visible, records.begin(), [&](std::size_t index) { return encode(rows[index]); });
+    return static_cast<std::uint32_t>(written.out - records.begin());
+}
 
-auto drawing_of(const ON_Annotation& annotation, std::optional<const ON_DimStyle&> style, double scale) -> std::expected<Drawing, values::Rhino_error> {
+auto display_of(const ON_Annotation& annotation, std::optional<const ON_DimStyle&> style, double scale) -> std::expected<rhino_annotation_display, values::Rhino_error> {
+    std::array<ON_3dPoint, std::extent_v<decltype(rhino_annotation_display::text)>> text{};
+    std::array<ON_Line, std::extent_v<decltype(rhino_annotation_display::lines)>> lines{};
+    std::array<ON_Arc, std::extent_v<decltype(rhino_annotation_display::arcs)>> arcs{};
+    std::array<bool, lines.size()> lined{};
+    std::array<bool, arcs.size()> arced{};
     const auto dimension = borrowed(ON_Dimension::Cast(&annotation));
-    Drawing seed{};
-    seed.has_text = dimension ? dimension->GetTextRect(seed.text.data()) : annotation.GetText3dCorners(seed.text.data());
-    const auto drawn_by = [&](auto draw) {
-        return build_from(
-            [&](const ON_DimStyle& stated, double factor) { return filled(seed, values::Rhino_error::declined, [&](Drawing& drawn) { return std::invoke(draw, stated, factor, drawn); }); },
+    const bool has_text = dimension ? dimension->GetTextRect(text.data()) : annotation.GetText3dCorners(text.data());
+    const auto draw = [&](auto render) {
+        return build_from([&](const ON_DimStyle& stated, double factor) { return require(render(stated, factor), values::Rhino_error::declined); },
             present(style, values::Rhino_error::invalid),
             values::positive(scale));
     };
-    return borrowed(ON_DimAngular::Cast(&annotation))
-        .transform([&](const ON_DimAngular& angular) {
-            return drawn_by([&angular](const ON_DimStyle& stated, double factor, Drawing& drawn) {
-                return angular.GetDisplayLines(nullptr, &stated, factor, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), drawn.arcs.data(), drawn.arced.data(), 2, 2);
-            });
-        })
-        .or_else([&] {
-            return borrowed(ON_DimOrdinate::Cast(&annotation)).transform([&](const ON_DimOrdinate& ordinate) {
-                return drawn_by([&ordinate](const ON_DimStyle& stated, double factor, Drawing& drawn) {
-                    return ordinate.GetDisplayLines(&stated, factor, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), 3);
+    const auto drawn = values::visit_object<ON_DimAngular, ON_DimOrdinate, ON_Annotation>(annotation,
+        data::outcomes::Overloaded{
+            [&](const ON_DimAngular& angular) {
+                return draw([&](const ON_DimStyle& stated, double factor) {
+                    const auto ends = static_cast<int>(arcs.size());
+                    return angular.GetDisplayLines(nullptr, &stated, factor, text.data(), lines.data(), lined.data(), arcs.data(), arced.data(), ends, ends);
                 });
-            });
-        })
-        .value_or(filled(seed, values::Rhino_error::declined, &Drawing::has_text));
-}
-
-template <typename Row, std::size_t Count, typename Record, std::regular_invocable<const Row&> Encode>
-auto encode_drawn(const std::array<Row, Count>& rows, const std::array<bool, Count>& drawn, std::span<Record, Count> records, Encode encode) -> std::uint32_t {
-    const auto written = std::ranges::transform(
-        std::views::zip(rows, drawn) | std::views::filter([](const auto& row) static { return std::get<1>(row); }), records.begin(), [&encode](const auto& row) { return encode(std::get<0>(row)); });
-    return static_cast<std::uint32_t>(std::ranges::distance(records.begin(), written.out));
-}
-
-auto display_of(const Drawing& drawn) -> rhino_annotation_display {
-    rhino_annotation_display display{};
-    std::ranges::transform(drawn.text, std::ranges::begin(display.text), [](const ON_3dPoint& corner) static { return std::bit_cast<rhino_point>(corner); });
-    display.has_text = drawn.has_text;
-    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, values::line_record);
-    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, values::arc_record);
-    return display;
+            },
+            [&](const ON_DimOrdinate& ordinate) {
+                return draw(
+                    [&](const ON_DimStyle& stated, double factor) { return ordinate.GetDisplayLines(&stated, factor, text.data(), lines.data(), lined.data(), static_cast<int>(lines.size())); });
+            },
+            [&](const ON_Annotation&) { return require(has_text, values::Rhino_error::declined); }
+        });
+    return drawn.transform([&] {
+        rhino_annotation_display display{};
+        std::ranges::transform(text, std::ranges::begin(display.text), [](const ON_3dPoint& corner) static { return std::bit_cast<rhino_point>(corner); });
+        display.has_text = has_text;
+        display.line_count = encode_drawn(lines, lined, std::span{display.lines}, values::line_record);
+        display.arc_count = encode_drawn(arcs, arced, std::span{display.arcs}, values::arc_record);
+        return display;
+    });
 }
 
 }
 
 extern "C" rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_annotation_display* display) noexcept {
-    return values::boundary(borrowed(display), [annotation, style, scale] {
-        return values::as<ON_Annotation>(annotation).and_then([=](const ON_Annotation& held) { return drawing_of(held, borrowed(style), scale); }).transform(display_of);
-    });
+    return values::boundary(
+        borrowed(display), [annotation, style, scale] { return values::as<ON_Annotation>(annotation).and_then([=](const ON_Annotation& held) { return display_of(held, borrowed(style), scale); }); });
 }
 
 }

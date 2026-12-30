@@ -1,18 +1,21 @@
 #pragma once
 
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
 #include <catch2/internal/catch_assertion_handler.hpp>
 #include <catch2/internal/catch_result_type.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <source_location>
 #include <span>
 #include <utility>
@@ -56,5 +59,40 @@ inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vect
                 .transform([&] { return std::move(pixels); });
         });
 }
+
+// --- [RECORDING] -----------------------------------------------------------------------
+
+class Submission {
+public:
+    explicit Submission(id<MTL4CommandQueue> _Nonnull queue)
+        : queue_{queue} {}
+
+    Submission(const Submission&) = delete;
+
+    auto keep(id<MTLAllocation> _Nonnull allocation) const -> void {
+        [held_ addObject:allocation];
+        [resident_ addAllocation:allocation];
+    }
+
+    auto run(std::chrono::milliseconds timeout, std::invocable<id<MTL4CommandBuffer>> auto encode) {
+        const auto commands = checked(present([queue_.device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
+        [resident_ commit];
+        return record_commands(commands, allocator_, resident_, std::move(encode)).transform([&](id resources) {
+            checked(commit(queue_, commands, allocator_, @[ resident_, held_, resources ], timeout));
+            const auto signal = ++ticket_;
+            [queue_ signalEvent:ended_ value:signal];
+            REQUIRE([ended_ waitUntilSignaledValue:signal timeoutMS:static_cast<std::uint64_t>(timeout.count())]);
+            [allocator_ reset];
+        });
+    }
+
+private:
+    id<MTL4CommandQueue> _Nonnull queue_;
+    id<MTL4CommandAllocator> _Nonnull allocator_ = checked(present([queue_.device newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
+    id<MTLSharedEvent> _Nonnull ended_ = checked(present([queue_.device newSharedEvent], Compute_failure::command, "Cannot create a completion event"));
+    id<MTLResidencySet> _Nonnull resident_ = checked(residency(queue_.device, Compute_failure::binding));
+    NSMutableArray<id<MTLAllocation>>* _Nonnull held_ = [NSMutableArray new];
+    std::uint64_t ticket_{};
+};
 
 }

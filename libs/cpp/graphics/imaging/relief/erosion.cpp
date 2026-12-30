@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -73,11 +72,11 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
     // --- [INPUTS]
 
-    const auto maps =
-        std::views::indices(std::uint32_t{imaging_erosion_role_positions}) | std::views::transform([&](std::uint32_t role) { return plan.supplied(role); }) | std::ranges::to<std::vector>();
+    std::array<Resource, imaging_erosion_role_positions> maps{};
+    std::ranges::transform(std::views::indices(std::uint32_t{imaging_erosion_role_positions}), maps.begin(), [&](std::uint32_t role) { return plan.supplied(role); });
     const auto positions = plan.supplied(imaging_erosion_role_positions);
-    const auto rows = asked.continuations > 0U ? std::optional{plan.required(imaging_erosion_role_continuations, buffer(asked.continuations * sizeof(imaging_continuation)))} : std::nullopt;
-    const auto charts = rows ? plan.required(imaging_erosion_role_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_erosion_role_charts);
+    const auto rows = asked.continuations > 0U ? std::optional{plan.required(imaging_erosion_role_continuations, buffer<imaging_continuation>(asked.continuations))} : std::nullopt;
+    const auto charts = rows ? plan.required(imaging_erosion_role_charts, plan.picture()) : plan.supplied(imaging_erosion_role_charts);
     constexpr auto texels_beside = 4U;
 
     const auto passes = [&](std::uint32_t level, Resource pasts, Resource arrived = Resource::none) {
@@ -108,20 +107,21 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
     // --- [STORM]
 
-    const auto resting = [&](imaging_erosion_role role, scheduling_format format) { return plan.wants(role) ? plan.result(role, image(format, finest)) : Resource::none; };
     const auto runoff = plan.result(imaging_erosion_role_runoff, image(scheduling_format_rgba16_float, finest));
-    const auto rest = plan.scratch(image(scheduling_format_rgba32_float, finest));
-    const Ground ended{.state = rest, .matter = resting(imaging_erosion_role_soil, scheduling_format_rgba16_float), .crust = resting(imaging_erosion_role_crust, scheduling_format_rg32_float)};
+    const Ground ended{
+        .state = plan.scratch(image(scheduling_format_rgba32_float, finest)),
+        .matter = plan.wanted(imaging_erosion_role_soil, image(scheduling_format_rgba16_float, finest)),
+        .crust = plan.wanted(imaging_erosion_role_crust, image(scheduling_format_rg32_float, finest))
+    };
+    const bool windy = storm.push.x != 0.0F || storm.push.y != 0.0F;
+    const bool salts = plan.wants(imaging_erosion_role_crust) || plan.holds(imaging_erosion_role_sources);
     const auto stormed = [&](const Ground& coarse, std::uint32_t level) {
         const auto made = [&](scheduling_format format, bool holds = true) { return holds ? plan.scratch(image(format, level)) : Resource::none; };
-        const bool soils = plan.wants(imaging_erosion_role_soil);
-        const bool windy = storm.push.x != 0.0F || storm.push.y != 0.0F;
-        const bool salted = level == finest && (plan.wants(imaging_erosion_role_crust) || plan.holds(imaging_erosion_role_sources));
         const auto ground = [&] {
             return Ground{
                 .state = made(scheduling_format_rgba32_float),
-                .matter = made(scheduling_format_rgba16_float, soils),
-                .crust = made(scheduling_format_rgba32_float, salted),
+                .matter = made(scheduling_format_rgba16_float, ended.matter != Resource::none),
+                .crust = made(scheduling_format_rgba32_float, level == finest && salts),
                 .airborne = made(scheduling_format_r32_float, windy),
                 .brim = made(scheduling_format_rg32_float)
             };
@@ -130,10 +130,11 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         const std::array around{made(scheduling_format_rgba16_float), made(scheduling_format_rgba16_float), made(scheduling_format_rgba16_float, windy)};
         const auto shares = made(scheduling_format_rg32_float);
         const auto& [width, height, _] = image(scheduling_format_any, level).extent;
-        const auto each_texel = [&](std::size_t bytes, bool zeroed) { return rows ? plan.scratch(buffer(std::uint64_t{width} * height * bytes, zeroed)) : Resource::none; };
-        const auto arrived = each_texel(sizeof(imaging_relief_crossing), false);
-        const auto nearness = each_texel(sizeof(std::uint32_t), true);
-        const auto pasts = each_texel(sizeof(std::uint32_t), true);
+        const auto cells = std::uint64_t{width} * height;
+        const auto arrived = rows ? plan.scratch(buffer<imaging_relief_crossing>(cells)) : Resource::none;
+        const auto cleared = [&] { return rows ? plan.scratch(buffer<std::uint32_t>(cells, true)) : Resource::none; };
+        const auto nearness = cleared();
+        const auto pasts = cleared();
         std::ranges::for_each(rows, [&](Resource links) {
             const scheduling_pass work{.function = "imaging_erosion_pasts", .grid = {asked.continuations, texels_beside, 1U}, .cut = scheduling_axis_flags_all};
             std::ranges::for_each(std::array{Resource::none, pasts}, [&](Resource found) {

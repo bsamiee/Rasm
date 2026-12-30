@@ -4,12 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iterator>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -23,7 +25,6 @@ using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
-using graphics::scheduling::stated;
 using graphics::scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,6 +32,7 @@ using graphics::scheduling::within;
 struct Laid {
     Resource offsets;
     Resource frozen;
+    std::span<const imaging_warp_stroke> rest;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,47 +50,47 @@ auto moves(const imaging_warp_stroke& stroke) -> bool {
 
 // --- [PASSES]
 
-auto accepted(const imaging_warp_brushing& brushing) -> std::expected<void, scheduling_refusal> {
-    return every(within("work.count", brushing.work.count, 0, brushing.strokes != nullptr ? int{imaging_warp_most_strokes} : 0),
-        within("work.width", brushing.work.width, 0, shading_grid_longest_side),
-        within("work.height", brushing.work.height, brushing.work.width > 0U ? 1 : 0, shading_grid_longest_side));
-}
-
 auto brushed(const imaging_warp_brushing& brushing, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_warp_strokes_role_offsets};
-    const auto any = plan.picture(scheduling_format_any);
     const auto way = plan.picture(scheduling_format_rg32_float);
     const auto still = plan.picture(scheduling_format_r16_float);
-    const auto laid = [&](std::span<const imaging_warp_stroke> strokes, float kept, bool freezing, const scheduling_resource& output, const Laid& before) {
+    const auto laid = [&](std::span<const imaging_warp_stroke> strokes, float kept, bool freezing, const Laid& before) {
         const imaging_warp_brushwork work{.width = brushing.work.width, .height = brushing.work.height, .count = static_cast<std::uint32_t>(strokes.size()), .kept = kept};
         return plan.run({.function = "imaging_warp_strokes", .group = {8U, 8U, 1U}, .weight = static_cast<float>(std::max(strokes.size(), 1UZ))},
-            output,
+            freezing ? still : way,
             {.resources = {freezing ? Resource::none : before.offsets, before.frozen},
                 .records = {Record{work}, listed(strokes, imaging_warp_stroke{})},
                 .constants = {constant(imaging_warp_constant_freezing, freezing)}});
     };
     const auto strokes = strokes_of(brushing);
-    const auto together = [](const imaging_warp_stroke& before, const imaging_warp_stroke& after) static { return !(freezes(before) && moves(after)); };
-    const Laid begun{.offsets = plan.supplied(imaging_warp_strokes_role_earlier, any), .frozen = plan.supplied(imaging_warp_strokes_role_shield, any)};
-    const auto applied = [&](const Laid& before, std::span<const imaging_warp_stroke> epoch) {
-        const auto holding = epoch.last(static_cast<std::size_t>(std::ranges::distance(std::ranges::find_if(epoch, freezes), epoch.end())));
-        const auto kept = epoch.data() == strokes.data() ? brushing.work.kept : 1.0F;
-        return Laid{.offsets = laid(epoch, kept, false, way, before), .frozen = laid(holding, 1.0F, true, still, before)};
+    const auto applied = [&](const Laid& before) {
+        const std::span holding{before.rest | std::views::drop_while(std::not_fn(freezes))};
+        const std::span rest{holding | std::views::drop(1) | std::views::drop_while(std::not_fn(moves))};
+        const auto kept = before.rest.data() == strokes.data() ? brushing.work.kept : 1.0F;
+        return Laid{
+            .offsets = laid(before.rest.first(before.rest.size() - rest.size()), kept, false, before), .frozen = laid(holding.first(holding.size() - rest.size()), 1.0F, true, before), .rest = rest
+        };
     };
-    const auto finished = strokes.empty() ? applied(begun, strokes) : std::ranges::fold_left(strokes | std::views::chunk_by(together), begun, applied);
+    const auto begun = applied({.offsets = plan.supplied(imaging_warp_strokes_role_earlier), .frozen = plan.supplied(imaging_warp_strokes_role_shield), .rest = strokes});
+    const auto finished = data::outcomes::iterate(begun, [&](const Laid& before) { return before.rest.empty() ? std::nullopt : std::optional{applied(before)}; });
     plan.deliver(imaging_warp_strokes_role_offsets, finished.offsets);
     plan.deliver(imaging_warp_strokes_role_frozen, finished.frozen);
     return plan;
+}
+
+auto planned(const imaging_warp_brushing& brushing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& work = brushing.work;
+    return every(within("work.count", work.count, 0, brushing.strokes != nullptr ? int{imaging_warp_most_strokes} : 0),
+        within("work.width", work.width, 0, shading_grid_longest_side),
+        within("work.height", work.height, work.width > 0U ? 1 : 0, shading_grid_longest_side))
+        .transform([&] { return brushed(brushing, request); });
 }
 
 }
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_warp_strokes_plan(const imaging_warp_brushing* brushing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return stated([&] { return accepted(*brushing).transform([&] { return brushed(*brushing, *request); }); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_warp_strokes, imaging_warp_brushing, brushing)
 
 extern "C" auto imaging_warp_strokes_detail(const imaging_warp_brushing* brushing) noexcept -> float {
     constexpr auto texels_a_radius = 8.0F;

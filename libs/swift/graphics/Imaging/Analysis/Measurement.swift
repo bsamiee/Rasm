@@ -59,7 +59,7 @@ internal import simd
         public let patches: [SIMD4<Float>]
 
         fileprivate init(_ held: Held, to asked: PictureMeasurement) {
-            let texels = held.tables.mapValues(\.rgba32FloatTexels)
+            let texels = held.tables.mapValues { table in table.rgba32FloatTexels() }
             func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
             func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
             let colors = table(.palette)
@@ -99,14 +99,6 @@ internal import simd
         }
     }
 
-    private struct Parts {
-        var followed = imaging_followed()
-        var palette = imaging_palette()
-        var tiles = imaging_tiles()
-        var patches = imaging_patches()
-        var sum = imaging_running_sum()
-    }
-
     public var rows: [imaging_measured]
     public var isSingleColumn = false
     public var followed: imaging_followed? = nil
@@ -127,8 +119,15 @@ internal import simd
         making: Set<imaging_measurement_role> = [], stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let read = reading.merging([.picture: .texture(picture)]) { _, scene in scene }
-        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: read, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, size, refusal in
-            unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
+        return unsafe Pass.Plan(imaging_measurement_plan, size: SIMD2(picture.width, picture.height), reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
+            let ranked = unsafe ranks.map { ranks in unsafe imaging_ranks(shares: arena.copy(ranks.shares), count: ranks.shares.count, order: ranks.order, lanes: ranks.takesLanes ? 1 : 0) }
+            let views = unsafe scopes.map { scope in
+                unsafe imaging_scope_view(drawing: scope.drawing, marks: arena.buffer(scope.marks), mark_count: scope.marks.count, width: UInt32(scope.size.x), height: UInt32(scope.size.y))
+            }
+            return unsafe imaging_measurement(
+                rows: arena.copy(rows), row_count: rows.count, single: isSingleColumn ? 1 : 0, followed: arena.stored(followed), ranks: arena.stored(ranked), palette: arena.stored(palette),
+                scopes: arena.buffer(views), scope_count: views.count, tiles: arena.stored(tiles), patches: arena.stored(patches), sum: arena.stored(sum), alignment: alignment, samples: samples,
+                part: part)
         }
     }
 
@@ -161,39 +160,6 @@ internal import simd
         let words = try renderer.device.buffer(copying: SIMD4<UInt32>.zero)
         _ = try await renderer.run([.plan(Self(rows: [.init()]).plan(of: picture, writing: [.digest: .buffer(words)]))])
         return unsafe words.contents().load(as: SIMD4<UInt32>.self)
-    }
-
-    private func withRecord(_ body: (UnsafePointer<imaging_measurement>) -> Int) -> Int {
-        let parts = Parts(followed: followed ?? .init(), palette: palette ?? .init(), tiles: tiles ?? .init(), patches: patches ?? .init(), sum: sum ?? .init())
-        let (shares, marks) = (ranks?.shares ?? [], scopes.flatMap(\.marks))
-        let starts = scopes.map(\.marks.count).reductions(0, +)
-        return rows.withUnsafeBufferPointer { rows in
-            shares.withUnsafeBufferPointer { shares in
-                marks.withUnsafeBufferPointer { marks in
-                    withUnsafePointer(to: parts) { parts in
-                        let ranked = unsafe shares.baseAddress.map { first in
-                            unsafe imaging_ranks(shares: first, count: shares.count, order: ranks?.order ?? .ranged, lanes: ranks?.takesLanes == true ? 1 : 0)
-                        }
-                        let views = unsafe zip(scopes, starts).map { scope, start in
-                            unsafe imaging_scope_view(
-                                drawing: scope.drawing, marks: marks.baseAddress.map { first in unsafe first + start }, mark_count: scope.marks.count, width: UInt32(scope.size.x),
-                                height: UInt32(scope.size.y))
-                        }
-                        return views.withUnsafeBufferPointer { views in
-                            unsafe [ranked].compactMap(\.self).withUnsafeBufferPointer { ranked in
-                                unsafe withUnsafePointer(
-                                    to: imaging_measurement(
-                                        rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0,
-                                        followed: followed == nil ? nil : parts.pointer(to: \.followed), ranks: ranks == nil ? nil : ranked.baseAddress,
-                                        palette: palette == nil ? nil : parts.pointer(to: \.palette), scopes: views.baseAddress, scope_count: views.count,
-                                        tiles: tiles == nil ? nil : parts.pointer(to: \.tiles), patches: patches == nil ? nil : parts.pointer(to: \.patches),
-                                        sum: sum == nil ? nil : parts.pointer(to: \.sum), alignment: alignment, samples: samples, part: part), body)
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -21,7 +21,6 @@
 
 #include "captures.h"
 #include "data/outcomes/borrowed.hxx"
-#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "drawings.h"
 #include "frames.h"
@@ -32,8 +31,9 @@
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/registrations.hxx"
+#include "rhino/pixels.hxx"
 #include "rhino/slot_map.hxx"
+#include "rhino/views.h"
 #include "views.h"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
@@ -149,9 +149,8 @@ struct Bitmap {
     std::vector<std::byte> pixels;
     CRhinoCacheHandle cache{};
     std::array<CRhinoCacheHandle, 9> slices{};
-    rhino_pixel_format format;
-    int width;
-    int height;
+    values::Pixel_layout layout;
+    rhino_region region;
     int row_stride;
     bool bottom_up;
 };
@@ -189,12 +188,6 @@ struct Path {
 
 struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
-
-    auto bitmap() const& [[clang::lifetimebound]] -> std::optional<const Bitmap&> {
-        return visit(data::outcomes::Overloaded{
-            [](const Bitmap& image) static -> std::optional<const Bitmap&> { return image; }, [](const Path&) static -> std::optional<const Bitmap&> { return std::nullopt; }
-        });
-    }
 };
 
 // --- [PICKS]
@@ -218,6 +211,7 @@ private:
 class View_render;
 
 struct Settings;
+struct Pipeline;
 
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
 
@@ -226,19 +220,14 @@ struct Displays {
 
     const std::stop_token closing;
     values::Slot_map<std::shared_ptr<Drawing>> drawings;
-    values::Slot_map<std::shared_ptr<values::Live_registration>> pipelines;
+    values::Slot_map<std::shared_ptr<Pipeline>> pipelines;
     values::Slot_map<std::shared_ptr<Settings>> settings;
     values::Slot_map<std::shared_ptr<View_render>> renders;
 
     explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
         : closing{std::move(session)}, drawings{first_pool}, pipelines{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return handle.pool == drawings.serial()    ? drawings.remove(handle)
-               : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
-               : handle.pool == renders.serial()   ? renders.remove(handle)
-                                                   : settings.take(handle).and_then(restore_settings);
-    }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -273,6 +262,11 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
     return viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top, &port.near_depth, &port.far_depth) ? std::optional{port} : std::nullopt;
 }
 
+inline auto clip_planes(const CRhinoDisplayPipeline& pipeline, std::optional<const ON_Xform&> world_to_local = std::nullopt) -> ON_SimpleArray<ON_PlaneEquation> {
+    const auto* const engine = pipeline.Engine();
+    return engine != nullptr && engine->UseClipPlanes() ? engine->GetEnabledClipPlanes(world_to_local ? &*world_to_local : nullptr) : ON_SimpleArray<ON_PlaneEquation>{};
+}
+
 inline auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
 
 auto for_each_member(const CRhinoObject& object, std::invocable<const CRhinoObject&> auto visit) -> void {
@@ -287,8 +281,6 @@ auto for_each_member(const CRhinoObject& object, std::invocable<const CRhinoObje
 inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
-
-auto read_frame(CRhinoDisplayPipeline& pipeline, double tolerance, bool draws, std::optional<rhino_frame_pass&> pass) -> std::expected<rhino_frame, values::Rhino_error>;
 
 auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
@@ -309,7 +301,7 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
-auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
+auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<ON_SimpleArray<float>, values::Rhino_error>;
 
 // --- [IMAGES]
 
@@ -324,8 +316,11 @@ inline auto mapped_pixel(ON_2iPoint point, ON_2iSize logical, ON_2iSize frame) -
                : std::nullopt;
 }
 
-auto read_picture(const CRhinoDib& image, std::optional<ON_2iSize> size, const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& read)
-    -> std::expected<void, values::Rhino_error>;
+inline auto selection_map_of(CRhinoDisplayPipeline& pipeline [[clang::lifetimebound]]) {
+    return data::outcomes::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined).and_then([&] {
+        return data::outcomes::present(pipeline.GetSelectionMap(), values::Rhino_error::declined);
+    });
+}
 
 auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
@@ -349,9 +344,7 @@ auto draw_annotation(CRhinoDisplayPipeline& pipeline, ON_Annotation& drawn, rhin
 
 auto draw(const Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
-auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
-
-auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
+auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, std::optional<int> border = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 // --- [REGISTRATIONS]
 

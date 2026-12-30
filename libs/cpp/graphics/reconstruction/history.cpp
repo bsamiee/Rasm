@@ -37,6 +37,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::storage;
+using scheduling::texture;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -108,34 +109,31 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
 
         const auto moved = [&](bool reflects, const Albedos& compared, Resource output, Resource reactive) {
             const bool stated = objects != Resource::none && identifiers != Resource::none;
-            const std::array pictures{
-                output,
-                depth,
-                only(stated, identifiers),
-                reactive,
-                only(reflects, normal),
-                only(reflects, roughness),
-                only(reflects, reflections),
-                changes,
-                only(reflects, compared.diffuse),
-                only(reflects, compared.specular)
+            std::vector arguments{
+                texture(0U, output, scheduling_access_written),
+                texture(1U, depth),
+                texture(2U, only(stated, identifiers)),
+                texture(3U, reactive, reactive != Resource::none ? scheduling_access_written : scheduling_access_read),
+                texture(4U, only(reflects, normal)),
+                texture(5U, only(reflects, roughness)),
+                texture(6U, only(reflects, reflections)),
+                texture(7U, changes),
+                texture(8U, only(reflects, compared.diffuse)),
+                texture(9U, only(reflects, compared.specular))
             };
-            std::vector<scheduling_argument> arguments{};
-            arguments.reserve(pictures.size() + 1UZ);
-            std::ranges::for_each(pictures, [&](Resource picture) {
-                arguments.push_back(plan.bound(arguments, picture, picture == output || (picture == reactive && picture != Resource::none) ? scheduling_access_written : scheduling_access_read));
-            });
             arguments.insert(arguments.end(), stated ? 1UZ : 0UZ, storage(1U, objects));
             plan.add({.function = "reconstruction_frame_motion", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
                 std::move(arguments),
                 {.records = {Record{history.view}}, .constants = {constant(reconstruction_frame_motion_constant_objects, stated)}});
             return Moved{.picture = output};
         };
-        const bool compares = !parts && albedos.diffuse != Resource::none && albedos.specular != Resource::none;
-        const bool still = rests(history.view) && changes == Resource::none && !plan.holds(reconstruction_history_role_motion);
-        const auto reactive = plan.wants(reconstruction_history_role_reactive) ? plan.result(reconstruction_history_role_reactive, plan.picture(scheduling_format_r16_float)) : Resource::none;
-        const auto found = moved(compares && reflections != Resource::none, albedos, plan.result(reconstruction_history_role_motion, between), reactive);
-        const auto motion = plan.holds(reconstruction_history_role_motion) ? Moved{.picture = plan.supplied(reconstruction_history_role_motion), .field = history.motion} : still ? Moved{} : found;
+        const auto supplied_motion = plan.supplied(reconstruction_history_role_motion);
+        const bool still = rests(history.view) && changes == Resource::none && supplied_motion == Resource::none;
+        const auto reactive = plan.wanted(reconstruction_history_role_reactive, plan.picture(scheduling_format_r16_float));
+        const bool computes = (supplied_motion == Resource::none && (!still || plan.wants(reconstruction_history_role_motion))) || reactive != Resource::none;
+        const bool reflects = !parts && albedos.diffuse != Resource::none && albedos.specular != Resource::none && reflections != Resource::none;
+        const auto found = computes ? moved(reflects, albedos, plan.result(reconstruction_history_role_motion, between), reactive) : Moved{};
+        const auto motion = supplied_motion != Resource::none ? Moved{.picture = supplied_motion, .field = history.motion} : still ? Moved{} : found;
 
         // --- [GATHERING]
 

@@ -1,7 +1,5 @@
 #include "pages.hxx"
 
-#import <Metal/MTLTypes.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,6 +13,7 @@
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/library.hxx"
+#include "graphics/scheduling/objects.hxx"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -90,7 +89,7 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
     };
     const auto opened = [&](const imaging_relief_sky_view& search) {
         const imaging_relief asked{.domain = {.texel_size = {texel, texel}}, .sky_view = search, .complete = 1U};
-        const auto weight = Recorder::weight<imaging_relief_plan>(asked, {imaging_relief_role_levels}, {imaging_relief_role_sky});
+        const auto weight = Recorder::weight({.planner = scheduling::planner_of<imaging_relief_plan>, .record = &asked}, {imaging_relief_role_levels}, {imaging_relief_role_sky});
         return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_opened", .settings = bytes(search), .weight = weight});
     };
     const auto curved = [&](float radius) { return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_curved", .settings = bytes(imaging_relief_curvature{.radius = radius})}); };
@@ -176,9 +175,9 @@ auto Relief_pages::slot_bytes() const -> std::size_t {
 
 auto Relief_pages::allocate() -> void {
     const auto columns = std::size_t{levels.table.columns};
-    const auto extent = MTLSizeMake(columns * material_page_slot, (count() + columns - 1U) / columns * material_page_slot, 1U);
+    const MTLSize extent{.width = columns * material_page_slot, .height = (count() + columns - 1U) / columns * material_page_slot, .depth = 1U};
     std::ranges::for_each(maps(), [&](Page_map& map) {
-        map.texture = map.texture == nil && count() > 0U ? recorder.image(map.format, extent) : map.texture;
+        map.texture = map.texture == nil && count() > 0U ? recorder.storing().image({.format = map.format, .extent = extent}) : map.texture;
         map.done.resize(count());
     });
 }
@@ -186,10 +185,13 @@ auto Relief_pages::allocate() -> void {
 auto Relief_pages::plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same) -> void {
     const auto made = [&](const Relief_survey& survey) { return planned(measured, survey, levels.table.texel); };
     const auto earlier = std::exchange(surveys, measured.held | std::views::transform(made) | std::ranges::to<std::vector>());
-    std::ranges::for_each(std::views::zip(surveys, same) | std::views::filter([](const auto& pair) static { return std::get<1>(pair).has_value(); }), [&](auto pair) {
-        const auto& known = earlier[*std::get<1>(pair)].maps;
-        std::ranges::for_each(std::get<0>(pair).maps,
-            [&](Page_map& map) { std::ranges::for_each(data::outcomes::find(known, [&](const Page_map& held) { return held.answers(map); }), [&](const Page_map& held) { map = held; }); });
+    std::ranges::for_each(std::views::indices(surveys.size()), [&](std::size_t index) {
+        const auto source = same.empty() ? (index < earlier.size() ? std::optional{index} : std::nullopt) : same[index];
+        std::ranges::for_each(source, [&](std::size_t before) {
+            const auto& known = earlier[before].maps;
+            std::ranges::for_each(surveys[index].maps,
+                [&](Page_map& map) { std::ranges::for_each(data::outcomes::find(known, [&](const Page_map& held) { return held.answers(map); }), [&](const Page_map& held) { map = held; }); });
+        });
     });
     allocate();
 }
@@ -259,8 +261,8 @@ auto Relief_pages::list(std::span<const std::uint32_t> objects) -> void {
         entries.resize(entry + std::size_t{across.count()} * down.count());
         std::ranges::for_each(own, [&](const Page& page) { entries[entry + std::size_t{page.y - down.first} * across.count() + page.x - across.first] = slot_of(page) + 1U; });
     });
-    listed = recorder.storing.copy(rows);
-    numbers = recorder.storing.copy(entries);
+    listed = recorder.storing().copy(rows);
+    numbers = recorder.storing().copy(entries);
 }
 
 auto Relief_pages::arguments(float bias) const -> std::vector<Argument> {
@@ -271,9 +273,9 @@ auto Relief_pages::arguments(float bias) const -> std::vector<Argument> {
     };
 }
 
-auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uint32_t> objects) const -> id<MTLBuffer> {
+auto Relief_pages::records(std::span<const Page> pages, const std::map<std::uint32_t, std::uint32_t>& positions) const -> id<MTLBuffer> {
     const auto first = [](std::uint32_t place) static { return static_cast<std::int32_t>(place * material_page_side) - material_page_border; };
-    return recorder.storing.copy(pages | std::views::transform([&](const Page& page) {
+    return recorder.storing().copy(pages | std::views::transform([&](const Page& page) {
         const auto slot = slot_of(page);
         const std::array corner{slot % levels.table.columns * material_page_slot, slot / levels.table.columns * material_page_slot};
         return material_page{
@@ -281,7 +283,7 @@ auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uin
             .x = first(page.x),
             .y = first(page.y),
             .level = page.level,
-            .object = static_cast<std::uint32_t>(std::ranges::find(objects, page.object) - objects.begin()),
+            .object = *data::outcomes::find(positions, page.object),
             .corner = corner[0] | corner[1] << 16U,
             .reserved = 0U
         };
@@ -306,7 +308,7 @@ auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> re
     stated.push_back({.slot = 1U, .value = Range{.buffer = records}});
     recorder.enqueue({
         .kernel = {.name = wanted.kernel},
-        .grid = MTLSizeMake(material_page_slot, pages * material_page_slot, 1U),
+        .grid = {.width = material_page_slot, .height = pages * material_page_slot, .depth = 1U},
         .textures = {wanted.texture, held.front().texture},
         .arguments = std::move(stated),
         .weight = wanted.weight,

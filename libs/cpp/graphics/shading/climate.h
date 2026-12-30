@@ -192,7 +192,7 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float across = north * direction.y - east * direction.x;
     const float ahead = swing * facing;
     const float struck = normal.y + reach * facing;
-    const float steady = struck > 0.0F ? 6.2831853F * straight * struck : 0.0F;
+    const float steady = struck > 0.0F ? math_tau * straight * struck : 0.0F;
     const float sweep = turned + sine_cosine;
     const float radial = 2.0F * sine + ahead * sweep;
     const float met = steady + (1.0F - straight) * (2.0F * normal.y * (turned + ahead * sine) + reach * radial);

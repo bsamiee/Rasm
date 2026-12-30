@@ -76,15 +76,13 @@ auto planned(const imaging_padding& asked, const scheduling_request& request) ->
         const auto mask = plan.required(imaging_padding_role_mask, whole);
         const auto here = sites(mask);
         const auto inputs = sources(imaging_padding_role_planes);
-        const auto outputs = planes([&](std::uint32_t index) { return plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)); });
+        const auto outputs = planes([&](std::uint32_t index) { return plan.result(imaging_padding_role_padded + index, plan.picture()); });
         auto settings = asked;
         settings.width = whole.extent[0];
         settings.height = whole.extent[1];
-        plan.update({.function = nearest, .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-            outputs,
-            {.resources = std::views::concat(inputs, std::array{here}) | std::ranges::to<std::vector>(), .records = {Record{settings}}},
-            scheduling_access_written);
-        const auto rows = asked.continuations > 0U ? std::optional{plan.required(imaging_padding_role_continuations, buffer(asked.continuations * sizeof(imaging_continuation)))} : std::nullopt;
+        plan.update(
+            {.function = nearest}, outputs, {.resources = std::views::concat(inputs, std::array{here}) | std::ranges::to<std::vector>(), .records = {Record{settings}}}, scheduling_access_written);
+        const auto rows = asked.continuations > 0U ? std::optional{plan.required(imaging_padding_role_continuations, buffer<imaging_continuation>(asked.continuations))} : std::nullopt;
         std::ranges::for_each(rows, [&](Resource links) {
             const bool leaves = plan.holds(imaging_padding_role_far_mask);
             const auto there = leaves ? sites(plan.required(imaging_padding_role_far_mask, whole)) : here;

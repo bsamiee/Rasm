@@ -9,6 +9,7 @@ import { Array, Data, Option, Result, Schema, Struct } from 'effect';
 
 const INCLUDE = /^[\t ]*#[\t ]*(?:(?<embed>embed)|import|include)[\t ]*(?:"(?<quoted>[^\n"]+)"|<(?<angled>[^\n>]+)>)/gmv;
 const SEARCH = /^-(?:-embed-dir=|F|I|idirafter|iframework|iquote|isystem)/v;
+const INPUT = /^(?:--config(?:=|$)|@)/v;
 const LANGUAGES = new Map(Object.entries({ h: 'c', c: 'c', hh: 'cpp', hpp: 'cpp', hxx: 'cpp', cc: 'cpp', cpp: 'cpp', cxx: 'cpp', m: 'objective-c', mm: 'objective-cpp' } as const));
 const SYSTEM = { c: ['C_INCLUDE_PATH'], cpp: ['CPLUS_INCLUDE_PATH'], 'objective-c': ['OBJC_INCLUDE_PATH'], 'objective-cpp': ['CPLUS_INCLUDE_PATH', 'OBJCPLUS_INCLUDE_PATH'] } as const;
 
@@ -24,8 +25,8 @@ class Includes extends Data.Class<{ readonly root: string }> {
         Array.unfold(0, (index) =>
             Option.map(Array.get(flags, index), (word) => {
                 const search = SEARCH.exec(word)?.[0];
-                const prefix = search ?? /^(?:--config(?:=|$)|@)/v.exec(word)?.[0];
-                const literal = /^-(?:[DUx]|X(?:assembler|clang(?:as)?|linker|preprocessor)|mllvm)$/v.test(word);
+                const prefix = search ?? INPUT.exec(word)?.[0];
+                const literal = /^-(?:[DUx]|X(?:analyzer|assembler|clang(?:as)?|linker|preprocessor)|mllvm)$/v.test(word);
                 const paired = literal || (search === word && !word.endsWith('=')) || word === '--config' || word === '-o';
                 const operand = paired ? flags[index + 1] : word.slice(prefix?.length ?? 0);
                 const path = !literal && operand !== undefined && operand !== '' && (prefix !== undefined || isAbsolute(operand)) ? (locate?.(operand) ?? operand) : operand;
@@ -34,10 +35,7 @@ class Includes extends Data.Class<{ readonly root: string }> {
             }),
         );
     static readonly search = (flags: readonly string[]) => Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').flatMap(({ search, path }) => (search === undefined || path === undefined || path === '' ? [] : [{ option: search, path }]));
-    static readonly inputs = (flags: readonly string[]) => [
-        ...flags.filter((word) => word.startsWith('@') && word.length > 1).map((word) => word.slice(1)),
-        ...Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').flatMap(({ word, path }) => ((word === '--config' || word.startsWith('--config=')) && path !== undefined && path !== '' ? [path] : [])),
-    ];
+    static readonly inputs = (flags: readonly string[]) => Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').flatMap(({ word, path }) => (INPUT.test(word) && path !== undefined && path !== '' ? [path] : []));
 
     readonly roots = Array.dedupe([this.root, realpathSync(this.root)]);
     readonly located = (absolute: string) => this.roots.map((folder) => NxWorkspace.relativize(folder, absolute)).find(NxWorkspace.isContained) ?? absolute;
@@ -45,7 +43,10 @@ class Includes extends Data.Class<{ readonly root: string }> {
         const { root } = this;
         const paths = Map.groupBy(Includes.search(flags), Struct.get('option'));
         const folders = (kind: string) => (paths.get(kind) ?? []).map(({ path }) => resolve(directory, path));
-        const environment = (name: string) => process.env[name]?.split(delimiter).map((path) => resolve(directory, path)) ?? [];
+        const environment = (name: string) => {
+            const value = process.env[name];
+            return value === undefined || value === '' ? [] : value.split(delimiter).map((path) => resolve(directory, path));
+        };
         const headers = [...folders('-I'), ...environment(Includes.environment[0]), ...folders('-isystem'), ...SYSTEM[Includes.language(file)].flatMap(environment), ...folders('-idirafter')];
         const quoted = [...folders('-iquote'), ...headers];
         const embedded = folders('--embed-dir=');

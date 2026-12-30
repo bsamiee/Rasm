@@ -1,5 +1,3 @@
-#include <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -7,7 +5,6 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <format>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -18,10 +15,11 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/emulation/formats.hxx"
 #include "graphics/emulation/image.hxx"
@@ -32,6 +30,7 @@
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/stage.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "layouts.hxx"
 
@@ -57,22 +56,24 @@ constexpr std::initializer_list<char> own_listing{
 
 auto native_beside(std::string_view stated) -> std::optional<std::string> {
 #ifdef _WIN32
-    constexpr std::array<std::string_view, 2U> forms{"{}.dll", "lib{}.dll"};
+    constexpr std::array extensions{u8".dll"};
 #elifdef __APPLE__
-    constexpr std::array<std::string_view, 4U> forms{"{}.dylib", "lib{}.dylib", "{}.so", "lib{}.so"};
+    constexpr std::array extensions{u8".dylib", u8".so"};
 #else
-    constexpr std::array<std::string_view, 2U> forms{"{}.so", "lib{}.so"};
+    constexpr std::array extensions{u8".so"};
 #endif
     const std::filesystem::path path{std::u8string{std::from_range, stated}};
-    const auto stem = path.stem().string();
+    const auto stem = path.stem().u8string();
     const auto folder = path.parent_path();
-    auto files = forms | std::views::transform([&](std::string_view form) {
-        const auto file = folder / std::vformat(form, std::make_format_args(stem));
-        std::error_code fault{};
-        return std::filesystem::is_regular_file(file, fault) ? std::optional{file.string()} : std::nullopt;
+    auto files = extensions | std::views::transform([&](const char8_t* extension) {
+        const auto name = stem + extension;
+        return std::array{folder / name, folder / (u8"lib" + name)};
     }) | std::views::join;
-    const auto first = files.begin();
-    return first == files.end() ? std::nullopt : std::optional{std::move(*first)};
+    const auto regular = [](const std::filesystem::path& file) static {
+        std::error_code fault{};
+        return std::filesystem::is_regular_file(file, fault);
+    };
+    return data::outcomes::find(files, regular).transform([](const std::filesystem::path& file) static { return std::string{std::from_range, file.u8string()}; });
 }
 
 auto matched(std::span<const id<MTLLibrary>> before, const id<MTLLibrary>& holder, const Listed& listed, bool same) -> std::expected<void, Failure> {
@@ -99,11 +100,11 @@ auto transfer(id<MTLTexture> texture, std::span<Byte> texels, std::size_t from, 
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
-    const auto catalog = std::make_shared<Catalog>();
+auto opened(Catalog& catalog, id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening)
+    -> std::expected<std::shared_ptr<scheduling::Queue>, Failure> {
     std::vector<id<MTLLibrary>> holders{};
     const auto add = [&](const material_source& source, const std::string& digest) {
-        return catalog->read(source).and_then([&](const Listed& listed) {
+        return catalog.read(source).and_then([&](const Listed& listed) {
             const auto native = source.shaders.path != nullptr ? native_beside(text_of(source.shaders.path)) : std::nullopt;
             const auto hold = [&](id<MTLLibrary> holder) { return matched(holders, holder, listed, listed.digest == digest).transform([&] { holders.push_back(holder); }); };
             return native ? scheduling::library_of(MTLDevice::shared(), {.path = native->c_str(), .bytes = nullptr, .size = 0U}).and_then(hold) : std::expected<void, Failure>{};
@@ -113,12 +114,11 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_sourc
         opening.libraries = holders;
         return scheduling::Queue::open(nil, opening);
     };
-    return (queue == nil ? std::expected<void, Failure>{} : failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"))
-        .and_then([&] { return catalog->read({.listing = std::data(own_listing), .listing_size = std::size(own_listing)}); })
+    return data::outcomes::require(queue == nil, [] static { return failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"); })
+        .and_then([&] { return catalog.read({.listing = std::data(own_listing), .listing_size = std::size(own_listing)}); })
         .and_then([&](const Listed& own) { return each(sources, [&](const material_source& source) { return add(source, own.digest); }); })
-        .and_then([&] { return catalog->describe(); })
-        .and_then(open)
-        .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });
+        .and_then([&] { return catalog.describe(); })
+        .and_then(open);
 }
 
 auto Library::layouts_of(const scheduling::Queue&) -> material_layouts {

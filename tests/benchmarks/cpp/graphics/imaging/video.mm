@@ -1,6 +1,3 @@
-#include <benchmark/state.h>
-
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -9,6 +6,8 @@
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/imaging/video/playback.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/textures.h"
 #include "metal/runner.hxx"
 #include "workloads.hxx"
 
@@ -18,18 +17,16 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::int64_t, 2> copy_counts{1, 4};
-constexpr std::array<std::int64_t, 2> block_forms{0, 1};
 constexpr shading_color_pixel codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto taped(const benchmark::State& state) -> Work {
+auto taped(Extent, std::int64_t copies) -> Work {
     constexpr auto light = 0.25F;
     imaging_video video{
         .path = {
             .standard = imaging_video_standard_ntsc,
-            .links = {{.channel = {.wiring = imaging_video_wiring_composite}, .tape = imaging_video_tape_vhs, .copies = static_cast<std::uint32_t>(state.range(2))}},
+            .links = {{.channel = {.wiring = imaging_video_wiring_composite}, .tape = imaging_video_tape_vhs, .copies = static_cast<std::uint32_t>(copies)}},
             .receiver = imaging_video_receiver_comb,
             .seed = 1U
         }
@@ -43,19 +40,18 @@ auto taped(const benchmark::State& state) -> Work {
     };
 }
 
-auto saved(const benchmark::State& state) -> Work {
+auto saved(Extent extent) -> Work {
     static constexpr imaging_jpeg_copy copy{.coding = {.quality = 25, .color = imaging_jpeg_color_ycbcr_420}};
-    return redrawn(extent_of(state), {imaging_jpeg_plan, imaging_jpeg_history{.copies = &copy, .copy_count = 1U, .pixels = codes}}, imaging_jpeg_role_picture, imaging_jpeg_role_saved);
+    return redrawn(extent, {imaging_jpeg_plan, imaging_jpeg_history{.copies = &copy, .copy_count = 1U, .pixels = codes}}, imaging_jpeg_role_picture, imaging_jpeg_role_saved);
 }
 
-auto streamed(const benchmark::State& state) -> Work {
+auto streamed(Extent extent, std::int64_t form) -> Work {
     constexpr auto stride = 4U;
-    const auto extent = extent_of(state);
     auto stream = imaging_codec_stream_datamosh;
     stream.interval = 1.0F / 60.0F;
     stream.frame = 1U;
     stream.partition = imaging_codec_partition_quadtree;
-    stream.partition.form = static_cast<float>(state.range(2));
+    stream.partition.form = static_cast<float>(form);
     stream.drag.field = {.across = {stride, 0.0F}, .down = {0.0F, stride}, .span = -stream.interval, .fit = shading_picture_fit_covering};
     auto work = redrawn(extent,
         {imaging_codec_plan, imaging_codec{.stream = stream, .pixels = codes}},
@@ -68,8 +64,8 @@ auto streamed(const benchmark::State& state) -> Work {
     return work;
 }
 
-auto torn(const benchmark::State& state) -> Work {
-    return redrawn(extent_of(state),
+auto torn(Extent extent) -> Work {
+    return redrawn(extent,
         {imaging_glitch_plan,
             imaging_glitch{
                 .glitch =
@@ -102,9 +98,9 @@ auto torn(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_video() -> void {
-    register_plan("imaging/video/tape", taped, frame, Parameter{.name = "copies", .values = copy_counts});
+    register_plan("imaging/video/tape", taped, frame, Parameter{.name = "copies", .values = {1, 4}});
     register_plan("imaging/video/jpeg", saved, frame);
-    register_plan("imaging/video/codec", streamed, frame, Parameter{.name = "form", .values = block_forms});
+    register_plan("imaging/video/codec", streamed, frame, Parameter{.name = "form", .values = {0, 1}});
     register_plan("imaging/video/glitch", torn, frame);
 }
 

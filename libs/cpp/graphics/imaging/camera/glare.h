@@ -128,12 +128,55 @@ typedef struct SUBJECT(light) imaging_glare {
     shading_color_encoding destination SUPPLIED("How the result is stored");
 
 #ifdef __METAL_VERSION__
-    auto light(float4 color) const -> float3;
-    auto scattered(float distance) const -> float3;
-    auto sent(float4 color, float share, float distance) const -> float4;
-    auto joined(float4 base, float4 arriving, float3 moved, float distance, float soil) const -> float4;
-    auto cause(uint index) const -> imaging_glare_lobe;
-    auto causes() const -> Steps<imaging_glare_lobe_limit + 2U>;
+    auto light(const float4 color) const -> float3 {
+        const float coverage = association(color.a);
+        return bright_light(highlights_raised(color, highlights).rgb, threshold * coverage, knee * coverage);
+    }
+
+    auto scattered(const float distance) const -> float3 {
+        const float3 extinction(air.extinction);
+        const float reached = is_surface(distance) ? distance : depth_background_limit;
+        const auto compared = [&] {
+            const float3 behind = fold(Steps<imaging_glare_lobe_limit>(spread.count), float3(0.0F), [&](const uint index, const float3 held) { return held + float3(spread.lobes[index].share); });
+            const auto taken = [&](const float meters) { return metal::mix(-expm1(-extinction * meters), float3(1.0F), behind); };
+            return safe_div(taken(reached), taken(air.distance));
+        };
+        return metal::any(extinction > 0.0F) ? compared() : float3(1.0F);
+    }
+
+    auto sent(const float4 color, const float share, const float distance) const -> float4 {
+        const float3 own = share > 0.0F ? metal::min(share * light(color), float(HALF_MAX)) : float3(0.0F);
+        return distance >= 0.0F ? float4(own * scattered(distance), luminance(own)) : float4(own, opacity * metal::saturate(metal::max3(own.r, own.g, own.b)));
+    }
+
+    auto causes() const -> Steps<imaging_glare_lobe_limit + 2U> {
+        return Steps<imaging_glare_lobe_limit + 2U>(metal::min(spread.count, uint(imaging_glare_lobe_limit)) + (metal::any(float3(air.extinction) > 0.0F) ? 2U : 0U));
+    }
+
+    auto cause(const uint index) const -> imaging_glare_lobe {
+        const uint count = metal::min(spread.count, uint(imaging_glare_lobe_limit));
+        const float3 depth = float3(air.extinction) * air.distance;
+        const auto behind = [&] {
+            const imaging_glare_lobe lobe = spread.lobes[index];
+            return with<&imaging_glare_lobe::share>(lobe, packed_float3(float3(lobe.share) * metal::exp(-depth)));
+        };
+        const auto turned = [&] {
+            const float3 once = depth * metal::exp(-depth);
+            const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
+            const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
+            const float asymmetry = index > count ? metal::powr(air.asymmetry, times) : air.asymmetry;
+            return imaging_glare_lobe{index > count ? more : once, 0.5F * radian * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
+        };
+        return index < count ? behind() : turned();
+    }
+
+    auto joined(const float4 base, const float4 arriving, const float3 moved, const float distance, const float soil) const -> float4 {
+        const bool placed = distance >= 0.0F;
+        const auto before = [&] { return metal::saturate(safe_div(luminance(scattered(distance)) * arriving.a, luminance(arriving.rgb), 1.0F)); };
+        const float3 gained = (placed ? before() : 1.0F) * (1.0F + dirt * soil) * arriving.rgb;
+        const float3 kept = highlights_raised(base, highlights).rgb * (placed ? 1.0F : metal::saturate(1.0F - arriving.a * occlusion)) - moved;
+        return highlights_lowered(float4(kept + float3(tint) * gained, base.a), highlights);
+    }
 #endif
 } imaging_glare;
 
@@ -239,7 +282,9 @@ MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so
     }
     case imaging_glare_kind_eye: {
         const float veil = 0.138F * (1.0F + __builtin_powf(cause.eye.years / 70.0F, 4.0F));
-        const imaging_glare_spread spread = {{{{0.478F, 0.478F, 0.478F}, 6.98132e-4F * radian, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F * radian, 2.0F, 0.0F, 1.57079633F * radian}}, 2U};
+        const imaging_glare_spread spread = {
+            {{{0.478F, 0.478F, 0.478F}, 6.98132e-4F * radian, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F * radian, 2.0F, 0.0F, 0.25F * math_tau * radian}}, 2U
+        };
         return spread;
     }
     case imaging_glare_kind_lobe:
@@ -269,53 +314,9 @@ imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added);
 #endif
 #else
 
-// --- [SELECTION]
-
-inline auto imaging_glare::light(const float4 color) const -> float3 {
-    const float coverage = association(color.a);
-    return bright_light(highlights_raised(color, highlights).rgb, threshold * coverage, knee * coverage);
-}
-
 // --- [SPREADING]
 
 static inline auto lane_share(const float3 shares) -> float4 { return float4(shares, luminance(shares)); }
-
-inline auto imaging_glare::scattered(const float distance) const -> float3 {
-    const float3 extinction(air.extinction);
-    const float reached = is_surface(distance) ? distance : depth_background_limit;
-    const auto compared = [&] {
-        const float3 behind = fold(Steps<imaging_glare_lobe_limit>(spread.count), float3(0.0F), [&](const uint index, const float3 held) { return held + float3(spread.lobes[index].share); });
-        const auto taken = [&](const float meters) { return metal::mix(-expm1(-extinction * meters), float3(1.0F), behind); };
-        return safe_div(taken(reached), taken(air.distance));
-    };
-    return metal::any(extinction > 0.0F) ? compared() : float3(1.0F);
-}
-
-inline auto imaging_glare::sent(const float4 color, const float share, const float distance) const -> float4 {
-    const float3 own = share > 0.0F ? metal::min(share * light(color), float(HALF_MAX)) : float3(0.0F);
-    return distance >= 0.0F ? float4(own * scattered(distance), luminance(own)) : float4(own, opacity * metal::saturate(metal::max3(own.r, own.g, own.b)));
-}
-
-inline auto imaging_glare::causes() const -> Steps<imaging_glare_lobe_limit + 2U> {
-    return Steps<imaging_glare_lobe_limit + 2U>(metal::min(spread.count, uint(imaging_glare_lobe_limit)) + (metal::any(float3(air.extinction) > 0.0F) ? 2U : 0U));
-}
-
-inline auto imaging_glare::cause(const uint index) const -> imaging_glare_lobe {
-    const uint count = metal::min(spread.count, uint(imaging_glare_lobe_limit));
-    const float3 depth = float3(air.extinction) * air.distance;
-    const auto behind = [&] {
-        const imaging_glare_lobe lobe = spread.lobes[index];
-        return with<&imaging_glare_lobe::share>(lobe, packed_float3(float3(lobe.share) * metal::exp(-depth)));
-    };
-    const auto turned = [&] {
-        const float3 once = depth * metal::exp(-depth);
-        const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
-        const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
-        const float asymmetry = index > count ? metal::powr(air.asymmetry, times) : air.asymmetry;
-        return imaging_glare_lobe{index > count ? more : once, 0.5F * radian * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
-    };
-    return index < count ? behind() : turned();
-}
 
 static inline auto imaging_glare_moved(const thread imaging_glare& glare, const float texel, const bool widest) -> float3 {
     return fold(glare.causes(), float3(0.0F), [&](const uint index, const float3 held) {
@@ -338,15 +339,5 @@ template <typename Tap>
             return sum + tap(point.around(imaging_glare_distance(lobe, point.scalar())));
         });
     });
-}
-
-// --- [JOINING]
-
-inline auto imaging_glare::joined(const float4 base, const float4 arriving, const float3 moved, const float distance, const float soil) const -> float4 {
-    const bool placed = distance >= 0.0F;
-    const auto before = [&] { return metal::saturate(safe_div(luminance(scattered(distance)) * arriving.a, luminance(arriving.rgb), 1.0F)); };
-    const float3 gained = (placed ? before() : 1.0F) * (1.0F + dirt * soil) * arriving.rgb;
-    const float3 kept = highlights_raised(base, highlights).rgb * (placed ? 1.0F : metal::saturate(1.0F - arriving.a * occlusion)) - moved;
-    return highlights_lowered(float4(kept + float3(tint) * gained, base.a), highlights);
 }
 #endif

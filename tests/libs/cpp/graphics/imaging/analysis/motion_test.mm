@@ -1,16 +1,15 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <ranges>
 
 #include "graphics/imaging/analysis/motion.h"
 #include "graphics/imaging/presets.h"
-#include "graphics/shading/motion.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
@@ -46,21 +45,19 @@ TEST_CASE("Flow finds a shift below a pixel, in changed light and at half the si
         flow.steps = 6U;
         flow.halvings = halvings;
         const Extent found{.width = side >> halvings, .height = side >> halvings};
-        const auto vectors = stage.picture(imaging_flow_plan,
-            flow,
-            imaging_flow_role_forward,
-            {{.role = imaging_flow_role_first, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static { return wall(x, y); })},
-                {.role = imaging_flow_role_second, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return wall(x - across, y - down, gain); })}},
-            found);
-        const auto inner = std::views::iota(12U >> halvings, found.width - (12U >> halvings));
-        std::ranges::for_each(inner, [&](std::uint32_t y) {
-            std::ranges::for_each(inner, [&](std::uint32_t x) {
-                const auto& vector = vectors[y * found.width + x];
+        const std::array pictures{
+            stage.plane([](std::uint32_t x, std::uint32_t y) static { return wall(x, y); }), stage.plane([&](std::uint32_t x, std::uint32_t y) { return wall(x - across, y - down, gain); })
+        };
+        const auto vectors = stage.picture(imaging_flow_plan, flow, imaging_flow_role_forward, test::metal::supplied(imaging_flow_role_first, pictures), found);
+        Operation_stage::each_pixel(
+            vectors,
+            found.width,
+            [&](std::uint32_t x, std::uint32_t y, const auto& vector) {
                 CAPTURE(x, y, vector);
                 CHECK_THAT(double{vector[0]}, WithinAbs(across / (1U << halvings), 0.1));
                 CHECK_THAT(double{vector[1]}, WithinAbs(down / (1U << halvings), 0.1));
                 CHECK(vector[2] == 1.0F);
-            });
-        });
+            },
+            12U >> halvings);
     });
 }

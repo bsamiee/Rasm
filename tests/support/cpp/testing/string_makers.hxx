@@ -33,17 +33,17 @@ private:
 
 template <typename Error>
 struct Catch::StringMaker<std::unexpected<Error>> {
-    static auto convert(const std::unexpected<Error>& refusal) -> std::string { return std::format("refusal({})", Catch::Detail::stringify(refusal.error())); }
+    static auto convert(const auto& refusal) -> std::string { return std::format("refusal({})", Catch::Detail::stringify(refusal.error())); }
 };
 
 template <typename Value, typename Error>
 struct Catch::StringMaker<std::expected<Value, Error>> {
     static auto convert(const std::expected<Value, Error>& outcome) -> std::string {
-        return outcome ? std::format("value({})", Catch::Detail::stringify(*outcome)) : Catch::Detail::stringify(std::unexpected{outcome.error()});
+        return outcome ? std::format("value({})", Catch::Detail::stringify(*outcome)) : Catch::StringMaker<std::unexpected<Error>>::convert(outcome);
     }
 };
 
 template <typename Error>
 struct Catch::StringMaker<std::expected<void, Error>> {
-    static auto convert(const std::expected<void, Error>& outcome) -> std::string { return outcome ? "done" : Catch::Detail::stringify(std::unexpected{outcome.error()}); }
+    static auto convert(const std::expected<void, Error>& outcome) -> std::string { return outcome ? "done" : Catch::StringMaker<std::unexpected<Error>>::convert(outcome); }
 };

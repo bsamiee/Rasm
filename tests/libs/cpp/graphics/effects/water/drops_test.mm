@@ -44,18 +44,16 @@ struct Water {
 };
 
 auto drops_after(test::metal::Operation_stage& stage, std::size_t steps) -> Water {
-    stage.stream.reset(graphics_stream_create());
-    REQUIRE(stage.stream != nullptr);
+    const auto& stream = stage.start_stream();
     const auto picture = stage.target();
     std::ranges::for_each(std::views::indices(steps), [&](std::size_t step) {
         auto scene = crowded_pane;
         scene.time += static_cast<double>(step) * double{scene.elapsed};
         stage.run(effect_drops_plan, scene, {.role = effect_drops_role_picture, .object = picture});
     });
-    const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stage.stream.get(), effect_drops_role_drops);
+    const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(&stream, effect_drops_role_drops);
     REQUIRE(held != nil);
-    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> read = [stage.device newBufferWithLength:held.length options:MTLResourceStorageModeShared];
-    REQUIRE(read != nil);
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> read = stage.buffer<std::byte>(held.length);
     const id<MTLCommandBuffer> commands = [[stage.device newCommandQueue] commandBuffer];
     const id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
     [copy copyFromBuffer:held sourceOffset:0U toBuffer:read destinationOffset:0U size:held.length];

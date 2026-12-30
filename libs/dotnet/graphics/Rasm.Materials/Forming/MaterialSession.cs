@@ -30,6 +30,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
     private readonly DesignCall _edit;
     private readonly Ref<Seq<SurfaceTexture>> _given;
     private long _asked;
+    private int _disposed;
 
     private Seq<SurfaceTexture> Atlas { get; }
     internal MaterialProgram Program { get; private set; }
@@ -67,10 +68,12 @@ internal sealed unsafe class MaterialSession : IDisposable {
         }));
 
     public void Dispose() {
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
+            return;
         _dropping.Cancel();
-        _dropping.Dispose();
-        _turn.Dispose();
         _native.Dispose();
+        _turn.Dispose();
+        _dropping.Dispose();
     }
 
     // --- [TURNS]
@@ -121,7 +124,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
         return IO.lift(() => (Same: Program.Shows(design), Owner: instance.IfNone(Instance))).Bind(state =>
             state.Same && state.Owner == Instance && surroundings.IsNone ? unitIO
-                : (state.Same ? IO.pure(Program) : use(Program.With(design))).Bind(next => IO.lift(() => Apply(next, state.Owner))).BracketFail());
+                : (state.Same ? IO.pure(Program) : use(Program.With(design))).Bind(next => IO.lift(() => Apply(next, state.Owner))).Bracket());
     }
 
     private void Replaced(MaterialProgram next, MaterialInstance owner, Option<MaterialSurroundings> surroundings) {
@@ -130,10 +133,8 @@ internal sealed unsafe class MaterialSession : IDisposable {
             Seq<SurfaceTexture> before = atomic(() => (Held: _given.Value, Next: _given.Swap(_ => after)).Held);
             ignore(before.Iter(static texture => texture.Dispose()));
         }));
-        if (!ReferenceEquals(next, Program)) {
+        if (!ReferenceEquals(next, Program))
             _native.Follow(next.Native);
-            next.Dispose();
-        }
 
         (Program, Instance) = (next, owner);
     }

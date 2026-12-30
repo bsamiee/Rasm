@@ -30,7 +30,6 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "display_lists.h"
-#include "rhino/arguments.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -90,7 +89,7 @@ struct Primitive {
     rhino_range fill{};
     std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, rhino_picture>
         shape;
-    std::shared_ptr<const void> resource{};
+    id resource{};
 };
 
 struct Part_facts {
@@ -223,9 +222,7 @@ struct Primitive_key {
 
 template <std::derived_from<ON_Geometry> Derived>
 auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
-    return geometry.visit(data::outcomes::Overloaded{
-        [](const std::shared_ptr<const Derived>& held) static { return data::outcomes::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }
-    });
+    return data::outcomes::alternative<std::shared_ptr<const Derived>>(geometry).and_then([](const auto& held) static { return data::outcomes::borrowed(held.get()); });
 }
 
 template <typename Row, std::size_t Count, typename Kind>
@@ -260,12 +257,6 @@ constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { 
 template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], rhino_range range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
-}
-
-template <rhino_display_pool Pool, typename Element>
-auto pool_of(const rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, values::Rhino_error> {
-    const rhino_span& span = list.pools[Pool];
-    return values::bounded_count<std::uint32_t>(span.count).and_then([&span](std::uint32_t count) { return values::elements_of(static_cast<const Element*>(span.data), count); });
 }
 
 inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_inset& inset) -> std::optional<const ON_Curve&> {
@@ -304,9 +295,7 @@ inline constexpr auto outputs = [](const rhino_part& part) static noexcept { ret
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
-    return primitive.shape.visit(data::outcomes::Overloaded{
-        [](const Shape& shape [[clang::lifetimebound]]) static { return std::optional<const Shape&>{shape}; }, [](const auto&) static { return std::optional<const Shape&>{}; }
-    });
+    return data::outcomes::alternative<Shape>(primitive.shape);
 }
 
 template <typename... Shapes>

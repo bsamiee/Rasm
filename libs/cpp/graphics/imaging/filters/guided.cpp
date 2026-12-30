@@ -32,7 +32,7 @@ using scheduling::within_limits;
 auto planned(const imaging_guided_filter& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(settings, settings.tolerance, settings.radius, settings.reduction, settings.guide.color, settings.guide.black).transform([&] {
         Plan plan{request, imaging_guided_role_smoothed};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = plan.picture();
         const auto picture = plan.required(imaging_guided_role_picture, any);
         const auto guide = plan.holds(imaging_guided_role_guide) ? plan.required(imaging_guided_role_guide, any_size(any)) : picture;
         const Guided_pictures pictures{.picture = picture, .guide = guide, .weights = plan.supplied(imaging_guided_role_weights, any_size(any))};

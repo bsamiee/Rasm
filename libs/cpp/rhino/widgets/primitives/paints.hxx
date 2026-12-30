@@ -22,18 +22,21 @@ struct Path_vertices;
 struct Resolved_style;
 struct Rows;
 
-struct Layer {
-    float spread;
-    std::optional<ON_Color> stroke;
-    std::optional<ON_Color> accent;
-};
-
 struct Gradient {
     ON_GradientType type;
     ON_SimpleArray<ON_ColorStop> stops;
     ON_3dPoint from;
     ON_3dPoint to;
     double repeat;
+};
+
+struct Layer {
+    float spread;
+    std::optional<ON_Color> stroke;
+    std::optional<ON_Color> accent;
+    std::optional<const Gradient&> gradient{};
+
+    auto tint(double along, const ON_3dPoint& point, double opacity, bool inked = false) const -> std::optional<ON_Color>;
 };
 
 struct Shaft {
@@ -87,13 +90,11 @@ auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads = 
 
 auto draw_outline(const Draw_pass& target, Stroke& stroke, const Ink& ink, const Resolved_style& style) -> void;
 
-auto draw_heads(const Draw_pass& target, Stroke& stroke, const Resolved_style& style, const std::function<std::optional<ON_Color>(double, const ON_3dPoint&)>& tint) -> void;
+auto draw_heads(const Draw_pass& target, Stroke& stroke, const Resolved_style& style, const Layer& layer) -> void;
 
 // --- [GRADIENTS]
 
 auto faded(ON_SimpleArray<ON_ColorStop> stops, double opacity) -> ON_SimpleArray<ON_ColorStop>;
-
-auto sample_gradient(const Gradient& gradient, double along, const ON_3dPoint& point, double opacity) -> ON_Color;
 
 auto draw_gradient_lines(CRhinoDisplayPipeline& pipeline,
     std::span<const ON_Line> lines,

@@ -113,9 +113,11 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         scheduling_request request = Request(size, filled, kept);
         scheduling_refusal refusal = default;
         nuint bytes = plan(record, &request, null, 0, &refusal);
+        if (bytes is 0)
+            return refusal.Refused(Name);
         void* storage = NativeMemory.AlignedAlloc(bytes, alignment: 16);
         try {
-            return bytes is not 0 && plan(record, &request, storage, bytes, &refusal) is not 0
+            return plan(record, &request, storage, bytes, &refusal) is not 0
                 ? Stated((scheduling_plan*)storage)
                 : refusal.Refused(Name);
         } finally {
@@ -159,8 +161,8 @@ public static unsafe class SchedulingOutcome {
 
     extension(scheduling_status status) {
         public Fin<Unit> Answered(void* error, object subject) {
-            graphics_fault fault = error is null ? default : NativeMethods.graphics_error_read(error);
             using NSError? told = Runtime.GetNSObject<NSError>((nint)error, owns: true);
+            graphics_fault fault = error is null ? default : NativeMethods.graphics_error_read(error);
             Option<Error> cause = Optional(told).Map(static held => Error.New(new NSErrorException(held)));
             object named = Optional(told?.LocalizedFailureReason).Map<object>(static control => control).IfNone(subject);
             object place = fault is { operation: 0u, role: 0u, row: 0u, limited: 0u } ? named : new RefusedPlace(named) {

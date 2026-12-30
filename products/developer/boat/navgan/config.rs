@@ -58,6 +58,7 @@ pub(crate) struct Project {
 #[serde(default)]
 pub(crate) struct Sandbox {
     pub machine: Option<MachineSize>,
+    pub oom_machine: Option<MachineSize>,
     pub environment: Option<String>,
 }
 

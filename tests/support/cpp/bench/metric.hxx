@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace bench {
 
@@ -22,6 +24,17 @@ struct Metric {
     Polarity polarity{Polarity::lower};
     Sampling sampling{Sampling::sampled};
     std::optional<Unit> unit{};
+};
+
+struct Call_site {
+    std::vector<std::string> stack;
+    double allocations;
+    double bytes;
+};
+
+struct Note {
+    std::vector<std::string_view> defects{};
+    std::vector<Call_site> sites{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

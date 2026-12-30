@@ -1,4 +1,5 @@
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -7,15 +8,14 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <functional>
-#include <initializer_list>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/video/codecs.h"
-#include "graphics/session/session.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/motion.h"
+#include "metal/bindings.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
@@ -48,7 +48,7 @@ auto lit(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> {
 
 auto lossless() -> imaging_codec {
     auto stream = imaging_codec_stream_clean;
-    stream.motion.field = shading_motion_field_displacement(-1);
+    stream.motion.field = shading_motion_field_frame;
     stream.partition = {.largest = 16U, .smallest = 8U, .spread = 0.5F, .precision = 1, .form = 0};
     stream.correction = {.quality = 100, .color = imaging_jpeg_color_ycbcr_444, .steps = {}};
     stream.tolerance = 255;
@@ -60,20 +60,21 @@ auto lossless() -> imaging_codec {
 
 auto with_decoder(auto run) {
     return test::metal::with_stage(side, side, [&](Operation_stage stage) {
-        stage.stream.reset(graphics_stream_create());
-        return std::invoke(std::move(run), stage);
+        stage.start_stream();
+        return run(stage);
     });
 }
 
-auto played(const Operation_stage& stage, const imaging_codec& clip, std::initializer_list<Supplied> given) {
-    return stage.picture<std::array<_Float16, 4>>(imaging_codec_plan, clip, imaging_codec_role_shown, given);
+auto played(const Operation_stage& stage, const imaging_codec& clip, auto picture, const auto&... inputs) {
+    return stage.picture<std::array<_Float16, 4>>(imaging_codec_plan, clip, imaging_codec_role_shown, {{.role = imaging_codec_role_picture, .object = stage.plane(picture)}, inputs...});
 }
 
 auto check_each(std::span<const std::array<_Float16, 4>> pixels, double tolerance, auto expected) -> void {
-    const auto lanes = [](const auto& texel) static { return std::array{static_cast<float>(texel[0]), static_cast<float>(texel[1]), static_cast<float>(texel[2]), static_cast<float>(texel[3])}; };
+    const auto lanes = std::views::transform([](auto value) static { return float{value}; });
     Operation_stage::each_pixel(pixels, side, [&](std::uint32_t x, std::uint32_t y, const auto& pixel) {
         CAPTURE(x, y);
-        CHECK_THAT(lanes(pixel), Catch::Matchers::RangeEquals(lanes(expected(x, y)), test::Tolerance{tolerance}));
+        const auto stated = expected(x, y);
+        CHECK_THAT(pixel | lanes, Catch::Matchers::RangeEquals(stated | lanes, test::Tolerance{.absolute = tolerance}));
     });
 }
 
@@ -100,7 +101,7 @@ TEST_CASE("A stream with nothing broken shows its picture as it was given, displ
         const auto picture = light ? lit : portrait;
         stage.run(
             imaging_codec_plan, clip, {.role = imaging_codec_role_shown, .object = stage.target(MTLPixelFormatRGBA16Float)}, {{.role = imaging_codec_role_picture, .object = stage.plane(earlier)}});
-        check_each(played(stage, clip, {{.role = imaging_codec_role_picture, .object = stage.plane(picture)}}), (light ? 4.5 : 2.1) / 255, picture);
+        check_each(played(stage, clip, picture), (light ? 4.5 : 2.1) / 255, picture);
     });
 }
 
@@ -108,13 +109,13 @@ TEST_CASE("Corrections that all arrive broken leave the picture before, carried 
     const auto motion = GENERATE(0U, 4U);
     CAPTURE(motion);
     with_decoder([&](const Operation_stage& stage) {
-        const auto before = played(stage, lossless(), {{.role = imaging_codec_role_picture, .object = stage.plane(earlier)}});
+        const auto before = played(stage, lossless(), earlier);
         auto broken = lossless();
         broken.stream.damage.corrections = {1, 1};
         const auto vectors = stage.solid({static_cast<float>(motion), 0.0F, 1.0F, 0.0F});
-        check_each(played(stage, broken, {{.role = imaging_codec_role_picture, .object = stage.plane(portrait)}, {.role = imaging_codec_role_motion, .object = vectors}}),
-            1e-3,
-            [&](std::uint32_t x, std::uint32_t y) { return before[y * side + std::min(x + motion, side - 1U)]; });
+        check_each(played(stage, broken, portrait, Supplied{.role = imaging_codec_role_motion, .object = vectors}), 1e-3, [&](std::uint32_t x, std::uint32_t y) {
+            return before[y * side + std::min(x + motion, side - 1U)];
+        });
     });
 }
 
@@ -129,7 +130,7 @@ TEST_CASE("Quality scales the steps of a camera, and those of Annex K where it s
             const auto block = x / 8U;
             return 60.0 + 26.0 * block;
         };
-        imaging_jpeg_copy copy{.coding = {.quality = quality, .color = imaging_jpeg_color_luminance, .steps = {}}, .left = 0U, .top = 0U, .width = 0U, .height = 0U};
+        imaging_jpeg_copy copy{.coding = {.quality = quality, .color = imaging_jpeg_color_luminance, .steps = {}}};
         std::ranges::fill(copy.coding.steps, stated);
         const auto pixels = stage.picture(imaging_jpeg_plan,
             imaging_jpeg_history{.copies = &copy, .copy_count = 1U, .pixels = {.encoding = {.transfer = shading_color_transfer_srgb}}},
@@ -138,7 +139,7 @@ TEST_CASE("Quality scales the steps of a camera, and those of Annex K where it s
         stage.each_pixel(pixels, [&](std::uint32_t x, std::uint32_t, const std::array<float, 4>& pixel) {
             const auto given = code(x);
             CAPTURE(given);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(gray(128 + (step / 8 * std::nearbyint(8 * (given - 128) / step))), test::Tolerance{1e-5}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(gray(128 + (step / 8 * std::nearbyint(8 * (given - 128) / step))), test::Tolerance{.absolute = 1e-5}));
         });
     });
 }

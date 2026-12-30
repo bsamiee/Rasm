@@ -16,7 +16,7 @@ namespace test {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto seeds_of(const std::filesystem::path& corpus) -> std::vector<std::filesystem::path> {
-    auto seeds = std::filesystem::directory_iterator{corpus} | std::views::transform(&std::filesystem::directory_entry::path) | std::ranges::to<std::vector<std::filesystem::path>>();
+    auto seeds = std::filesystem::directory_iterator{corpus} | std::views::transform(&std::filesystem::directory_entry::path) | std::ranges::to<std::vector>();
     std::ranges::sort(seeds);
     return seeds;
 }

@@ -154,34 +154,28 @@ auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame fram
     const auto strokes = scheduling::listed(borrowed(scene.strokes, scene.stroke_count), effect_drops_stroke{});
     const auto each_drop = [&](const char* function) { return scheduling_pass{.function = function, .grid = {most, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
     const auto across_film = [&](float side) { return static_cast<std::uint32_t>(std::ceil(side / frame.texel)); };
-    const auto list = buffer(std::uint64_t{most} * sizeof(effect_drop));
+    const auto list = buffer<effect_drop>(most);
 
-    auto kept_drops = list;
-    kept_drops.role = effect_drops_role_drops;
-    auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(scene.drops.size.x), across_film(scene.drops.size.y)));
-    kept_film.role = effect_drops_role_film;
-    const auto drops = plan.kept(drops_pair, kept_drops);
-    const auto film = plan.kept(film_pair, kept_film);
+    const auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(scene.drops.size.x), across_film(scene.drops.size.y)));
+    const auto drops = plan.kept(drops_pair, as_role(effect_drops_role_drops, list));
+    const auto film = plan.kept(film_pair, as_role(effect_drops_role_film, kept_film));
     const bool restarted = drops.previous == Resource::none || film.previous == Resource::none;
     frame.restarted = restarted ? 1U : 0U;
     const auto before = drops.previous == Resource::none ? plan.scratch(buffer(list.bytes, true)) : drops.previous;
 
     const auto moved = plan.run(each_drop("effect_drops_moved"), std::array{list, scheduling::pairs(most)}, {.resources = {before}, .records = {Record{frame}, strokes}});
     const auto cells = scheduling::indexed(plan, moved[1], {.capacity = most, .buckets = frame.across * frame.down});
+    const auto with_film = [&](Resource layer) { return scheduling::Reads{.resources = {layer, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}}; };
     const auto stepped = [&] {
-        const auto absorbers =
-            plan.run(each_drop("effect_drops_met"), buffer(std::uint64_t{most} * sizeof(std::uint32_t)), {.resources = {moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
+        const auto absorbers = plan.run(each_drop("effect_drops_met"), buffer<std::uint32_t>(most), {.resources = {moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
         plan.update(each_drop("effect_drops_joined"), drops.next, {.resources = {moved[0], absorbers, cells.starts, cells.sorted}, .records = {Record{frame}}}, scheduling_access_written);
-        plan.update({.function = "effect_drops_filmed", .grid = {kept_film.extent[0], kept_film.extent[1], 1U}, .cut = scheduling_axis_flags_all},
-            film.next,
-            {.resources = {film.previous, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}, strokes}},
-            scheduling_access_written);
+        auto inputs = with_film(film.previous);
+        inputs.records.push_back(strokes);
+        plan.update({.function = "effect_drops_filmed"}, film.next, inputs, scheduling_access_written);
         return film.next;
     };
     const auto left = restarted || scene.elapsed > 0.0F ? stepped() : film.previous;
-    return plan.run({.function = "effect_drops_formed"},
-        as_role(effect_drops_role_form, plan.picture(scheduling_format_rgba16_float)),
-        {.resources = {left, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
+    return plan.run({.function = "effect_drops_formed"}, as_role(effect_drops_role_form, plan.picture(scheduling_format_rgba16_float)), with_film(left));
 }
 
 auto planned(const effect_drops_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -192,7 +186,7 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto form = plan.holds(effect_drops_role_form) ? plan.supplied(effect_drops_role_form) : formed(plan, scene, frame);
         const auto picture = plan.supplied(effect_drops_role_scene);
         plan.output({.function = "effect_drops_drawn"},
-            as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)),
+            as_role(effect_drops_role_picture, plan.picture()),
             {.resources = {picture, seen_light(plan, picture, effect_drops_role_whole, wide), form}, .records = {Record{frame}}, .reach = {Reach{}, everywhere, around(effect_drops_beside)}});
         return plan;
     });

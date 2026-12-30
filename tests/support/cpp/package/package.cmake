@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(test_package target)
-    cmake_parse_arguments(PARSE_ARGN client "" "CLIENT" "FRAMEWORKS;NEEDED;RUNTIME")
+    cmake_parse_arguments(PARSE_ARGN client "" "" "CLIENT;FRAMEWORKS;NEEDED;RUNTIME")
 
     # --- [INSTALLED]
 
@@ -41,6 +41,10 @@ function(test_package target)
 
     set(client ${client_CLIENT})
     list(TRANSFORM client PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+    if(CMAKE_CXX_CLANG_TIDY AND client MATCHES "[.](c|cpp|m|mm)(;|$)")
+        add_library(${target}-client OBJECT EXCLUDE_FROM_ALL ${client})
+        target_link_libraries(${target}-client PRIVATE ${target})
+    endif()
     list(TRANSFORM client_FRAMEWORKS REPLACE "^(.+)$" "$<LINK_LIBRARY:FRAMEWORK,\\1>" OUTPUT_VARIABLE client_libraries)
     list(TRANSFORM client_NEEDED REPLACE "^(.+)$" "$<LINK_LIBRARY:NEEDED_FRAMEWORK,\\1>" OUTPUT_VARIABLE needed)
     list(APPEND client_libraries ${needed})

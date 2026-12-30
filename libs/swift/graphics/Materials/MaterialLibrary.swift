@@ -115,18 +115,11 @@ internal import Synchronization
         binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
         memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
-        let (module, verify) =
-            switch unsafe NativeLibrary.resolve("material_interface_verify", as: material_interface_verifier.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
-            case let resolved?: resolved
-            case nil: throw RenderingError.unavailable(.materials)
-            }
+        let (module, runtime) = try unsafe NativeLibrary.interface(
+            "material", for: .materials, in: [binary.path(percentEncoded: false)], verifier: material_interface_verifier.self, reader: material_interface_reader.self,
+            verify: { $0(interfaceDigestForMaterialsLayout) }, read: { unsafe $0().pointee })
         let arena = RecordArena()
         defer { withExtendedLifetime((arena, queue, module)) {} }
-        let runtime =
-            switch unsafe verify(interfaceDigestForMaterialsLayout) == .done ? module.function("material_interface_read", as: material_interface_reader.self) : nil {
-            case let read?: unsafe read().pointee
-            case nil: throw RenderingError.unavailable(.materials)
-            }
         let listings = try shaders.map { source throws(RenderingError) in
             try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) {
                 let text = try Data(contentsOf: source.listing)
@@ -141,7 +134,7 @@ internal import Synchronization
         let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
         let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
         imaging = try Renderer.shared(for: queue.device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true))
-        let handle = try unsafe runtime.made { library, error in unsafe runtime.library_open(queue, arena.copy(sources), sources.count, arena.copy([opening]), library, error) }
+        let handle = try unsafe runtime.made { library, error in unsafe runtime.library_open(queue, arena.copy(sources), sources.count, arena.value(opening), library, error) }
         self.binary = module
         self.runtime = runtime
         self.queue = queue
@@ -306,15 +299,9 @@ extension RecordArena {
         return unsafe (copy(records), records.count)
     }
 
-    @unsafe func buffer<Value>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
-
     @unsafe func objects(_ held: [Unmanaged<any MTLTexture>?]) -> UnsafePointer<(any MTLTexture)?>? {
         unsafe buffer(held).map { first in unsafe UnsafeRawPointer(first).assumingMemoryBound(to: (any MTLTexture)?.self) }
     }
-
-    @unsafe func stored<Value>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
-
-    @unsafe func text(_ text: String) -> UnsafePointer<CChar> { unsafe copy(text.utf8CString) }
 }
 
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] {

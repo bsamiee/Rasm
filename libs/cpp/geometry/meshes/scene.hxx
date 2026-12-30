@@ -6,6 +6,7 @@
 #include <embree4/rtcore_scene.h>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
 #include <oneapi/tbb/task_arena.h>
 #include <oneapi/tbb/task_group.h>
 
@@ -30,6 +31,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,6 +48,7 @@ namespace geometry::meshes {
 inline constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 inline constexpr mesh_site nowhere{.body = absent, .triangle = 0U, .weights = {}, .coverage = 0.0F};
 inline constexpr std::size_t sites_per_task = 256UZ;
+inline constexpr std::size_t items_per_task = 4096UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,27 +85,32 @@ struct Tree_progress {
 template <typename Value>
 class Deferred {
 public:
-    auto operator*() const noexcept [[clang::lifetimebound]] -> const Value& { return *value_; }
+    auto operator*() const noexcept [[clang::lifetimebound]] -> const Value& { return *ready_.load(std::memory_order_acquire); }
 
     template <std::invocable<const Progress&> Build>
     auto make(const Progress& progress, const Build& build) const -> std::expected<void, mesh_status> {
         constexpr std::chrono::milliseconds patience{20};
-        std::unique_lock held{turn_, std::defer_lock};
-        const bool taken = data::outcomes::iterate(false, [&](bool locked) { return locked || progress.stopped() ? std::nullopt : std::optional{held.try_lock_for(patience)}; });
         const auto known = [&] {
             progress.advance(1.0);
             return std::expected<void, mesh_status>{};
         };
-        return data::outcomes::require(taken, mesh_status_cancelled).and_then([&] {
-            return value_
-                       ? known()
-                       : oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) { value_ = std::make_unique<const Value>(std::move(made)); });
-        });
+        const auto build_locked = [&] {
+            std::unique_lock held{turn_, std::defer_lock};
+            const bool taken = data::outcomes::iterate(false, [&](bool locked) { return locked || progress.stopped() ? std::nullopt : std::optional{held.try_lock_for(patience)}; });
+            return data::outcomes::require(taken, mesh_status_cancelled).and_then([&] {
+                return value_ ? known() : oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) {
+                    value_ = std::make_unique<const Value>(std::move(made));
+                    ready_.store(value_.get(), std::memory_order_release);
+                });
+            });
+        };
+        return data::outcomes::require(!progress.stopped(), mesh_status_cancelled).and_then([&] { return ready_.load(std::memory_order_acquire) != nullptr ? known() : build_locked(); });
     }
 
 private:
     mutable std::timed_mutex turn_;
     mutable std::unique_ptr<const Value> value_;
+    mutable std::atomic<const Value*> ready_{nullptr};
 };
 
 // --- [EDGES]
@@ -129,6 +137,8 @@ struct Topology {
 struct Bins {
     std::vector<std::size_t> starts;
     std::vector<std::uint32_t> items;
+
+    auto count() const noexcept -> std::size_t { return starts.size() - 1UZ; }
 
     auto of(std::size_t bin) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return std::span{items}.subspan(starts[bin], starts[bin + 1UZ] - starts[bin]); }
 };
@@ -205,8 +215,6 @@ struct Shape {
 
     auto slot(std::uint32_t triangle) const -> std::uint32_t { return slots.empty() ? 0U : slots[triangle]; }
 
-    auto part(std::uint32_t triangle) const -> std::uint32_t { return parts.empty() ? (*named_parts)[triangle] : parts[triangle]; }
-
     auto along(std::uint32_t edge) const -> Eigen::Vector3f { return points[edges().edges[edge].ends[1]] - points[edges().edges[edge].ends[0]]; }
 
     auto side(std::uint32_t triangle, std::uint32_t corner) const -> Eigen::Vector3f { return points[triangles[triangle][(corner + 1U) % 3U]] - points[triangles[triangle][corner]]; }
@@ -216,16 +224,7 @@ struct Shape {
         return (Eigen::Matrix3f{} << points[first], points[second], points[third]).finished();
     }
 
-    auto box(std::uint32_t triangle) const -> Eigen::AlignedBox3f {
-        const Eigen::Matrix3f places = corners(triangle);
-        return {places.rowwise().minCoeff(), places.rowwise().maxCoeff()};
-    }
-
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f { return outward * side(triangle, 0U).cross(-side(triangle, 2U)); }
-
-    auto corner_normal(std::uint32_t triangle, std::size_t corner) const -> Eigen::Vector3f {
-        return normals.empty() ? Eigen::Vector3f{face(triangle).stableNormalized()} : normals[3UZ * triangle + corner];
-    }
 
     auto mapped(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3> {
         const auto first = 3UZ * triangle;
@@ -234,7 +233,6 @@ struct Shape {
 
     auto rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates;
     auto normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const -> Eigen::Vector3f;
-    auto texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f;
     auto connect(const Progress& progress) const -> std::expected<void, mesh_status>;
     auto grow(const Progress& progress) const -> std::expected<void, mesh_status>;
     auto name_parts(const Progress& progress) const -> std::expected<void, mesh_status>;
@@ -259,12 +257,6 @@ struct Placed {
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f { return turn * shape->face(triangle); }
 
     auto stands_as(const Placed& other) const -> bool { return shape == other.shape && (frame() - other.frame()).isZero(0.0F); }
-
-    auto bounds() const -> Eigen::AlignedBox3f {
-        const Eigen::Vector3f center = outside(shape->bounds.center());
-        const Eigen::Vector3f half = turn.cwiseAbs() * (0.5F * shape->bounds.sizes());
-        return {center - half, center + half};
-    }
 };
 
 struct Surface_point {
@@ -281,7 +273,6 @@ struct Surface_point {
 
     auto normal() const -> Eigen::Vector3f { return body.get().turn * body.get().shape->normal(triangle, weights); }
 
-    auto textured() const -> Eigen::Matrix3f;
     auto axes(mesh_space space) const -> Eigen::Matrix3f;
     auto part() const -> std::uint32_t;
 };
@@ -342,7 +333,7 @@ auto nearest_on_rim(const Eigen::Matrix<float, Rows, 3>& corners, const Eigen::V
 
 // --- [TREES]
 
-auto device() -> const std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>>&;
+auto device() -> RTCDeviceTy&;
 
 auto device_outcome() -> std::expected<void, mesh_status>;
 
@@ -363,17 +354,21 @@ auto each_near(RTCSceneTy& tree, const Eigen::Vector3f& point, float reach, Visi
 
 // --- [BOUNDARIES]
 
-template <std::invocable<const Progress&> Operation>
-auto boundary(const Progress& progress, Operation operation) noexcept -> mesh_status try {
-    progress.stand(0.0);
-    return data::outcomes::require(!progress.stopped(), mesh_status_cancelled)
-        .and_then([&] { return std::invoke(operation, progress); })
-        .transform([&] { progress.stand(1.0); })
-        .error_or(mesh_status_done);
+template <std::invocable Operation>
+auto attempted(Operation operation) noexcept -> std::invoke_result_t<Operation&> try {
+    return std::invoke(operation);
 } catch (const std::bad_alloc&) {
-    return mesh_status_out_of_memory;
+    return std::unexpected{mesh_status_out_of_memory};
 } catch (...) {
-    return mesh_status_failed;
+    return std::unexpected{mesh_status_failed};
+}
+
+template <std::invocable<const Progress&> Operation>
+auto boundary(const Progress& progress, Operation operation) noexcept -> mesh_status {
+    return attempted([&] {
+        progress.stand(0.0);
+        return data::outcomes::require(!progress.stopped(), mesh_status_cancelled).and_then([&] { return std::invoke(operation, progress); }).transform([&] { progress.stand(1.0); });
+    }).error_or(mesh_status_done);
 }
 
 template <typename Item>
@@ -397,6 +392,11 @@ auto put(std::span<Item> rows, std::size_t index, const Make& make) -> void {
 }
 
 template <typename Item>
+auto put(std::span<Item> rows, std::size_t index, const std::type_identity_t<Item>& value) -> void {
+    std::ranges::for_each(data::outcomes::at(rows, index), [&](Item& row) { row = value; });
+}
+
+template <typename Item>
 auto list(std::span<const Item> found, std::span<Item> rows, std::size_t& count) -> void {
     std::ranges::copy(found.first(std::min(found.size(), rows.size())), rows.begin());
     count = found.size();
@@ -414,16 +414,39 @@ inline auto weights_of(const mesh_site& site) -> Eigen::Vector3f { return {1.0F 
 
 template <std::invocable<std::size_t> Work>
 auto each(std::size_t count, std::size_t grain, const Progress& progress, const Work& work) -> std::expected<void, mesh_status> {
-    oneapi::tbb::task_group_context context;
-    oneapi::tbb::parallel_for(
-        oneapi::tbb::blocked_range<std::size_t>{0UZ, count, grain},
-        [&](const oneapi::tbb::blocked_range<std::size_t>& range) {
-            const bool stopped = progress.stopped() && context.cancel_group_execution();
-            std::ranges::for_each(std::views::iota(range.begin(), stopped ? range.begin() : range.end()), std::ref(work));
-            progress.advance(static_cast<double>(range.size()) / static_cast<double>(count));
-        },
-        context);
-    return data::outcomes::require(!context.is_group_execution_cancelled(), mesh_status_cancelled);
+    const auto serial = [&] {
+        std::ranges::for_each(std::views::indices(count), std::ref(work));
+        progress.advance(1.0);
+        return data::outcomes::require(!progress.stopped(), mesh_status_cancelled);
+    };
+    const auto parallel = [&] {
+        oneapi::tbb::task_group_context context;
+        oneapi::tbb::parallel_for(
+            oneapi::tbb::blocked_range<std::size_t>{0UZ, count, grain},
+            [&](const oneapi::tbb::blocked_range<std::size_t>& range) {
+                const bool stopped = progress.stopped() && (context.cancel_group_execution() || context.is_group_execution_cancelled());
+                std::ranges::for_each(std::views::iota(range.begin(), stopped ? range.begin() : range.end()), std::ref(work));
+                progress.advance(static_cast<double>(range.size()) / static_cast<double>(count));
+            },
+            context);
+        return data::outcomes::require(!context.is_group_execution_cancelled(), mesh_status_cancelled);
+    };
+    return data::outcomes::require(!progress.stopped(), mesh_status_cancelled).and_then([&] { return count <= grain ? serial() : parallel(); });
+}
+
+template <std::ranges::random_access_range Rows, typename Compare = std::ranges::less>
+    requires std::ranges::sized_range<Rows>
+auto sort_range(Rows& rows, Compare compare = {}) -> void {
+    const auto serial = [&] { std::ranges::sort(rows, compare); };
+    const auto parallel = [&] { oneapi::tbb::parallel_sort(std::ranges::begin(rows), std::ranges::end(rows), compare); };
+    std::ranges::size(rows) < items_per_task ? serial() : parallel();
+}
+
+template <typename Item>
+auto deduplicate(std::vector<Item>& rows) -> void {
+    sort_range(rows);
+    const auto extra = std::ranges::unique(rows);
+    rows.erase(extra.begin(), extra.end());
 }
 
 template <std::invocable<std::size_t> Work>
@@ -463,10 +486,14 @@ inline auto spread_point(std::uint32_t index) -> Eigen::Vector2f {
     return (place.array() - place.array().floor()).cast<float>().matrix();
 }
 
+template <typename Scalar>
+auto tangent_basis(const Eigen::Vector3<Scalar>& normal) -> Eigen::Matrix<Scalar, 3, 2> {
+    const Eigen::Vector3<Scalar> across = normal.unitOrthogonal();
+    return (Eigen::Matrix<Scalar, 3, 2>{} << across, normal.cross(across)).finished();
+}
+
 inline auto direction_about(const Eigen::Vector3f& axis, float cosine, float turn) -> Eigen::Vector3f {
-    const Eigen::Vector3f across = axis.unitOrthogonal();
-    const float sine = std::sqrt(std::max(0.0F, 1.0F - cosine * cosine));
-    return sine * (std::cos(turn) * across + std::sin(turn) * axis.cross(across)) + cosine * axis;
+    return std::sqrt(std::max(0.0F, 1.0F - cosine * cosine)) * (tangent_basis(axis) * Eigen::Vector2f{std::cos(turn), std::sin(turn)}) + cosine * axis;
 }
 
 inline auto turned_to(const Eigen::Vector3f& axis) -> Eigen::Matrix3f { return Eigen::Quaternionf::FromTwoVectors(Eigen::Vector3f::UnitZ(), axis).toRotationMatrix(); }

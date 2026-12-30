@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/relief/sight.h"
 #include "graphics/materials/scene.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -12,15 +13,16 @@
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
+#include "surfaces.h"
 #include "surfaces.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant metal::uint4 first_channels [[function_constant(rhino_shading_constant_channels)]];
-constant metal::uint4 middle_channels [[function_constant(rhino_shading_constant_channels + 1)]];
-constant metal::uint4 last_channels [[function_constant(rhino_shading_constant_channels + 2)]];
-constant bool has_planes [[function_constant(rhino_shading_constant_clipped)]];
-constant bool is_composited [[function_constant(rhino_shading_constant_composited)]];
+constant metal::uint4 first_channels [[function_constant(rhino::shading::channels_constant)]];
+constant metal::uint4 middle_channels [[function_constant(rhino::shading::channels_constant + 1U)]];
+constant metal::uint4 last_channels [[function_constant(rhino::shading::channels_constant + 2U)]];
+constant bool has_planes [[function_constant(rhino::shading::clipped_constant)]];
+constant bool is_composited [[function_constant(rhino::shading::composited_constant)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,31 +56,21 @@ using graphics::shading::Tangent_plane;
 
 // --- [GEOMETRY]
 
-auto from_eye(const device rhino_shading_instance& instance, constant rhino_shading_projection& projection, const float3 position) -> float3 {
+auto from_eye(const device rhino::shading::Instance& instance, constant rhino::shading::Projection& projection, const float3 position) -> float3 {
 #pragma METAL fp math_mode(safe)
     const float3 away = (float3(instance.origin) - float3(projection.eye)) + (float3(instance.rest) - float3(projection.rest));
     return transform(instance.axes) * position + away;
 }
 
-struct Placed_vertex {
-    float4 clip;
-    float3 eye;
-    float3 normal;
-    float3 material;
+auto placed_normal(const packed_float3x3 stated, const float3 normal) -> float3 {
+    const metal::float3x3 axes = transform(stated);
+    const metal::float3x3 cofactor(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
+    return metal::copysign(1.0F, metal::dot(axes[0], cofactor[0])) * (cofactor * normal);
+}
 
-    static auto of(const device rhino_shading_part& part, const device rhino_shading_instance& instance, constant rhino_shading_projection& projection, const uint index) -> Placed_vertex {
-        const metal::float3x3 axes = transform(instance.axes);
-        const metal::float3x3 cofactor(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
-        const float3 position(part.vertices[index].position);
-        const float3 eye = from_eye(instance, projection, position);
-        return {
-            projection.to_clip * float4(eye, 1.0F),
-            eye,
-            metal::copysign(1.0F, metal::dot(axes[0], cofactor[0])) * (cofactor * float3(part.vertices[index].normal)),
-            transform(part.material_axes) * (part.coordinates != nullptr ? float3(part.coordinates[index]) : position) + float3(part.material_origin)
-        };
-    }
-};
+auto placed_material(const device rhino::shading::Part& part, const uint index, const float3 position) -> float3 {
+    return transform(part.material_axes) * (part.coordinates != nullptr ? float3(part.coordinates[index]) : position) + float3(part.material_origin);
+}
 
 auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * safe_div(1.0F, metal::determinant(held)); }
 
@@ -114,7 +106,7 @@ struct Barycentric {
 // --- [LIGHT]
 
 struct Viewport_lighting {
-    constant rhino_shading_lighting* held;
+    constant rhino::shading::Lighting* held;
     const thread float* transmission = nullptr;
 
     auto arriving(const Mirror_lobe lobe) const -> float3 {
@@ -123,7 +115,7 @@ struct Viewport_lighting {
     }
 
     auto light(const uint index, const float3 point) const -> Light {
-        const rhino_shading_light at = held->lights[index];
+        const rhino::shading::Light at = held->lights[index];
         const float3 offset = float3(at.position) - at.placed * point;
         const float distance = metal::length(offset);
         const float3 toward = safe_div(offset, float3(distance));
@@ -140,7 +132,7 @@ struct Viewport_lighting {
 
     template <typename Response>
     auto received(const float3 point, const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
-        return fold(Steps<rhino_shading_most_lights>(held->light_count), Received{}, [&](const uint index, const Received sum) {
+        return fold(Steps<rhino::shading::most_lights>(held->light_count), Received{}, [&](const uint index, const Received sum) {
             const float share = transmission != nullptr ? transmission[index] : 1.0F;
             const auto illuminated = [&] {
                 const Light source = light(index, point);
@@ -163,119 +155,21 @@ struct Shown_texel {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto is_clipped(constant rhino_shading_camera& camera, const uint planes, const float3 eye) -> bool {
+auto is_clipped(constant rhino::shading::Camera& camera, const uint planes, const float3 eye) -> bool {
     const auto cut = [&](const uint, const uint2 held) {
-        const rhino_shading_plane plane = camera.planes[metal::ctz(held.x)];
+        const rhino::shading::Plane plane = camera.planes[metal::ctz(held.x)];
         const float above = metal::dot(float4(plane.equation), float4(eye, 1.0F));
         return uint2(held.x & (held.x - 1U), uint(above > 0.0F && above < plane.depth));
     };
-    return fold(Steps<rhino_shading_most_planes>(metal::popcount(planes)), uint2(planes, 0U), cut, [](const uint2 held) { return held.y == 0U; }).y != 0U;
+    return fold(Steps<rhino::shading::most_planes>(metal::popcount(planes)), uint2(planes, 0U), cut, [](const uint2 held) { return held.y == 0U; }).y != 0U;
 }
 
-auto seen_at(const metal::texture2d<uint, metal::access::read> visibility, constant rhino_shading_grid& grid, const uint2 pixel) -> uint2 {
+auto seen_at(const metal::texture2d<uint, metal::access::read> visibility, constant rhino::shading::Grid& grid, const uint2 pixel) -> uint2 {
     const uint2 number = grid.instances != 0U && metal::all(pixel < texture_extent(visibility)) ? visibility.read(pixel).xy : uint2(0U);
     return number.x <= grid.instances ? number : uint2(0U);
 }
 
-}
-
-// --- [VISIBILITY]
-
-[[vertex]] Surface_varying rhino_shading_surface(const device rhino_shading_part* parts [[buffer(0)]],
-    const device rhino_shading_instance* instances [[buffer(1)]],
-    const device rhino_shading_visible* rows [[buffer(2)]],
-    constant rhino_shading_camera& camera [[buffer(3)]],
-    const device rhino_shading_instance* shown_instances [[buffer(4), function_constant(is_composited)]],
-    constant rhino_shading_projection& shown_projection [[buffer(5), function_constant(is_composited)]],
-    const uint corner [[vertex_id]],
-    const uint row [[instance_id]]) {
-    const rhino_shading_visible visible = rows[row];
-    const device rhino_shading_instance& instance = instances[visible.instance];
-    const device rhino_shading_part& part = parts[instance.part];
-    const uint index = is_composited ? corner : part.indices[3U * part.first_triangle + corner];
-    const Placed_vertex at = Placed_vertex::of(part, instance, camera.projection, index);
-    const auto shown = [&] { return shown_projection.to_clip * float4(from_eye(shown_instances[visible.shown - 1U], shown_projection, float3(part.vertices[index].position)), 1.0F); };
-    const uint2 number = is_composited ? uint2(visible.shown, 0U) : uint2(visible.instance + 1U, part.first_triangle + corner / 3U);
-    return {at.clip, at.eye, at.normal, at.material, is_composited ? shown() : float4(0.0F), number, visible.planes, part.translucent};
-}
-
-[[fragment]] uint2 rhino_shading_visibility(const Surface_varying in [[stage_in]], constant rhino_shading_camera& camera [[buffer(3)]]) {
-    const bool clipped = has_planes && is_clipped(camera, in.planes, in.eye);
-    clipped ? metal::discard_fragment() : void();
-    return in.number;
-}
-
-[[kernel]] void rhino_shading_bounds(const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
-    const device rhino_shading_part* parts [[buffer(0)]],
-    const device rhino_shading_instance* instances [[buffer(1)]],
-    device rhino_shading_bound* bounds [[buffer(2)]]) {
-    const uint2 pixel = grid_position();
-    const uint number = visibility.read(pixel).x;
-    const uint area = number != 0U ? parts[instances[number - 1U].part].area : rhino_shading_no_slot;
-    const bool merged = metal::simd_all(area == metal::simd_broadcast_first(area)) && area != rhino_shading_no_slot;
-    const uint2 first = merged ? metal::simd_min(pixel) : pixel;
-    const uint2 last = merged ? metal::simd_max(pixel) : pixel;
-    const uint covered = merged ? metal::simd_sum(1U) : 1U;
-    const auto record = [&] {
-        device rhino_shading_bound& row = bounds[area];
-        metal::atomic_fetch_min_explicit(&row.left, first.x, metal::memory_order_relaxed);
-        metal::atomic_fetch_min_explicit(&row.top, first.y, metal::memory_order_relaxed);
-        metal::atomic_fetch_max_explicit(&row.right, last.x + 1U, metal::memory_order_relaxed);
-        metal::atomic_fetch_max_explicit(&row.bottom, last.y + 1U, metal::memory_order_relaxed);
-        metal::atomic_fetch_add_explicit(&row.pixels, covered, metal::memory_order_relaxed);
-    };
-    (area != rhino_shading_no_slot && (!merged || metal::simd_is_first())) ? record() : void();
-}
-
-[[kernel]] void rhino_shading_read(const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
-    const metal::texture2d<float, metal::access::write> positions [[texture(1)]],
-    const metal::texture2d<uint, metal::access::write> slots [[texture(2)]],
-    const metal::texture2d<float, metal::access::write> steps [[texture(3)]],
-    const metal::texture2d<float, metal::access::write> frames [[texture(4)]],
-    const device rhino_shading_part* parts [[buffer(0)]],
-    const device rhino_shading_instance* instances [[buffer(1)]],
-    constant rhino_shading_projection& projection [[buffer(2)]],
-    constant rhino_shading_grid& grid [[buffer(3)]]) {
-    const uint2 texel = grid_position();
-    const uint2 pixel = uint2(grid.x, grid.y) + texel * grid.spacing + grid.spacing / 2U;
-    const uint2 number = seen_at(visibility, grid, pixel);
-    const auto write = [&](const uint slot, const float4 position, const float4 step, const float4 frame) {
-        write_bound(slots, uint4(slot), texel);
-        write_bound(positions, position, texel);
-        write_bound(steps, step, texel);
-        write_bound(frames, frame, texel);
-    };
-    const auto surface_at = [&] {
-        const device rhino_shading_instance& instance = instances[number.x - 1U];
-        const device rhino_shading_part& part = parts[instance.part];
-        const auto corner = [&](const uint index) { return Placed_vertex::of(part, instance, projection, part.indices[3U * number.y + index]); };
-        const Placed_vertex first = corner(0U);
-        const Placed_vertex second = corner(1U);
-        const Placed_vertex third = corner(2U);
-        const metal::float3x3 materials(first.material, second.material, third.material);
-        const Barycentric seen = Barycentric::of(metal::float3x4(first.clip, second.clip, third.clip), sample_position(pixel), float2(texture_extent(visibility)));
-        const metal::float2x3 step = seen.moved(materials);
-        const metal::float2x2 across(step[0].xy, step[1].xy);
-        const auto frame_at = [&] {
-            const Tangent_plane plane = facing_plane(metal::cross(second.eye - first.eye, third.eye - first.eye),
-                seen.at(metal::float3x3(first.normal, second.normal, third.normal)),
-                seen.moved(metal::float3x3(first.eye, second.eye, third.eye)),
-                across);
-            const metal::float3x3 frame = basis(plane.outward);
-            const float angle = metal::precise::atan2(metal::dot(plane.across, frame[1]), metal::dot(plane.across, frame[0])) * M_1_PI_F;
-            const float handed = metal::copysign(1.0F, metal::dot(metal::cross(plane.down, plane.across), plane.outward));
-            return float4(2.0F * octahedral_position(plane.outward) - 1.0F, angle, handed);
-        };
-        write(part.slot, float4(seen.at(materials), 1.0F), float4(across[0], across[1]), metal::is_null_texture(frames) ? float4(0.0F) : frame_at());
-    };
-    number.x != 0U ? surface_at() : write(rhino_shading_no_slot, float4(0.0F), float4(0.0F), float4(0.0F));
-}
-
-// --- [COMPOSITE]
-
-namespace {
-
-auto shown_at(constant rhino_shading_grid& grid,
+auto shown_at(constant rhino::shading::Grid& grid,
     const metal::texture2d<uint, metal::access::read> visibility,
     const metal::depth2d<float, metal::access::read> depths,
     const uint2 extent,
@@ -305,10 +199,7 @@ auto shown_at(constant rhino_shading_grid& grid,
     return {((metal::all(weights > 0.0F) ? texel : best) + 0.5F) / float2(extent), offset, metal::any(weights > 0.0F)};
 }
 
-auto channels_of(const uint map) -> uint {
-    const metal::array<uint4, rhino_shading_most_maps / 4> groups{{first_channels, middle_channels, last_channels}};
-    return groups[map / 4U][map % 4U];
-}
+auto channels_of(const uint map) -> uint { return metal::array<uint4, rhino::shading::channel_groups>{{first_channels, middle_channels, last_channels}}[map / 4U][map % 4U]; }
 
 auto height_lane() -> uint {
     return unrolled<0, 4 * rhino_shading_most_maps>(uint(rhino_shading_unused_lane), [](const int lane, const uint held) {
@@ -335,13 +226,118 @@ auto height_lane() -> uint {
 
 }
 
-[[fragment]] float4 rhino_shading_composite(const Surface_varying in [[stage_in]],
-    constant rhino_shading_lighting& lighting [[buffer(0)]],
-    constant rhino_shading_result& result [[buffer(1)]],
-    constant rhino_shading_camera& camera [[buffer(3)]],
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [VISIBILITY]
+
+[[vertex]] auto rhino_shading_surface(const device rhino::shading::Part* parts [[buffer(0)]],
+    const device rhino::shading::Instance* instances [[buffer(1)]],
+    const device rhino::shading::Visible* rows [[buffer(2)]],
+    constant rhino::shading::Camera& camera [[buffer(3)]],
+    const device rhino::shading::Instance* shown_instances [[buffer(4), function_constant(is_composited)]],
+    constant rhino::shading::Projection& shown_projection [[buffer(5), function_constant(is_composited)]],
+    const uint corner [[vertex_id]],
+    const uint row [[instance_id]]) -> Surface_varying {
+    const rhino::shading::Visible visible = rows[row];
+    const device rhino::shading::Instance& instance = instances[visible.instance];
+    const device rhino::shading::Part& part = parts[instance.part];
+    const uint index = is_composited ? corner : part.indices[3U * part.first_triangle + corner];
+    const rhino::shading::Vertex point = part.vertices[index];
+    const float3 position(point.position);
+    const float3 eye = from_eye(instance, camera.projection, position);
+    const auto shown = [&] { return shown_projection.to_clip * float4(from_eye(shown_instances[visible.shown - 1U], shown_projection, position), 1.0F); };
+    const uint2 number = is_composited ? uint2(visible.shown, 0U) : uint2(visible.instance + 1U, part.first_triangle + corner / 3U);
+    return {
+        camera.projection.to_clip * float4(eye, 1.0F),
+        eye,
+        is_composited ? placed_normal(instance.axes, float3(point.normal)) : float3(0.0F),
+        is_composited ? placed_material(part, index, position) : float3(0.0F),
+        is_composited ? shown() : float4(0.0F),
+        number,
+        visible.planes,
+        part.translucent
+    };
+}
+
+[[fragment]] auto rhino_shading_visibility(const Surface_varying in [[stage_in]], constant rhino::shading::Camera& camera [[buffer(3)]]) -> uint2 {
+    const bool clipped = has_planes && is_clipped(camera, in.planes, in.eye);
+    clipped ? metal::discard_fragment() : void();
+    return in.number;
+}
+
+[[kernel]] auto rhino_shading_bounds(const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
+    const device rhino::shading::Part* parts [[buffer(0)]],
+    const device rhino::shading::Instance* instances [[buffer(1)]],
+    device rhino::shading::Bound* bounds [[buffer(2)]]) -> void {
+    const uint2 pixel = grid_position();
+    const uint number = visibility.read(pixel).x;
+    const uint area = number != 0U ? parts[instances[number - 1U].part].area : rhino_shading_no_slot;
+    const bool merged = metal::simd_all(area == metal::simd_broadcast_first(area)) && area != rhino_shading_no_slot;
+    const uint2 first = merged ? metal::simd_min(pixel) : pixel;
+    const uint2 last = merged ? metal::simd_max(pixel) : pixel;
+    const uint covered = merged ? metal::simd_sum(1U) : 1U;
+    const auto record = [&] {
+        device rhino::shading::Bound& row = bounds[area];
+        metal::atomic_fetch_min_explicit(&row.left, first.x, metal::memory_order_relaxed);
+        metal::atomic_fetch_min_explicit(&row.top, first.y, metal::memory_order_relaxed);
+        metal::atomic_fetch_max_explicit(&row.right, last.x + 1U, metal::memory_order_relaxed);
+        metal::atomic_fetch_max_explicit(&row.bottom, last.y + 1U, metal::memory_order_relaxed);
+        metal::atomic_fetch_add_explicit(&row.pixels, covered, metal::memory_order_relaxed);
+    };
+    (area != rhino_shading_no_slot && (!merged || metal::simd_is_first())) ? record() : void();
+}
+
+[[kernel]] auto rhino_shading_read(const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
+    const metal::texture2d<float, metal::access::write> positions [[texture(1)]],
+    const metal::texture2d<uint, metal::access::write> slots [[texture(2)]],
+    const metal::texture2d<float, metal::access::write> steps [[texture(3)]],
+    const metal::texture2d<float, metal::access::write> frames [[texture(4)]],
+    const device rhino::shading::Part* parts [[buffer(0)]],
+    const device rhino::shading::Instance* instances [[buffer(1)]],
+    constant rhino::shading::Projection& projection [[buffer(2)]],
+    constant rhino::shading::Grid& grid [[buffer(3)]]) -> void {
+    const uint2 texel = grid_position();
+    const uint2 pixel = uint2(grid.x, grid.y) + texel * grid.spacing + grid.spacing / 2U;
+    const uint2 number = seen_at(visibility, grid, pixel);
+    const auto write = [&](const uint slot, const float4 position, const float4 step, const float4 frame) {
+        write_bound(slots, uint4(slot), texel);
+        write_bound(positions, position, texel);
+        write_bound(steps, step, texel);
+        write_bound(frames, frame, texel);
+    };
+    const auto surface_at = [&] {
+        const device rhino::shading::Instance& instance = instances[number.x - 1U];
+        const device rhino::shading::Part& part = parts[instance.part];
+        const uint3 triangle(part.indices[3U * number.y], part.indices[3U * number.y + 1U], part.indices[3U * number.y + 2U]);
+        const metal::float3x3 points(float3(part.vertices[triangle.x].position), float3(part.vertices[triangle.y].position), float3(part.vertices[triangle.z].position));
+        const metal::float3x3 eyes(from_eye(instance, projection, points[0]), from_eye(instance, projection, points[1]), from_eye(instance, projection, points[2]));
+        const metal::float3x4 clips(projection.to_clip * float4(eyes[0], 1.0F), projection.to_clip * float4(eyes[1], 1.0F), projection.to_clip * float4(eyes[2], 1.0F));
+        const metal::float3x3 materials(placed_material(part, triangle.x, points[0]), placed_material(part, triangle.y, points[1]), placed_material(part, triangle.z, points[2]));
+        const Barycentric seen = Barycentric::of(clips, sample_position(pixel), float2(texture_extent(visibility)));
+        const metal::float2x3 step = seen.moved(materials);
+        const metal::float2x2 across(step[0].xy, step[1].xy);
+        const auto frame_at = [&] {
+            const metal::float3x3 normals(float3(part.vertices[triangle.x].normal), float3(part.vertices[triangle.y].normal), float3(part.vertices[triangle.z].normal));
+            const Tangent_plane plane = facing_plane(metal::cross(eyes[1] - eyes[0], eyes[2] - eyes[0]), placed_normal(instance.axes, seen.at(normals)), seen.moved(eyes), across);
+            const metal::float3x3 frame = basis(plane.outward);
+            const float angle = metal::precise::atan2(metal::dot(plane.across, frame[1]), metal::dot(plane.across, frame[0])) * M_1_PI_F;
+            const float handed = metal::copysign(1.0F, metal::dot(metal::cross(plane.down, plane.across), plane.outward));
+            return float4(2.0F * octahedral_position(plane.outward) - 1.0F, angle, handed);
+        };
+        write(part.slot, float4(seen.at(materials), 1.0F), float4(across[0], across[1]), metal::is_null_texture(frames) ? float4(0.0F) : frame_at());
+    };
+    number.x != 0U ? surface_at() : write(rhino_shading_no_slot, float4(0.0F), float4(0.0F), float4(0.0F));
+}
+
+// --- [COMPOSITE]
+
+[[fragment]] auto rhino_shading_composite(const Surface_varying in [[stage_in]],
+    constant rhino::shading::Lighting& lighting [[buffer(0)]],
+    constant rhino::shading::Result& result [[buffer(1)]],
+    constant rhino::shading::Camera& camera [[buffer(3)]],
     const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
     const metal::depth2d<float, metal::access::read> depths [[texture(1)]],
-    const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps [[texture(2)]]) {
+    const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps [[texture(2)]]) -> float4 {
     const metal::float2x3 eye(metal::dfdx(in.eye), metal::dfdy(in.eye));
     const metal::float2x3 material(metal::dfdx(in.material), metal::dfdy(in.material));
     const uint2 covered = metal::is_null_texture(maps[0]) ? uint2(1U) : texture_extent(maps[0]);
@@ -387,9 +383,9 @@ auto height_lane() -> uint {
             const auto source = [&](const uint index) { return Viewport_lighting{&lighting}.light(index, point); };
             const auto sampled = [&](const float2 delta) { return height(met.offset + delta); };
             const Relief_profile profile{dual, normal, pixel, level, heights.y};
-            return profile.transmission(Steps<rhino_shading_most_lights>(lighting.light_count), point, source, sampled);
+            return profile.transmission(Steps<rhino::shading::most_lights>(lighting.light_count), point, source, sampled);
         };
-        const auto through = raised ? shadows() : metal::array<float, rhino_shading_most_lights>{};
+        const auto through = raised ? shadows() : metal::array<float, rhino::shading::most_lights>{};
         const Viewport_lighting around{&lighting, raised ? &through[0] : nullptr};
         return at.lit(Surroundings{around, around, point}, toward, 1.0F, lighting.white).radiance;
     };

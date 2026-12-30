@@ -162,12 +162,12 @@ inline auto led(scheduling::Plan& plan, const imaging_stripes& rows, std::uint32
     const auto lines = finds || drawn != scheduling::Resource::none ? lined() : scheduling::Resource::none;
     const auto contours = lines != scheduling::Resource::none ? traced(plan, lines, width, height) : scheduling::Resource::none;
     const auto outlines = finds ? lines : drawn;
-    const auto form = supplied(imaging_guide_form);
+    const auto provided = supplied(imaging_guide_form);
     const auto directed = [&] {
         const auto stated = course.bordering > 0.0F && contours != scheduling::Resource::none
                                 ? plan.run({.function = "imaging_stripe_borders"}, content, {.resources = {contours}, .records = {scheduling::Record{rows}}})
-                                : form;
-        return stated != scheduling::Resource::none ? stated : plan.delivered(guides + imaging_guide_form, guided(plan, guides, picture, content, structure, outlines));
+                                : provided;
+        return stated != scheduling::Resource::none ? stated : plan.delivered(guides + imaging_guide_form, form(plan, picture, content, structure, outlines, guides));
     };
     return {.directions = course.following > 0.0F ? directed() : scheduling::Resource::none, .outlines = outlines, .contours = contours, .motion = supplied(imaging_guide_motion)};
 }
@@ -179,7 +179,7 @@ inline auto stripes(scheduling::Plan& plan,
     scheduling::Resource tone = scheduling::Resource::none,
     const std::optional<Stripe_pairs>& pairs = {},
     std::uint32_t tone_plane = 0U) -> Solved_stripes {
-    Stripe_pass pass{.rows = stated, .axes = grid.axes, .level = 0U};
+    const auto pass = [&](std::uint32_t level) { return scheduling::Record{Stripe_pass{.rows = stated, .axes = grid.axes, .level = level}}; };
     const auto content = scheduling::plane(scheduling_format_rgba32_float, grid.width, grid.height);
     const auto levels = halvings(content);
     const auto kept = [&](std::uint32_t number, std::uint32_t Stripe_pairs::* role) {
@@ -188,18 +188,16 @@ inline auto stripes(scheduling::Plan& plan,
     const auto counted = kept(0U, &Stripe_pairs::stripes);
     const auto turned = kept(1U, &Stripe_pairs::waves);
     const auto staged = [&](Stripes_stage stage, std::uint32_t level, scheduling::Resource target, std::vector<scheduling::Resource> bound) {
-        pass.level = level;
         const auto written = target != scheduling::Resource::none ? target : plan.scratch(levels[level]);
-        plan.update({.function = "imaging_stripes", .grid = {levels[level].extent[0], levels[level].extent[1], 1U}, .cut = scheduling_axis_flags_all},
+        plan.update({.function = "imaging_stripes"},
             written,
-            {.resources = std::move(bound), .records = {scheduling::Record{pass}}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
+            {.resources = std::move(bound), .records = {pass(level)}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
             scheduling_access_written);
         return written;
     };
-    const auto waves =
-        plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{pass}}, .planes = {0U, tone_plane}});
+    const auto waves = plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {pass(0U)}, .planes = {0U, tone_plane}});
     const auto carried = stated.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
-                             ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{pass}}})
+                             ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {pass(0U)}})
                              : scheduling::Resource::none;
     const auto settled =
         std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {

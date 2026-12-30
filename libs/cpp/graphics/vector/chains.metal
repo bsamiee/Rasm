@@ -161,11 +161,10 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_totals(
     device uint* const totals [[buffer(0)]], const device uint* const steps [[buffer(1)]], constant uint& count [[buffer(2)]], const uint block [[thread_position_in_grid]]) {
-    const uint first = block * uint(Chain_limit::length_block);
+    const uint first = block * chain_length_block;
     const auto summed = [&] {
-        totals[block] = fold(Steps<uint(Chain_limit::length_block)>(count - first), Path_length{0.0F, false}, [&](const uint at, const Path_length held) {
-            return held.then(Path_length::of(steps[first + at]));
-        }).stored();
+        totals[block] =
+            fold(Steps<chain_length_block>(count - first), Path_length{0.0F, false}, [&](const uint at, const Path_length held) { return held.then(Path_length::of(steps[first + at])); }).stored();
     };
     first <= count ? summed() : void();
 }
@@ -175,9 +174,9 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     const device float* const carries [[buffer(2)]],
     constant uint& count [[buffer(3)]],
     const uint block [[thread_position_in_grid]]) {
-    const uint first = block * uint(Chain_limit::length_block);
+    const uint first = block * chain_length_block;
     const auto summed = [&] {
-        fold(Steps<uint(Chain_limit::length_block)>(count - first), Path_length{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Path_length held) {
+        fold(Steps<chain_length_block>(count - first), Path_length{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Path_length held) {
             const Path_length next = held.then(Path_length::of(steps[first + at]));
             sums[first + at] = next.length;
             return next;

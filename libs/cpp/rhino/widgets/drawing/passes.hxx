@@ -5,6 +5,7 @@
 #include <simd/vector_types.h>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -19,14 +20,13 @@
 #include "rhino/errors.hxx"
 #include "rhino/viewport/passes.hxx"
 #include "uniforms.hxx"
+#include "views.hxx"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Draw_pass;
 struct Scene;
-struct View;
 
 struct Stroke_buffers {
     struct Piece {
@@ -42,10 +42,10 @@ struct Stroke_buffers {
     };
 
     std::vector<Piece> pieces;
-    std::vector<rhino_widget_stroke_point> points;
+    std::vector<Stroke_point> points;
     std::vector<vector_stop> stops;
     std::vector<vector_ramp_stop> ramp;
-    std::vector<rhino_widget_dash_gap> dashes;
+    std::vector<Dash_gap> dashes;
 };
 
 class Shaders final : private viewport::Pass_pipelines {
@@ -95,11 +95,15 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
+auto draw_shaded(const Draw_pass& target, std::invocable<Shaders&, const viewport::Pass&> auto&& draw) -> std::expected<void, values::Rhino_error> {
+    return viewport::draw_in_pass(target.pipeline,
+        [&](const viewport::Pass& pass) { return Shaders::on(target.scene, pass).and_then([&](const std::shared_ptr<Shaders>& shaders) { return std::invoke(draw, *shaders, pass); }); });
+}
 
-auto shared_texture(id<MTLDevice> _Nonnull device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> _Nullable;
+auto shared_texture(id<MTLDevice> _Nonnull device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes)
+    -> std::expected<id<MTLTexture>, values::Rhino_error>;
 
-auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
+auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const Surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
 
 auto rgba(const ON_Color& color) -> simd_float4;
 

@@ -9,15 +9,13 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -66,17 +64,6 @@ constexpr values::Correspondence refusals{
 };
 
 constexpr const wchar_t* refused = L"Not accepted";
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Field_key {
-    Candidate_key candidate;
-    std::size_t occurrence;
-    std::uint32_t component;
-    std::uint16_t accelerator;
-
-    auto operator==(const Field_key&) const -> bool = default;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -134,7 +121,7 @@ auto primary_field(const Held_part& row) -> std::optional<Field> {
     });
 }
 
-auto field_key(const Field& field) -> Field_key { return {.candidate = field.candidate, .occurrence = field.occurrence, .component = field.component, .accelerator = field.accelerator}; }
+constexpr auto field_key = [](const Field& field) static { return std::tuple{field.candidate, field.occurrence, field.component, field.accelerator}; };
 
 auto first_field(const Overlay& owner, const Held_part& row, unsigned int viewport, Direction direction) -> std::optional<Field> {
     return next_of(fields_at(owner, row.part(), viewport), std::nullopt, direction, field_key).or_else([&] { return primary_field(row); });
@@ -192,14 +179,11 @@ Entry::Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, Hold held, F
 
 auto Entry::checkpoint(const Pointer_drag& drag) -> Checkpoint {
     const auto& held = *drag.held;
-    const auto& values = held.list->values;
     auto columns = held.increments.keys() | std::views::filter([&](std::uint32_t column) { return !is_locked(*held.list->rows, column); });
-    const auto column_values = [&](auto member) { return columns | std::views::transform([&](std::uint32_t index) { return std::invoke(member, values[index]); }) | std::ranges::to<std::vector>(); };
     return {
-        .values = {.components = columns | std::ranges::to<std::vector>(), .requested = column_values(&Value::requested), .values = column_values(&Value::current), .contact = contact_of(held)},
+        .values = Edit_sample::capture(*held.list, columns | std::ranges::to<std::vector>(), held.contact()),
         .magnet = held.drag->snap,
         .pointer = drag.accepted,
-        .sampled = held.authority->contact.sampled,
         .clamped = held.drag->clamped,
         .moved = drag.moved
     };
@@ -208,29 +192,22 @@ auto Entry::checkpoint(const Pointer_drag& drag) -> Checkpoint {
 auto Entry::restore(Pointer_drag& drag, Clock::time_point now) -> void {
     auto& held = *drag.held;
     auto& prior = *checkpoint_;
-    std::ranges::for_each(std::views::zip(prior.values.components, prior.values.requested, prior.values.values), [&](const auto& column) {
-        const auto [component, requested, accepted] = column;
-        track(*held.list, component, accepted, requested);
-    });
-    capture_->contact.sampled = prior.sampled;
-    capture_->sample_version += 1U;
+    prior.values->apply(*held.list);
     held.accepted = std::move(prior.values);
     held.drag->snap = std::move(prior.magnet);
     held.drag->clamped = prior.clamped;
     drag.accepted = std::move(prior.pointer);
     drag.moved = prior.moved;
-    held.lowering.mark(now, *held.accepted, capture_);
+    held.lowering.mark(now, held.accepted, capture_);
     std::ranges::for_each(borrowed(drag.solver.get()), [&drag](Resolver& solver) { solver.preview(drag.accepted.transform(&Accepted_pointer::transform).value_or(ON_Xform::IdentityTransformation)); });
 }
 
 auto Entry::notify_field(rhino_display_event_kind kind) const -> void {
     auto contact = capture_->contact;
     contact.sampled = port_;
-    const auto part = target_.index_in(*list_);
     contact.definition = list_->defined;
-    contact.part = part.value_or(std::numeric_limits<std::uint32_t>::max());
-    notify(*list_,
-        Event{.object = {.document = capture_->document, .id = {}}, .edit = field_.component, .kind = kind, .viewport = std::bit_cast<ON_UUID>(port_.viewport), .part = part, .contact = contact});
+    contact.part = target_.index_in(*list_).value_or(no_part);
+    notify(*list_, Event{.object = {.document = capture_->document, .id = {}}, .edit = field_.component, .kind = kind, .viewport = std::bit_cast<ON_UUID>(port_.viewport), .contact = contact});
 }
 
 auto Entry::shown_in(const Overlay& owner, const CRhinoViewport& port) const -> std::optional<Held_part> {
@@ -402,31 +379,21 @@ auto Entry::sample(std::expected<Reading, ON_wString> input, Clock::time_point n
 }
 
 auto Entry::accept(Overlay& overlay, Clock::time_point now, bool confirm) -> bool {
-    enum class Answer : std::uint8_t { submit, ask, stay, close };
     const auto port = viewport::viewport_of(port_.viewport_serial);
     const bool live = port && shown_in(overlay, *port).has_value();
     const bool accepted = live && !sampling_ && reading_ && (refusal().IsEmpty() || (confirm && std::exchange(asked_, true)));
-    const bool editing = !accepted && live && confirm && HasKeyboardFocus();
     const auto submit = [&] {
         auto held = std::move(held_);
         const auto gesture = overlay.gesture.authority();
         close(overlay, now, true);
         return checkpoint_.has_value() || (held && capture_->active() && !overlay.entry && overlay.gesture.authority() == gesture && commit(overlay, std::move(held), now).has_value());
     };
-    const auto answer = accepted ? Answer::submit : !editing ? Answer::close : asked_ ? Answer::ask : Answer::stay;
-    switch (answer) {
-    case Answer::submit:
-        return submit();
-    case Answer::ask:
-        redraw(*list_);
+    const bool editing = !accepted && live && confirm && HasKeyboardFocus();
+    const auto decline = [&] {
+        editing ? redraw(*list_) : close(overlay, now);
         return false;
-    case Answer::stay:
-        return false;
-    case Answer::close:
-        close(overlay, now);
-        return false;
-    }
-    __builtin_verbose_trap("hosts", "entry answer outside Answer");
+    };
+    return accepted ? submit() : editing && !asked_ ? false : decline();
 }
 
 auto Entry::finish_pointer(Overlay& overlay, Clock::time_point now) -> void {
@@ -505,6 +472,7 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
         const values::Protected_region region;
         const auto owner = overlay_.lock();
         const auto stroke = key_stroke_of(Key_delivery::editing, key, flags | modifiers(), NSApp.currentEvent);
+        const auto submit = [&] { return accept(*owner, now) || owner->entry.get() == this; };
         const auto handle = [&](const Key& action) {
             return action.visit(Overloaded{
                 [&](Adjust arrow) {
@@ -512,10 +480,6 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
                     return true;
                 },
                 [&](Direction direction) {
-                    const auto submit = [&] {
-                        const bool accepted = accept(*owner, now);
-                        return accepted || owner->entry.get() == this;
-                    };
                     const auto proceed = [&] { return owner->part_of(target_).transform([&](const Held_part& part) { return advance(*owner, part.part(), direction, now); }).value_or(false); };
                     return !refusal().IsEmpty() || (checkpoint_ ? submit() : proceed());
                 },
@@ -523,13 +487,7 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
                     close(*owner, now);
                     return true;
                 },
-                [&](Activation activation) {
-                    const auto enter = [&] {
-                        const bool accepted = accept(*owner, now);
-                        return accepted || owner->entry.get() == this || !capture_->active();
-                    };
-                    return activation == Activation::edit && enter();
-                }
+                [&](Activation activation) { return activation == Activation::edit && (submit() || !capture_->active()); }
             });
         };
         return (owner && owner->entry.get() == this && capture_->active() && stroke.navigation && handle(*stroke.navigation)) || CRhinoUserInterfaceTextBox::OnKeyDown(key, flags);
@@ -566,13 +524,13 @@ auto Entry::close(Overlay& overlay, Clock::time_point now, bool keep) -> void {
         const auto drag = entry.drag_.lock();
         const auto changed =
             borrowed(drag.get()).and_then([&](Pointer_drag& moved) { return !keep && entry.changed_ && moved.held && entry.capture_->active() ? std::optional<Pointer_drag&>{moved} : std::nullopt; });
-        const auto interrupted = entry.checkpoint_.and_then([&](const Checkpoint& saved) { return !keep && !changed && entry.sampling_ ? std::optional{saved.sampled} : std::nullopt; });
-        const auto cancelled = borrowed(entry.capture_.get()).and_then([&](Authority& own) { return !keep && !entry.checkpoint_ && own.active() ? std::optional<Authority&>{own} : std::nullopt; });
-        std::ranges::for_each(changed, [&](Pointer_drag& moved) { entry.restore(moved, now); });
-        std::ranges::for_each(interrupted, [&entry](const rhino_display_pointer& sampled) {
+        const auto interrupted = !keep && (changed || entry.sampling_) && entry.checkpoint_ ? entry.checkpoint_->values : nullptr;
+        const auto cancelled = borrowed(!keep && !entry.checkpoint_ && entry.capture_->active() ? entry.capture_.get() : nullptr);
+        std::ranges::for_each(borrowed(interrupted.get()), [&entry](const Edit_sample& prior_sample) {
             entry.capture_->sample_version += 1U;
-            entry.capture_->contact.sampled = sampled;
+            entry.capture_->contact.sampled = prior_sample.contact.sampled;
         });
+        std::ranges::for_each(changed, [&](Pointer_drag& moved) { entry.restore(moved, now); });
         std::ranges::for_each(cancelled, [now](Authority& own) {
             own.at = now;
             own.revoke();

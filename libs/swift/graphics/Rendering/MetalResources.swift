@@ -119,4 +119,16 @@ extension MTLDevice {
     }
 }
 
+extension MTLTexture {
+    package func rgba32FloatTexels(slice: Int = 0, level: Int = 0) -> [SIMD4<Float>] {
+        let (width, height) = (max(1, self.width >> level), max(1, self.height >> level))
+        return unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
+            unsafe getBytes(
+                texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, bytesPerImage: 0, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: level,
+                slice: slice)
+            count = texels.count
+        }
+    }
+}
+
 extension SIMD where Scalar: FloatingPoint { package var isFinite: Bool { indices.allSatisfy { lane in self[lane].isFinite } } }

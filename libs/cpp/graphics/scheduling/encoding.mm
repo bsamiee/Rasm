@@ -11,6 +11,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "data/outcomes/requirements.hxx"
@@ -56,7 +57,7 @@ static_assert(same_number<scheduling_comparison_less, MTLCompareFunctionLess> &&
 
 struct Transfer {
     std::variant<Fill, Copy> work;
-    std::vector<Access> touched;
+    std::vector<Storage> touched;
     std::size_t bytes{};
     std::size_t units{};
     std::size_t rows{};
@@ -77,12 +78,7 @@ struct Bound_stage {
     }
 
     auto ranges() const {
-        return arguments | std::views::transform([](const Argument& argument [[clang::lifetimebound]]) static {
-            return argument.value.visit<std::optional<const Range&>>(data::outcomes::Overloaded{
-                [](const Range& range [[clang::lifetimebound]]) static -> const Range& { return range; },
-                [](const data::outcomes::One_of<std::vector<std::byte>, id<MTLAccelerationStructure>> auto&) static { return std::nullopt; }
-            });
-        }) | std::views::join;
+        return arguments | std::views::transform([](const Argument& argument [[clang::lifetimebound]]) static { return data::outcomes::alternative<Range>(argument.value); }) | std::views::join;
     }
 
     auto fits(std::size_t end = 0U) const -> bool {
@@ -102,24 +98,23 @@ struct Groups {
 
 // --- [ACCESSES]
 
-auto read_only(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = false}; }
+auto read_only(id<MTLAllocation> resource) -> Storage { return {resource, false}; }
 
-auto overwritten(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = true}; }
+auto overwritten(id<MTLAllocation> resource) -> Storage { return {resource, true}; }
 
 auto stages_of(const Pass& pass, std::span<const Stage_arguments> stages = {}) {
     return std::views::concat(std::views::single(Bound_stage{pass}), stages | std::views::transform([](const Stage_arguments& stage) static { return Bound_stage{stage}; }));
 }
 
-auto collect(std::vector<Access>& accesses, const Pass& pass, const Pipeline& pipeline, std::span<const Stage_arguments> stages = {}) -> void {
+auto collect(std::vector<Storage>& accesses, const Pass& pass, const Pipeline& pipeline, std::span<const Stage_arguments> stages = {}) -> void {
     std::ranges::for_each(std::views::enumerate(stages_of(pass, stages)), [&](const auto& row) {
         const auto& [index, stage] = row;
         const auto& slots = pipeline.slots(static_cast<std::size_t>(index));
-        std::ranges::for_each(std::views::indices(stage.textures.size()), [&](std::size_t slot) {
-            std::ranges::for_each(filled(stage.textures[slot]), [&](id<MTLTexture> texture) { accesses.push_back({.resource = texture, .written = slots.written_textures[slot]}); });
-        });
+        std::ranges::for_each(std::views::indices(stage.textures.size()),
+            [&](std::size_t slot) { std::ranges::for_each(filled(stage.textures[slot]), [&](id<MTLTexture> texture) { accesses.emplace_back(texture, slots.written_textures[slot]); }); });
         std::ranges::for_each(stage.arguments, [&](const Argument& argument) {
             argument.value.visit(data::outcomes::Overloaded{
-                [&](const Range& range) { accesses.push_back({.resource = range.buffer, .written = slots.written_buffers[argument.slot]}); },
+                [&](const Range& range) { accesses.emplace_back(range.buffer, slots.written_buffers[argument.slot]); },
                 [](const std::vector<std::byte>&) static {},
                 [&](id<MTLAccelerationStructure> structure) { accesses.push_back(read_only(structure)); }
             });
@@ -180,12 +175,12 @@ auto unit_count(std::size_t length, std::size_t grain) -> std::size_t { return l
 
 auto transfer_of(const Fill& fill) -> std::expected<Transfer, Failure> {
     const auto length = bytes_of(fill.range);
-    return Transfer{.work = fill, .touched = {{.resource = fill.range.buffer, .written = true}}, .bytes = length, .units = unit_count(length, vm_page_size)};
+    return Transfer{.work = fill, .touched = {overwritten(fill.range.buffer)}, .bytes = length, .units = unit_count(length, vm_page_size)};
 }
 
 auto transfer_of(const Copy& copy) -> std::expected<Transfer, Failure> {
     const auto stated = [&](id<MTLAllocation> from, id<MTLAllocation> into, std::size_t bytes, std::size_t units) {
-        return Transfer{.work = copy, .touched = {{.resource = from, .written = false}, {.resource = into, .written = true}}, .bytes = bytes, .units = units};
+        return Transfer{.work = copy, .touched = {read_only(from), overwritten(into)}, .bytes = bytes, .units = units};
     };
     const auto spaced = [](const Range& range, id<MTLTexture> image) static {
         const auto needed = std::saturating_mul(std::saturating_mul(range.stride, image.height), image.depth * image.arrayLength);
@@ -611,7 +606,7 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
             const auto along = [&](simd_ulong3 sides) -> simd_ulong3 { return sides * axes + extent * (1U - axes); };
             const auto grain = along(wanted);
             const bool chosen = pass.group || counts_groups(pass) || slots.scratch || fixed;
-            std::vector<Access> accesses{};
+            std::vector<Storage> accesses{};
             collect(accesses, pass, pipeline);
             return Work{
                 .extent = extent,
@@ -622,7 +617,7 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
                     [wanted, fixed, slots, state, &pass, origin](Command_slot& frame, std::span<const Storage> touched, simd_ulong3 first, simd_ulong3 part) {
                         return dispatched(frame, pass, slots, state, wanted, touched, origin + first, part, fixed);
                     },
-                .touched = std::move(accesses),
+                .accesses = std::move(accesses),
                 .timing = pipeline.timing(pass.workload),
                 .kernel = pass.kernel.name,
                 .tried = true,
@@ -796,10 +791,18 @@ auto earlier_takes(const Step& step) -> bool {
     });
 }
 
-template <typename Model, typename... Kinds>
-constexpr auto takes = [](const Step& step) static {
-    return step.visit<bool>([]<typename Kind>(const Kind&) static { return data::outcomes::One_of<Kind, Kinds...>; }) && (std::same_as<Model, Latest> || earlier_takes(step));
-};
+template <typename Model, auto Field, typename... Kinds>
+auto lending(Protocol* kind) -> Lending {
+    const auto takes = [](const Step& step) static {
+        return step.visit<bool>([]<typename Kind>(const Kind&) static { return data::outcomes::One_of<Kind, Kinds...>; }) && (std::same_as<Model, Latest> || earlier_takes(step));
+    };
+    const auto enter = [](id<NSObject> commands) static -> Commands {
+        Model model{};
+        model.*Field = static_cast<std::remove_cvref_t<decltype(model.*Field)>>(commands);
+        return model;
+    };
+    return {.kind = kind, .takes = takes, .enter = enter};
+}
 
 }
 
@@ -882,10 +885,6 @@ auto History::follow(std::span<const Storage> accesses) -> std::optional<MTL4Vis
     return needed != MTL4VisibilityOptions{} ? std::optional{needed} : std::nullopt;
 }
 
-auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector<Storage> {
-    return accesses | std::views::transform([step](const Access& access) { return Storage{Placement::of(access.resource), access.resource, step, access.written}; }) | std::ranges::to<std::vector>();
-}
-
 // --- [COMMAND_SLOTS]
 
 auto Command_slot::open(const Memory& memory) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
@@ -959,7 +958,7 @@ auto Command_slot::retire() -> void {
     [resources removeAllObjects];
     encodings.clear();
     plans.clear();
-    history = {};
+    history.touched.clear();
 }
 
 auto Command_slot::clear() -> void {
@@ -967,6 +966,7 @@ auto Command_slot::clear() -> void {
     own = {};
     in_flight = {};
     span.reset();
+    completed = false;
 }
 
 auto Command_slot::retain(id<MTLAllocation> allocation) const -> void {
@@ -1009,7 +1009,7 @@ auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel> {
     return kernels;
 }
 
-auto Work::record(Command_slot& slot, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure> {
+auto Work::record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure> {
     const auto needed = [&](const auto& held) { return held != nullptr && (slot.plans.empty() || slot.plans.back() != held); };
     slot.plans.append_range(plan | std::views::filter(needed));
     return encode(slot, accesses, first, part);
@@ -1017,9 +1017,8 @@ auto Work::record(Command_slot& slot, std::span<const Storage> accesses, simd_ul
 
 auto Work::cost() const -> scheduling_cost { return timing != nullptr ? timing->read(constrained) : scheduling_cost{}; }
 
-auto Work::needs_trial() const -> bool {
-    const auto price = cost();
-    return tried && (!known(price) || (!kernel.empty() && amount(simd_min(extent, least)) > price.proven));
+auto Work::needs_trial(const scheduling_cost& price, bool preparing) const -> bool {
+    return tried && (!known(price) || (preparing && !kernel.empty() && amount(simd_min(extent, least)) > price.proven));
 }
 
 auto Work::admitted(double timeout, bool recording) const -> std::expected<void, Failure> {
@@ -1040,32 +1039,25 @@ auto Work::priced() const -> double {
     return known(cost) ? scheduling_cost_estimate(cost, whole) : std::fmax(whole, 1.0) * unmeasured_seconds;
 }
 
-auto Work::seconds(simd_ulong3 part) const -> double {
-    const auto cost = this->cost();
-    return known(cost) ? scheduling_cost_estimate(cost, amount(part)) : 0.0;
-}
-
-auto Work::halves(simd_ulong3 part, double limit, double timeout) const -> std::optional<Halves> {
-    const auto cost = this->cost();
-    const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
+auto Work::halves(simd_ulong3 part, bool measured) const -> std::optional<Halves> {
+    const auto unit = simd_any(part > grain) || !measured ? grain : finest;
     const simd_ulong3 cuts = (part - 1U) / unit;
     const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
     simd_ulong3 step{};
     step[axis] = (cuts[axis] + 1U) / 2U * unit[axis];
     auto near = part;
     near[axis] = step[axis];
-    const auto work = amount(part);
-    const bool divide = scheduling_cost_permits(cost, work, limit) == 0U || (timeout > 0.0 && scheduling_cost_estimate(cost, work) > timeout);
-    return cuts[axis] > 0U && divide ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
+    return cuts[axis] > 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
 }
 
 auto time_of(std::span<const Work> works, bool preparing) -> Demand {
     return std::ranges::fold_left(works, Demand{}, [preparing](const Demand& held, const Work& work) {
-        const bool missing = preparing ? work.needs_trial() : work.tried && !known(work.cost());
+        const auto price = work.cost();
+        const auto seconds = [&](simd_ulong3 part) { return known(price) ? scheduling_cost_estimate(price, work.amount(part)) : 0.0; };
         return Demand{
-            .seconds = held.seconds + work.seconds(work.extent),
-            .indivisible = std::fmax(held.indivisible, work.seconds(simd_min(work.extent, work.finest))),
-            .unmeasured = held.unmeasured + (missing ? 1U : 0U),
+            .seconds = held.seconds + seconds(work.extent),
+            .indivisible = std::fmax(held.indivisible, seconds(simd_min(work.extent, work.finest))),
+            .unmeasured = held.unmeasured + (work.needs_trial(price, preparing) ? 1U : 0U),
             .constrained = held.constrained || work.constrained
         };
     });
@@ -1075,17 +1067,11 @@ auto demand(std::span<const Work> works) -> Demand {
     Residents together{};
     auto needed = time_of(works, true);
     std::ranges::for_each(works, [&](const Work& work) {
-        const auto accesses = storages(work.touched);
-        std::ranges::for_each(accesses, [&](const Storage& storage) { together.add(storage); });
-        needed.largest = std::max(needed.largest, Residents{}.with(accesses));
+        std::ranges::for_each(work.accesses, [&](const Storage& storage) { together.add(storage); });
+        needed.largest = std::max(needed.largest, Residents{}.with(work.accesses));
     });
     needed.together = together.bytes;
     return needed;
-}
-
-auto Demand::fits(scheduling_pace pace) const -> bool {
-    const auto resolved = scheduling_pace_resolve(pace);
-    return unmeasured == 0U && seconds <= std::min(double{resolved.timeout}, std::fmax(double{resolved.command}, indivisible));
 }
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> std::expected<Work, Failure> {
@@ -1109,7 +1095,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
                                      [copy = std::move(transfer)](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) {
                                          return moved(frame, copy, accesses, NSMakeRange(first.x, part.x));
                                      },
-                                 .touched = std::move(touched),
+                                 .accesses = std::move(touched),
                                  .timing = transfers
                              };
     };
@@ -1124,7 +1110,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
                         return {};
                     });
                 },
-            .touched = command.touched,
+            .accesses = {std::from_range, command.touched},
             .timing = command.bytes > 0U ? transfers : nullptr
         };
     };
@@ -1136,7 +1122,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
                         return leave(frame, model, accesses, framework.fence, [&] { return framework.encode(model.commands).transform([&](id<NSObject> held) { [frame.resources addObject:held]; }); });
                     });
                 },
-            .touched = framework.touched
+            .accesses = {std::from_range, framework.touched}
         };
     };
     const auto mapped = [&](const Mapping& mapping) -> std::expected<Work, Failure> {
@@ -1151,7 +1137,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
                             | std::views::join
                             | std::ranges::to<std::vector<std::reference_wrapper<const Pipeline>>>();
             const auto timed = [&] {
-                std::vector<Access> accessed{};
+                std::vector<Storage> accessed{};
                 std::set<std::uint64_t> states{};
                 std::ranges::for_each(std::views::zip(drawing.draws, selected), [&](const auto& row) {
                     const auto& [draw, pipeline] = row;
@@ -1168,7 +1154,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
                     .amount = [&drawing](simd_ulong3 part) { return drawn_work(drawing, part); },
                     .encode = [&drawing, compiled = std::move(selected)](
                                   Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3 part) { return drawn(frame, drawing, compiled, accesses, part); },
-                    .touched = std::move(accessed),
+                    .accesses = std::move(accessed),
                     .timing = timing,
                     .tried = true
                 };
@@ -1206,30 +1192,11 @@ auto Lending::open(id<NSObject> commands, id<MTLDevice> device) const -> std::ex
 }
 
 auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Lending, Failure> {
-    constexpr auto earlier = [](id<NSObject> encoder) static -> Commands { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(encoder)}; };
-    [[clang::no_destroy]] static const std::array lendings{
-        Lending{
-            .kind = @protocol(MTL4CommandBuffer),
-            .takes = takes<Latest, Pass, Fill, Copy, Command, Framework, Drawing>,
-            .enter = [](id<NSObject> buffer) static -> Commands { return Latest{.commands = static_cast<id<MTL4CommandBuffer>>(buffer)}; }
-        },
-        Lending{
-            .kind = @protocol(MTL4ComputeCommandEncoder),
-            .takes = takes<Latest, Pass, Fill, Copy, Command>,
-            .enter = [](id<NSObject> encoder) static -> Commands { return Latest{.encoder = static_cast<id<MTL4ComputeCommandEncoder>>(encoder)}; }
-        },
-        Lending{
-            .kind = @protocol(MTL4RenderCommandEncoder),
-            .takes = takes<Latest, Drawing>,
-            .enter = [](id<NSObject> pass) static -> Commands { return Latest{.pass = static_cast<id<MTL4RenderCommandEncoder>>(pass)}; }
-        },
-        Lending{
-            .kind = @protocol(MTLCommandBuffer),
-            .takes = takes<Earlier, Pass, Fill, Copy, Drawing>,
-            .enter = [](id<NSObject> buffer) static -> Commands { return Earlier{.commands = static_cast<id<MTLCommandBuffer>>(buffer)}; }
-        },
-        Lending{.kind = @protocol(MTLComputeCommandEncoder), .takes = takes<Earlier, Pass>, .enter = earlier},
-        Lending{.kind = @protocol(MTLRenderCommandEncoder), .takes = takes<Earlier, Drawing>, .enter = earlier}
+    [[clang::no_destroy]] static const std::array lendings {
+        lending<Latest, &Latest::commands, Pass, Fill, Copy, Command, Framework, Drawing>(@protocol(MTL4CommandBuffer)),
+            lending<Latest, &Latest::encoder, Pass, Fill, Copy, Command>(@protocol(MTL4ComputeCommandEncoder)), lending<Latest, &Latest::pass, Drawing>(@protocol(MTL4RenderCommandEncoder)),
+            lending<Earlier, &Earlier::commands, Pass, Fill, Copy, Drawing>(@protocol(MTLCommandBuffer)), lending<Earlier, &Earlier::encoder, Pass>(@protocol(MTLComputeCommandEncoder)),
+            lending<Earlier, &Earlier::encoder, Drawing>(@protocol(MTLRenderCommandEncoder))
     };
     const auto* const found = std::ranges::find_if(lendings, [&](const Lending& lending) -> bool { return [commands conformsToProtocol:lending.kind]; });
     const bool known = found != lendings.end();
@@ -1253,7 +1220,7 @@ auto fitted(std::span<const Step> steps, const scheduling_attachments& pass, boo
         raster.earlier = earlier ? std::optional{std::array{static_cast<MTLPixelFormat>(pass.depth_format), static_cast<MTLPixelFormat>(pass.stencil_format)}} : std::nullopt;
     };
     return steps | std::views::transform([&](Step step) {
-        std::ranges::for_each(step.drawing(), [&](Drawing& drawing) {
+        std::ranges::for_each(data::outcomes::alternative<Drawing>(step), [&](Drawing& drawing) {
             drawing.colors.clear();
             drawing.depth.reset();
             std::ranges::for_each(drawing.draws, [&](Draw& draw) { std::ranges::for_each(draw.pass.kernel.raster, refit); });

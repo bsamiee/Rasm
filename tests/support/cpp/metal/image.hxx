@@ -1,5 +1,7 @@
 #pragma once
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <simd/simd.h>
 
@@ -23,6 +25,7 @@
 #include <vector>
 
 #include "buffer.hxx"
+#include "compute.hxx"
 #include "compute_harness.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
@@ -39,9 +42,9 @@ inline constexpr std::array<std::array<float, 4>, 6> hue_wheel{{{1, 0, 1, 1}, {1
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <typename Parameters>
+template <typename Parameters, typename Header = parameter_step>
 struct alignas(sizeof(parameter_step)) Instruction {
-    parameter_step header{.stride = sizeof(Instruction), .reserved = {}};
+    Header header{.stride = sizeof(Instruction)};
     Parameters parameters;
 };
 
@@ -108,7 +111,7 @@ struct Image {
         const auto steps = std::views::indices(levels.mipmapLevelCount) | std::views::transform([&](NSUInteger level) {
             return Step{test::metal::Dispatch{
                 .entry = halving,
-                .grid = MTLSizeMake(std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U), 1U),
+                .grid = test::metal::level_region(picture, level).size,
                 .buffers = {{.index = 0, .buffer = settings}},
                 .textures = {{.index = 0, .texture = level_view(level)}, {.index = 1, .texture = level == 0U ? picture : level_view(level - 1U)}}
             }};
@@ -123,7 +126,7 @@ struct Image {
         requires std::invocable<Visit&, NSUInteger, NSUInteger, const std::array<float, 4>&>
     auto each_pixel(std::span<const std::array<float, 4>> pixels, Visit visit) const -> void {
         REQUIRE(pixels.size() == extent.width * extent.height);
-        std::ranges::for_each(std::views::indices(pixels.size()), [&](NSUInteger at) { std::invoke(visit, at % extent.width, at / extent.width, pixels[at]); });
+        test::metal::each_texel(pixels, extent.width, std::move(visit));
     }
 
     template <test::metal::Readback Pixel = std::array<float, 4>>

@@ -26,16 +26,10 @@ TEST_CASE("Session control and reads require the main thread before session look
         CHECK(test::worker_then_caller(rhino_render_session_control, id, command) == refused);
     }
     SECTION("Session or renderer lookup") {
-        const bool by_renderer = GENERATE(false, true);
-        CAPTURE(by_renderer);
-        const rhino_render_session_request request{
-            .id = by_renderer ? rhino_uuid{} : id,
-            .renderer = by_renderer ? id : rhino_uuid{},
-            .document = CRhinoDoc::NullRuntimeSerialNumber,
-            .quiescent = false,
-            .initializing = false,
-            .reserved = {}
-        };
+        const auto field = GENERATE(&rhino_render_session_request::id, &rhino_render_session_request::renderer);
+        CAPTURE(field == &rhino_render_session_request::renderer);
+        rhino_render_session_request request{.document = CRhinoDoc::NullRuntimeSerialNumber};
+        request.*field = id;
         unsigned deliveries{};
         CHECK(test::worker_then_caller(rhino_render_sessions_read, &request, test::counting_rows(deliveries)) == refused);
         CHECK(deliveries == 0U);
@@ -45,7 +39,7 @@ TEST_CASE("Session control and reads require the main thread before session look
 TEST_CASE("Window creation requires the main thread before document lookup", "[rhino][render]") {
     ON::Begin();
     ON_Viewport camera;
-    const rhino_render_view view{.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none};
+    const rhino_render_view view{.viewport = &camera, .blur = rhino_focal_blur_none};
     const auto document = CRhinoDoc::NullRuntimeSerialNumber;
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);
     CHECK(test::off_main_thread(rhino_render_window_create, document, &view, 1, 1, &session) == rhino_status_declined);
@@ -55,19 +49,10 @@ TEST_CASE("Window creation requires the main thread before document lookup", "[r
 
 TEST_CASE("A renderer thread can resolve a channel independently of document access", "[rhino][render]") {
     ON::Begin();
-    const rhino_channel_source source{.source = nullptr, .session = test::new_uuid(), .channel = {}, .kind = rhino_channel_source_kind_window, .reserved = 0U};
+    const rhino_channel_source source{.session = test::new_uuid(), .kind = rhino_channel_source_kind_window};
     constexpr std::uint32_t original = 73U;
     auto value = original;
-    const rhino_pixels block{
-        .data = &value,
-        .length = sizeof(value),
-        .stride = sizeof(value),
-        .region = {.x = 0, .y = 0, .width = 1, .height = 1},
-        .format = {},
-        .pixel_size = sizeof(value),
-        .bottom_up = false,
-        .reserved = {}
-    };
+    const rhino_pixels block{.data = &value, .length = sizeof(value), .stride = sizeof(value), .region = {.width = 1, .height = 1}, .pixel_size = sizeof(value)};
     const auto transfer = GENERATE(&rhino_channel_read, &rhino_channel_write);
     CHECK(test::off_main_thread(transfer, &source, &block) == rhino_status_missing);
     CHECK(value == original);
@@ -80,7 +65,7 @@ TEST_CASE("Saving a picture or a frame rejects empty and truncated paths before 
         table<rhino_text, rhino_status>({{test::nul_split_text(0UZ), rhino_status_invalid}, {test::nul_split_text(1UZ), rhino_status_missing}, {test::nul_split_text(3UZ), rhino_status_invalid}}));
     const bool frame_buffer = GENERATE(false, true);
     CAPTURE(name.count, frame_buffer);
-    const rhino_render_file file{.filename = name, .renderer = {}, .frame_buffer = frame_buffer, .saves_alpha = false, .reserved = {}};
+    const rhino_render_file file{.filename = name, .frame_buffer = frame_buffer};
     auto result = rhino_render_file_result_write_fail;
     CHECK(rhino_render_window_save(session, &file, &result) == expected);
 }

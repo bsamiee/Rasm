@@ -1,10 +1,8 @@
-#include <CoreFoundation/CFRunLoop.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <array>
@@ -46,29 +44,20 @@ struct Counter {
     }
 };
 
-constexpr auto watch_for(rhino_event_flags kind) -> rhino_watch {
-    return {.kinds = kind, .subject = {}, .document = 0U, .headless = headless, .delivery = rhino_event_delivery_main_thread, .reserved = 0U};
-}
-
 template <typename Listener>
-auto subscribe(const test::Library_session& library, Listener& listener, const rhino_watch& watch) -> void {
+auto subscribe(rhino_session& session,
+    Listener& listener,
+    rhino_event_flags kinds,
+    std::uint32_t document = 0U,
+    rhino_headless_flags audience = headless,
+    rhino_event_delivery delivery = rhino_event_delivery_main_thread) -> rhino_status {
+    const rhino_watch watch{.kinds = kinds, .document = document, .headless = audience, .delivery = delivery};
     const rhino_watch_callbacks callbacks{
         .on = [](void* context, const rhino_event* event) static { return static_cast<Listener*>(context)->receive(*event); },
         .released = [](void* context) static { ++static_cast<Listener*>(context)->releases; },
         .context = &listener
     };
-    REQUIRE(rhino_watch_register(library.ownership.get(), &watch, callbacks, &listener.handle) == rhino_status_done);
-}
-
-auto drain_main_queue() -> bool {
-    const auto settled = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
-        CFRunLoopStop(CFRunLoopGetMain());
-    });
-    dispatch_async(dispatch_get_main_queue(), settled);
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-    const auto completed = dispatch_block_wait(settled, DISPATCH_TIME_NOW);
-    dispatch_block_cancel(settled);
-    return completed == 0;
+    return rhino_watch_register(&session, &watch, callbacks, &listener.handle);
 }
 
 }
@@ -91,20 +80,16 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
 
     std::array<Listener, 6> listeners;
     auto& [kept, detached, late, visible, named, elsewhere] = listeners;
-    constexpr auto replaced = watch_for(rhino_event_flags_object_replaced);
-    const auto within = [replaced](std::uint32_t document, rhino_headless_flags audience) {
-        auto watch = replaced;
-        watch.document = document;
-        watch.headless = audience;
-        return watch;
-    };
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    subscribe(library, kept, replaced);
-    subscribe(library, detached, replaced);
-    subscribe(library, visible, within(0U, rhino_headless_flags_application));
-    subscribe(library, named, within(serial(), rhino_headless_flags_none));
-    subscribe(library, elsewhere, within(serial() + 1U, rhino_headless_flags_none));
+    const auto watch = [&session = *library.ownership](Listener& listener, std::uint32_t document = 0U, rhino_headless_flags audience = headless) {
+        REQUIRE(subscribe(session, listener, rhino_event_flags_object_replaced, document, audience) == rhino_status_done);
+    };
+    watch(kept);
+    watch(detached);
+    watch(visible, 0U, rhino_headless_flags_application);
+    watch(named, serial(), rhino_headless_flags_none);
+    watch(elsewhere, serial() + 1U, rhino_headless_flags_none);
 
     const auto* const original = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(original != nullptr);
@@ -113,7 +98,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     REQUIRE(middle != nullptr);
     const auto second = middle->RuntimeSerialNumber();
     REQUIRE(rhino_session_release(library.ownership.get(), detached.handle) == rhino_status_done);
-    subscribe(library, late, replaced);
+    watch(late);
     const auto* const last = document()->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0});
     REQUIRE(last != nullptr);
     const auto third = last->RuntimeSerialNumber();
@@ -123,7 +108,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     REQUIRE_FALSE(document());
     test::off_main_thread(&CRhinoEventWatcher::OnObjectReplaced, watcher, serial(), first, third);
     CHECK(kept.replacements.empty());
-    REQUIRE(drain_main_queue());
+    REQUIRE(test::drain_main_queue());
     const std::array expected{std::array{serial(), first, second}, std::array{serial(), second, third}, std::array{serial(), first, third}};
     CHECK_THAT(kept.replacements, Catch::Matchers::RangeEquals(expected));
     CHECK_THAT(named.replacements, Catch::Matchers::RangeEquals(expected));
@@ -156,10 +141,9 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
     Counter opened;
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    auto deleting = watch_for(rhino_event_flags_delete_layer_check);
-    deleting.delivery = rhino_event_delivery_any_thread;
-    subscribe(library, gate, deleting);
-    subscribe(library, posted, watch_for(rhino_event_flags_object_replaced));
+    auto& session = *library.ownership;
+    REQUIRE(subscribe(session, gate, rhino_event_flags_delete_layer_check, 0U, headless, rhino_event_delivery_any_thread) == rhino_status_done);
+    REQUIRE(subscribe(session, posted, rhino_event_flags_object_replaced) == rhino_status_done);
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     {
@@ -170,9 +154,9 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
         }};
         const auto finish = boost::scope::make_scope_exit([&gate] noexcept { gate.finish.release(); });
         REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{5}));
-        subscribe(library, opened, watch_for(rhino_event_flags_display_mode_written));
+        REQUIRE(subscribe(session, opened, rhino_event_flags_display_mode_written) == rhino_status_done);
         watcher->OnObjectReplaced(serial(), 1U, 2U);
-        REQUIRE(drain_main_queue());
+        REQUIRE(test::drain_main_queue());
         CHECK(posted.events == 1U);
     }
     library.ownership.reset();
@@ -183,39 +167,41 @@ TEST_CASE_METHOD(test::Headless_document, "A first watch opened inside an event 
     REQUIRE(ready());
 
     struct Opening {
-        const test::Library_session& library;
-        Counter& opened;
+        Counter opened{};
+        rhino_session* session{};
         rhino_handle handle{};
         unsigned releases{};
+        rhino_status result{rhino_status_failed};
 
         auto receive(const rhino_event&) -> rhino_status {
-            subscribe(library, opened, watch_for(rhino_event_flags_change_object_select_state));
-            return rhino_status_done;
+            result = subscribe(*session, opened, rhino_event_flags_change_object_select_state);
+            return result;
         }
     };
 
-    Counter opened;
+    Opening opening;
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    Opening opening{.library = library, .opened = opened};
-    subscribe(library, opening, watch_for(rhino_event_flags_delete_layer_check));
+    opening.session = library.ownership.get();
+    REQUIRE(subscribe(*opening.session, opening, rhino_event_flags_delete_layer_check) == rhino_status_done);
     auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     ON_SimpleArray<int> layers;
     layers.Append(0);
     watcher->DeleteLayerCheck(*document(), layers, true);
+    REQUIRE(opening.result == rhino_status_done);
     const auto* const point = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(point != nullptr);
     ON_SimpleArray<const CRhinoObject*> selected;
     selected.Append(point);
     document()->SetSelectedObjects(selected, false);
-    REQUIRE(drain_main_queue());
-    CHECK(opened.events == 1U);
+    REQUIRE(test::drain_main_queue());
+    CHECK(opening.opened.events == 1U);
     library.ownership.reset();
-    CHECK(std::array{opening.releases, opened.releases} == std::array{1U, 1U});
+    CHECK(std::array{opening.releases, opening.opened.releases} == std::array{1U, 1U});
     const std::weak_ptr source{watcher};
     watcher.reset();
-    REQUIRE(drain_main_queue());
+    REQUIRE(test::drain_main_queue());
     CHECK_FALSE(source.expired());
 }
 
@@ -249,7 +235,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     REQUIRE(library.opened == rhino_status_done);
     const auto withdrawn = GENERATE(0UZ, 1UZ, 2UZ);
     votes[withdrawn].leaving = library.ownership.get();
-    std::ranges::for_each(votes, [&library](Vote& vote) { subscribe(library, vote, watch_for(rhino_event_flags_delete_layer_check)); });
+    std::ranges::for_each(votes, [&library](Vote& vote) { REQUIRE(subscribe(*library.ownership, vote, rhino_event_flags_delete_layer_check) == rhino_status_done); });
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     REQUIRE(watcher->IsEnabled());
@@ -277,16 +263,11 @@ TEST_CASE("A watch with no, unknown, unanswerable, or misplaced kinds or an unkn
             {static_cast<rhino_event_flags>(rhino_event_flags_object_replaced | (std::uint64_t{1} << 63U)), headless},
             {rhino_event_flags_object_replaced, static_cast<rhino_headless_flags>(std::to_underlying(headless) + 1U)}}));
     CAPTURE(kinds, audience);
-    unsigned releases{};
+    Counter listener{.handle = test::populated_handle};
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    const rhino_watch watch{.kinds = kinds, .subject = {}, .document = 0U, .headless = audience, .delivery = rhino_event_delivery_posted, .reserved = 0U};
-    const rhino_watch_callbacks callbacks{
-        .on = [](void*, const rhino_event*) static { return rhino_status_done; }, .released = [](void* context) static { ++*static_cast<unsigned*>(context); }, .context = &releases
-    };
-    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
-    CHECK(rhino_watch_register(library.ownership.get(), &watch, callbacks, &handle) == rhino_status_invalid);
-    CHECK(handle == rhino_handle{});
+    CHECK(subscribe(*library.ownership, listener, kinds, 0U, audience, rhino_event_delivery_posted) == rhino_status_invalid);
+    CHECK(listener.handle == rhino_handle{});
     library.ownership.reset();
-    CHECK(releases == 0U);
+    CHECK(listener.releases == 0U);
 }

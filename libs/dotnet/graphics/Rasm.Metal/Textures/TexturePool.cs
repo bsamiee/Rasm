@@ -89,13 +89,16 @@ public sealed class TexturePool : IDisposable {
 
     public long Room(long bytes) {
         lock (_gate) {
+            if (_disposed)
+                return 0L;
             ignore(Shed(bytes));
             return long.Max(Free, 0L);
         }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
+    private static ulong Asked(void* context, ulong bytes)
+        => Try.lift(() => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes))).Run().IfFail(0UL);
 
     // --- [TEXTURES]
 
@@ -317,6 +320,8 @@ public sealed class TexturePool : IDisposable {
 
     public void Dispose() {
         lock (_gate) {
+            if (_disposed)
+                return;
             _disposed = true;
             ignore(Contents.Close());
             _spares.AsIterable().Iter(spare => Discarded(spare.Resource));

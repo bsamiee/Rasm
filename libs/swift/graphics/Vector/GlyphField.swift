@@ -6,7 +6,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
 public import Rendering
-internal import SchedulingLayout
 internal import VectorLayout
 public import simd
 
@@ -115,22 +114,17 @@ extension GlyphField {
     }
 
     private static func written(_ outlines: [GlyphOutline], on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let flatness = outlines.lazy.map(\.cubicTolerance).min() ?? 1
-        let paths = unsafe VectorPath.lent(outlines.map(\.path), by: arena)
-        func write(into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> Int {
-            var refusal = unsafe scheduling_refusal()
-            let written = withUnsafePointer(to: paths) { paths in unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal) }
-            switch written {
-            case 0: throw unsafe RenderingError(refusal)
-            default: return written
+        try RecordArena.with { arena throws(RenderingError) in
+            let flatness = outlines.lazy.map(\.cubicTolerance).min() ?? 1
+            let paths = unsafe VectorPath.lent(outlines.map(\.path), by: arena)
+            func write(into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> Int {
+                try unsafe RenderingError.written { refusal in withUnsafePointer(to: paths) { paths in unsafe vector_glyph_set_write(paths, flatness, storage, size, refusal) } }
             }
+            let size = try write(into: nil, 0)
+            let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
+            _ = try unsafe write(into: set.contents(), size)
+            return set
         }
-        let size = try write(into: nil, 0)
-        let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
-        _ = try unsafe write(into: set.contents(), size)
-        return set
     }
 }
 

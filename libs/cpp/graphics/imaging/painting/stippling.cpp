@@ -61,11 +61,10 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto labels = plan.picture(scheduling_format_r32_uint);
         const auto pixels = pixels_of(labels, count);
         const Record record{stipple};
-        const auto over = [&](const char* function) { return scheduling_pass{.function = function, .grid = {placed.extent[0], placed.extent[1], 1U}, .cut = scheduling_axis_flags_all}; };
         const auto picture = plan.supplied(imaging_stipple_role_picture);
         const auto motion = plan.supplied(imaging_stipple_role_motion, plane(scheduling_format_any, 0U, 0U));
         const auto darkness = plan.run({.function = "imaging_stipple_darkness"}, plan.picture(scheduling_format_rg32_float), {.resources = {picture}, .records = {record}});
-        const auto kept = stipple.rounds > 0U ? plan.kept(imaging_stipple_role_sites, as_role(imaging_stipple_role_sites, placed)) : scheduling::Kept{};
+        const auto kept = stipple.rounds > 0U ? plan.kept(as_role(imaging_stipple_role_sites, placed)) : scheduling::Kept{};
         const auto rounds = kept.previous != Resource::none ? 1U : stipple.rounds;
         const auto started = [&] {
             std::vector read{kept.previous, motion, darkness};
@@ -78,18 +77,17 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto given = plan.supplied(imaging_stipple_role_form);
         const auto stamp = plan.supplied(imaging_stipple_role_stamp, scheduling::standing_whole(plane(scheduling_format_any, 0U, 0U)));
         const bool turns = std::max(stipple.stretch, stipple.dark_stretch) > 1.0F || stamp != Resource::none;
-        const auto along = given != Resource::none || !turns
-                               ? given
-                               : form(plan, {{.picture = picture}}, plan.picture(scheduling_format_rgba16_float), stipple.uniformity * static_cast<float>(std::min(width, height)));
+        const auto along =
+            given != Resource::none || !turns ? given : form(plan, picture, plan.picture(scheduling_format_rgba16_float), stipple.uniformity * static_cast<float>(std::min(width, height)));
         const bool stretches = stipple.dark_stretch > 0.0F && stipple.joining < 1.0F && turns;
         const auto indexed = [&](Resource sites) {
-            const std::array targets{plan.scratch(placed), plan.scratch(scheduling::buffer(std::uint64_t{count} * 2U * sizeof(std::uint32_t), true))};
-            plan.update(over("imaging_stipple_index"), targets, {.resources = {sites, darkness, along}, .records = {record}});
+            const std::array targets{plan.scratch(placed), plan.scratch(scheduling::buffer<std::uint32_t>(std::uint64_t{count} * 2U, true))};
+            plan.update({.function = "imaging_stipple_index"}, targets, {.resources = {sites, darkness, along}, .records = {record}});
             return targets;
         };
         const auto divided = [&](Resource sites, bool drawing) -> Ground {
-            const auto owners = plan.scratch(scheduling::buffer(std::uint64_t{width} * height * sizeof(std::uint32_t), true));
-            plan.update(over("imaging_stipple_claim"), owners, {.resources = {sites, darkness}, .records = {Record{stipple.dots}}});
+            const auto owners = plan.scratch(scheduling::buffer<std::uint32_t>(std::uint64_t{width} * height, true));
+            plan.update(Plan::spread_over({.function = "imaging_stipple_claim"}, placed), owners, {.resources = {sites, darkness}, .records = {Record{stipple.dots}}});
             const auto mask = plan.run({.function = "imaging_stipple_mask"}, plan.picture(scheduling_format_r8_unorm), {.resources = {owners}});
             const auto nearest = Nearest_sites::of(plan, texels_above(0U, 0.5F), mask, width, height).storage;
             const auto [axes, links] = drawing || stretches ? indexed(sites) : std::array{Resource::none, Resource::none};
@@ -103,15 +101,13 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto moved = std::ranges::fold_left(std::views::indices(rounds), start, [&](Resource held, std::uint32_t round) {
             const auto ground = divided(held, false);
             const auto next = round + 1U == rounds ? kept.next : plan.scratch(placed);
-            plan.update(over("imaging_stipple_move"), next, {.resources = {held, ground.numbers, ground.mask, ground.sums}, .records = {record}}, scheduling_access_written);
+            plan.update({.function = "imaging_stipple_move"}, next, {.resources = {held, ground.numbers, ground.mask, ground.sums}, .records = {record}}, scheduling_access_written);
             return next;
         });
         const auto sites = plan.delivered(imaging_stipple_role_sites, moved);
         const auto ground = divided(sites, true);
         const auto marks = plan.run({.function = "imaging_stipple_marks"}, placed, {.resources = {darkness, sites, ground.axes, ground.sums}, .records = {record}});
-        plan.output({.function = "imaging_stipple_draw"},
-            as_role(imaging_stipple_role_finished, plan.picture(scheduling_format_any)),
-            {.resources = {picture, sites, marks, stamp, ground.links}, .records = {record}});
+        plan.output({.function = "imaging_stipple_draw"}, as_role(imaging_stipple_role_finished, plan.picture()), {.resources = {picture, sites, marks, stamp, ground.links}, .records = {record}});
         return std::move(plan);
     });
 }

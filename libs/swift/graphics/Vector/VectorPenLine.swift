@@ -14,11 +14,7 @@ public struct VectorPenLine: Equatable, Sendable {
 
 extension VectorPenLine {
     public static func fitted(to hand: [vector_pen_sample], by smoothing: vector_smoothing = .clean) throws(RenderingError) -> Self {
-        try made { storage, size, refusal in
-            withUnsafePointer(to: smoothing) { smoothing in
-                hand.withUnsafeBufferPointer { hand in unsafe hand.baseAddress.map { first in unsafe vector_paths_fit(first, hand.count, smoothing, storage, size, refusal) } ?? 0 }
-            }
-        }[0]
+        try made { storage, size, refusal in withUnsafePointer(to: smoothing) { smoothing in unsafe vector_paths_fit(hand, hand.count, smoothing, storage, size, refusal) } }[0]
     }
 
     public func sampling(every spacing: Float, _ field: (SIMD2<Float>) -> SIMD4<Float>) -> Self {
@@ -43,21 +39,19 @@ extension VectorPenLine {
     }
 
     public static func drawn(_ paths: [VectorPath], by hand: vector_hand) throws(RenderingError) -> [Self] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        return try made { storage, size, refusal in
-            unsafe withUnsafePointer(to: VectorPath.lent(paths, by: arena)) { paths in withUnsafePointer(to: hand) { hand in unsafe vector_paths_draw_by_hand(paths, hand, storage, size, refusal) } }
+        try RecordArena.with { arena throws(RenderingError) in
+            var drawing = unsafe VectorPath.lent(paths, by: arena)
+            return try made { storage, size, refusal in withUnsafePointer(to: hand) { hand in unsafe vector_paths_draw_by_hand(&drawing, hand, storage, size, refusal) } }
         }
     }
 
     @safe static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
-        var refusal = unsafe scheduling_refusal()
-        let storage = unsafe UnsafeMutableRawBufferPointer.allocate(byteCount: max(write(nil, 0, &refusal), 1), alignment: RecordArena.alignment)
+        let needed = try unsafe RenderingError.written { refusal in unsafe write(nil, 0, refusal) }
+        let storage = unsafe UnsafeMutableRawBufferPointer.allocate(byteCount: needed, alignment: RecordArena.alignment)
         defer { unsafe storage.deallocate() }
-        switch unsafe write(storage.baseAddress, storage.count, &refusal) {
-        case 0: throw unsafe RenderingError(refusal)
-        default: return unsafe lines(in: storage.load(as: vector_paths.self))
-        }
+        let written = try unsafe RenderingError.written { refusal in unsafe write(storage.baseAddress, storage.count, refusal) }
+        try RenderingError.require(written <= storage.count, .capacity(written, limit: storage.count))
+        return unsafe lines(in: storage.load(as: vector_paths.self))
     }
 
     @unsafe private static func lines(in made: vector_paths) -> [Self] {
@@ -74,31 +68,30 @@ extension VectorPenLine {
 
 extension VectorPath {
     public func clearing(_ pixels: [SIMD4<Float>], width: UInt32, by gap: Float, frame: packed_float3x2 = .unplaced) throws(RenderingError) -> [Self] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let clearance = unsafe vector_clearance(pixels: arena.list(pixels), count: pixels.count, width: width, frame: frame, gap: gap)
-        return try VectorPenLine.made { storage, size, refusal in
-            unsafe withUnsafePointer(to: Self.lent([self], by: arena)) { path in unsafe vector_paths_clear(path, clearance, storage, size, refusal) }
-        }.map(\.path)
+        try RecordArena.with { arena throws(RenderingError) in
+            var path = unsafe Self.lent([self], by: arena)
+            @unsafe func clear(_ first: UnsafePointer<SIMD4<Float>>) throws(RenderingError) -> [Self] {
+                let clearance = unsafe vector_clearance(pixels: pixels.isEmpty ? nil : first, count: pixels.count, width: width, frame: frame, gap: gap)
+                return try VectorPenLine.made { storage, size, refusal in unsafe vector_paths_clear(&path, clearance, storage, size, refusal) }.map(\.path)
+            }
+            return try unsafe clear(pixels)
+        }
     }
 
     public func blended(to other: Self, steps: UInt32, spacing: Float, starts: SIMD2<Float> = .zero, exponent: Float = 1) throws(RenderingError) -> [Self] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let blend = vector_path_blend(starts: starts, exponent: exponent, spacing: spacing, steps: steps)
-        return try VectorPenLine.made { storage, size, refusal in
-            unsafe withUnsafePointer(to: Self.lent([self], by: arena)) { from in
-                unsafe withUnsafePointer(to: Self.lent([other], by: arena)) { to in unsafe vector_paths_blend(from, to, blend, storage, size, refusal) }
-            }
-        }.map(\.path)
+        try RecordArena.with { arena throws(RenderingError) in
+            let blend = vector_path_blend(starts: starts, exponent: exponent, spacing: spacing, steps: steps)
+            var from = unsafe Self.lent([self], by: arena)
+            var to = unsafe Self.lent([other], by: arena)
+            return try VectorPenLine.made { storage, size, refusal in unsafe vector_paths_blend(&from, &to, blend, storage, size, refusal) }.map(\.path)
+        }
     }
 
     public static func hatched(_ area: [Self], by hatches: [vector_hatch], rule: vector_fill_rule = .nonzero) throws(RenderingError) -> [Self] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        return try VectorPenLine.made { storage, size, refusal in
-            unsafe withUnsafePointer(to: lent(area, by: arena)) { area in unsafe vector_paths_hatch(arena.list(hatches), hatches.count, area, rule, storage, size, refusal) }
-        }.map(\.path)
+        try RecordArena.with { arena throws(RenderingError) in
+            var paths = unsafe lent(area, by: arena)
+            return try VectorPenLine.made { storage, size, refusal in unsafe vector_paths_hatch(hatches, hatches.count, &paths, rule, storage, size, refusal) }.map(\.path)
+        }
     }
 }
 
@@ -115,14 +108,14 @@ extension vector_hatch {
 
 extension vector_hand {
     public func measured(from strokes: [[vector_pen_sample]], by smoothing: vector_smoothing = .clean) -> Self {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
         let samples = strokes.flatMap(\.self)
         let rows = strokes.map { stroke in vector_path(verb_count: 0, sample_count: UInt32(stroke.count), seed: 0) }
-        let recorded = unsafe vector_paths(
-            paths: arena.list(rows), path_count: rows.count, verbs: nil, verb_count: 0, points: nil, point_count: 0, weights: nil, weight_count: 0, samples: arena.list(samples),
-            sample_count: samples.count)
-        return unsafe vector_hand_measured(self, recorded, smoothing)
+        @unsafe func measure(_ paths: UnsafePointer<vector_path>, _ hand: UnsafePointer<vector_pen_sample>) -> Self {
+            let recorded = unsafe vector_paths(
+                paths: paths, path_count: rows.count, verbs: nil, verb_count: 0, points: nil, point_count: 0, weights: nil, weight_count: 0, samples: hand, sample_count: samples.count)
+            return unsafe vector_hand_measured(self, recorded, smoothing)
+        }
+        return unsafe measure(rows, samples)
     }
 }
 

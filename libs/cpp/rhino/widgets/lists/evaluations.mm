@@ -139,17 +139,13 @@ auto decisions_for(List& list, const Evaluation& evaluation, const View& view, b
 }
 
 auto interaction_in(const Interaction& shared, unsigned int viewport) -> Interaction {
-    const auto elsewhere = [viewport](unsigned int stated) { return stated != 0U && stated != viewport; };
-    const bool hovers_elsewhere = elsewhere(shared.hover_viewport);
-    const bool focuses_elsewhere = elsewhere(shared.focus_viewport);
+    const bool hovers = shared.hovered.visible_in(viewport);
     return {
         .pointer = shared.pointer,
-        .station = hovers_elsewhere ? std::nullopt : shared.station,
+        .station = hovers ? shared.station : std::nullopt,
         .modifiers = shared.modifiers,
-        .hovered = hovers_elsewhere ? std::nullopt : shared.hovered,
-        .hover_viewport = hovers_elsewhere ? 0U : shared.hover_viewport,
-        .focused = focuses_elsewhere ? std::nullopt : shared.focused,
-        .focus_viewport = focuses_elsewhere ? 0U : shared.focus_viewport,
+        .hovered = hovers ? shared.hovered : Interaction::Target{},
+        .focused = shared.focused.visible_in(viewport) ? shared.focused : Interaction::Target{},
         .pressed = shared.pressed
     };
 }
@@ -210,7 +206,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
             const rhino_style_state state = state_of(list, part, interaction, evaluation.components);
             Placement& placed = evaluation.placements[part];
             std::ranges::for_each(observed, [&](List& live) {
-                const auto current = interaction.hovered == live.interaction.hovered ? state : state_of(live, part, live.interaction, evaluation.components);
+                const auto current = interaction.hovered.part == live.interaction.hovered.part ? state : state_of(live, part, live.interaction, evaluation.components);
                 change_state(live, part, prior ? live.changes[part].to : current, current, now);
             });
             placed.state = state;
@@ -271,7 +267,7 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Fr
         .serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
         .pipeline = pipeline.RuntimeSerialNumber(),
         .model = pipeline.ModelTransform(),
-        .sections = clip_planes(pipeline) | std::ranges::to<std::vector>()
+        .sections = viewport::clip_planes(pipeline) | std::ranges::to<std::vector>()
     };
 }
 

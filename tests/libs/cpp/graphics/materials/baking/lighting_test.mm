@@ -22,6 +22,7 @@
 
 #include "graphics/materials/interface.h"
 #include "graphics/materials/rain.hxx"
+#include "materials/answers.hxx"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
 
@@ -319,7 +320,8 @@ TEST_CASE("Every view shows a formed material, traced or shaded, and a picture i
     const auto method = GENERATE(material_method_traced, material_method_shaded);
     CAPTURE(method);
     const Bench bench;
-    const auto& stage = bench.library.stages().front();
+    auto stages = bench.library.stages();
+    const auto& stage = stages.front();
     REQUIRE(stage.preset_count > 0);
     const auto program = checked(bench.library.program(std::format("{}/{}", stage.name, stage.presets[0].name)));
     const material_surface surface{.program = program.get(), .texels = 256};

@@ -257,7 +257,7 @@ h2, h3 { break-after: avoid; }
             <main><p>Meaning, lifetime and cost of C++2d as the workspace compiles it. Use <a href="../functional/Cpp.md">functional C++</a> for the shape of code and <a href="../architecture/Cpp.md">architecture</a> for files and names.</p>
 <section id="01-toolchain" class="level2">
 <h2><span class="num">01</span> <a href="#01-toolchain">Toolchain</a></h2>
-<p>Clang 23 builds every unit outside the <code>unreal</code> family with <code>-std=c++2d</code> and <code>-fexperimental-library</code> against its own libc++ headers. Windows builds pair it with Microsoft&#39;s STL, so a portable unit uses what both libraries declare. <code>&lt;version&gt;</code> defines a <code>__cpp_lib_*</code> macro for each library feature.</p>
+<p>Clang 23 builds every unit outside the <code>unreal</code> family with <code>-std=c++2d</code> and <code>-fexperimental-library</code> against libc++. Windows builds use LLVM-MinGW. <code>&lt;version&gt;</code> defines a <code>__cpp_lib_*</code> macro for each library feature.</p>
 <div class="grid">
 <table>
 <thead>

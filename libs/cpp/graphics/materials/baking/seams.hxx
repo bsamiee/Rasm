@@ -1,14 +1,12 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 
 #include "domain.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "graphics/shading/kernel.h"
 #include "stages.hxx"
 #include "steps.hxx"
@@ -31,7 +29,7 @@ struct Seams {
     static constexpr auto clearance = 3U;
     static constexpr auto least_side = 2U * (2U + clearance);
 
-    explicit Seams(Stages& formed)
+    explicit Seams(Stages& formed [[clang::lifetimebound]])
         : stages{formed} {}
 
     Seams(const Seams&) = delete;
@@ -48,7 +46,7 @@ struct Seams {
 
     MEANING("Bytes of the lines it finds, and of the search for one") auto held_bytes() const -> Held_bytes;
 
-    MEANING("Times a tile is formed, once for each repeat a cut of the whole tile may lay over it") auto copies(const Tile& tile) const -> std::ptrdiff_t;
+    MEANING("Times a tile is formed, once for each repeat a cut of the whole tile may lay over it") auto copies(const Tile& tile) const -> std::uint32_t;
 
     auto find(std::uint32_t axis, shading_kernel_origin cut) -> void;
 

@@ -1,7 +1,6 @@
 #include "copying.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -37,14 +36,6 @@ using scheduling::Resource;
 using scheduling::within;
 using scheduling::within_limits;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Laid_picture {
-    Resource picture;
-    Resource relief;
-    scheduling_resource content;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SOFTENING]
@@ -66,35 +57,14 @@ auto densest(const scheduling_resource& content, const packed_float2& size) -> f
     return std::max(static_cast<float>(content.extent[0]) / size.x, static_cast<float>(content.extent[1]) / size.y);
 }
 
-auto scanned(Plan& plan, imaging_scan scan, std::span<const imaging_scan_key> moved, const Laid_picture& laid, const scheduling_resource& output, bool charging) -> Resource {
-    const float widest = std::hypot(scan.texel_size / scan.enlargement, scan.focus * (scan.gutter + scan.lift));
-    scan.key_count = static_cast<std::uint32_t>(moved.size());
-    return plan.run({.function = "imaging_scan"},
-        output,
-        {.resources = {softenable(plan, laid.picture, laid.content, widest * densest(laid.content, scan.size)), laid.relief},
-            .records = {Record{scan, moved}},
-            .constants = {constant(imaging_scan_constant_charging, charging)}});
-}
-
-auto copied(Plan& plan, imaging_scan scan, const imaging_photocopier& copier, std::span<const imaging_scan_key> moved, const Laid_picture& laid, bool last) -> Laid_picture {
-    const auto charged = plan.picture(scheduling_format_r16_float);
-    const auto page = plan.picture(scheduling_format_rgba16_float);
-    const float widest = std::max({copier.blur, copier.starvation > 0.0F ? copier.starvation_reach : 0.0F, copier.stray_reach}) / scan.texel_size;
-    const auto charge = scanned(plan, scan, moved, laid, last ? as_role(imaging_scan_role_charge, charged) : charged, true);
-    const auto picture = plan.run({.function = "imaging_copy_toner"},
-        last ? as_role(imaging_scan_role_picture, plan.picture(scheduling_format_any)) : page,
-        {.resources = {softenable(plan, charge, charged, widest)}, .records = {Record{copier}, Record{scan}}});
-    return {.picture = picture, .relief = Resource::none, .content = page};
-}
-
 auto planned(const imaging_scanned_picture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr double most_copies = 64.0;
     const auto& [given, copies, keys, machine, columns, rows] = stated;
-    const auto moved = borrowed(keys.first, keys.count);
-    const auto copiers = borrowed(machine, 1UZ);
+    const auto moved = borrowed(keys);
+    const auto copier = borrowed(machine);
     const packed_float2 page{static_cast<float>(request.width) * given.texel_size, static_cast<float>(request.height) * given.texel_size};
     auto scan = given;
-    scan.size = std::min(scan.size.x, scan.size.y) > 0.0F ? scan.size : page;
+    scan.size = std::min(given.size.x, given.size.y) > 0.0F ? given.size : page;
     return every(pictured(columns, rows, scan.size),
         within("scan.texel_size", scan.texel_size, least_normal, greatest_finite),
         within("scan.enlargement", scan.enlargement, least_normal, greatest_finite),
@@ -102,59 +72,65 @@ auto planned(const imaging_scanned_picture& stated, const scheduling_request& re
         within("scan.lamp", scan.lamp, least_normal, greatest_finite),
         within("scan.white", scan.white, double{scan.black} + least_normal, greatest_finite),
         within("keys", moved.size(), 0.0, double{imaging_scan_key_limit}),
-        within("copies", copies, copiers.empty() ? 0.0 : 1.0, most_copies))
+        within("copies", copies, copier ? 1.0 : 0.0, most_copies))
         .and_then([&] {
-            return each_row(copiers,
-                [](const imaging_photocopier& copier, std::uint32_t) { return within("copier.drum_length", copier.drum_length, copier.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite); });
+            return each_row(
+                copier, [](const imaging_photocopier& drum, std::uint32_t) { return within("copier.drum_length", drum.drum_length, drum.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite); });
         })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};
             const auto sheet = plane(scheduling_format_any, columns, rows);
-            const Laid_picture original{
-                .picture = plan.supplied(imaging_scan_role_reflectance, sheet),
-                .relief = plan.supplied(imaging_scan_role_relief, sheet),
-                .content = plane(scheduling_format_rgba16_float, columns, rows)
+            const auto original = plan.supplied(imaging_scan_role_reflectance, sheet);
+            const auto relief = plan.supplied(imaging_scan_role_relief, sheet);
+            const auto charged = plan.picture(scheduling_format_r16_float);
+            const auto paper = plan.picture(scheduling_format_rgba16_float);
+            const auto output = as_role(imaging_scan_role_picture, plan.picture());
+            const float widest = std::hypot(scan.texel_size / scan.enlargement, scan.focus * (scan.gutter + scan.lift));
+            const auto scanned = [&](Resource picture, std::uint32_t copy) {
+                const bool last = copy + 1U == copies;
+                const auto content = copy == 0U ? plane(scheduling_format_rgba16_float, columns, rows) : paper;
+                const auto motion = copy == 0U ? moved : std::span<const imaging_scan_key>{};
+                auto turn = scan;
+                turn.seed.draw += copy;
+                turn.size = copy == 0U ? scan.size : page;
+                auto exposure = turn;
+                exposure.key_count = static_cast<std::uint32_t>(motion.size());
+                const auto charge = last ? as_role(imaging_scan_role_charge, charged) : charged;
+                const auto read = plan.run({.function = "imaging_scan"},
+                    copier ? charge : output,
+                    {.resources = {softenable(plan, picture, content, widest * densest(content, turn.size)), copy == 0U ? relief : Resource::none},
+                        .records = {Record{exposure, motion}},
+                        .constants = {constant(imaging_scan_constant_charging, copier.has_value())}});
+                const auto printed = [&](const imaging_photocopier& drum) {
+                    const float reach = std::max({drum.blur, drum.starvation > 0.0F ? drum.starvation_reach : 0.0F, drum.stray_reach}) / scan.texel_size;
+                    return plan.run({.function = "imaging_copy_toner"}, last ? output : paper, {.resources = {softenable(plan, read, charged, reach)}, .records = {Record{drum}, Record{turn}}});
+                };
+                return copier.transform(printed).value_or(read);
             };
-            const auto repeated = [&](const imaging_photocopier& copier) {
-                return std::ranges::fold_left(std::views::indices(copies), original, [&](const Laid_picture& laid, std::uint32_t copy) {
-                    auto turn = scan;
-                    turn.seed.draw += copy;
-                    turn.size = copy > 0U ? page : scan.size;
-                    return copied(plan, turn, copier, copy > 0U ? std::span<const imaging_scan_key>{} : moved, laid, copy + 1U == copies);
-                });
-            };
-            std::ignore = copiers.empty() ? scanned(plan, scan, moved, original, as_role(imaging_scan_role_picture, plan.picture(scheduling_format_any)), false) : repeated(copiers.front()).picture;
+            std::ignore = std::ranges::fold_left(std::views::indices(copier ? copies : 1U), original, scanned);
             return plan;
         });
 }
 
-auto focused(imaging_page_photograph photograph, const scheduling_request& request) -> imaging_page_photograph {
-    auto& projection = photograph.projection;
+auto planned(imaging_page_photograph photograph, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     auto& focus = photograph.focus;
-    const float height = focus.sensor_height / focus.focal_length;
-    const float width = height * static_cast<float>(request.width) / static_cast<float>(request.height);
-    projection.width = request.width;
-    projection.height = request.height;
-    projection.size = std::min(projection.size.x, projection.size.y) > 0.0F ? projection.size : packed_float2{width, height};
-    focus.distance = focus.distance > 0.0F ? focus.distance : photograph.distance;
-    return photograph;
-}
-
-auto planned(const imaging_page_photograph& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto photograph = focused(stated, request);
-    const auto& focus = photograph.focus;
-    return every(pictured(stated.columns, stated.rows, stated.size),
-        within_limits(stated, stated.distance, stated.focus.focal_length, stated.focus.f_number, stated.focus.sensor_height),
+    return every(pictured(photograph.columns, photograph.rows, photograph.size),
+        within_limits(photograph, photograph.distance, focus.focal_length, focus.f_number, focus.sensor_height),
         within("reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite))
         .transform([&] {
             constexpr float grazing = 0.1F;
             Plan plan{request, imaging_scan_role_picture};
-            const auto sheet = plane(scheduling_format_any, stated.columns, stated.rows);
-            const auto content = plane(scheduling_format_rgba16_float, stated.columns, stated.rows);
+            const auto sheet = plane(scheduling_format_any, photograph.columns, photograph.rows);
+            const auto content = plane(scheduling_format_rgba16_float, photograph.columns, photograph.rows);
             const auto relief = plan.supplied(imaging_scan_role_relief, sheet);
-            const auto halvings = static_cast<std::uint32_t>(std::bit_width(std::max(stated.columns, stated.rows))) - 1U;
-            const auto highest = relief != Resource::none ? reduced(plan, relief, content, halvings, {.reduction = imaging_pyramid_reduction_greatest}) : Resource::none;
-            const auto& projection = photograph.projection;
+            const auto highest = relief != Resource::none ? reduced(plan, relief, content, most_levels(content) - 1U, {.reduction = imaging_pyramid_reduction_greatest}) : Resource::none;
+            auto& projection = photograph.projection;
+            const float height = focus.sensor_height / focus.focal_length;
+            const float width = height * static_cast<float>(request.width) / static_cast<float>(request.height);
+            projection.width = request.width;
+            projection.height = request.height;
+            projection.size = std::min(projection.size.x, projection.size.y) > 0.0F ? projection.size : packed_float2{width, height};
+            focus.distance = focus.distance > 0.0F ? focus.distance : photograph.distance;
             const float widest_angle = std::atan(0.5F * std::max(projection.size.x, projection.size.y));
             const float slant = std::max(std::cos(photograph.tilt + widest_angle), grazing);
             const float farthest = photograph.distance * std::cos(photograph.tilt) / slant;
@@ -164,7 +140,7 @@ auto planned(const imaging_page_photograph& stated, const scheduling_request& re
             const auto seen = [&](Resource picture) { return softenable(plan, picture, content, deviation); };
             const auto handed = [&](std::uint32_t role) { return seen(plan.supplied(role, sheet)); };
             plan.output({.function = "imaging_page_photograph"},
-                as_role(imaging_scan_role_picture, plan.picture(scheduling_format_any)),
+                as_role(imaging_scan_role_picture, plan.picture()),
                 {.resources = {handed(imaging_scan_role_reflectance), seen(relief), handed(imaging_scan_role_specular), handed(imaging_scan_role_transmission), highest},
                     .records = {Record{photograph}}});
             return plan;

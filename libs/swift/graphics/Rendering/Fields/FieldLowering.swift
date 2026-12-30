@@ -300,7 +300,7 @@ extension AuthoredRecord {
         }
         return lower(into: nil, nil).flatMap { sized -> Result<LoweredRecord, FieldRefusal> in
             let chain = unsafe arena.room(Int(sized.bytes))
-            let slots = unsafe arena.room(Int(sized.pictures) * MemoryLayout<field_picture_slot>.stride).bindMemory(to: field_picture_slot.self, capacity: Int(sized.pictures))
+            let slots = unsafe arena.rows(Int(sized.pictures), of: field_picture_slot.self)
             return unsafe lower(into: chain, slots, sized: sized).map { lowered -> LoweredRecord in
                 let numbered = unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).compactMap { slot in unsafe writer.picture(in: slot) }
                 let bound = OrderedSet(numbered).union(pictures.filter { picture in picture.source != .content })

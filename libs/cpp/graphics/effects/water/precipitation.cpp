@@ -33,7 +33,6 @@ using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::everywhere;
-using scheduling::Handle;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -209,15 +208,10 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto& look = scene.look;
         const auto doublings = static_cast<std::uint32_t>(std::ceil(std::log2(look.farthest / look.nearest)));
         Plan plan{request, effect_precipitation_role_picture};
-        const auto seen =
-            seen_scene(plan, scene.view, scene.whole, request, {.scene = effect_precipitation_role_scene, .depth = effect_precipitation_role_depth, .whole = effect_precipitation_role_whole}, true);
+        const auto seen = seen_scene(plan, scene, request, {.scene = effect_precipitation_role_scene, .depth = effect_precipitation_role_depth, .whole = effect_precipitation_role_whole}, true);
         const auto& camera = seen.whole.camera;
         const auto [frame, populations] = frame_of(scene, Storm::at(scene.storm, scene.time), seen, doublings);
-        const std::vector<Handle> handles{
-            {.record = 0U,
-                .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(shading_light_environment, radiance),
-                .texture = given_whole(plan, effect_precipitation_role_surroundings)}
-        };
+        const std::vector handles{surroundings<effect_precipitation_frame>(plan, effect_precipitation_role_surroundings)};
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);
         const auto coarse = plane(scheduling_format_rgba16_float, across, down);
@@ -231,7 +225,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const bool gusty = !populations.empty() && look.width > 0.0F && std::max({frame.wind.before.gustiness, frame.wind.wind.gustiness, look.curtains}) > 0.0F;
         const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{frame}}}) : Resource::none;
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
-            as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
+            as_role(effect_precipitation_role_picture, plan.picture()),
             {.resources =
                     {seen.picture,
                         seen.depth,

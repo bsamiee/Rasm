@@ -284,7 +284,7 @@ MEANING("Gel no brighter than white that lets a light through, white for none") 
 MEANING("Lamp whose glow in a picture has this middle, sharpness and light, linear Rec.709. A middle is 0 where a surface faces the camera, 1 at an edge and 2 straight "
         "behind") static inline shading_light_rig_lamp
 shading_light_lamp_of(const packed_float2 center, const float sharpness, const packed_float3 light) {
-    const float half_turn = 3.1415927F;
+    const float half_turn = 0.5F * math_tau;
     const float least = 0.0092502F;
     const float widest = 1.2217305F;
     const float length = __builtin_sqrtf(center.x * center.x + center.y * center.y);
@@ -302,7 +302,7 @@ shading_light_lamp_of(const packed_float2 center, const float sharpness, const p
         .edge = 1.0F,
         .fade = 1.0F,
         .focus = sharpness / shading_light_matte - 1.0F / (1.0F + 0.5F * shading_light_matte * size * size / (half_turn * half_turn)),
-        .beam = 2.0F * half_turn,
+        .beam = math_tau,
         .blend = 0.15F,
         .stops = __builtin_log2f(shading_luminance(light)),
         .gel = shading_light_gel_of(light)

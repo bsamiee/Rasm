@@ -1,5 +1,7 @@
 #pragma once
 
+#include <IRhRdkRenderWindow.h>
+#include <RhRdkContent.h>
 #include <RhRdkPlugIn.h>
 #include <boost/scope/unique_resource.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -9,9 +11,7 @@
 #include <bit>
 #include <cstdint>
 #include <expected>
-#include <flat_map>
 #include <memory>
-#include <optional>
 #include <stop_token>
 #include <type_traits>
 #include <utility>
@@ -24,9 +24,7 @@
 #include "rhino/pixels.h"
 #include "rhino/registrations.hxx"
 #include "rhino/slot_map.hxx"
-#include "rhino/threads.hxx"
 #include "rhino/views.h"
-#include "sessions.h"
 
 namespace rhino::render {
 
@@ -57,20 +55,7 @@ struct Dispose_session {
 
 // --- [REALTIME_MODES]
 
-class Realtime_engine;
-
-struct Realtime_mode final : values::Live_registration {
-    values::Registration<rhino_realtime_callbacks> callbacks;
-    rhino_realtime_hud_flags hud;
-    bool fast_draw;
-    bool capture_progress;
-    values::Unfair_lock gate{};
-    std::flat_map<std::uint32_t, std::weak_ptr<Realtime_engine>> engines{};
-    std::uint64_t next{};
-
-    Realtime_mode(values::Registration<rhino_realtime_callbacks> held, rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
-        : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
-};
+struct Realtime_mode;
 
 class Realtime_modes {
 public:
@@ -83,10 +68,10 @@ public:
 
     auto show(const rhino_realtime_state& stated, rhino_handle mode, std::uint32_t instance) const -> std::expected<void, values::Rhino_error>;
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return modes_.take(handle).transform(values::Live_registration::retire); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
 private:
-    std::stop_token closing_;
+    const std::stop_token closing_;
     values::Slot_map<std::shared_ptr<Realtime_mode>> modes_;
 };
 
@@ -96,37 +81,16 @@ private:
 
 inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::require(RhRdkIsAvailable(), unavailable); }
 
-inline auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> std::expected<values::Lease, values::Rhino_error> {
-    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).transform([&] {
-        return values::Lease{.held = std::make_shared<const CRhRdkDisplayUpdate>(expected_changes, wait_cursor)};
-    });
-}
+auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> std::expected<values::Lease, values::Rhino_error>;
 
 // --- [SESSIONS]
-
-template <typename Code>
-constexpr auto encoded(auto native) {
-    return data::outcomes::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
-}
 
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
     -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error>;
 
 auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
 
-auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destination, auto& read) -> std::expected<void, values::Rhino_error> {
-    return data::outcomes::build_from(
-        [&](ON_Viewport& viewport, rhino_focal_blur mode) {
-            viewport = source.m_vp;
-            read.blur = mode;
-            read.blur_distance = source.FocalBlurDistance();
-            read.blur_aperture = source.FocalBlurAperture();
-            read.blur_jitter = source.FocalBlurJitter();
-            read.blur_samples = source.FocalBlurSampleCount();
-        },
-        data::outcomes::present(destination, values::Rhino_error::invalid),
-        encoded<rhino_focal_blur>(source.FocalBlurMode()));
-}
+auto read_camera(const ON_3dmView& source, ON_Viewport& destination [[clang::lifetimebound]]) -> std::expected<rhino_render_view, values::Rhino_error>;
 
 auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error>;
 

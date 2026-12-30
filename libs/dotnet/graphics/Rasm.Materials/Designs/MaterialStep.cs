@@ -62,14 +62,14 @@ public sealed unsafe class MaterialStep {
         const string FieldPrefix = "fields.";
         _node = node;
         (_design, Stage, Place) = (design, stage, MaterialLibrary.Text(node->place));
-        Entries = Seq(new ReadOnlySpan<material_entry>(node->entries, (int)node->entry_count))
+        Entries = Seq(new ReadOnlySpan<material_entry>(node->entries, checked((int)node->entry_count)))
             .Map(static entry => new MaterialEntry(MaterialLibrary.Text(entry.place), Given(entry.name), Given(entry.@base), Given(entry.source))).Strict();
-        Stated = Seq(new ReadOnlySpan<nint>(node->stated, (int)node->stated_count)).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
+        Stated = Seq(new ReadOnlySpan<nint>(node->stated, checked((int)node->stated_count))).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
         _aliases = Entries.Choose(static entry => from name in entry.Name
                                                   from list in Some(entry.Place.LastIndexOf('[')).Filter(static at => at > 0)
                                                   select (entry.Place, Alias: $"{entry.Place[..list]}.{name}")).Strict();
-        _controls = (Seq(new ReadOnlySpan<field_control>(node->controls, (int)node->control_count)).Map(static control => (Control: control, InUse: true))
-            + Seq(new ReadOnlySpan<field_control>(node->held, (int)node->held_count)).Map(static control => (Control: control, InUse: false))).Strict();
+        _controls = (Seq(new ReadOnlySpan<field_control>(node->controls, checked((int)node->control_count))).Map(static control => (Control: control, InUse: true))
+            + Seq(new ReadOnlySpan<field_control>(node->held, checked((int)node->held_count))).Map(static control => (Control: control, InUse: false))).Strict();
         Name = Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Name)
             || Some(Place.LastIndexOf(FieldPrefix, StringComparison.Ordinal)).Filter(static at => at >= 0)
                 .Map(at => Place[(at + FieldPrefix.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
@@ -273,7 +273,7 @@ public sealed unsafe class MaterialStep {
     }
 
     private static StepCurve Curve(Key driver, field_response response, int first, int lanes, bool inUse)
-        => new(driver, Seq(new ReadOnlySpan<field_knot>(response.knots.first, (int)response.knots.count))
+        => new(driver, Seq(new ReadOnlySpan<field_knot>(response.knots.first, checked((int)response.knots.count)))
                 .Map(knot => (At: (double)knot.at, Value: toSeq(Enumerable.Range(first, lanes)).Map(lane => (double)knot.value[lane]).Strict())).Strict(),
             ResponseBlend.Get(response.blend.ToString()), ResponseMeasure.Get(response.measure.ToString()), inUse);
 
@@ -297,12 +297,12 @@ public sealed unsafe class MaterialStep {
         field_knot_rows rows = *(field_knot_rows*)(start + list.Offset);
         int entry = list.Entry.IfNone(0);
         nint first = (nint)rows.first;
-        return Listing.Inside(list.Parameter).Filter(_ => entry < rows.count).Map(row => first + (nint)entry * row.Size);
+        return Listing.Inside(list.Parameter).Filter(_ => (uint)entry < rows.count).Map(row => first + (nint)entry * row.Size);
     }
 
     private Option<int> Entered(nint record, MaterialPlace list)
         => Start(record, list).Map(start => (list.Parameter, list.Parameter.Count) switch {
-            (MaterialParameter.Rows, _) => (int)((field_knot_rows*)(start + list.Offset))->count,
+            (MaterialParameter.Rows, _) => checked((int)((field_knot_rows*)(start + list.Offset))->count),
             ( { Stride: var stride }, { IsSome: true } most) => int.Max(
                 (new ReadOnlySpan<byte>((void*)(start + list.Offset), most.IfNone(0) * stride).LastIndexOfAnyExcept((byte)0) + stride) / stride,
                 Entries.Choose(entry => entry.Place.StartsWith($"{list.Path}[", StringComparison.Ordinal) ? parseInt(entry.Place[(list.Path.Length + 1)..].Split(']')[0]) : None)

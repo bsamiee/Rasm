@@ -21,6 +21,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "drawings.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/blending.h"
@@ -45,7 +46,6 @@ using graphics::vector::Box;
 using graphics::vector::channels_of;
 using graphics::vector::Cubic;
 using graphics::vector::met;
-using graphics::vector::outlined;
 using graphics::vector::Outlined_paths;
 using graphics::vector::Projective;
 using graphics::vector::Rows_writer;
@@ -134,7 +134,6 @@ struct Surroundings {
 
 struct Drawing_rows {
     Outlined_paths outlines;
-    std::span<const vector_path> paths;
     std::span<const vector_node> nodes;
     std::span<const vector_shape> shapes;
     std::span<const vector_group> groups;
@@ -148,8 +147,6 @@ struct Drawing_rows {
     std::span<const vector_mesh_point> mesh_points;
     std::span<const vector_color_site> sites;
     std::span<const float> levels;
-    std::span<const float> coordinates;
-    std::size_t verb_count;
     shading_color_encoding encoding;
     std::uint32_t inks;
     vector_process process;
@@ -157,8 +154,7 @@ struct Drawing_rows {
     auto paint_rows() const -> std::uint32_t { return std::max(1U, vector_steps(inks, 3U)); }
 
     explicit Drawing_rows(const vector_drawing& drawing)
-        : outlines{outlined(drawing.paths)},
-          paths{borrowed(drawing.paths.paths, drawing.paths.path_count)},
+        : outlines{drawing.paths},
           nodes{borrowed(drawing.nodes, drawing.node_count)},
           shapes{borrowed(drawing.shapes, drawing.shape_count)},
           groups{borrowed(drawing.groups, drawing.group_count)},
@@ -172,8 +168,6 @@ struct Drawing_rows {
           mesh_points{borrowed(drawing.mesh_points, drawing.mesh_point_count)},
           sites{borrowed(drawing.sites, drawing.site_count)},
           levels{borrowed(drawing.levels, drawing.level_count)},
-          coordinates{borrowed(static_cast<const float*>(__builtin_assume_aligned(drawing.paths.points, alignof(float))), 2U * drawing.paths.point_count)},
-          verb_count{drawing.paths.verb_count},
           encoding{drawing.inks == 0U ? drawing.encoding : shading_color_encoding{}},
           inks{drawing.inks},
           process{drawing.process} {}
@@ -283,7 +277,7 @@ auto same_plate_geometry(const vector_paint& first, const vector_paint& next, co
 
 auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
     const auto shape_checked = [&](const vector_shape& shape) {
-        return every(below("shapes.path", shape.path, rows.paths.size()),
+        return every(below("shapes.path", shape.path, rows.outlines.paths().size()),
             below_or_none("shapes.stroke", shape.stroke, rows.strokes.size()),
             run_within("shapes.paint", shape.paint, rows.paint_rows(), rows.paints.size()))
             .and_then([&] {
@@ -294,7 +288,7 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
     };
     const auto group_checked = [&](const vector_group& group) {
         return every(within("groups.mask_source", group.mask_source, vector_mask_source_opacity, rows.inks == 0U || group.mask_count == 0U ? vector_mask_source_luminance : vector_mask_source_opacity),
-            below_or_none("groups.clip", group.clip, rows.paths.size()),
+            below_or_none("groups.clip", group.clip, rows.outlines.paths().size()),
             run_within("groups.level_count", group.first_level, group.level_count, rows.levels.size()));
     };
     const auto copies_checked = [&](const vector_instances& copies) { return run_within("instances.placement_count", copies.first_placement, copies.placement_count, rows.placements.size()); };
@@ -303,9 +297,10 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
             within("strokes.dash_count", stroke.dash_count, 0U, std::uint32_t{vector_dash_limit}),
             run_within("strokes.station_count", stroke.first_station, stroke.station_count, rows.stations.size()));
     };
-    const auto& curves = rows.outlines.curves;
-    return within("paths.verbs", rows.paths.empty() || !curves.empty() || rows.verb_count == 0U ? 0.0 : 1.0, 0.0, 0.0)
-        .and_then([&] { return finite("paths.points", rows.coordinates, 2U); })
+    const auto& [paths, curves, contours, before] = rows.outlines;
+    const auto coordinates = borrowed(static_cast<const float*>(__builtin_assume_aligned(paths.points, alignof(float))), 2U * paths.point_count);
+    return within("paths.verbs", paths.path_count == 0UZ || !curves.empty() || paths.verb_count == 0UZ ? 0.0 : 1.0, 0.0, 0.0)
+        .and_then([&] { return finite("paths.points", coordinates, 2U); })
         .and_then([&] { return within("paths.points", curves.size(), 0U, std::uint32_t{vector_curve_limit}); })
         .and_then([&] { return within("inks", rows.inks, rows.process, vector_ink_limit); })
         .and_then([&] { return within("process", rows.process, rows.process <= vector_process_black ? vector_process_none : vector_process_cmy, vector_process_cmyk); })
@@ -332,29 +327,6 @@ auto look_of(const auto& record, std::same_as<std::uint64_t> auto... parts) -> s
 }
 
 MEANING("Area of all that is not in both in one order") auto differing(std::span<const Look> before, std::span<const Look> after) -> Drawn_area {
-    struct Numbered {
-        std::uint64_t digest;
-        std::size_t row;
-
-        auto operator<=>(const Numbered&) const = default;
-    };
-
-    struct Pair {
-        std::size_t before;
-        std::size_t after;
-    };
-
-    const auto numbered = [](std::span<const Look> looks) static {
-        auto rows = std::views::zip_transform([](const Look& look, std::size_t row) static { return Numbered{.digest = look.digest, .row = row}; }, looks, std::views::indices(looks.size()))
-                    | std::ranges::to<std::vector>();
-        std::ranges::sort(rows);
-        return rows;
-    };
-    const auto shared = [](const std::vector<Numbered>& own, const std::vector<Numbered>& other) static {
-        std::vector<Numbered> found{};
-        std::ranges::set_intersection(own, other, std::back_inserter(found), {}, &Numbered::digest, &Numbered::digest);
-        return found;
-    };
     const auto alike = [](const auto& one, const auto& other) static {
         return static_cast<std::size_t>(std::ranges::distance(one.begin(), std::ranges::mismatch(one, other, {}, &Look::digest, &Look::digest).in1));
     };
@@ -364,31 +336,42 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
     const auto closing = alike(old_rest | std::views::reverse, new_rest | std::views::reverse);
     const auto old_looks = old_rest.first(old_rest.size() - closing);
     const auto new_looks = new_rest.first(new_rest.size() - closing);
-    const auto old_rows = numbered(old_looks);
-    const auto new_rows = numbered(new_looks);
-    auto pairs =
-        std::views::zip_transform([](const Numbered& one, const Numbered& other) static { return Pair{.before = one.row, .after = other.row}; }, shared(old_rows, new_rows), shared(new_rows, old_rows))
-        | std::ranges::to<std::vector>();
-    std::ranges::sort(pairs, {}, &Pair::after);
+    const auto split = old_looks.size();
+    const auto numbered = [](const Look& look, std::size_t row) static { return std::pair{look.digest, row}; };
+    auto rows = std::views::zip_transform(numbered, std::views::concat(old_looks, new_looks), std::views::indices(split + new_looks.size())) | std::ranges::to<std::vector>();
+    std::ranges::sort(rows);
+    std::vector<std::size_t> matches(new_looks.size(), split);
+    const auto same = [](const auto& one, const auto& other) static { return one.first == other.first; };
+    std::ranges::for_each(rows | std::views::chunk_by(same), [&](const auto& group) {
+        const auto middle = std::ranges::lower_bound(group, split, {}, &std::pair<std::uint64_t, std::size_t>::second);
+        std::ranges::for_each(std::views::zip(std::ranges::subrange(group.begin(), middle), std::ranges::subrange(middle, group.end())), [&](const auto& pair) {
+            const auto& [old_row, new_row] = pair;
+            matches[new_row.second - split] = old_row.second;
+        });
+    });
 
     std::vector<std::size_t> last{};
-    std::vector<std::size_t> link(pairs.size());
-    std::ranges::for_each(std::views::indices(pairs.size()), [&](std::size_t pair) {
-        const auto place = static_cast<std::size_t>(std::ranges::lower_bound(last, pairs[pair].before, {}, [&](std::size_t held) { return pairs[held].before; }) - last.begin());
-        link[pair] = place > 0U ? last[place - 1U] : 0U;
+    std::vector<std::size_t> link(matches.size());
+    const auto previous = [&](std::size_t row) { return matches[row]; };
+    std::ranges::for_each(std::views::indices(matches.size()) | std::views::filter([&](std::size_t row) { return matches[row] != split; }), [&](std::size_t row) {
+        const auto place = static_cast<std::size_t>(std::ranges::lower_bound(last, matches[row], {}, previous) - last.begin());
+        link[row] = place > 0U ? last[place - 1U] : 0U;
         last.resize(std::max(last.size(), place + 1U));
-        last[place] = pair;
+        last[place] = row;
     });
-    std::vector<Drawn_area> old_areas(std::from_range, old_looks | std::views::transform(&Look::area));
-    std::vector<Drawn_area> new_areas(std::from_range, new_looks | std::views::transform(&Look::area));
     auto kept = last.empty() ? 0UZ : last.back();
-    std::ranges::for_each(std::views::indices(last.size()), [&](std::size_t) {
-        old_areas[pairs[kept].before] = {};
-        new_areas[pairs[kept].after] = {};
+    std::ranges::for_each(last | std::views::reverse, [&](std::size_t& pair) {
+        pair = kept;
         kept = link[kept];
     });
-    return std::ranges::fold_left(
-        std::array{std::span{old_areas}, std::span{new_areas}} | std::views::join, Drawn_area{}, [](const Drawn_area& held, const Drawn_area& area) static { return held.joined(area); });
+    const auto changed = [&](std::span<const Look> looks, auto index) {
+        return std::ranges::fold_left(std::views::indices(last.size() + 1UZ), Drawn_area{}, [&](const Drawn_area& held, std::size_t gap) {
+            const auto first = gap == 0UZ ? 0UZ : index(last[gap - 1UZ]) + 1UZ;
+            const auto end = gap == last.size() ? looks.size() : index(last[gap]);
+            return std::ranges::fold_left(looks.subspan(first, end - first), held, [](const Drawn_area& area, const Look& look) static { return area.joined(look.area()); });
+        });
+    };
+    return changed(old_looks, previous).joined(changed(new_looks, std::identity{}));
 }
 
 // --- [BLOCK]
@@ -415,16 +398,21 @@ class Preparation {
 public:
     Preparation(Drawing_rows rows, std::optional<Block> previous, std::span<vector_change> changed [[clang::lifetimebound]])
         : rows_{std::move(rows)}, previous_{previous}, changed_{changed}, first_items_(rows_.nodes.size() + 1U), branches_(rows_.nodes.size()) {
-        const auto& [curves, contours, openings] = rows_.outlines;
-        std::ranges::transform(std::views::zip(openings, openings | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
-            const auto& [opening, closing, stated] = range;
-            const auto own = std::span{contours}.subspan(opening, closing - opening);
+        const auto paths = rows_.outlines.paths();
+        paths_.reserve(paths.size());
+        std::ranges::transform(std::views::indices(paths.size()), std::back_inserter(paths_), [&](std::size_t index) {
+            const auto own = rows_.outlines.path(index);
             const auto first = own.empty() ? 0U : own.front().first_curve;
-            const auto count = own.empty() ? 0U : own.back().first_curve + own.back().curve_count - first;
-            const auto drawn = std::span{curves}.subspan(first, count);
+            const auto drawn = rows_.outlines.pieces(own);
             Digest digest{};
             std::ranges::for_each(own, [&](const vector_contour& contour) { digest.add(std::uint64_t{contour.curve_count} << 32U | contour.closed); });
-            return Path_rows{.first_curve = first, .curve_count = count, .bounds = Box::around(drawn), .seed = seed_of(stated, drawn), .look = digest.add(std::as_bytes(drawn)).value()};
+            return Path_rows{
+                .first_curve = first,
+                .curve_count = static_cast<std::uint32_t>(drawn.size()),
+                .bounds = Box::around(drawn),
+                .seed = seed_of(paths[index], drawn),
+                .look = digest.add(std::as_bytes(drawn)).value()
+            };
         });
         std::ranges::transform(rows_.strokes, std::back_inserter(pens_), [&](vector_stroke stroke) {
             const auto dashed = content(run_of(rows_.dashes, stroke.first_dash, stroke.dash_count));
@@ -473,11 +461,19 @@ public:
     }
 
     auto write(std::span<std::byte> room) const -> std::size_t {
-        const auto& [curves, contours, openings] = rows_.outlines;
-        std::vector<vector_span> spans(curves.size());
-        graphics::vector::measure(curves, contours, 0U, {}, spans);
-        std::ranges::for_each(contours, [&](const vector_contour& contour) { color_contour(curves, spans, contour); });
+        const auto& [source, curves, contours, openings] = rows_.outlines;
         Rows_writer writer{room, sizeof(vector_block), vector_block_alignment};
+        const auto measured = [&] {
+            const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);
+            const auto space = writer.reserve(curves.size() * sizeof(vector_span));
+            auto measured_spans = space.empty() ? std::nullopt : std::optional<std::vector<vector_span>>{std::in_place, curves.size()};
+            std::ranges::for_each(measured_spans, [&](std::vector<vector_span>& spans) {
+                graphics::vector::measure(curves, contours, 0U, {}, spans);
+                std::ranges::for_each(contours, [&](const vector_contour& contour) { color_contour(curves, spans, contour); });
+                std::ranges::copy(std::as_bytes(std::span{spans}), space.begin());
+            });
+            return vector_rows{.first = first, .count = static_cast<std::uint32_t>(curves.size())};
+        };
         const auto stored = [&](const auto& rows) {
             const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);
             writer.store(rows);
@@ -490,7 +486,7 @@ public:
             .placements = stored(placements_),
             .curves = stored(curves),
             .contours = stored(contours),
-            .spans = stored(spans),
+            .spans = measured(),
             .strokes = stored(strokes_),
             .dashes = stored(rows_.dashes),
             .stations = stored(rows_.stations),

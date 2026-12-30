@@ -115,11 +115,7 @@ extension HandDrawing {
             try graph.encode(solved.map(\.pass))
             try graph.encode(MipPyramid.passes(of: photograph, into: [nil, nil, shade]))
         }.completion()
-        let texels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: small.x * small.y) { texels, count in
-            count = small.x * small.y
-            unsafe shade.getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: small.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, small.x, small.y), mipmapLevel: 0)
-        }
-        let photographed = Shade(texels: texels, extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
+        let photographed = Shade(texels: shade.rgba32FloatTexels(), extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
         return try await layers.indices.concurrentMap { [self] index async throws(RenderingError) in
             let (layer, rows) = (layers[index], solved[index])
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))

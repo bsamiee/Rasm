@@ -23,14 +23,12 @@ TEST_CASE("History edge batches require Rhino's main thread even when empty", "[
     auto storage = std::make_unique<ON_HistoryRecord>();
     CRhinoHistory history{*static_cast<ON_HistoryRecord**>(std::inout_ptr(storage))};
     REQUIRE(storage == nullptr);
-    const rhino_object absent{.document = CRhinoDoc::NullRuntimeSerialNumber, .id = {}};
-    const rhino_curve_proxy segment{
-        .curve = {.object = absent, .component = {}}, .reserved0 = 0U, .real_curve = {}, .sub_curve = {}, .proxy = {}, .segment_edge = {}, .segment_trim = {}, .reversed = false, .reserved1 = {}
-    };
+    const rhino_object absent{.document = CRhinoDoc::NullRuntimeSerialNumber};
+    const rhino_curve_proxy segment{.curve = {.object = absent}};
     constexpr std::array parameters{0.0, 1.0};
     constexpr std::int32_t id{1};
-    const rhino_poly_edge edge{.segments = &segment, .parameters = parameters.data(), .segment_count = 1U, .parameter_count = parameters.size(), .evaluation_mode = 0, .reserved = 0U};
-    const rhino_subd_edge_chain chain{.subd = absent, .reserved = 0U, .edges = &id, .count = 1U};
+    const rhino_poly_edge edge{.segments = &segment, .parameters = parameters.data(), .segment_count = 1U, .parameter_count = parameters.size()};
+    const rhino_subd_edge_chain chain{.subd = absent, .edges = &id, .count = 1U};
     const auto* rows = kind == rhino_history_value_kind_poly_edges ? static_cast<const void*>(&edge) : &chain;
     std::int32_t refused{};
     const auto write = [&](const void* first, std::size_t count) { return rhino_history_values_write(&history, kind, 0, first, count, &refused); };

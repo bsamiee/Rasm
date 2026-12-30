@@ -72,7 +72,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
 
     internal static IO<IMTLTexture> Textured(MetalRenderer renderer, KernelResource shown, MTLTextureType type)
         => shown switch {
-            Picture image => renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer, frame, type))),
+            Picture image => use(renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer, frame, type)))),
             KernelVolume.Held { Resource: TextureLease { Texture: { TextureType: MTLTextureType.k3D } texture } } => IO.pure(texture),
             _ => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, shown)),
         };

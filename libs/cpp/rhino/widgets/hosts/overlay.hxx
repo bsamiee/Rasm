@@ -221,7 +221,7 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::s
 
     template <typename Case>
     auto held() & [[clang::lifetimebound]] -> std::optional<Case&> {
-        return visit<std::optional<Case&>>(data::outcomes::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
+        return data::outcomes::alternative<Case>(*this);
     }
 
     template <typename Edit>
@@ -231,11 +231,11 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::s
 
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        const auto advance = [&](Case active) {
+        return held<Case>().and_then([&](Case& active) {
+            std::optional<Case> taken{std::move(active)};
             *this = std::move(next);
-            return active;
-        };
-        return std::move(*this).visit<std::optional<Case>>(data::outcomes::Overloaded{advance, [](const auto&) static { return std::nullopt; }});
+            return taken;
+        });
     }
 
     auto captures_pointer() & -> bool { return held<Pressing>() || held<std::shared_ptr<Pointer_drag>>(); }
@@ -391,8 +391,8 @@ public:
 
     auto navigated() const -> bool {
         return focus_viewport != 0U && canvas && canvas->HasKeyboardFocus() && std::ranges::any_of(focused_part(), [this](const Held_part& part) {
-            const auto& interaction = part.list->interaction;
-            return interaction.focused == part.index && (interaction.focus_viewport == 0U || interaction.focus_viewport == focus_viewport);
+            const auto& target = part.list->interaction.focused;
+            return target.part == part.index && target.visible_in(focus_viewport);
         });
     }
 

@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -14,6 +15,8 @@
 #include <span>
 
 #include "graphics/imaging/relief/heights.h"
+#include "graphics/shading/textures.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
@@ -52,13 +55,13 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile of an
         const imaging_relief relief{
             .domain = {.texel_size = {static_cast<float>(pitch[0]), static_cast<float>(pitch[1])}, .across = shading_texture_wrap_periodic, .down = shading_texture_wrap_periodic}, .cycles = 2U
         };
-        const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
-        const auto mean = std::ranges::fold_left(found | std::views::elements<0>, 0.0, [](double sum, float value) static { return sum + double{value}; }) / (width * height);
-        stage.each_pixel(found, [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& pixel) {
+        const auto found = stage.picture<float>(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
+        const auto mean = std::ranges::fold_left(found, 0.0, [](double sum, float value) static { return sum + double{value}; }) / (width * height);
+        stage.each_pixel(found, [&](std::uint32_t x, std::uint32_t y, float pixel) {
             const double u = turn * x / width;
             const double v = turn * y / height;
             CAPTURE(x, y);
-            CHECK(std::abs(double{pixel[0]} - mean - amplitude * (std::sin(u + v) + 0.5 * std::cos(2.0 * u - v) + 0.25 * std::sin(3.0 * v))) < 0.02 * amplitude);
+            CHECK(std::abs(double{pixel} - mean - amplitude * (std::sin(u + v) + 0.5 * std::cos(2.0 * u - v) + 0.25 * std::sin(3.0 * v))) < 0.02 * amplitude);
         });
     });
 }
@@ -131,8 +134,8 @@ TEST_CASE("Levels of an uneven field are the mean of the heights under them, a h
     constexpr auto width = 13U;
     constexpr auto height = 7U;
     static constexpr auto count = width * height;
-    const auto hole = GENERATE(45U, count);
-    const auto signal = [](std::uint32_t at) static { return 1000.0 + 0.125 * (at * 37U % 91U); };
+    const auto hole = GENERATE(count / 2U, count);
+    const auto signal = [](std::uint32_t at) static { return 1000.0 + 0.125 * (at * 37U % count); };
     test::metal::with_stage(width, height, [&](const Operation_stage& stage) {
         const auto field = stage.plane([&](std::uint32_t x, std::uint32_t y) {
             const auto at = y * width + x;

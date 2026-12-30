@@ -24,12 +24,12 @@ get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME}-processor SHARED ${portable})
 set(libraries ${PROJECT_NAME}-processor)
 if(TARGET rasm-scheduling)
     add_library(${PROJECT_NAME} SHARED ${portable})
     list(APPEND libraries ${PROJECT_NAME})
 endif()
+add_library(${PROJECT_NAME}-processor SHARED ${portable})
 foreach(library IN LISTS libraries)
     target_interface(${library} SHADER_FUNCTIONS fields/stages.metal)
     target_exports(${library} material_)

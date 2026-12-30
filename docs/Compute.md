@@ -125,6 +125,8 @@ Names start with a lowercase ASCII letter or digit and contain up to 60 lowercas
 |  [07]   | Background process                | `[[service]] name, start, check`                             |
 |  [08]   | Saved base                        | `[base] environment`, `warm`, `max_age_hours`, `stale_inputs` |
 
+- Forge sets `[defaults] machine` to `large` on its development hosts. The project’s `[sandbox] machine` overrides it. `account.machine` names the host pool. Infra provides the Boat environment, independently of worker size.
+- Rasm sets `[sandbox] oom_machine` to `xlarge`. After a failed command with an OOM kill in its own Linux control group, the next checkout allocation can use the larger size. The current call returns its failure once. The checkout keeps the larger worker until release or expiry. A busy worker keeps its leases. Commit runs use spares at the configured baseline.
 - `[sync] remote` selects a Git remote by name. Git’s sole remote or `origin` supplies the default. Full transfers include tags and the selected remote’s default branch, preserving its symbolic reference.
 - Setup runs in file order when the boot or the setup definition changes. A passing optional `check` skips that step. The default step timeout is 600 seconds. Changes to step settings or the fixed preparation environment invalidate the corresponding stamps.
 - Navgan matches each step’s `key_files` together against the synchronized Git index. The key includes the step definition and the matched paths, modes and object IDs. Exclusions apply to the whole set. Ignored local files contribute nothing.

@@ -26,7 +26,7 @@ TEST_CASE("Without RDK content registration, serializer lookup and change holds 
     CHECK(rhino_content_serializer_read(test::nul_split_text(1UZ), &registered) == rhino_status_declined);
     CHECK_FALSE(registered);
 
-    rhino_handle hold{.index = 1U, .generation = 2U, .pool = 3U};
+    auto hold = test::populated_handle;
     CHECK(rhino_content_hold_add(library.ownership.get(), 0, false, &hold) == rhino_status_declined);
     CHECK(hold == rhino_handle{});
 }
@@ -67,9 +67,7 @@ TEST_CASE("Content selection and texture baking refuse workers before resolving 
     }
 
     SECTION("Baking") {
-        const rhino_bake_request request{
-            .surface = {}, .channel = std::to_underlying(ON_Texture::TYPE::diffuse_texture), .width = 1, .height = 1, .front = false, .asynchronous = false, .allow_cancel = false, .reserved = 0U
-        };
+        const rhino_bake_request request{.channel = std::to_underlying(ON_Texture::TYPE::diffuse_texture), .width = 1, .height = 1};
         constexpr auto functions = std::to_underlying(eRhRdkBakingFunctions::kNone);
         rhino_bake_need need{.needed = true, .double_sided = true};
         auto state = rhino_bake_state_submitted;
@@ -93,7 +91,7 @@ TEST_CASE_METHOD(test::Headless_document, "A headless document has no editor sel
 
     const CRhinoObject* const placed = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(placed != nullptr);
-    const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = serial(), .object = placed->RuntimeSerialNumber()};
+    const rhino_bake_surface surface{.document = serial(), .object = placed->RuntimeSerialNumber()};
     rhino_bake_need need{.needed = true, .double_sided = true};
     CHECK(rhino_texture_bake_need_read(&surface, std::to_underlying(eRhRdkBakingFunctions::kNone), {}, &need) == rhino_status_done);
     CHECK_FALSE(need.needed);

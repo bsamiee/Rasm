@@ -49,7 +49,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
     return within_limits(sky, sky.band, sky.retention).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
         const auto content = plan.picture(scheduling_format_rgba16_float);
-        const auto picture = plan.required(imaging_sky_role_picture, plan.picture(scheduling_format_any));
+        const auto picture = plan.required(imaging_sky_role_picture, plan.picture());
         const auto matte = plan.supplied(imaging_sky_role_matte, plane(scheduling_format_any, 0U, 0U));
         const auto profile = plan.run({.function = "imaging_sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_sky_profile_threads, 1U, 1U}},
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),

@@ -16,7 +16,6 @@
 #define SCALAR(function) metal::function
 #define PRECISE(function) metal::precise::function
 #define CONSTANT constexpr constant
-constexpr constant float math_tau = 2.0F * M_PI_F;
 constexpr constant float math_golden_angle = 2.39996323F;
 #else
 #define SCALAR(function) __builtin_##function##f
@@ -24,6 +23,7 @@ constexpr constant float math_golden_angle = 2.39996323F;
 #define CONSTANT static constexpr
 #endif
 
+CONSTANT float math_tau = 6.283185307179586F;
 CONSTANT float shading_standard_gravity = 9.80665F;
 
 // --- [TYPES] ---------------------------------------------------------------------------

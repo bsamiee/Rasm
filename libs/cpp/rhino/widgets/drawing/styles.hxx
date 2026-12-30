@@ -13,39 +13,12 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/widgets/lists/display_lists.h"
 
 namespace rhino::widgets {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr values::Correspondence point_styles{
-    values::Row{.encoded = rhino_point_style{0}, .decoded = RPS_SQUARE},
-    values::Row{.encoded = rhino_point_style{1}, .decoded = RPS_CONTROL_POINT},
-    values::Row{.encoded = rhino_point_style{2}, .decoded = RPS_ACTIVE_POINT},
-    values::Row{.encoded = rhino_point_style{3}, .decoded = RPS_X},
-    values::Row{.encoded = rhino_point_style{4}, .decoded = RPS_CIRCLE},
-    values::Row{.encoded = rhino_point_style{5}, .decoded = RPS_ROUND_CONTROL_POINT},
-    values::Row{.encoded = rhino_point_style{6}, .decoded = RPS_ROUND_ACTIVE_POINT},
-    values::Row{.encoded = rhino_point_style{7}, .decoded = RPS_TRIANGLE},
-    values::Row{.encoded = rhino_point_style{8}, .decoded = RPS_HEART},
-    values::Row{.encoded = rhino_point_style{9}, .decoded = RPS_CHEVRON},
-    values::Row{.encoded = rhino_point_style{10}, .decoded = RPS_CLOVER},
-    values::Row{.encoded = rhino_point_style{11}, .decoded = RPS_TAG},
-    values::Row{.encoded = rhino_point_style{12}, .decoded = RPS_ASTERISK},
-    values::Row{.encoded = rhino_point_style{13}, .decoded = RPS_PIN},
-    values::Row{.encoded = rhino_point_style{14}, .decoded = RPS_ARROW_TAIL_OFF_POINT},
-    values::Row{.encoded = rhino_point_style{15}, .decoded = RPS_ARROW_TIP_OFF_POINT},
-    values::Row{.encoded = rhino_point_style{16}, .decoded = RPS_DIAMOND},
-    values::Row{.encoded = rhino_point_style{17}, .decoded = RPS_DIAMOND_CONTROL_POINT},
-    values::Row{.encoded = rhino_point_style{50}, .decoded = RPS_VARIABLE_DOT},
-    values::Row{.encoded = rhino_point_style{51}, .decoded = RPS_ROUND_DOT},
-    values::Row{.encoded = rhino_point_style{1000}, .decoded = RPS_SQUARE}
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -100,6 +73,8 @@ struct Resolved_style {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LISTS]
+
+auto point_style_of(rhino_point_style style) noexcept -> std::expected<ERhinoPointStyle, values::Rhino_error>;
 
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
 

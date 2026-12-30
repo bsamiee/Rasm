@@ -19,6 +19,7 @@
 #include <ranges>
 #include <span>
 #include <tuple>
+#include <utility>
 
 #include "counters.hxx"
 #include "heap.hxx"
@@ -42,6 +43,7 @@ struct Image {
 
 struct Tracing {
     static inline constinit pthread_once_t prepared = PTHREAD_ONCE_INIT;
+    static inline constinit std::atomic<bool> ready{};
     static inline constinit pthread_key_t resized{};
     static inline constinit std::array<Image, 2> allocators{};
     static inline constinit std::atomic<std::uint64_t> contended{};
@@ -50,21 +52,19 @@ struct Tracing {
 
 [[gnu::used]] constinit std::array<std::atomic<std::uint64_t>, 4> Tracing::sends{};
 
-class Resizing {
-public:
+struct Resizing {
+    std::size_t outer{held()};
+
     explicit Resizing(std::size_t size) noexcept { hold(size); }
 
     Resizing(Resizing&&) = delete;
     auto operator=(Resizing&&) -> Resizing& = delete;
 
-    ~Resizing() { hold(outer_); }
+    ~Resizing() { hold(outer); }
 
-    static auto held() noexcept -> std::size_t { return std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized)); }
+    static auto held() noexcept -> std::size_t { return Tracing::ready.load(std::memory_order_acquire) ? std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized)) : 0UZ; }
 
-private:
     static auto hold(std::size_t size) noexcept -> void { static_cast<void>(pthread_setspecific(Tracing::resized, std::bit_cast<const void*>(size))); }
-
-    std::size_t outer_{held()};
 };
 
 template <auto Function>
@@ -102,7 +102,7 @@ static void logged(std::uint32_t type, std::uintptr_t, std::uintptr_t old, std::
     constexpr std::uint32_t deallocation = 4U;
     const bool allocates = (type & allocation) != 0U;
     const bool frees = (type & deallocation) != 0U && old != 0U;
-    const auto interval = allocates && made == 0U ? std::nullopt : bench::open_interval();
+    const auto interval = (!allocates && !frees) || (allocates && made == 0U) ? std::nullopt : bench::open_interval();
     std::ranges::for_each(interval, [made, old, allocates, frees](std::uint64_t open) noexcept {
         const bench::Saved_errno saved;
         const auto size_of = [](std::uintptr_t block) static noexcept { return malloc_size(std::bit_cast<const void*>(block)); };
@@ -115,7 +115,7 @@ static void logged(std::uint32_t type, std::uintptr_t, std::uintptr_t old, std::
 
 template <auto Function, std::size_t Block = 0UZ>
 auto resize(auto... arguments) noexcept(noexcept(Function(arguments...))) -> decltype(Function(arguments...)) {
-    const Resizing held{malloc_size(arguments...[Block])};
+    const auto held = Tracing::ready.load(std::memory_order_acquire) ? std::optional<Resizing>{std::in_place, malloc_size(arguments...[Block])} : std::optional<Resizing>{};
     return Function(arguments...);
 }
 
@@ -135,15 +135,16 @@ template <auto Acquire>
 auto lock_unfair(os_unfair_lock_t lock, auto... flags) noexcept -> void {
     const bool taken = os_unfair_lock_trylock(lock);
     count_contention(!taken);
-    (taken ? +[](os_unfair_lock_t, decltype(flags)...) static {} : Acquire)(lock, flags...);
+    const auto acquire = taken ? +[](os_unfair_lock_t, decltype(flags)...) static {} : Acquire;
+    acquire(lock, flags...);
 }
 
 }
 
 auto bench::attach() noexcept -> void {
     static_cast<void>(pthread_once(&Tracing::prepared, [] static noexcept {
-        static_cast<void>(pthread_key_create(&Tracing::resized, nullptr));
         Tracing::allocators = {image_of(std::bit_cast<std::uintptr_t>(&logged)), image_of(std::bit_cast<std::uintptr_t>(&malloc_size))};
+        Tracing::ready.store(pthread_key_create(&Tracing::resized, nullptr) == 0, std::memory_order_release);
     }));
     std::atomic_ref{malloc_logger}.store(&logged, std::memory_order_release);
 }

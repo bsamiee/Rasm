@@ -1,5 +1,6 @@
 #pragma once
 
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -12,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -29,28 +29,21 @@ template <test::metal::Readback Output, auto Cases>
 struct Probe_samples {
     std::vector<Output> samples;
 
-    template <auto Case>
-        requires(std::ranges::contains(Cases, Case))
-    auto values() const& [[clang::lifetimebound]] -> std::span<const Output> {
-        constexpr auto index = static_cast<std::size_t>(std::ranges::find(Cases, Case) - Cases.begin());
-        return pass(index);
+    template <test::metal::Readback... Others>
+    auto each(auto visit, const Probe_samples<Others, Cases>&... others) const -> void {
+        std::ranges::for_each(std::views::indices(Cases.size()), [&](std::size_t index) { visit(Cases[index], pass(samples, index), pass(others.samples, index)...); });
     }
 
-    template <auto Case>
-    auto values() const&& = delete;
-
     auto zip(auto& inputs [[clang::lifetimebound]]) const& [[clang::lifetimebound]] {
-        std::array<std::span<const Output>, Cases.size()> rows{};
-        std::ranges::transform(std::views::indices(rows.size()), rows.begin(), [&](std::size_t index) { return pass(index); });
-        return std::apply([&](const auto&... row) { return std::views::zip(inputs, row...); }, rows);
+        return [&]<std::size_t... Indices>(std::index_sequence<Indices...>) { return std::views::zip(inputs, pass(samples, Indices)...); }(std::make_index_sequence<Cases.size()>{});
     }
 
     auto zip(auto&) const&& = delete;
 
 private:
-    auto pass(std::size_t index) const [[clang::lifetimebound]] -> std::span<const Output> {
-        const auto width = samples.size() / Cases.size();
-        return std::span{samples}.subspan(index * width, width);
+    static auto pass(const auto& values [[clang::lifetimebound]], std::size_t index) {
+        const auto width = values.size() / Cases.size();
+        return std::span{values}.subspan(index * width, width);
     }
 };
 
@@ -82,14 +75,12 @@ private:
             const auto output = test::metal::checked(harness_.buffer(bytes * passes));
             std::ranges::fill(test::metal::buffer_span<std::byte>(output), std::byte{0xFF});
             const std::array buffers{output, test::metal::checked(harness_.upload(inputs))...};
-            const auto bind = [](NSUInteger index, id<MTLBuffer> buffer) static { return test::metal::Buffer_binding{.index = index, .buffer = buffer}; };
             const auto steps = std::views::indices(passes) | std::views::transform([&](std::size_t pass) {
-                auto bindings = std::views::zip_transform(bind, std::views::indices(buffers.size()), buffers) | std::ranges::to<std::vector>();
-                bindings.front().offset = pass * bytes;
+                const auto bind = [&](NSUInteger index, id<MTLBuffer> buffer) { return test::metal::Buffer_binding{.index = index, .buffer = buffer, .offset = index == 0U ? pass * bytes : 0U}; };
                 return test::metal::Step{test::metal::Dispatch{
                     .entry = std::string{entry},
                     .grid = grid,
-                    .buffers = std::move(bindings),
+                    .buffers = std::views::zip_transform(bind, std::views::indices(buffers.size()), buffers) | std::ranges::to<std::vector>(),
                     .textures = textures | std::ranges::to<std::vector>(),
                     .constants =
                         Cases.empty() ? std::vector<test::metal::Function_constant>{} : std::vector<test::metal::Function_constant>{{.index = 0, .value = static_cast<std::uint32_t>(Cases[pass])}}
@@ -106,13 +97,11 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto crossed(auto make, const auto&... axes) {
-    const std::array sizes{static_cast<std::size_t>(std::ranges::size(axes))...};
+    const std::array sizes{1UZ, static_cast<std::size_t>(std::ranges::size(axes))...};
     auto strides = sizes;
     std::exclusive_scan(sizes.rbegin(), sizes.rend(), strides.rbegin(), 1UZ, std::multiplies{});
-    const auto [... stride] = strides;
-    return std::views::indices(std::ranges::fold_left(sizes, 1UZ, std::multiplies{}))
-           | std::views::transform([&](std::size_t row) { return std::invoke(make, axes[row / stride % std::ranges::size(axes)]...); })
-           | std::ranges::to<std::vector>();
+    const auto [count, ... stride] = strides;
+    return std::views::indices(count) | std::views::transform([&](std::size_t row) { return std::invoke(make, axes[row / stride % std::ranges::size(axes)]...); }) | std::ranges::to<std::vector>();
 }
 
 auto pairs(const auto& rows, const auto& columns) {

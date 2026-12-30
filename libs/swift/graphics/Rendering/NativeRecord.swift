@@ -11,14 +11,24 @@ extension NativeRecord {
 
     private var bytes: Data { withUnsafeBytes(of: self) { bytes in unsafe Data(bytes) } }
 
+    private static var regions: some Sequence<Range<Int>> {
+        let layout = Self.layout
+        let size = MemoryLayout<Self>.size
+        let occupied = layout.occupied.isEmpty ? RangeSet(0..<min(size, layout.stride)) : layout.occupied
+        return stride(from: 0, to: size, by: layout.stride).lazy.flatMap { start in occupied.ranges.lazy.map { range in (start + range.lowerBound)..<(start + range.upperBound) } }
+    }
+
     public static func == (left: Self, right: Self) -> Bool {
-        let (one, other) = (left.bytes, right.bytes)
-        return one == other || layout.fields.allSatisfy { field in one[field.place] == other[field.place] }
+        withUnsafeBytes(of: left) { one in withUnsafeBytes(of: right) { other in regions.allSatisfy { range in unsafe one[range].elementsEqual(other[range]) } } }
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        withUnsafeBytes(of: self) { bytes in Self.regions.forEach { range in unsafe hasher.combine(bytes: UnsafeRawBufferPointer(rebasing: bytes[range])) } }
     }
 
     public var version: UInt64 {
         var hasher = Hasher()
-        withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) }
+        hash(into: &hasher)
         return UInt64(bitPattern: Int64(hasher.finalize()))
     }
 

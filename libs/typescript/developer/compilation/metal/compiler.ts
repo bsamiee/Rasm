@@ -36,7 +36,7 @@ const MetalCompiler = Object.assign(
             const files = rule.pipe(
                 Option.map((listed) =>
                     listed
-                        .replaceAll('\\\n', ' ')
+                        .replaceAll(/\\\r?\n/gv, ' ')
                         .matchAll(/(?:\\[^\n]|[^\s\\])+/gv)
                         .drop(1)
                         .map(([path]) => located(path.replaceAll(/\\(?<literal>.)/gv, '$<literal>').replaceAll('$$', '$')))
@@ -85,7 +85,7 @@ const MetalCompiler = Object.assign(
             });
         const link = Effect.fnUntraced(function* (inputs: readonly string[], flags: readonly string[]) {
             const files = inputs.map(located);
-            const options = Includes.options(flags).flatMap(({ word, args }) => (word === '' ? [] : args));
+            const options = Includes.options(flags, located).flatMap(({ word, args }) => (word === '' ? [] : args));
             return yield* getOrCompute(hashObject([identity, 'link', options, files]), (output) =>
                 Effect.map(xcrun(['metal', ...options, ...files, '-o', output]), (ended) => ({ text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some([...configured(options), ...files]) : Option.none() })),
             );

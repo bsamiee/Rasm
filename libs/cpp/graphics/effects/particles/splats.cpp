@@ -1,5 +1,6 @@
 #include "splats.h"
 
+#include <array>
 #include <cstdint>
 #include <expected>
 
@@ -22,14 +23,12 @@ using scheduling::within_limits;
 
 auto planned(const effect_splats& splats, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(within("capacity", splats.capacity, 1.0, 0x1p28), within_limits(splats, splats.degree, splats.variance, splats.cut.count)).transform([&] {
-        constexpr auto coefficient = 3U * sizeof(std::uint16_t);
-        const auto capacity = std::uint64_t{splats.capacity};
         const auto bands = std::uint64_t{splats.degree} + 1U;
         Plan plan{request, effect_splats_role_sprites};
-        const auto stated = plan.required(effect_splats_role_splats, buffer(capacity * sizeof(effect_splat)));
-        const auto harmonics = plan.required(effect_splats_role_harmonics, buffer(capacity * bands * bands * coefficient));
+        const auto stated = plan.required(effect_splats_role_splats, buffer<effect_splat>(splats.capacity));
+        const auto harmonics = plan.required(effect_splats_role_harmonics, buffer<std::array<_Float16, 3>>(bands * bands * splats.capacity));
         plan.update({.function = "effect_splat_sprites", .grid = {splats.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            plan.result(effect_splats_role_sprites, buffer(capacity * sizeof(effect_sprite))),
+            plan.result(effect_splats_role_sprites, buffer<effect_sprite>(splats.capacity)),
             {.resources = {stated, harmonics}, .records = {Record{splats}}},
             scheduling_access_written);
         return plan;

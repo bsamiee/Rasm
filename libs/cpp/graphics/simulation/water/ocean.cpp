@@ -15,13 +15,14 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/effects/water/surface.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/particles/state.h"
-#include "ocean.hxx"
+#include "spectra.h"
 
 namespace graphics::simulation {
 
@@ -88,7 +89,7 @@ auto wind_sea(const simulation_ocean_sea& sea) -> simulation_ocean_system {
 auto arrived(const simulation_ocean_swell& swell) -> simulation_ocean_system {
     constexpr auto bell_deviation = 0.9068997F;
     const auto deviation = swell.height / 4.0F;
-    const auto peak = simulation_ocean_full_turn / swell.period;
+    const auto peak = math_tau / swell.period;
     return {
         .heading = heading_of(swell.heading),
         .peak = peak,
@@ -128,8 +129,7 @@ auto laddered(std::span<const simulation_ocean_system> systems, const simulation
     const auto ratio = static_cast<float>(side) / 9.0F;
     const auto step = repeats ? std::max(std::floor(ratio), 2.0F) : ratio;
     const auto rung = [&](float size) { return std::log(size) / std::log(step); };
-    const auto longest =
-        std::ranges::fold_left(systems, sea.shortest, [&](float held, const simulation_ocean_system& system) { return std::max(held, simulation_ocean_full_turn / wave_of(system.peak, sea.depth)); });
+    const auto longest = std::ranges::fold_left(systems, sea.shortest, [&](float held, const simulation_ocean_system& system) { return std::max(held, math_tau / wave_of(system.peak, sea.depth)); });
     const auto first = repeats ? rung(sea.tile) : std::ceil(rung(waves_across * longest) - 1.0e-4F);
     const auto wanted = std::ceil(first - rung(finest_share * static_cast<float>(side) * sea.shortest)) + 1.0F;
     const auto size = [&](std::uint32_t band) {
@@ -156,13 +156,13 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
     constexpr auto steps = 160U;
     const auto width = static_cast<float>(side);
     const std::span sizes = std::span{bands.sizes}.first(bands.count);
-    const auto longest = simulation_ocean_full_turn / sizes.front();
+    const auto longest = math_tau / sizes.front();
     const auto octaves = std::log(std::numbers::pi_v<float> * width / sizes.back() / longest) / float{steps};
     Slopes raised{};
     std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t at) {
         const auto wave = longest * std::exp(octaves * (static_cast<float>(at) + 0.5F));
         const auto pulse = simulation_ocean_pulse_of(wave, sea.depth, sea.tension / water_density);
-        const auto gain = gain_at(sea, simulation_ocean_full_turn / wave);
+        const auto gain = gain_at(sea, math_tau / wave);
         std::ranges::for_each(systems, [&](const simulation_ocean_system& system) {
             const auto risen = simulation_ocean_density(system, wave, pulse) * wave * wave * octaves;
             const auto slopes = turned_by(system, pulse.omega).scaled(risen * wave * wave);
@@ -220,7 +220,7 @@ auto spectra_of(const simulation_ocean_sea& sea, const effect_water_bands& bands
     simulation_ocean_spectra spectra{
         .depth = sea.depth,
         .tension = sea.tension / water_density,
-        .repeat = sea.repeat > 0.0F ? simulation_ocean_full_turn / sea.repeat : 0.0F,
+        .repeat = sea.repeat > 0.0F ? math_tau / sea.repeat : 0.0F,
         .count = static_cast<std::uint32_t>(systems.size()),
         .gain_count = sea.gain_count,
         .seed = sea.seed
@@ -239,7 +239,7 @@ auto moment_of(const simulation_ocean_frame& frame, const effect_water_bands& ba
 }
 
 auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint32_t planes, Resource spectrum, const simulation_ocean_moment& moment) -> void {
-    const Fourier_grid grid{.length = side, .rows = side, .planes = planes, .radix = simulation_ocean_radix};
+    const Fourier_grid grid{.length = side, .rows = side, .planes = planes};
     const auto maps = plan.result(role, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {side, side, planes}});
     const std::vector constants{constant(simulation_ocean_constant_side, side), constant(simulation_ocean_constant_moving, role == simulation_ocean_role_motion)};
     grid.transform(plan, "simulation_ocean_rows", maps, spectrum, {.records = {Record{moment}}, .constants = constants});
@@ -273,39 +273,35 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
         .transform([&] {
             const auto step = advanced(frame);
             Plan plan{request, simulation_foam_role_age};
-            const scheduling_resource rings{
-                .kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_uint, .role = simulation_foam_role_age, .extent = {frame.side, frame.side, step.window.rings}
-            };
-            const auto kept = [&](simulation_foam_role role, const scheduling_resource& content) { return plan.kept(role, as_role(role, content)); };
-            const auto age = kept(simulation_foam_role_age, rings);
+            const std::array all{frame.side, frame.side, step.window.rings};
+            const auto rings = [&](scheduling_format format) { return grid_of(format, all, scheduling_resource_kind_planes); };
+            const auto age = plan.kept(as_role(simulation_foam_role_age, rings(scheduling_format_r16_uint)));
             const auto bands = [&](simulation_foam_role role, std::uint32_t planes) {
                 return plan.supplied(role, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes * frame.bands.count}});
             };
             const std::array cells{frame.side, frame.side, 1U};
             const auto volume = grid_of(scheduling_format_rgba32_float, cells);
-            const auto current = kept(simulation_foam_role_current, volume);
-            const auto release = kept(simulation_foam_role_release, volume);
+            const auto current = plan.kept(as_role(simulation_foam_role_current, volume));
+            const auto release = plan.kept(as_role(simulation_foam_role_release, volume));
             const Record record{step};
             const auto contacts = [&] {
                 const auto count = foam.capacity;
-                const auto parcels = kept(simulation_foam_role_particles, scheduling::buffer(std::uint64_t{count} * sizeof(simulation_particle)));
+                const auto parcels = plan.kept(as_role(simulation_foam_role_particles, scheduling::buffer<simulation_particle>(count)));
                 const auto pairs = plan.scratch(scheduling::pairs(count));
-                const auto before = parcels.previous != Resource::none ? parcels.previous : plan.scratch(scheduling::buffer(std::uint64_t{count} * sizeof(simulation_particle), true));
+                const auto before = parcels.previous != Resource::none ? parcels.previous : plan.scratch(scheduling::buffer<simulation_particle>(count, true));
                 plan.update({.function = "simulation_foam_flight", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x},
                     std::array{parcels.next, pairs},
                     {.resources = {before, current.previous, release.previous}, .records = {record}},
                     scheduling_access_written);
                 const auto ordered = scheduling::indexed(plan, pairs, {.capacity = count, .buckets = frame.side * frame.side});
-                const auto contact = kept(simulation_foam_role_contacts, volume);
+                const auto contact = plan.kept(as_role(simulation_foam_role_contacts, volume));
                 run(plan, "simulation_foam_contacts", cells, {contact.next}, {.resources = {ordered.sorted, ordered.starts, parcels.next}, .records = {record}});
                 return contact.next;
             };
             const auto landed = foam.capacity > 0U ? contacts() : Resource::none;
-            const auto shallow = plan.supplied(simulation_foam_role_shallow, grid_of(scheduling_format_any, {1U, 1U, 1U}));
-            const auto liquid = plan.supplied(simulation_foam_role_liquid, grid_of(scheduling_format_any, {1U, 1U, 1U}));
-            const auto relief = plan.scratch({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba32_float, .extent = {frame.side, frame.side, step.window.rings}});
-            const auto marks = plan.scratch({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rg32_float, .extent = {frame.side, frame.side, step.window.rings}});
-            const std::array all{frame.side, frame.side, step.window.rings};
+            const auto [shallow, liquid] = inputs_of(plan, {1U, 1U, 1U}, simulation_foam_role_shallow, simulation_foam_role_liquid);
+            const auto relief = plan.scratch(rings(scheduling_format_rgba32_float));
+            const auto marks = plan.scratch(rings(scheduling_format_rg32_float));
             run(plan,
                 "simulation_foam_surface",
                 all,

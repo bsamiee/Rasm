@@ -13,11 +13,14 @@
 #include <limits>
 #include <mdspan>
 #include <new>
+#include <numbers>
 #include <numeric>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 
+#include "image.hxx"
 #include "kernel.hxx"
 
 // --- [LANGUAGE] ------------------------------------------------------------------------
@@ -31,19 +34,19 @@
 #define ray_data
 #define coherent(...)
 
-#define M_PI_F 3.14159265358979323846F
-#define M_PI_2_F 1.57079632679489661923F
-#define M_PI_4_F 0.785398163397448309616F
-#define M_1_PI_F 0.318309886183790671538F
-#define M_2_PI_F 0.636619772367581343076F
-#define M_2_SQRTPI_F 1.12837916709551257390F
-#define M_SQRT2_F 1.41421356237309504880F
-#define M_SQRT1_2_F 0.707106781186547524401F
-#define M_E_F 2.71828182845904523536F
-#define M_LN2_F 0.693147180559945309417F
-#define M_LN10_F 2.30258509299404568402F
-#define M_LOG2E_F 1.44269504088896340736F
-#define M_LOG10E_F 0.434294481903251827651F
+#define M_PI_F std::numbers::pi_v<float>
+#define M_PI_2_F (M_PI_F / 2.0F)
+#define M_PI_4_F (M_PI_F / 4.0F)
+#define M_1_PI_F std::numbers::inv_pi_v<float>
+#define M_2_PI_F (2.0F * M_1_PI_F)
+#define M_2_SQRTPI_F (2.0F * std::numbers::inv_sqrtpi_v<float>)
+#define M_SQRT2_F std::numbers::sqrt2_v<float>
+#define M_SQRT1_2_F (M_SQRT2_F / 2.0F)
+#define M_E_F std::numbers::e_v<float>
+#define M_LN2_F std::numbers::ln2_v<float>
+#define M_LN10_F std::numbers::ln10_v<float>
+#define M_LOG2E_F std::numbers::log2e_v<float>
+#define M_LOG10E_F std::numbers::log10e_v<float>
 #define M_PI_H half(M_PI_F)
 #define M_1_PI_H half(M_1_PI_F)
 #define MAXFLOAT FLT_MAX
@@ -120,11 +123,11 @@ struct numeric_limits<T> : std::numeric_limits<float> {
 
 // --- [VECTORS] -------------------------------------------------------------------------
 
-template <typename T, int N>
+template <typename T, int N, bool Packed = false>
 struct vec;
 
 template <typename T, int N>
-struct packed_vec;
+using packed_vec = vec<T, N, true>;
 
 namespace emulation {
 
@@ -137,14 +140,11 @@ struct lanes_of {
     static constexpr int count = Scalar<T> || std::is_enum_v<T> ? 1 : 0;
 };
 
-template <typename T, int N>
-struct lanes_of<vec<T, N>> {
+template <typename T, int N, bool Packed>
+struct lanes_of<vec<T, N, Packed>> {
     using element = T;
     static constexpr int count = N;
 };
-
-template <typename T, int N>
-struct lanes_of<packed_vec<T, N>> : lanes_of<vec<T, N>> {};
 
 template <typename T>
 inline constexpr int lanes_v = lanes_of<std::remove_cvref_t<T>>::count;
@@ -172,11 +172,11 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
 #define SWIZZLE_LANE(name, at) \
     __declspec(property(get = get_##name, put = put_##name)) T name; \
     constexpr auto get_##name() const -> T { \
-        static_assert(at < Count); \
+        static_assert(at < N); \
         return lanes[at]; \
     } \
     constexpr auto put_##name(const T value) -> T { \
-        static_assert(at < Count); \
+        static_assert(at < N); \
         return lanes[at] = value; \
     }
 
@@ -198,65 +198,65 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
 #define SWIZZLES(X, Y, Z, W) \
     SWIZZLE_LANE(X, 0) SWIZZLE_LANE(Y, 1) SWIZZLE_LANE(Z, 2) SWIZZLE_LANE(W, 3) SWIZZLE_2(X, 0, X, Y, Z, W) SWIZZLE_2(Y, 1, X, Y, Z, W) SWIZZLE_2(Z, 2, X, Y, Z, W) SWIZZLE_2(W, 3, X, Y, Z, W)
 
-#define VECTOR_BODY(name) \
-    static constexpr int Count = N; \
-    T lanes[N]{}; \
-    constexpr name() = default; \
-    template <typename U> \
-        requires(emulation::lanes_v<U> == 1) \
-    constexpr name(const U value) { \
-        std::ranges::fill(lanes, static_cast<T>(value)); \
-    } \
-    template <emulation::Vector From> \
-        requires(emulation::lanes_v<From> == N) \
-    explicit(!std::same_as<emulation::element_t<From>, T>) constexpr name(const From& from) { \
-        std::ranges::transform(from.lanes, lanes, [](const auto value) { return static_cast<T>(value); }); \
-    } \
-    template <typename... Parts> \
-        requires(sizeof...(Parts) > 1 && (emulation::Lanes<Parts> && ...) && (emulation::lanes_v<Parts> + ...) == N) \
-    constexpr name(const Parts&... parts) { \
-        int next = 0; \
-        const auto append = [&](const auto& part) { \
-            for (int at = 0; at < emulation::lanes_v<decltype(part)>; ++at) \
-                lanes[next++] = static_cast<T>(emulation::lane(part, at)); \
-        }; \
-        (append(parts), ...); \
-    } \
-    template <std::same_as<T>... Parts> \
-        requires(sizeof...(Parts) > 1 && sizeof...(Parts) < N) \
-    constexpr name(const Parts... parts) \
-        : lanes{parts...} {} \
-    constexpr auto operator[](this auto&& self, const std::convertible_to<int> auto at)->auto& { return self.lanes[at]; } \
-    template <std::size_t At> \
-    constexpr auto get() const -> T { \
-        return lanes[At]; \
-    } \
-    template <int... At> \
-    constexpr auto gathered() const -> vec<T, sizeof...(At)> { \
-        static_assert(((At < N) && ...)); \
-        return {lanes[At]...}; \
-    } \
-    template <int... At> \
-    constexpr auto scattered(const vec<T, sizeof...(At)> value) -> vec<T, sizeof...(At)> { \
-        static_assert(((At < N) && ...)); \
-        int next = 0; \
-        ((lanes[At] = value.lanes[next++]), ...); \
-        return value; \
-    } \
-    SWIZZLES(x, y, z, w) \
+template <typename T, int N, bool Packed>
+struct alignas(Packed ? alignof(T) : sizeof(T) * std::bit_ceil(uint(N))) vec {
+    T lanes[N]{};
+
+    constexpr vec() = default;
+
+    template <typename U>
+        requires(emulation::lanes_v<U> == 1)
+    constexpr vec(const U value) {
+        std::ranges::fill(lanes, static_cast<T>(value));
+    }
+
+    template <typename U, bool Other>
+    explicit(!std::same_as<U, T>) constexpr vec(const vec<U, N, Other>& from) {
+        std::ranges::transform(from.lanes, lanes, [](const auto value) { return static_cast<T>(value); });
+    }
+
+    template <emulation::Lanes... Parts>
+        requires(sizeof...(Parts) > 1 && (emulation::lanes_v<Parts> + ...) == N)
+    constexpr vec(const Parts&... parts) {
+        int next = 0;
+        const auto append = [&]<typename Part>(const Part& part) {
+            for (int at = 0; at < emulation::lanes_v<Part>; ++at) {
+                lanes[next++] = static_cast<T>(emulation::lane(part, at));
+            }
+        };
+        (append(parts), ...);
+    }
+
+    template <std::same_as<T>... Parts>
+        requires(sizeof...(Parts) > 1 && sizeof...(Parts) < N)
+    constexpr vec(const Parts... parts)
+        : lanes{parts...} {}
+
+    constexpr auto operator[](this auto&& self, const std::convertible_to<int> auto at) -> auto& { return self.lanes[at]; }
+
+    template <std::size_t At>
+    constexpr auto get() const -> T {
+        return lanes[At];
+    }
+
+    template <int... At>
+    constexpr auto gathered() const -> vec<T, sizeof...(At)> {
+        static_assert(((At < N) && ...));
+        return {lanes[At]...};
+    }
+
+    template <int... At>
+    constexpr auto scattered(const vec<T, sizeof...(At)> value) -> vec<T, sizeof...(At)> {
+        static_assert(((At < N) && ...));
+        int next = 0;
+        ((lanes[At] = value.lanes[next++]), ...);
+        return value;
+    }
+
+    SWIZZLES(x, y, z, w)
     SWIZZLES(r, g, b, a)
-
-template <typename T, int N>
-struct alignas(sizeof(T) * (N == 3 ? 4 : N)) vec {
-    VECTOR_BODY(vec)
 };
 
-template <typename T, int N>
-struct packed_vec {
-    VECTOR_BODY(packed_vec)
-};
-
-#undef VECTOR_BODY
 #undef SWIZZLES
 #undef SWIZZLE_2
 #undef SWIZZLE_3
@@ -650,60 +650,23 @@ LANEWISE_2(mul24, T(a* b))
 LANEWISE_2(isordered, bool(!__builtin_isunordered(float(a), float(b))))
 LANEWISE_2(isunordered, bool(__builtin_isunordered(float(a), float(b))))
 LANEWISE_3(mad24, T(a* b + c))
-LANEWISE_3(madhi, T(T((emulation::wide_t<T>(a) * emulation::wide_t<T>(b)) >> (8U * sizeof(T))) + c))
+LANEWISE_3(madhi, T(mulhi(a, b) + c))
 LANEWISE_3(fma, T(__builtin_fmaf(float(a), float(b), float(c))))
 LANEWISE_3(mix, T(a + (b - a) * c))
 LANEWISE_3(smoothstep, T([](const float t) { return t * t * (3.0F - 2.0F * t); }(__builtin_fminf(__builtin_fmaxf((float(c) - float(a)) / (float(b) - float(a)), 0.0F), 1.0F))))
 
-namespace emulation {
-
-template <typename T>
-constexpr auto absolute(const T a) -> T {
-    if constexpr (std::unsigned_integral<T>) {
-        return a;
-    } else if constexpr (std::signed_integral<T>) {
-        return a < T(0) ? T(-a) : a;
-    } else {
-        return T(__builtin_fabsf(float(a)));
-    }
-}
-
-template <typename T>
-constexpr auto least(const T a, const T b) -> T {
-    if constexpr (std::integral<T>) {
-        return b < a ? b : a;
-    } else {
-        return T(__builtin_fminf(float(a), float(b)));
-    }
-}
-
-template <typename T>
-constexpr auto greatest(const T a, const T b) -> T {
-    if constexpr (std::integral<T>) {
-        return a < b ? b : a;
-    } else {
-        return T(__builtin_fmaxf(float(a), float(b)));
-    }
-}
-
-}
-
-LANEWISE_1(abs, emulation::absolute(a))
-LANEWISE_1(fabs, emulation::absolute(a))
-LANEWISE_2(min, emulation::least(a, b))
-LANEWISE_2(max, emulation::greatest(a, b))
-LANEWISE_3(fmin3, emulation::least(emulation::least(a, b), c))
-LANEWISE_3(fmax3, emulation::greatest(emulation::greatest(a, b), c))
-LANEWISE_3(fmedian3, emulation::greatest(emulation::least(a, b), emulation::least(emulation::greatest(a, b), c)))
-LANEWISE_3(min3, emulation::least(emulation::least(a, b), c))
-LANEWISE_3(max3, emulation::greatest(emulation::greatest(a, b), c))
-LANEWISE_3(median3, emulation::greatest(emulation::least(a, b), emulation::least(emulation::greatest(a, b), c)))
-LANEWISE_3(clamp, emulation::least(emulation::greatest(a, b), c))
-
-template <emulation::Lanes A, emulation::Lanes B>
-constexpr auto ldexp(const A value, const B exponent) {
-    return emulation::lanewise([]<typename T>(const T a, const T b) { return T(__builtin_ldexpf(float(a), int(b))); }, value, exponent);
-}
+LANEWISE_1(abs, std::integral<T> ? (a < T(0) ? T(-a) : a) : T(__builtin_fabsf(float(a))))
+LANEWISE_1(fabs, metal::abs(a))
+LANEWISE_2(min, std::integral<T> ? std::min(a, b) : T(__builtin_fminf(float(a), float(b))))
+LANEWISE_2(max, std::integral<T> ? std::max(a, b) : T(__builtin_fmaxf(float(a), float(b))))
+LANEWISE_3(min3, min(min(a, b), c))
+LANEWISE_3(max3, max(max(a, b), c))
+LANEWISE_3(median3, max(min(a, b), min(max(a, b), c)))
+LANEWISE_3(fmin3, min3(a, b, c))
+LANEWISE_3(fmax3, max3(a, b, c))
+LANEWISE_3(fmedian3, median3(a, b, c))
+LANEWISE_3(clamp, min(max(a, b), c))
+LANEWISE_2(ldexp, T(__builtin_ldexpf(float(a), int(b))))
 
 template <emulation::Lanes A>
 constexpr auto sincos(const A angle, A& cosine) -> A {
@@ -992,9 +955,6 @@ struct max_anisotropy {
 struct lod_clamp {
     float least;
     float most;
-
-    constexpr lod_clamp(const float low, const float high)
-        : least(low), most(high) {}
 };
 
 // --- [OPTIONS]
@@ -1013,9 +973,6 @@ struct min_lod_clamp {
 
 struct gradient2d {
     vec<float, 2> dPdx, dPdy;
-
-    constexpr gradient2d(const vec<float, 2> x, const vec<float, 2> y)
-        : dPdx(x), dPdy(y) {}
 };
 
 struct gradient3d {
@@ -1105,7 +1062,7 @@ constexpr auto wrapped(const address mode, const int at, const uint size) -> int
     }
 }
 
-template <typename T, int Dimensions>
+template <typename T, int Dimensions, typename Pixel = vec<T, 4>, typename... Layer>
 struct Texture {
     using Texel = vec<T, 4>;
 
@@ -1117,7 +1074,7 @@ struct Texture {
 
     auto get_depth(const uint at = 0U) const -> uint { return image->level[at].depth; }
 
-    auto get_array_size() const -> uint { return image->level[0].depth; }
+    auto get_array_size() const -> uint { return get_depth(); }
 
     auto get_num_mip_levels() const -> uint { return image->levels; }
 
@@ -1125,7 +1082,76 @@ struct Texture {
 
     auto fence() const -> void {}
 
+    template <std::integral U>
+    auto read(const vec<U, Dimensions> at, const Layer... layer, const uint chosen = 0U) const -> Pixel {
+        const auto point = extended(vec<int, Dimensions>(at), int(layer...));
+        return pixel(held(point.x, point.y, point.z, chosen));
+    }
+
+    auto read(const sampler by, const vec<int, Dimensions> at, const Layer... layer, const vec<int, Dimensions> offset = {}, const uint chosen = 0U) const -> Texel
+        requires std::same_as<Pixel, Texel>
+    {
+        const auto point = extended(at + offset, int(layer...));
+        return tap(by, point.x, point.y, point.z, chosen);
+    }
+
+    template <std::integral U>
+    auto write(const Texel value, const vec<U, Dimensions> at, const Layer... layer, const uint chosen = 0U) const -> void
+        requires std::same_as<Pixel, Texel>
+    {
+        const auto point = extended(vec<int, Dimensions>(at), int(layer...));
+        store(value, point.x, point.y, point.z, chosen);
+    }
+
+    auto sample(const sampler by, const vec<float, Dimensions> at, const Layer... layer, const auto... options) const -> Pixel { return pixel(sampled(by, extended(at), int(layer...), options...)); }
+
+    template <int Width, int Height>
+    auto block_read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = {}, const uint chosen = 0U) const -> block_color<Pixel, Width, Height>
+        requires(Dimensions == 2 && sizeof...(Layer) == 0)
+    {
+        const auto first = at + offset;
+        block_color<Pixel, Width, Height> found;
+        for (int cell = 0; cell < Width * Height; ++cell) {
+            found.texels[cell] = pixel(tap(by, first.x + cell % Width, first.y + cell / Width, 0, chosen));
+        }
+        return found;
+    }
+
+    template <int Width, int Height, std::integral U>
+    auto block_read(const vec<U, 2> at, const vec<int, 2> offset = {}, const uint chosen = 0U) const -> block_color<Texel, Width, Height>
+        requires(Dimensions == 2 && sizeof...(Layer) == 0 && std::same_as<Pixel, Texel>)
+    {
+        return block_read<Width, Height>(sampler(coord::pixel, address::clamp_to_zero), vec<int, 2>(at), offset, chosen);
+    }
+
+    auto gather(const sampler by, const vec<float, 2> at, const Layer... layer, const vec<int, 2> offset = {}, const component channel = component::x) const -> Texel
+        requires(Dimensions == 2 && std::same_as<Pixel, Texel>)
+    {
+        const auto place = corner(by, extended(at), 0U);
+        const int x = int(floor(place.x - 0.5F)) + offset.x;
+        const int y = int(floor(place.y - 0.5F)) + offset.y;
+        const auto lane = [&](const int right, const int below) { return tap(by, x + right, y + below, int(layer...), 0U).lanes[int(channel)]; };
+        return {lane(0, 1), lane(1, 1), lane(1, 0), lane(0, 0)};
+    }
+
 protected:
+    template <typename U, int N>
+    static constexpr auto extended(const vec<U, N> at, const U depth = {}) -> vec<U, 3> {
+        if constexpr (N == 3) {
+            return at;
+        } else {
+            return {at, depth};
+        }
+    }
+
+    static constexpr auto pixel(const Texel value) -> Pixel {
+        if constexpr (std::same_as<Pixel, T>) {
+            return value.x;
+        } else {
+            return value;
+        }
+    }
+
     // --- [TEXELS]
 
     template <typename Stored>
@@ -1228,14 +1254,10 @@ protected:
                 shift += option.value;
             } else if constexpr (std::same_as<Option, min_lod_clamp>) {
                 least = max(least, option.lod);
-            } else if constexpr (std::same_as<Option, gradient2d>) {
-                spread(vec<float, 3>(option.dPdx, 0.0F), vec<float, 3>(option.dPdy, 0.0F));
-            } else if constexpr (std::same_as<Option, gradient3d>) {
-                spread(option.dPdx, option.dPdy);
-            } else if constexpr (std::same_as<Option, vec<int, 2>>) {
-                offset = vec<int, 3>(option, 0);
-            } else if constexpr (std::same_as<Option, vec<int, 3>>) {
-                offset = option;
+            } else if constexpr (std::same_as<Option, gradient2d> || std::same_as<Option, gradient3d>) {
+                spread(extended(option.dPdx), extended(option.dPdy));
+            } else if constexpr (std::same_as<Option, vec<int, 2>> || std::same_as<Option, vec<int, 3>>) {
+                offset = extended(option);
             }
         };
         (accept(options), ...);
@@ -1259,23 +1281,6 @@ protected:
             return Texel(color);
         }
     }
-
-    template <int Width, int Height>
-    auto block(const sampler& by, const vec<int, 2> at, const int layer, const uint chosen) const -> block_color<Texel, Width, Height> {
-        block_color<Texel, Width, Height> found;
-        for (int cell = 0; cell < Width * Height; ++cell) {
-            found.texels[cell] = tap(by, at.x + cell % Width, at.y + cell / Width, layer, chosen);
-        }
-        return found;
-    }
-
-    auto gathered(const sampler& by, const vec<float, 2> at, const int layer, const vec<int, 2> offset, const component channel) const -> Texel {
-        const vec<float, 3> place = corner(by, vec<float, 3>(at, 0.0F), 0U);
-        const int x = int(floor(place.x - 0.5F)) + offset.x;
-        const int y = int(floor(place.y - 0.5F)) + offset.y;
-        const auto lane = [&](const int right, const int below) { return tap(by, x + right, y + below, layer, 0U).lanes[int(channel)]; };
-        return {lane(0, 1), lane(1, 1), lane(1, 0), lane(0, 0)};
-    }
 };
 
 }
@@ -1283,36 +1288,6 @@ protected:
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
 struct texture2d : emulation::Texture<T, 2> {
     using Texel = vec<T, 4>;
-
-    template <std::integral U>
-    auto read(const vec<U, 2> at, const uint chosen = 0U) const -> Texel {
-        return this->held(int(at.x), int(at.y), 0, chosen);
-    }
-
-    auto read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const uint chosen = 0U) const -> Texel {
-        return this->tap(by, at.x + offset.x, at.y + offset.y, 0, chosen);
-    }
-
-    auto sample(const sampler by, const vec<float, 2> at, const auto... options) const -> Texel { return this->sampled(by, vec<float, 3>(at, 0.0F), 0, options...); }
-
-    template <int Width, int Height>
-    auto block_read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const uint chosen = 0U) const -> block_color<Texel, Width, Height> {
-        return this->template block<Width, Height>(by, at + offset, 0, chosen);
-    }
-
-    template <int Width, int Height, std::integral U>
-    auto block_read(const vec<U, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const uint chosen = 0U) const -> block_color<Texel, Width, Height> {
-        return this->template block<Width, Height>(sampler(coord::pixel, address::clamp_to_zero), vec<int, 2>(at) + offset, 0, chosen);
-    }
-
-    auto gather(const sampler by, const vec<float, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const component channel = component::x) const -> Texel {
-        return this->gathered(by, at, 0, offset, channel);
-    }
-
-    template <std::integral U>
-    auto write(const Texel value, const vec<U, 2> at, const uint chosen = 0U) const -> void {
-        this->store(value, int(at.x), int(at.y), 0, chosen);
-    }
 
     // --- [ATOMICS]
 
@@ -1351,75 +1326,18 @@ private:
 };
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct texture2d_array : emulation::Texture<T, 2> {
-    using Texel = vec<T, 4>;
-
-    template <std::integral U>
-    auto read(const vec<U, 2> at, const uint layer, const uint chosen = 0U) const -> Texel {
-        return this->held(int(at.x), int(at.y), int(layer), chosen);
-    }
-
-    auto read(const sampler by, const vec<int, 2> at, const uint layer, const vec<int, 2> offset = vec<int, 2>(0), const uint chosen = 0U) const -> Texel {
-        return this->tap(by, at.x + offset.x, at.y + offset.y, int(layer), chosen);
-    }
-
-    auto sample(const sampler by, const vec<float, 2> at, const uint layer, const auto... options) const -> Texel { return this->sampled(by, vec<float, 3>(at, 0.0F), int(layer), options...); }
-
-    auto gather(const sampler by, const vec<float, 2> at, const uint layer, const vec<int, 2> offset = vec<int, 2>(0), const component channel = component::x) const -> Texel {
-        return this->gathered(by, at, int(layer), offset, channel);
-    }
-
-    template <std::integral U>
-    auto write(const Texel value, const vec<U, 2> at, const uint layer, const uint chosen = 0U) const -> void {
-        this->store(value, int(at.x), int(at.y), int(layer), chosen);
-    }
-};
+struct texture2d_array : emulation::Texture<T, 2, vec<T, 4>, uint> {};
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
 struct texture3d : emulation::Texture<T, 3> {
-    using Texel = vec<T, 4>;
-
-    template <std::integral U>
-    auto read(const vec<U, 3> at, const uint chosen = 0U) const -> Texel {
-        return this->held(int(at.x), int(at.y), int(at.z), chosen);
-    }
-
-    auto read(const sampler by, const vec<int, 3> at, const vec<int, 3> offset = vec<int, 3>(0), const uint chosen = 0U) const -> Texel {
-        return this->tap(by, at.x + offset.x, at.y + offset.y, at.z + offset.z, chosen);
-    }
-
-    auto sparse_sample(const sampler by, const vec<float, 3> at, const auto... options) const -> sparse_color<Texel> { return {sample(by, at, options...)}; }
-
-    auto sample(const sampler by, const vec<float, 3> at, const auto... options) const -> Texel { return this->sampled(by, at, 0, options...); }
-
-    template <std::integral U>
-    auto write(const Texel value, const vec<U, 3> at, const uint chosen = 0U) const -> void {
-        this->store(value, int(at.x), int(at.y), int(at.z), chosen);
-    }
+    auto sparse_sample(const sampler by, const vec<float, 3> at, const auto... options) const -> sparse_color<vec<T, 4>> { return {this->sample(by, at, options...)}; }
 };
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct depth2d : emulation::Texture<T, 2> {
-    template <std::integral U>
-    auto read(const vec<U, 2> at, const uint chosen = 0U) const -> T {
-        return this->held(int(at.x), int(at.y), 0, chosen).x;
-    }
+struct depth2d : emulation::Texture<T, 2, T> {};
 
-    template <int Width, int Height>
-    auto block_read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const uint chosen = 0U) const -> block_color<T, Width, Height> {
-        const auto held = this->template block<Width, Height>(by, at + offset, 0, chosen);
-        block_color<T, Width, Height> found;
-        for (int cell = 0; cell < Width * Height; ++cell) {
-            found.texels[cell] = held.texels[cell].x;
-        }
-        return found;
-    }
-
-    auto sample(const sampler by, const vec<float, 2> at, const auto... options) const -> T { return this->sampled(by, vec<float, 3>(at, 0.0F), 0, options...).x; }
-};
-
-template <typename T, int Dimensions>
-auto is_null_texture(const emulation::Texture<T, Dimensions>& texture) -> bool {
+template <typename T, int Dimensions, typename Pixel, typename... Layer>
+auto is_null_texture(const emulation::Texture<T, Dimensions, Pixel, Layer...>& texture) -> bool {
     return texture.image == nullptr;
 }
 

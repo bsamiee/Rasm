@@ -68,7 +68,7 @@ namespace {
 
 auto fallback_of(const List& list) -> std::optional<std::uint32_t> {
     auto holds = indices_of(list.rows->parts) | std::views::filter([&list](std::uint32_t part) { return list.rows->parts[part].input.kind == rhino_input_kind_hold; });
-    return list.interaction.focused.or_else([&holds] -> std::optional<std::uint32_t> {
+    return list.interaction.focused.part.or_else([&holds] -> std::optional<std::uint32_t> {
         const auto first = std::ranges::begin(holds);
         return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
     });
@@ -463,7 +463,7 @@ auto carry(Scene& state,
                     .edit = held.edit,
                     .kind = rhino_display_event_kind_ran,
                     .viewport = std::bit_cast<ON_UUID>(authority->contact.sampled.viewport),
-                    .part = active,
+                    .held = active,
                     .contact = authority->contact
                 };
             });
@@ -560,21 +560,7 @@ auto enclose(const std::shared_ptr<List>& list,
         });
         const auto apply = [&] {
             return press(list, selected.keys(), document.RuntimeSerialNumber(), at, active, authority).and_then([&](Hold held) {
-                auto accepted = std::views::zip_transform(
-                                    [&](std::uint32_t column, double value) {
-                                        const auto limit = scale_of(reader.rows().components[column]).side_of(value);
-                                        return std::clamp(value, limit.Min(), limit.Max());
-                                    },
-                                    selected.keys(),
-                                    selected.values())
-                                | std::ranges::to<std::vector>();
-                return resolve(*held, selected.keys(), selected.values(), accepted).and_then([&] {
-                    std::ranges::for_each(std::views::zip(selected.keys(), selected.values(), accepted), [&](const auto& sample) {
-                        const auto& [column, requested, value] = sample;
-                        track(*list, column, value, requested);
-                    });
-                    return drop(std::move(held), at);
-                });
+                return apply_move(*held, std::move(selected)).and_then([&] { return drop(std::move(held), at); });
             });
         };
         const auto finish = [&] { return require(retire(*list, *authority, at), values::Rhino_error::declined); };
@@ -582,7 +568,7 @@ auto enclose(const std::shared_ptr<List>& list,
             return finish().transform([&] { notify(*list, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); });
         };
         const auto publish = [&] {
-            auto event = Event::in(rhino_display_event_kind_ran, port, ON_3dPoint::Origin, edit, active);
+            auto event = Event::in(rhino_display_event_kind_ran, port, active, ON_3dPoint::Origin, edit);
             event.contact = contact;
             return each(components, [&](const ON_COMPONENT_INDEX& component) {
                 event.component = std::bit_cast<rhino_component_index>(component);
@@ -660,7 +646,7 @@ auto step_gizmo(
     const auto typed = subject.accept_number(number, answer ? answer->viewport : 0U);
     Hold held = subject.release();
     std::ranges::for_each(borrowed(held.get()), [&](const Holding& active) {
-        std::ranges::for_each(active.lowering.components(), [&](std::uint32_t column) {
+        std::ranges::for_each(active.increments.keys(), [&](std::uint32_t column) {
             const auto id = list->rows->components[column].id;
             const auto forget = [&] { adjusted.erase(id); };
             const auto remember = [&] { adjusted.insert_or_assign(id, list->values[column].current); };
@@ -841,9 +827,9 @@ auto handle_event(Trackpad& gesture, NSEvent* event, Clock::time_point now) -> b
         return presses ? enter() : take();
     };
     const auto admit = [&] {
-        const auto part = list && !list->interaction.pressed ? list->interaction.hovered : std::nullopt;
+        const auto part = list && !list->interaction.pressed ? list->interaction.hovered.part : std::nullopt;
         const auto selected = [&](std::uint32_t index) {
-            const auto viewport = viewport::viewport_of(list->interaction.hover_viewport);
+            const auto viewport = viewport::viewport_of(list->interaction.hovered.viewport);
             const bool scoped = viewport && std::invoke(gesture.shows, *viewport) && belongs_to(list->rows->parts[index], viewport->ViewportId());
             const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
             const bool offered = presses ? event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && stepped_component(*list, index).transform(numeric).value_or(false)

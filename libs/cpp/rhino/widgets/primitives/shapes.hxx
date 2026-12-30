@@ -12,7 +12,6 @@
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/viewport/passes.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hxx"
@@ -71,9 +70,6 @@ constexpr auto lies_flat(const rhino_picture& picture) noexcept -> bool { return
 
 auto sheet_of(const rhino_picture& picture) -> ON_Xform;
 
-auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const ON_BoundingBox& area)
-    -> std::optional<rhino_picture_frame>;
-
 auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void;
 
 // --- [BUILDS]
@@ -115,6 +111,8 @@ auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_po
 auto span_of(List& list, const CRhinoViewport& viewport, std::uint32_t part, Clock::time_point now) -> std::optional<double>;
 
 // --- [DRAWING]
+
+inline auto draws_behind(const Primitive& shape) -> bool { return !is_shape<rhino_field, rhino_burst, rhino_inset, rhino_picture>(shape); }
 
 auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Resolved_style& style) -> std::expected<void, values::Rhino_error>;
 

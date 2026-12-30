@@ -287,15 +287,17 @@ public sealed class ViewTile {
     internal static unsafe IO<rhino_handle> Render(object subject, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
         => Native.Acquire(subject, (session, render) => {
             rhino_view_capture capture = Stated(view, request, draft);
-            return NativeMethods.rhino_view_render_start(session, &capture, render);
+            rhino_status status = NativeMethods.rhino_view_render_start(session, &capture, render);
+            GC.KeepAlive(view);
+            GC.KeepAlive(draft);
+            return status;
         });
 
     private static unsafe IO<Option<T>> Finished<T>(object subject, rhino_handle render, rhino_view_layer layer, Func<rhino_view_image, Fin<T>> read)
-        => (from images in use(() => RowReceiver.Of(subject, read))
-            from called in Native.Call<byte>(subject, (session, _) => NativeMethods.rhino_view_render_read(session, render, layer, images.Rows)).Try().Run().As()
-            from found in IO.lift(images.Take(called).Found)
-            from value in IO.lift(found.Traverse(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, subject)).Bind(identity)).As())
-            select value).Bracket();
+        => from called in Native.SessionRows(subject, read, (session, rows) => NativeMethods.rhino_view_render_read(session, render, layer, rows)).Try().Run().As()
+           from found in IO.lift(called.Found)
+           from value in IO.lift(found.Traverse(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, subject)).Bind(identity)).As())
+           select value;
 
     internal static unsafe Fin<T> Laid<T>(Size size, ViewInfo view, rhino_view_capture request, Option<ReadOnlyMemory2D<byte>> over, Func<PixelView, T> read) {
         byte[] copied = GC.AllocateUninitializedArray<byte>(over.Match(Some: static picture => int.CreateChecked(picture.Length), None: static () => 0));

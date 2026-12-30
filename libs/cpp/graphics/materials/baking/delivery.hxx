@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <expected>
@@ -13,6 +10,7 @@
 
 #include "delivery.h"
 #include "domain.hxx"
+#include "graphics/scheduling/objects.hxx"
 #include "stages.hxx"
 #include "surveys.hxx"
 
@@ -67,7 +65,7 @@ struct Padded_output {
 };
 
 struct Delivery {
-    explicit Delivery(Stages& formed)
+    explicit Delivery(Stages& formed [[clang::lifetimebound]])
         : stages_{formed} {}
 
     Delivery(const Delivery&) = delete;

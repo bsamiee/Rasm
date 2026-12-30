@@ -3,9 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <mdspan>
 #include <ranges>
-#include <span>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
@@ -26,25 +25,18 @@ struct Neighbors {
     }
 };
 
-struct Cell {
-    simd_float4 bounds;
-    simd_float2 moved;
-};
-
 struct Patch {
     static constexpr auto side = 4UZ;
 
     std::array<simd_float2, side * side> controls;
 
-    static auto nodes_of(const imaging_warp_mesh& mesh) -> std::span<const simd_float4> { return data::outcomes::borrowed(mesh.nodes, std::size_t{mesh.columns} * mesh.rows); }
-
-    static auto of(const imaging_warp_mesh& mesh, std::size_t column, std::size_t row) -> Patch {
-        const auto landing = [nodes = nodes_of(mesh), columns = std::size_t{mesh.columns}](std::size_t across, std::size_t down) { return simd_make_float2(nodes[down * columns + across]); };
+    static auto of(std::mdspan<const simd_float4, std::dextents<std::size_t, 2>> nodes, std::size_t column, std::size_t row) -> Patch {
+        const auto landing = [&](std::size_t across, std::size_t down) { return simd_make_float2(nodes[down, across]); };
         const auto corner = [&](std::size_t right, std::size_t low) {
             const auto at = column + right;
             const auto line = row + low;
-            const auto across = Neighbors::of(at, mesh.columns);
-            const auto down = Neighbors::of(line, mesh.rows);
+            const auto across = Neighbors::of(at, nodes.extent(1UZ));
+            const auto down = Neighbors::of(line, nodes.extent(0UZ));
             const auto slope = [&](std::size_t along) { return across.rate * (landing(across.after, along) - landing(across.before, along)); };
             const auto node = landing(at, line);
             const auto beside = (right == 0UZ ? 1.0F : -1.0F) * slope(line);
@@ -60,10 +52,10 @@ struct Patch {
     }
 
     auto bounds() const -> simd_float4 {
-        const auto held = [&](auto either) { return std::ranges::fold_left(controls, controls.front(), either); };
-        const auto low = held([](simd_float2 least, simd_float2 next) static { return simd_min(least, next); });
-        const auto high = held([](simd_float2 most, simd_float2 next) static { return simd_max(most, next); });
-        return folds() ? simd_make_float4(high, low) : simd_make_float4(low, high);
+        const auto box = std::ranges::fold_left(controls, simd_make_float4(controls.front(), controls.front()), [](simd_float4 held, simd_float2 point) static {
+            return simd_make_float4(simd_min(held.xy, point), simd_max(held.zw, point));
+        });
+        return folds() ? box.zwxy : box;
     }
 
     auto moved(simd_float2 corner, simd_float2 last) const -> simd_float2 {
@@ -78,13 +70,18 @@ private:
     auto folds() const -> bool {
         constexpr std::array twice{1.0F, 2.0F, 1.0F};
         constexpr std::array thrice{1.0F, 3.0F, 3.0F, 1.0F};
-        constexpr auto pairs = 144UZ;
-        const auto areas = std::ranges::fold_left(std::views::indices(pairs), std::array<float, 36>{}, [&](std::array<float, 36> held, std::size_t pair) {
-            const auto [column, row, along, line] = std::array{pair % 3UZ, pair / 3UZ % 4UZ, pair / 12UZ % 4UZ, pair / 48UZ};
-            const auto across = controls[side * row + column + 1UZ] - controls[side * row + column];
-            const auto down = controls[side * line + along + side] - controls[side * line + along];
-            held[6UZ * (row + line) + column + along] += twice[column] * thrice[along] * thrice[row] * twice[line] * (across.x * down.y - across.y * down.x);
-            return held;
+        constexpr auto extent = twice.size() + thrice.size() - 1UZ;
+        std::array<float, extent * extent> areas{};
+        std::ranges::for_each(std::views::indices(twice.size() * side), [&](std::size_t vertical) {
+            const auto along = vertical % side;
+            const auto line = vertical / side;
+            const auto down = controls[vertical + side] - controls[vertical];
+            std::ranges::for_each(std::views::indices(twice.size() * side), [&](std::size_t horizontal) {
+                const auto column = horizontal % twice.size();
+                const auto row = horizontal / twice.size();
+                const auto across = controls[side * row + column + 1UZ] - controls[side * row + column];
+                areas[extent * (row + line) + column + along] += twice[column] * thrice[along] * thrice[row] * twice[line] * (across.x * down.y - across.y * down.x);
+            });
         });
         return !std::ranges::all_of(areas, [](float area) static { return area > 0.0F; }) && !std::ranges::all_of(areas, [](float area) static { return area < 0.0F; });
     }
@@ -99,17 +96,18 @@ extern "C" auto imaging_warp_mesh_plane(const imaging_warp_mesh* mesh, simd_floa
     const auto rows = std::size_t{mesh->rows};
     const auto last = simd_make_float2(static_cast<float>(columns - 1UZ), static_cast<float>(rows - 1UZ));
     const auto texels = data::outcomes::borrowed(plane, columns * (2UZ * rows - 1UZ));
-    const auto cells = std::views::indices(columns * (rows - 1UZ)) | std::views::transform([&](std::size_t index) {
-        const auto column = index % columns;
-        const auto row = index / columns;
-        const auto patched = [&] {
-            const auto patch = Patch::of(*mesh, column, row);
-            return Cell{.bounds = patch.bounds(), .moved = patch.moved(simd_make_float2(static_cast<float>(column), static_cast<float>(row)), last)};
-        };
-        return column + 1UZ < columns ? patched() : Cell{};
-    }) | std::ranges::to<std::vector>();
-    std::ranges::copy(Patch::nodes_of(*mesh), texels.begin());
-    std::ranges::transform(cells, texels.subspan(columns * rows).begin(), &Cell::bounds);
-    const auto farthest = std::ranges::fold_left(cells, simd_make_float2(0.0F, 0.0F), [](simd_float2 held, const Cell& cell) static { return simd_max(held, cell.moved); });
+    const std::mdspan nodes{texels.data(), rows, columns};
+    std::ranges::copy(data::outcomes::borrowed(mesh->nodes, nodes.size()), texels.begin());
+    const auto bounds = texels.subspan(nodes.size());
+    simd_float2 farthest{};
+    std::ranges::for_each(std::views::indices(rows - 1UZ), [&](std::size_t row) {
+        const auto line = bounds.subspan(row * columns, columns);
+        line.back() = simd_float4{};
+        std::ranges::for_each(std::views::indices(columns - 1UZ), [&](std::size_t column) {
+            const auto patch = Patch::of(nodes, column, row);
+            line[column] = patch.bounds();
+            farthest = simd_max(farthest, patch.moved(simd_make_float2(static_cast<float>(column), static_cast<float>(row)), last));
+        });
+    });
     return {farthest.x, farthest.y};
 }

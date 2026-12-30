@@ -71,16 +71,12 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
                 return Handle{.record = 2U, .offset = index * sizeof(shading_texture_table), .texture = texture};
             };
             const auto shown = plan.run({.function = "imaging_echo_shown", .weight = static_cast<float>(past + 1U)},
-                as_role(imaging_echo_role_shown, plan.picture(scheduling_format_any)),
+                as_role(imaging_echo_role_shown, plan.picture()),
                 {.resources = {picture},
-                    .records = {Record{echo}, Record{inverse_step(echo, request)}, Record{std::vector<shading_texture_table>(std::max(past, 1U))}, Record{past}},
+                    .records = {Record{echo}, Record{inverse_step(echo, request)}, Record{std::views::repeat(shading_texture_table{}, std::max(past, 1U))}, Record{past}},
                     .handles = std::views::indices(past) | std::views::transform(layer) | std::ranges::to<std::vector>()});
-            std::ranges::for_each(pair, [&](scheduling::Kept turn) {
-                plan.update({.function = "imaging_echo_returned", .grid = {kept.extent[0], kept.extent[1], 1U}, .cut = scheduling_axis_flags_all},
-                    turn.next,
-                    {.resources = {shown}, .records = {Record{echo}}},
-                    scheduling_access_written);
-            });
+            std::ranges::for_each(
+                pair, [&](scheduling::Kept turn) { plan.update({.function = "imaging_echo_returned"}, turn.next, {.resources = {shown}, .records = {Record{echo}}}, scheduling_access_written); });
             return std::move(plan);
         });
     });

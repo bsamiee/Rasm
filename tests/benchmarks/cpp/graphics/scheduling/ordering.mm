@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -28,11 +27,12 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+constexpr std::uint32_t key_bits = std::numeric_limits<std::uint32_t>::digits;
+constexpr auto words = std::views::join | std::ranges::to<std::vector>();
+
 auto drawn(std::uint32_t count, std::uint32_t most) -> std::vector<std::uint32_t> {
-    std::mt19937 engine{count};
-    std::uniform_int_distribution<std::uint32_t> draw{0U, most};
     std::vector<std::uint32_t> values(count);
-    std::ranges::generate(values, [&] { return draw(engine); });
+    std::ranges::generate(values, std::bind_front(std::uniform_int_distribution<std::uint32_t>{0U, most}, std::mt19937{count}));
     return values;
 }
 
@@ -54,15 +54,15 @@ auto compacted(std::uint32_t count) -> Work {
 }
 
 auto sorted(std::uint32_t count, std::uint32_t bits) -> Work {
-    const auto mask = std::numeric_limits<std::uint32_t>::max() >> (std::numeric_limits<std::uint32_t>::digits - bits);
+    const auto mask = std::numeric_limits<std::uint32_t>::max() >> (key_bits - bits);
     auto pairs = paired(drawn(count, mask)) | std::ranges::to<std::vector>();
-    auto given = pairs | std::views::join | std::ranges::to<std::vector>();
+    auto given = pairs | words;
     std::ranges::stable_sort(pairs, {}, [](const auto& pair) static { return pair.front(); });
     return {
-        .plan = {scheduling_sort_plan, scheduling_sort{.capacity = count, .first = 0U, .last = bits, .descending = 0U}},
+        .plan = {scheduling_sort_plan, scheduling_sort{.capacity = count, .last = bits}},
         .given = {{.role = scheduling_sort_role_pairs, .content = std::move(given)}},
         .wanted = scheduling_sort_role_sorted,
-        .expected = pairs | std::views::join | std::ranges::to<std::vector>()
+        .expected = pairs | words
     };
 }
 
@@ -74,7 +74,7 @@ auto indexed(std::uint32_t count) -> Work {
     std::exclusive_scan(starts.begin(), starts.end(), starts.begin(), 0U);
     return {
         .plan = {scheduling_index_plan, scheduling_index{.capacity = count, .buckets = buckets}},
-        .given = {{.role = scheduling_index_role_pairs, .content = paired(keys) | std::views::join | std::ranges::to<std::vector>()}},
+        .given = {{.role = scheduling_index_role_pairs, .content = paired(keys) | words}},
         .wanted = scheduling_index_role_starts,
         .expected = std::move(starts)
     };
@@ -86,8 +86,8 @@ auto indexed(std::uint32_t count) -> Work {
 
 auto register_benchmarks() -> void {
     record_gpu_context();
-    const auto add = [](const std::string& name, std::invocable<std::uint32_t> auto stated) static {
-        benchmark::RegisterBenchmark(name, [make = std::move(stated)](benchmark::State& state) { run_plan(state, {}, make(static_cast<std::uint32_t>(state.range(0)))); })
+    const auto add = [](const std::string& name, std::invocable<std::uint32_t> auto make) static {
+        benchmark::RegisterBenchmark(name, [make](benchmark::State& state) { run_plan(state, {}, make(static_cast<std::uint32_t>(state.range(0)))); })
             ->ArgName("count")
             ->Arg(1U << 14U)
             ->Arg(1U << 22U)
@@ -95,9 +95,8 @@ auto register_benchmarks() -> void {
             ->Unit(benchmark::kMicrosecond);
     };
     add("scheduling/compaction", compacted);
-    constexpr std::uint32_t bits = std::numeric_limits<std::uint32_t>::digits;
-    add("scheduling/sort/half_key", std::bind_back(sorted, bits / 2U));
-    add("scheduling/sort/whole_key", std::bind_back(sorted, bits));
+    add("scheduling/sort/half_key", std::bind_back(sorted, key_bits / 2U));
+    add("scheduling/sort/whole_key", std::bind_back(sorted, key_bits));
     add("scheduling/index", indexed);
 }
 

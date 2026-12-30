@@ -126,7 +126,7 @@ auto gathered(Plan& plan, const effect_water_scene& scene, const Record& lamps, 
     const auto content = standing_whole({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {cells, cells, depths}});
     const auto made = [&] {
         const auto planes = beam.colors * depths;
-        const auto light = plan.scratch(scheduling::buffer(std::uint64_t{cells} * cells * planes * sizeof(std::uint32_t), true));
+        const auto light = plan.scratch(scheduling::buffer<std::uint32_t>(std::uint64_t{cells} * cells * planes, true));
         plan.update({.function = "effect_water_gather",
                         .grid = {effect_water_gathered_points * cells, effect_water_gathered_points * cells, 1U},
                         .cut = scheduling_axis_flags_all,
@@ -150,8 +150,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         Plan plan{request, effect_water_role_picture};
         const auto layered = [&](effect_water_role role, std::uint32_t planes) { return plan.supplied(role, standing_whole({.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes}})); };
         const auto seen = seen_scene(plan,
-            scene.view,
-            scene.whole,
+            scene,
             request,
             {.scene = effect_water_role_scene, .depth = effect_water_role_depth, .whole = effect_water_role_whole, .whole_depth = effect_water_role_whole_depth},
             plan.holds(effect_water_role_scene));
@@ -181,13 +180,10 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         const auto lamps = scheduling::listed(lights, shading_light{});
         const auto net = gathered(plan, shown, lamps, beam, waves, ripples);
         plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
-            as_role(effect_water_role_picture, plan.picture(scheduling_format_any)),
+            as_role(effect_water_role_picture, plan.picture()),
             {.resources = {seen.picture, seen.depth, seen.light, seen.beyond, waves, layered(effect_water_role_foam, scene.window.rings), ripples, plan.supplied(effect_water_role_sunlight), net},
                 .records = {Record{shown}, lamps, Record{beam}},
-                .handles =
-                    {{.record = 0U,
-                        .offset = offsetof(effect_water_scene, surroundings) + offsetof(shading_light_environment, radiance),
-                        .texture = given_whole(plan, effect_water_role_surroundings)}},
+                .handles = {surroundings<effect_water_scene>(plan, effect_water_role_surroundings)},
                 .reach = {Reach{}, Reach{}, everywhere, everywhere}});
         return plan;
     });

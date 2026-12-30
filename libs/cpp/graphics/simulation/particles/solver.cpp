@@ -29,7 +29,6 @@
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
-#include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hxx"
 #include "neighbors.h"
 #include "solver.h"
@@ -123,7 +122,7 @@ auto emit(std::vector<simulation_particle_batch>& batches, const simulation_part
 
 auto company_of(const simulation_domain& domain, float reach, std::uint32_t capacity) -> simulation_neighbor_grid {
     constexpr auto cheap = 1U << 18U;
-    const std::array sizes{domain.size.x, domain.size.y, domain.size.z};
+    const auto sizes = dimensions(domain);
     const auto cells_of = [&](double side) { return sizes | std::views::transform([side](float size) { return std::max(std::ceil(double{size} / side), 1.0); }); };
     const auto fits = [&](double side) { return std::ranges::fold_left(cells_of(side), 1.0, std::multiplies{}) <= std::max(capacity, cheap); };
     const auto widened = std::views::iota(0) | std::views::transform([reach](int doublings) { return std::ldexp(double{reach}, doublings); });
@@ -273,24 +272,21 @@ auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
             table.whole = std::numeric_limits<std::uint32_t>::max() / cells;
             table.time = source.rows.moving ? design.frame.start.seconds + design.frame.start.rest : 0.0F;
             const auto count = std::ranges::fold_left(std::span{table.lattice.cells}, 1U, std::multiplies{});
-            apart.update({.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x},
-                held,
-                {.records = {Record{table}, Record{source.rows.bytes}},
-                    .constants = {scheduling::constant(simulation_constant_followed, source.rows.follows ? 1U : 0U)},
-                    .handles = bound.handles(source.rows, 1U)});
+            apart.update(
+                {.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x}, held, bound.reads({}, table, source.rows));
         });
         return gridded ? held : scheduling::summed(apart, held, cells);
     };
-    return cells > 0U ? plan.prepared(role, counts(cells), made) : plan.scratch(buffer(sizeof(std::uint32_t), true));
+    return cells > 0U ? plan.prepared(role, counts(cells), made) : plan.scratch(buffer<std::uint32_t>(1U, true));
 }
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(bounded(step.domain), within("capacity", step.capacity, 1.0, 0x1p26)).and_then([&] { return lowered(step); }).transform([&](const Lowered& made) {
         Plan plan{request, simulation_particles_role_store};
-        const auto particles = buffer(std::uint64_t{step.capacity} * sizeof(simulation_particle));
+        const auto particles = buffer<simulation_particle>(step.capacity);
         const auto places = counts(step.capacity);
-        const auto homes = buffer(std::uint64_t{step.capacity} * sizeof(simulation_particle_home));
-        const auto store = buffer(sizeof(simulation_particle_store));
+        const auto homes = buffer<simulation_particle_home>(step.capacity);
+        const auto store = buffer<simulation_particle_store>();
         const auto earlier = [&](simulation_particles_role role, const scheduling_resource& content, std::size_t least) {
             return plan.holds(role) ? plan.supplied(role, content) : plan.scratch(buffer(least, true));
         };
@@ -300,12 +296,12 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
         const auto held_store = earlier(simulation_particles_role_store_before, store, sizeof(simulation_particle_store));
         const auto field = [&](simulation_particles_role role) { return plan.supplied(role, {.kind = scheduling_resource_kind_volume}); };
         const std::array air{field(simulation_particles_role_velocity), field(simulation_particles_role_faces), field(simulation_particles_role_walls)};
-        const std::vector settings{made.rows.bytes.empty() ? Record{simulation_row{}} : Record{made.rows.bytes}, Record{made.frame}};
-        const auto fields = scheduling::constant(simulation_constant_followed, made.rows.follows ? 1U : 0U);
-        const auto handles = Bound_pictures{plan, simulation_particles_role_pictures, made.pictures}.handles(made.rows, 0U);
-        const auto reads = [&](std::vector<Resource> buffers) {
-            buffers.append_range(air);
-            return scheduling::Reads{.resources = std::move(buffers), .records = settings, .constants = {fields}, .handles = handles};
+        const auto settings = Bound_pictures{plan, simulation_particles_role_pictures, made.pictures}.reads({}, made.rows, made.frame);
+        const auto reads = [&](std::vector<Resource> buffers, std::span<const Resource> volumes) {
+            buffers.append_range(volumes);
+            auto inputs = settings;
+            inputs.resources = std::move(buffers);
+            return inputs;
         };
         const auto once = [](const char* function) static { return scheduling_pass{.function = function, .grid = {1U, 1U, 1U}}; };
         const auto groups = [&](Resource count) { return grouped(plan, step.capacity, scheduling_group_threads, count); };
@@ -317,16 +313,17 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             return scheduling::indexed(plan, placed, {.capacity = step.capacity, .buckets = across * down * deep}, held_store);
         };
         const auto company =
-            made.frame.company.reach > 0.0F ? sorted_company() : Indexed{.starts = plan.scratch(buffer(sizeof(std::uint32_t), true)), .sorted = plan.scratch(buffer(2U * sizeof(std::uint32_t), true))};
+            made.frame.company.reach > 0.0F ? sorted_company() : Indexed{.starts = plan.scratch(buffer<std::uint32_t>(1U, true)), .sorted = plan.scratch(buffer<std::uint32_t>(2U, true))};
 
         const auto next = plan.result(simulation_particles_role_particles, particles);
         const auto next_homes = plan.result(simulation_particles_role_homes, homes);
         const auto order = plan.result(simulation_particles_role_order, places);
         const auto next_store = plan.result(simulation_particles_role_store, store);
         const auto alive = plan.scratch(places);
-        const auto children = plan.scratch(buffer(sizeof(std::uint32_t), true));
-        plan.update(
-            living.over({.function = "simulation_particles_step"}), std::array{next, next_homes, alive, children}, reads({held, held_homes, held_order, company.starts, company.sorted, held_store}));
+        const auto children = plan.scratch(buffer<std::uint32_t>(1U, true));
+        plan.update(living.over({.function = "simulation_particles_step"}),
+            std::array{next, next_homes, alive, children},
+            reads({held, held_homes, held_order, company.starts, company.sorted, held_store}, air));
         const auto sums = scheduling::summed(plan, alive, step.capacity, held_store);
         const auto weights = tabled(plan, made, false);
         const auto moments = tabled(plan, made, true);
@@ -337,22 +334,20 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             return scheduling::summed(plan, now, cells);
         };
         const auto leaving = cells > 0U ? loose() : moments;
-        const auto births = plan.scratch(buffer(sizeof(simulation_particle_births)));
+        const auto births = plan.scratch(buffer<simulation_particle_births>());
         plan.update(once("simulation_particles_admit"),
             std::array{births, next_store},
             {.resources = {held_store, sums, children, leaving}, .records = {Record{made.frame, made.batches}}},
             scheduling_access_written);
         const std::array state{next, next_homes, order};
-        plan.update(groups(births).over({.function = "simulation_particles_bear"}), state, reads({births, sums, leaving, moments, weights, held, company.starts, company.sorted}));
+        plan.update(groups(births).over({.function = "simulation_particles_bear"}), state, reads({births, sums, leaving, moments, weights, held, company.starts, company.sorted}, air));
 
-        const auto brood = plan.scratch(buffer(sizeof(simulation_particle_brood), true));
+        const auto brood = plan.scratch(buffer<simulation_particle_brood>(1U, true));
         std::ranges::for_each(std::views::indices(generations(made)), [&](std::uint32_t) {
-            const auto asked = plan.run(groups(next_store).over({.function = "simulation_particles_give"}),
-                places,
-                {.resources = {next, next_homes, order, brood, next_store}, .records = settings, .constants = {fields}, .handles = handles});
+            const auto asked = plan.run(groups(next_store).over({.function = "simulation_particles_give"}), places, reads({next, next_homes, order, brood, next_store}, {}));
             const auto owed = scheduling::summed(plan, asked, step.capacity, next_store);
             plan.update(once("simulation_particles_share"), std::array{brood, next_store}, {.resources = {owed}, .records = {Record{made.frame}}});
-            plan.update(groups(brood).over({.function = "simulation_particles_hand"}), state, reads({births, sums, owed, held, company.starts, company.sorted, brood}));
+            plan.update(groups(brood).over({.function = "simulation_particles_hand"}), state, reads({births, sums, owed, held, company.starts, company.sorted, brood}, air));
         });
         return plan;
     });

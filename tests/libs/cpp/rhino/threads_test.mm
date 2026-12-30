@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <latch>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <thread>
@@ -17,6 +16,7 @@
 #include <vector>
 
 #include "rhino/threads.hxx"
+#include "rhino_host/library_session.hxx"
 
 namespace rhino::values {
 
@@ -43,18 +43,7 @@ public:
     }
 
     auto await(const auto& matcher) const -> void {
-        auto* const loop = CFRunLoopGetMain();
-        auto* const observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeSources | kCFRunLoopBeforeWaiting, Boolean{1U}, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-            const auto complete = lock_.run([this, loop] { return ids_.size() >= expected_ ? std::optional{loop} : std::nullopt; });
-            std::ranges::for_each(complete, &CFRunLoopStop);
-        });
-        REQUIRE(observer != nullptr);
-        const auto cleanup = boost::scope::make_scope_exit([observer] noexcept {
-            CFRunLoopObserverInvalidate(observer);
-            CFRelease(observer);
-        });
-        CFRunLoopAddObserver(loop, observer, kCFRunLoopDefaultMode);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
+        REQUIRE(test::await_main_loop([this] { return lock_.run([this] { return ids_.size() >= expected_; }); }));
         const auto [ids, on_main] = lock_.run([this] { return std::pair{ids_, on_main_thread_}; });
         CHECK_THAT(ids, matcher);
         CHECK(on_main);

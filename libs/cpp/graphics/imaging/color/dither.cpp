@@ -98,11 +98,11 @@ auto dithered(Plan& plan, const imaging_dither& dither, Resource scene, Resource
 auto planned(const imaging_dither& dither, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return carried(dither, request).transform([&] {
         Plan plan{request, imaging_dither_role_picture};
-        const auto content = plan.picture(scheduling_format_any);
-        const auto scene = plan.supplied(imaging_dither_role_scene, content);
+        const auto content = plan.picture();
+        const auto scene = plan.supplied(imaging_dither_role_scene);
         const auto palette = plan.supplied(imaging_dither_role_palette, plane(scheduling_format_any, 0U, 0U));
         const auto picture = as_role(imaging_dither_role_picture, content);
-        dither.errors.columns > 0U ? diffuse(plan, dither, {.scene = scene, .palette = palette}, plan.result(picture.role, picture), content) : dithered(plan, dither, scene, palette, picture);
+        dither.errors.columns > 0U ? diffuse(plan, dither, {.scene = scene, .palette = palette}, plan.result(picture), content) : dithered(plan, dither, scene, palette, picture);
         return plan;
     });
 }

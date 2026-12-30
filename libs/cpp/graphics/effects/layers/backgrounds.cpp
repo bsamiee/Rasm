@@ -23,14 +23,12 @@ using scheduling::within_limits;
 
 auto planned(const effect_background_points_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [background, points, layout] = scene;
-    const Canvas<effect_background_points_role_picture, effect_background_points_role_scene, effect_background_points_role_followed> canvas{.canvas = layout, .request = request};
+    Canvas<effect_background_points_role_picture, effect_background_points_role_scene, effect_background_points_role_followed> canvas{.canvas = layout, .request = request};
     return every(canvas.fits(background.points),
         within_limits(background, background.falloff, background.points),
         within("points", background.points, 0.0, points == nullptr ? 0.0 : double{effect_background_most_points}))
-        .transform([&] {
-            return canvas.drawn(effect_backing_black,
-                {.kernels = {.even = "effect_background_points", .varied = "effect_background_points_varied"}, .record = behind(background, std::as_bytes(borrowed(points, background.points)))});
-        });
+        .transform(
+            [&] { return canvas.drawn(effect_backing_black, "effect_background_points", "effect_background_points_varied", behind(background, std::as_bytes(borrowed(points, background.points)))); });
 }
 
 }

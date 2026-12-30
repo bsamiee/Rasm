@@ -177,10 +177,10 @@ auto Multigrid::solve(Plan& plan, const Equation& equation, std::uint32_t cycles
 auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles, bool guessed) const -> void {
     const auto& finest = levels_.front();
     const auto made = [&] { return plan.scratch(held_by(finest, scheduling_format_r32_float)); };
-    const auto pair = [&] { return plan.scratch(buffer(sizeof(packed_float2))); };
+    const auto pair = [&] { return plan.scratch(buffer<packed_float2>()); };
     const auto tiles = [](std::uint32_t width) static { return (width + multigrid_tile - 1U) / multigrid_tile; };
     const auto count = tiles(finest.cells[0]) * tiles(finest.cells[1]) * finest.cells[2];
-    const auto pieces = plan.scratch(buffer(count * sizeof(packed_float2)));
+    const auto pieces = plan.scratch(buffer<packed_float2>(count));
     const auto measure = over(named(finest, "imaging_multigrid_measure_deep", "imaging_multigrid_measure"), finest.cells, {multigrid_tile, multigrid_tile, 1U});
     const auto summed = [&](Resource total, Resource output, Reads reads) {
         reads.constants.push_back(constant(multigrid_constant_curvature, output != Resource::none));

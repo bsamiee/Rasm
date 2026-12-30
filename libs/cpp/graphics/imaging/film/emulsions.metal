@@ -367,9 +367,7 @@ struct Film_pipeline {
             .casting = white_conversion(float3(1.0F), white, 1.0F - settings->projection.adaptation, gamut) * (metal::exp2(settings->projection.stops) * safe_div(bare[0].y, bare[1].y)),
             .aim = positive.pivot,
             .reciprocity = kept,
-            .center = float2(settings->projection.center),
-            .falloff = settings->projection.falloff,
-            .flare = settings->projection.flare / (1.0F + settings->projection.flare)
+            .lamp = {float2(settings->projection.center), settings->projection.falloff, settings->projection.flare / (1.0F + settings->projection.flare)}
         };
     }
 
@@ -414,7 +412,7 @@ struct Film_pipeline {
             return positive.dyes(tracked(positive, light - positive.released() * positive.developed(light)));
         };
         const Film_process_values held = basis->calibration[0].values;
-        const float3 light = held.casting * (held.transmitting * projected_xyz(prints() ? printed() : dye)) * (1.0F - held.flare) + held.flare;
+        const float3 light = held.casting * (held.transmitting * projected_xyz(prints() ? printed() : dye)) * (1.0F - held.lamp.flare) + held.lamp.flare;
         return metal::copysign(metal::powr(metal::abs(light), 1.0F / 3.0F), light);
     }
 

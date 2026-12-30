@@ -127,7 +127,7 @@ shading_light_facing(const shading_light_shape shape, const packed_float3 center
     const bool distant = shape == shading_light_shape_distant;
     const float held = size < smallest ? smallest : distant && size > widest ? widest : size;
     const float radius = distant ? __builtin_sinf(held) : held;
-    const float spread = 3.14159265F * radius * radius;
+    const float spread = 0.5F * math_tau * radius * radius;
     shading_light_shape shown = shape;
     if (!distant) {
         shown = shading_light_shape_sphere;

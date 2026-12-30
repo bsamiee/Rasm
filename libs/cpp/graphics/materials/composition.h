@@ -186,10 +186,10 @@ inline auto material_contribution::lanes() const -> bool4 {
         second.recess = relief ? held.recess : second.recess;
         second.recess_extent = relief ? held.recess_extent : second.recess_extent;
         switch (named) {
-#define HELD_BROAD(name, number, lanes, start, weight, type, member, ...) \
+#define HELD_BROAD(name, lanes, start, weight, type, member, ...) \
     case material_property_##name: \
         return void(second.member = type(departed(held.member, held_level.member, second_level.member)));
-#define AROUND_BROAD(name, number, lanes, start, weight, type, ...) HELD_BROAD(name, number, lanes, start, weight, type, surroundings.name, __VA_ARGS__)
+#define AROUND_BROAD(name, lanes, start, weight, type, ...) HELD_BROAD(name, lanes, start, weight, type, surroundings.name, __VA_ARGS__)
             MATERIAL_PROPERTIES(HELD_BROAD, AROUND_BROAD, NOTHING)
 #undef AROUND_BROAD
 #undef HELD_BROAD
@@ -294,10 +294,10 @@ struct Property_change {
 #define PROPERTY_CHANGE(key, member, weight) \
     case material_property_##key: \
         return void(result.member = weight(result.member, second.member));
-#define HELD_CHANGE(key, number, lanes, start, weight, type, member, ...) PROPERTY_CHANGE(key, member, weight)
-#define AROUND_CHANGE(key, number, lanes, start, weight, ...) PROPERTY_CHANGE(key, surroundings.key, weight)
+#define HELD_CHANGE(key, lanes, start, weight, type, member, ...) PROPERTY_CHANGE(key, member, weight)
+#define AROUND_CHANGE(key, lanes, start, weight, ...) PROPERTY_CHANGE(key, surroundings.key, weight)
 #define NAMED_CHANGE(key, ...) PROPERTY_CHANGE(key, key, identity)
-#define GLINT_CHANGE(key, number, lanes, start, weight, source, ...) PROPERTY_CHANGE(key, source, weight)
+#define GLINT_CHANGE(key, lanes, start, weight, source, ...) PROPERTY_CHANGE(key, source, weight)
                     MATERIAL_CHANNELS(HELD_CHANGE, AROUND_CHANGE, NOTHING, NAMED_CHANGE, GLINT_CHANGE, STATED_WEIGHT)
                     PROPERTY_CHANGE(convexity, surroundings.shapes, curvature)
                     PROPERTY_CHANGE(runoff, surroundings.runoff, runoff)
@@ -350,8 +350,8 @@ MEANING("One property stated without a second surface, an identity by its name")
 // --- [JOINS]
 
 #define AROUND_POINTER(name, ...) , &Surface_surroundings::name
-#define AROUND_MIXED(name, number, lanes, start, weight, ...) , weight(a.name, b.name)
-#define HELD_MIXED(name, number, lanes, start, weight, type, member, ...) together.member = weight(first.member, second.member);
+#define AROUND_MIXED(name, lanes, start, weight, ...) , weight(a.name, b.name)
+#define HELD_MIXED(name, lanes, start, weight, type, member, ...) together.member = weight(first.member, second.member);
 
 struct Surface_blend {
     const Dual<2>& share;

@@ -13,15 +13,19 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "drawings.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "paths.hxx"
 
@@ -70,7 +74,7 @@ struct Hand {
         case vector_driver_heading:
             return bearing(before.place, after.place);
         case vector_driver_turn:
-            return index == 0UZ || index + 1UZ == samples.size() ? 0.0F : std::remainder(bearing(current.place, after.place) - bearing(before.place, current.place), 2.0F * std::numbers::pi_v<float>);
+            return index == 0UZ || index + 1UZ == samples.size() ? 0.0F : std::remainder(bearing(current.place, after.place) - bearing(before.place, current.place), math_tau);
         case vector_driver_values: {
             const auto value = current.values;
             const std::array lanes{value.x, value.y, value.z, value.w, value.x, 0.2126F * value.x + 0.7152F * value.y + 0.0722F * value.z};
@@ -88,32 +92,37 @@ struct Hand {
 };
 
 struct Passage {
+    static constexpr auto width = sizeof(vector_station) / sizeof(float);
+
     std::reference_wrapper<const field_control> control;
     std::size_t lane;
-    float from;
-    float to;
     bool wraps;
+    float sample;
+    float from{};
+    float to{};
 
     auto level(float share) const -> float {
         const auto value = std::lerp(from, to, share);
-        return wraps ? std::remainder(value, 2.0F * std::numbers::pi_v<float>) : value;
+        return wraps ? std::remainder(value, math_tau) : value;
     }
 
-    auto crossings(std::vector<float>& places) const -> void {
-        const auto knots = borrowed(control.get().response.knots.first, control.get().response.knots.count);
+    auto advance(const Hand& hand, std::size_t next, std::vector<float>& places) -> void {
+        from = sample;
+        sample = hand.reading(control.get(), next, lane);
+        to = wraps ? from + std::remainder(sample - from, math_tau) : sample;
+        const auto& response = control.get().response;
         const auto split = [&](float at, bool step) {
             const float part = std::is_neq(to <=> from) ? (at - from) / (to - from) : 0.0F;
             const std::array near{std::nextafter(part, 0.0F), part, std::nextafter(part, 1.0F)};
             const auto held = std::span{near}.subspan(step ? 0UZ : 1UZ, step ? 3UZ : 1UZ);
             places.append_range(held | std::views::filter([](float place) static { return place > 0.0F && place < 1.0F; }));
         };
-        const auto seam = std::copysign(std::numbers::pi_v<float>, to);
-        const auto crosses = wraps && std::abs(to) > std::numbers::pi_v<float>;
-        std::ranges::for_each(std::views::repeat(seam, crosses ? 1 : 0), [&](float at) { split(at, true); });
-        std::ranges::for_each(knots, [&](const field_knot& knot) {
-            const bool step = control.get().response.blend == field_blend_step;
+        const auto seam = wraps && std::abs(to) > std::numbers::pi_v<float> ? std::optional{std::copysign(std::numbers::pi_v<float>, to)} : std::nullopt;
+        std::ranges::for_each(seam, [&](float at) { split(at, true); });
+        std::ranges::for_each(borrowed(response.knots), [&](const field_knot& knot) {
+            const bool step = response.blend == field_blend_step;
             split(knot.at, step);
-            std::ranges::for_each(std::views::repeat(knot.at + 2.0F * seam, crosses ? 1 : 0), [&](float at) { split(at, step); });
+            std::ranges::for_each(seam, [&](float at) { split(knot.at + 2.0F * at, step); });
         });
     }
 };
@@ -121,9 +130,8 @@ struct Passage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto at_station(vector_tip tip, float position, std::span<const Passage> controls, float share) -> vector_station {
-    constexpr auto count = sizeof(vector_station) / sizeof(float);
-    auto values = std::bit_cast<std::array<float, count>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
-    std::array<bool, count> written{};
+    auto values = std::bit_cast<std::array<float, Passage::width>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
+    std::array<bool, Passage::width> written{};
     std::ranges::for_each(controls, [&](const Passage& passage) {
         const auto& control = passage.control.get();
         const float level = passage.level(share);
@@ -155,36 +163,7 @@ auto length(const vector_curve& curve, const Projective& space) -> double {
     return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : drawn.length_to(1.0, 8);
 }
 
-template <typename Item>
-auto write(std::span<Item> rows, std::size_t index, const Item& item) -> void {
-    std::ranges::for_each(rows | std::views::drop(index) | std::views::take(1), [&](Item& row) { row = item; });
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Verb_needs {
-    std::size_t points;
-    std::size_t weights;
-    bool lifts;
-
-    static auto of(vector_verb verb) -> std::optional<Verb_needs> {
-        switch (verb) {
-        case vector_verb_move:
-            return Verb_needs{.points = 1U, .weights = 0U, .lifts = true};
-        case vector_verb_line:
-            return Verb_needs{.points = 1U, .weights = 0U, .lifts = false};
-        case vector_verb_quadratic:
-            return Verb_needs{.points = 2U, .weights = 0U, .lifts = false};
-        case vector_verb_cubic:
-            return Verb_needs{.points = 3U, .weights = 0U, .lifts = false};
-        case vector_verb_conic:
-            return Verb_needs{.points = 2U, .weights = 1U, .lifts = false};
-        case vector_verb_close:
-            return Verb_needs{.points = 0U, .weights = 0U, .lifts = true};
-        }
-        return std::nullopt;
-    }
-};
 
 struct Outline_pen {
     vector_curve* _Nullable curves;
@@ -194,62 +173,82 @@ struct Outline_pen {
     std::span<const packed_float2> points;
     std::span<const float> weights;
     vector_outline made{};
+    bool complete{};
     vector_contour drawing{};
-    bool placed{};
-    bool resting{};
-    bool sound{true};
+    std::optional<vector_verb> previous{};
+
+    auto trace(const vector_paths& paths, std::span<std::uint32_t> numbered) -> void {
+        const auto listed = borrowed(paths.paths, paths.path_count);
+        auto verbs = borrowed(paths.verbs, paths.verb_count);
+        points = borrowed(paths.points, paths.point_count);
+        weights = borrowed(paths.weights, paths.weight_count);
+        std::ranges::fill(data::outcomes::at(numbered, 0UZ), 0U);
+        const auto drawn = data::outcomes::each(std::views::indices(listed.size()), [&](std::size_t index) {
+            const auto count = listed[index].verb_count;
+            return data::outcomes::require(count <= verbs.size(), std::monostate{}).and_then([&] {
+                const auto own = verbs.first(count);
+                verbs = verbs.subspan(count);
+                return data::outcomes::each(own, [&](vector_verb verb) { return follow(verb); }).transform([&] {
+                    lift(false);
+                    std::ranges::fill(data::outcomes::at(numbered, index + 1UZ), made.contour_count);
+                });
+            });
+        });
+        complete = drawn && verbs.empty() && points.empty() && weights.empty();
+    }
 
     auto lift(bool closed) -> void {
         const bool drawn = drawing.curve_count > 0U;
         drawing.closed = closed ? 1U : 0U;
-        write(std::views::counted(contours, contours != nullptr && drawn ? made.contour_count + std::ptrdiff_t{1} : 0), made.contour_count, drawing);
+        std::ranges::fill(data::outcomes::at(borrowed(drawn ? contours : nullptr, made.contour_count + 1UZ), made.contour_count), drawing);
         made.contour_count += drawn ? 1U : 0U;
-        drawing = {.first_curve = made.curve_count, .curve_count = 0U, .closed = 0U};
+        drawing = {.first_curve = made.curve_count};
         at = start;
-        placed = closed;
-        resting = false;
+        previous.reset();
     }
 
     auto draw(const vector_curve& curve) -> void {
-        write(std::views::counted(curves, curves != nullptr ? made.curve_count + std::ptrdiff_t{1} : 0), made.curve_count, curve);
+        std::ranges::fill(data::outcomes::at(borrowed(curves, made.curve_count + 1UZ), made.curve_count), curve);
         ++made.curve_count;
         ++drawing.curve_count;
         at = curve.end;
-        resting = false;
     }
 
-    auto curve(vector_verb verb) const -> std::optional<vector_curve> {
+    auto follow(vector_verb verb) -> std::expected<void, std::monostate> {
+        const auto take = [&](std::size_t count, auto action) {
+            return data::outcomes::require((previous || verb == vector_verb_move) && count <= points.size(), std::monostate{}).transform([&] {
+                action();
+                points = points.subspan(count);
+                previous = verb;
+            });
+        };
         switch (verb) {
         case vector_verb_move:
-            return std::nullopt;
+            return take(1UZ, [&] {
+                lift(false);
+                start = at = simd_float2(points.front());
+            });
         case vector_verb_line:
-            return line(at, points[0]);
+            return take(1UZ, [&] { draw(line(at, points.front())); });
         case vector_verb_quadratic:
-            return conic(at, points[0], points[1]);
+            return take(2UZ, [&] { draw(conic(at, points[0], points[1])); });
         case vector_verb_cubic:
-            return cubic(at, points[0], points[1], points[2]);
+            return take(3UZ, [&] { draw(cubic(at, points[0], points[1], points[2])); });
         case vector_verb_conic:
-            return conic(at, points[0], points[1], weights[0]);
+            return data::outcomes::require(!weights.empty() && std::isfinite(weights.front()) && weights.front() > 0.0F, std::monostate{}).and_then([&] {
+                return take(2UZ, [&] {
+                    draw(conic(at, points[0], points[1], weights.front()));
+                    weights = weights.subspan(1UZ);
+                });
+            });
         case vector_verb_close:
-            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{line(at, start)} : std::nullopt;
+            return take(0UZ, [&] {
+                const auto closing = previous == vector_verb_move || !met(simd_double(at), simd_double(start)) ? std::optional{line(at, start)} : std::nullopt;
+                std::ranges::for_each(closing, [this](const vector_curve& curve) { draw(curve); });
+                lift(true);
+            });
         }
-        return std::nullopt;
-    }
-
-    auto follow(vector_verb verb) -> void {
-        const auto needs = Verb_needs::of(verb).value_or(Verb_needs{.points = points.size() + 1U, .weights = 0U, .lifts = false});
-        const bool moves = verb == vector_verb_move;
-        sound = sound && (placed || moves) && needs.points <= points.size() && needs.weights <= weights.size()
-                && std::ranges::all_of(weights.first(std::min(needs.weights, weights.size())), [](float weight) static { return std::isfinite(weight) && weight > 0.0F; });
-        const auto drawn = sound ? curve(verb) : std::nullopt;
-        std::ranges::for_each(std::views::repeat(drawn.value_or(vector_curve{}), drawn ? 1 : 0), [&](const vector_curve& next) { draw(next); });
-        std::ranges::for_each(std::views::repeat(!moves, sound && needs.lifts ? 1 : 0), [&](bool closed) { lift(closed); });
-        std::ranges::for_each(points.first(sound && moves ? 1U : 0U), [&](const packed_float2& place) {
-            start = at = simd_float2(place);
-            placed = resting = true;
-        });
-        points = points.subspan(sound ? needs.points : 0U);
-        weights = weights.subspan(sound ? needs.weights : 0U);
+        return std::unexpected{std::monostate{}};
     }
 };
 
@@ -275,7 +274,8 @@ auto vector_controls(vector_tip tip,
     vector_station* _Nullable stations) noexcept -> std::size_t {
     return graphics::scheduling::contain([&] -> std::expected<std::size_t, graphics::scheduling::Failure> {
         const std::array plain{vector_pen_sample{.pressure = 1.0F}, vector_pen_sample{.place = {1.0F, 0.0F}, .distance = 1.0F, .pressure = 1.0F}};
-        const std::span<const vector_pen_sample> line = sample_count > 0UZ ? borrowed(samples, sample_count) : std::span<const vector_pen_sample>{plain};
+        const auto given = borrowed(samples, sample_count);
+        const auto line = given.empty() ? std::span<const vector_pen_sample>{plain} : given;
         const Hand hand{.samples = line, .length = line.back().distance - line.front().distance, .seed = graphics::vector::seed_at(line.front().place)};
         const auto drivers = borrowed(controls, control_count);
         const auto segments = drivers.empty() ? 0UZ : std::max(line.size() - 1UZ, 1UZ);
@@ -286,68 +286,53 @@ auto vector_controls(vector_tip tip,
             });
         });
         const auto divisions = curved ? 8UZ : 1UZ;
+        auto readings = drivers
+                        | std::views::transform([&](const field_control& control) {
+                              const auto first = control.offset / sizeof(float);
+                              const auto lanes = first > 0UZ && first < Passage::width ? std::min({std::size_t{control.lanes}, sizeof(packed_float4) / sizeof(float), Passage::width - first}) : 0UZ;
+                              const bool angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
+                              return std::views::indices(lanes) | std::views::transform([&, angular](std::size_t lane) {
+                                  return Passage{.control = control, .lane = lane, .wraps = angular, .sample = hand.reading(control, 0UZ, lane)};
+                              });
+                          })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
         std::vector<float> places;
-        std::vector<Passage> readings;
-        readings.reserve(drivers.size());
-        const auto append = [&](std::size_t first, std::size_t index) {
+        std::size_t first{};
+        std::ranges::for_each(std::views::indices(segments), [&](std::size_t index) {
             const auto next = std::min(index + 1UZ, line.size() - 1UZ);
             places.assign({0.0F, 1.0F});
-            readings.clear();
-            std::ranges::for_each(drivers, [&](const field_control& control) {
-                constexpr auto count = sizeof(vector_station) / sizeof(float);
-                const auto first_lane = control.offset / sizeof(float);
-                const auto lanes = first_lane > 0UZ && first_lane < count ? std::min({std::size_t{control.lanes}, 4UZ, count - first_lane}) : 0UZ;
-                const auto angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
-                std::ranges::for_each(std::views::indices(lanes), [&](std::size_t lane) {
-                    const auto from = hand.reading(control, index, lane);
-                    const auto to = hand.reading(control, next, lane);
-                    const auto last = angular ? from + std::remainder(to - from, 2.0F * std::numbers::pi_v<float>) : to;
-                    readings.emplace_back(control, lane, from, last, angular).crossings(places);
-                });
-            });
+            std::ranges::for_each(readings, [&](Passage& reading) { reading.advance(hand, next, places); });
             std::ranges::sort(places);
             const auto repeated = std::ranges::unique(places);
             places.erase(repeated.begin(), repeated.end());
-            const std::span<const float> stops{places};
-            const auto count = (stops.size() - 1UZ) * divisions + (index + 1UZ == segments && line.size() > 1UZ ? 1UZ : 0UZ);
-            const auto output = borrowed(stations, first + count);
-            std::ranges::transform(std::views::indices(output.empty() ? 0UZ : count), output.last(std::min(output.size(), count)).begin(), [&](std::size_t at) {
+            const auto count = (places.size() - 1UZ) * divisions + (index + 1UZ == segments && line.size() > 1UZ ? 1UZ : 0UZ);
+            const auto output = borrowed(stations, first + count) | std::views::drop(static_cast<std::ptrdiff_t>(first));
+            std::ranges::transform(std::views::indices(output.size()), output.begin(), [&](std::size_t at) {
                 const auto start = at / divisions;
-                const float part = std::lerp(stops[start], stops[std::min(start + 1UZ, stops.size() - 1UZ)], static_cast<float>(at % divisions) / static_cast<float>(divisions));
+                const float part = std::lerp(places[start], places[std::min(start + 1UZ, places.size() - 1UZ)], static_cast<float>(at % divisions) / static_cast<float>(divisions));
                 const float distance = std::lerp(line[index].distance, line[next].distance, part);
                 const float position = hand.length > 0.0F ? (distance - line.front().distance) / hand.length : 0.0F;
                 return at_station(tip, position, readings, part);
             });
 
-            return first + count;
-        };
-        return std::ranges::fold_left(std::views::indices(segments), 0UZ, append);
+            first += count;
+        });
+        return first;
     }).value_or(0UZ);
 }
 
 // --- [OUTLINES]
 
 vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
-    const auto listed = std::views::counted(paths.paths, static_cast<std::ptrdiff_t>(paths.path_count));
-    const auto numbered = std::views::counted(contours_before, contours_before != nullptr ? static_cast<std::ptrdiff_t>(paths.path_count) + 1 : 0);
-    auto verbs = std::views::counted(paths.verbs, static_cast<std::ptrdiff_t>(paths.verb_count));
-    Outline_pen pen{
-        .curves = curves,
-        .contours = contours,
-        .points = std::views::counted(paths.points, static_cast<std::ptrdiff_t>(paths.point_count)),
-        .weights = std::views::counted(paths.weights, static_cast<std::ptrdiff_t>(paths.weight_count)),
-    };
-    std::ranges::for_each(std::views::indices(listed.size()), [&](std::size_t index) {
-        const auto count = std::size_t{listed[index].verb_count};
-        const auto own = verbs.first(std::min(count, verbs.size()));
-        write(numbered, index, pen.made.contour_count);
-        std::ranges::for_each(own, [&](vector_verb verb) { pen.follow(verb); });
-        pen.lift(false);
-        pen.sound = pen.sound && own.size() == count;
-        verbs = verbs.subspan(own.size());
-    });
-    write(numbered, listed.size(), pen.made.contour_count);
-    return pen.sound && verbs.empty() && pen.points.empty() && pen.weights.empty() ? pen.made : vector_outline{};
+    Outline_pen pen{.curves = curves, .contours = contours};
+    pen.trace(paths, borrowed(contours_before, paths.path_count + 1UZ));
+    return pen.complete ? pen.made : vector_outline{};
+}
+
+graphics::vector::Outlined_paths::Outlined_paths(const vector_paths& paths, vector_outline needs)
+    : source{paths}, curves(needs.curve_count), contours(needs.contour_count), before(paths.path_count + 1UZ) {
+    Outline_pen{.curves = curves.data(), .contours = contours.data()}.trace(curves.empty() ? vector_paths{} : paths, before);
 }
 
 auto graphics::vector::measure(std::span<const vector_curve> curves, std::span<const vector_contour> contours, std::uint32_t first, const Projective& space, std::span<vector_span> spans) -> void {

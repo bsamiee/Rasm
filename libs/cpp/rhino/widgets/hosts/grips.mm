@@ -15,7 +15,6 @@
 #include <flat_set>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,6 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "overlay.hxx"
@@ -73,6 +73,12 @@ struct Grip_gesture {
     std::map<int, Hold> holds;
     std::optional<Grip_input> input{};
 
+    auto capture(int index, Hold held) -> std::expected<void, values::Rhino_error> {
+        const auto authority = holds.try_emplace(index, std::move(held)).first->second->authority;
+        authority->announce();
+        return require(authority->active(), values::Rhino_error::declined);
+    }
+
     auto primary() const -> std::optional<const Holding&> {
         const auto pressed = input ? holds.find(input->index) : holds.end();
         const auto first = pressed == holds.end() ? holds.begin() : pressed;
@@ -94,6 +100,14 @@ enum class Grip_phase : std::uint8_t { ready, interrupted, submitted };
 struct Grip_edit {
     Grip_gesture gesture{};
     Grip_phase phase{Grip_phase::ready};
+
+    static auto cancel(std::shared_ptr<Grip_edit> pending, Clock::time_point now) -> void {
+        const auto release = [state = std::move(pending), now] {
+            state->phase = state->phase == Grip_phase::submitted ? Grip_phase::submitted : Grip_phase::ready;
+            state->gesture.finish(now);
+        };
+        values::on_main_thread() ? release() : values::post(release);
+    }
 };
 
 struct Grip_status {
@@ -153,8 +167,9 @@ struct Grip_replacement {
 
     auto complete(Clock::time_point now) noexcept -> void {
         values::contain([&] { gesture.finish(now, gesture.primary() ? std::optional{result.status == rhino_status_done} : std::nullopt); });
-        values::contain(
-            [this] { notify(*list, {.object = source, .kind = rhino_display_event_kind_grip_replacement_finished, .viewport = viewport, .grip_replacement = result, .contact = contact}); });
+        values::contain([this] {
+            notify(*list, {.object = source, .kind = rhino_display_event_kind_grip_replacement_finished, .viewport = viewport, .grip_replacement = result, .held = no_part, .contact = contact});
+        });
     }
 
     auto installed(bool copy, std::invocable<const CRhinoObject&> auto restore) -> std::optional<rhino_status> {
@@ -295,7 +310,7 @@ public:
         values::contain([&] {
             const auto registration = binding_.registration.lock();
             std::ranges::for_each(borrowed(registration.get()), [this](Grips& state) { state.unregister_grips(*this); });
-            cancel(now);
+            Grip_edit::cancel(edit_, now);
         });
     }
 
@@ -385,11 +400,12 @@ public:
 private:
     auto update(const std::shared_ptr<List>& list, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
         const auto move = [&] {
+            const auto state = edit_;
             return require(!list->pending && !stale(*list), values::Rhino_error::mismatched)
                 .and_then([&] { return follow(list, now); })
                 .or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
-                    edit_->phase = Grip_phase::interrupted;
-                    edit_->gesture.finish(now);
+                    state->phase = Grip_phase::interrupted;
+                    state->gesture.finish(now);
                     return std::unexpected{error};
                 });
         };
@@ -441,9 +457,9 @@ public:
         const Clock::time_point now = Clock::now();
         values::contain([&] {
             const values::Protected_region region;
-            const auto refresh = [&](const List_access& current) {
+            const auto refresh = [&, active = std::weak_ptr{edit_}](const List_access& current) {
                 const auto updated = update(current.list, now);
-                return updated || updated.error() != values::Rhino_error::mismatched ? std::optional{current} : std::nullopt;
+                return !active.expired() && (updated || updated.error() != values::Rhino_error::mismatched) ? std::optional{current} : std::nullopt;
             };
             std::ranges::for_each(drawn(settings).and_then(refresh), [&](const List_access& shown) {
                 auto& list = *shown.list;
@@ -553,51 +569,37 @@ public:
     }
 
     auto Reset() -> void override {
-        const auto now = Clock::now();
-        values::contain([this, now] {
-            cancel(now);
+        values::contain([this, state = edit_] {
             CRhinoObjectGrips::Reset();
+            Grip_edit::cancel(state, Clock::now());
         });
     }
 
     auto ResetMeshes() -> void override {
-        const auto now = Clock::now();
-        values::contain([this, now] {
-            cancel(now);
+        values::contain([this, state = edit_] {
             CRhinoObjectGrips::ResetMeshes();
+            Grip_edit::cancel(state, Clock::now());
         });
     }
 
 private:
     auto begin_drag(const Defined_grip& grip, CRhinoGetPoint& getter, Clock::time_point now) -> bool {
-        edit_->gesture.finish(now);
+        const auto shown = live_edit(now);
         const auto viewport = viewport_of(getter);
-        const auto shown = live_edit();
         const auto part = shown.and_then([&](const List_access& list) { return part_of(*list.list, grip); });
         return require(part && viewport && viewport->DocumentRuntimeSerialNumber() == owner_.document, values::Rhino_error::missing)
             .and_then([&] { return press(shown->list, grip, *part, viewport, getter, now); })
             .and_then([&](Hold pressed) {
-                const auto authority = pressed->authority;
                 const Guide& guide = pressed->drag->guide;
                 return apply(guide, getter).and_then([&] {
                     const auto excluded =
                         guide.excluded.and_then([](const CRhinoObjRef& reference) { return borrowed(reference.Object()); }).or_else([&grip] { return borrowed<const CRhinoObject>(grip.Owner()); });
                     std::ranges::for_each(excluded, [&getter](const CRhinoObject& object) { getter.ProhibitObjectSnap(&object); });
                     edit_->gesture.input = Grip_input{.getter = getter.SerialNumber(), .viewport = viewport->RuntimeSerialNumber(), .index = grip.m_grip_index};
-                    edit_->gesture.holds.try_emplace(grip.m_grip_index, std::move(pressed));
-                    authority->announce();
-                    return require(authority->active(), values::Rhino_error::declined);
+                    return edit_->gesture.capture(grip.m_grip_index, std::move(pressed));
                 });
             })
             .has_value();
-    }
-
-    auto cancel(Clock::time_point now) const -> void {
-        const auto release = [state = edit_, now] {
-            state->phase = state->phase == Grip_phase::submitted ? Grip_phase::submitted : Grip_phase::ready;
-            state->gesture.finish(now);
-        };
-        values::on_main_thread() ? release() : values::post(release);
     }
 
     auto document() const -> std::optional<const CRhinoDoc&> {
@@ -631,33 +633,25 @@ private:
         auto moved = live(*list) | std::views::filter([](const auto& row) static { return row.first.get().GripMoved(); });
         const auto begin = [&](const auto& bound) {
             const auto& grip = bound.first.get();
-            const auto start = [&] {
-                return press(list, grip, bound.second, viewport, getter, now).and_then([&](Hold held) {
-                    const auto authority = held->authority;
-                    gesture.holds.try_emplace(grip.m_grip_index, std::move(held));
-                    authority->announce();
-                    return require(authority->active(), values::Rhino_error::declined);
-                });
-            };
-            const auto existing = gesture.holds.find(grip.m_grip_index);
-            return existing == gesture.holds.end() ? start() : require(existing->second->authority->active(), values::Rhino_error::declined);
+            const auto existing = data::outcomes::find(gesture.holds, grip.m_grip_index);
+            return existing ? require((*existing)->authority->active(), values::Rhino_error::declined)
+                            : press(list, grip, bound.second, viewport, getter, now).and_then(std::bind_front(&Grip_gesture::capture, &gesture, grip.m_grip_index));
         };
         const auto drag = [&](const auto& bound) {
             const auto& grip = bound.first.get();
-            const auto captured = gesture.holds.find(grip.m_grip_index);
-            const auto move = [&](Holding& held) {
+            const auto move = [&](const Hold& held) {
                 const auto motion = grip.xform();
                 const auto sample = [&] {
                     const auto ray = grip.ray(viewport->RuntimeSerialNumber());
                     return pointer_at(*viewport, ray ? ray->from : grip.GripLocation(), getter, now).and_then([&](Pointer pointer) {
                         pointer.point = grip.GripLocation();
                         pointer.ray = ray.value_or(pointer.ray);
-                        return widgets::move(held, *viewport, pointer);
+                        return widgets::move(*held, *viewport, pointer);
                     });
                 };
-                return viewport && motion.IsTranslation() ? sample() : apply_move(held, motion, now);
+                return viewport && motion.IsTranslation() ? sample() : apply_move(*held, motion, now);
             };
-            return data::outcomes::present(captured == gesture.holds.end() ? nullptr : captured->second.get(), values::Rhino_error::missing).and_then(move);
+            return data::outcomes::present(data::outcomes::find(gesture.holds, grip.m_grip_index), values::Rhino_error::missing).and_then(move);
         };
         const auto sample_all = [&] {
             const auto displaced = gesture.primary().and_then([&list](const Holding& primary) {
@@ -683,11 +677,15 @@ public:
     auto NewObject() -> CRhinoObject* override { return replace({}, Clock::now()).release(); }
 
 private:
-    auto live_edit() const -> std::optional<List_access> {
-        const auto* const owner = CRhinoObject::FromId(owner_.document, std::bit_cast<ON_UUID>(owner_.id));
-        const auto& input = edit_->gesture.input;
-        const bool present = owner != nullptr && owner->RuntimeSerialNumber() == serial_ && owner->m_grips == this && (!input || viewport_of(*input));
-        const auto candidate = present && edit_->phase == Grip_phase::ready ? binding_.hosted() : std::nullopt;
+    auto live_edit(std::optional<Clock::time_point> restart = {}) const -> std::optional<List_access> {
+        const auto source = owner_;
+        const auto serial = serial_;
+        const auto state = edit_;
+        std::ranges::for_each(restart, [&](Clock::time_point now) { state->gesture.finish(now); });
+        const auto* const owner = CRhinoObject::FromId(source.document, std::bit_cast<ON_UUID>(source.id));
+        const auto& input = state->gesture.input;
+        const bool present = owner != nullptr && owner->RuntimeSerialNumber() == serial && owner->m_grips == this && state == edit_;
+        const auto candidate = present && state->phase == Grip_phase::ready && (!input || (!restart && viewport_of(*input))) ? binding_.hosted() : std::nullopt;
         return candidate.and_then([this](const List_access& shown) { return !shown.list->pending && !stale(*shown.list) ? std::optional{shown} : std::nullopt; });
     }
 
@@ -699,11 +697,12 @@ private:
                 return std::unique_ptr<CRhinoObject>{};
             };
             const auto perform = [&] {
+                const auto state = edit_;
                 const auto accept = [&](const List_access& shown) {
                     const auto valid = [&](int index) { return index >= 0 && std::cmp_less(index, grips_.size()) && part_of(*shown.list, grips_[static_cast<std::size_t>(index)]).has_value(); };
-                    const bool usable = deleted.empty() ? update(shown.list, now) && edit_->gesture.primary() : std::ranges::all_of(deleted, valid);
-                    const auto primary = edit_->gesture.primary();
-                    return usable && (!primary || primary->authority->active()) ? std::optional{shown} : std::nullopt;
+                    const auto active = [&] { return state->gesture.primary().transform([](const Holding& held) static { return held.authority->active(); }).value_or(false); };
+                    const bool usable = deleted.empty() ? update(shown.list, now) && active() : std::ranges::all_of(deleted, valid);
+                    return usable ? std::optional{shown} : std::nullopt;
                 };
                 const auto send = [&](const List_access& shown) {
                     const auto part = [&](int index) { return *part_of(*shown.list, grips_[static_cast<std::size_t>(index)]); };
@@ -711,7 +710,7 @@ private:
                     return request(shown.list, parts);
                 };
                 const auto withdraw = [&] {
-                    cancel(now);
+                    Grip_edit::cancel(state, now);
                     return std::unique_ptr<CRhinoObject>{};
                 };
                 const auto shown = live_edit().and_then(accept);
@@ -727,7 +726,7 @@ private:
         const auto product = m_grips_id;
         const bool external = !deleted.empty() || !binding.shell;
         const auto held = edit_->gesture.primary();
-        const auto contact = held.and_then(contact_of);
+        const auto contact = held.transform(&Holding::contact);
         const auto pending = std::make_shared<Grip_replacement>(Grip_replacement{
             .list = list,
             .registration = binding.registration.lock(),
@@ -764,22 +763,16 @@ private:
                 .kind = rhino_display_event_kind_dropped,
                 .viewport = pending->viewport,
                 .grip_replacement = pending->result,
-                .part = held.and_then(&Holding::part),
                 .contact = pending->contact
             };
             const auto edit = [&] {
-                const auto sample = held.and_then([](const Holding& pressing) static -> std::optional<const Edit_sample&> { return pressing.accepted; });
+                const auto sample = borrowed(held ? held->accepted.get() : nullptr);
                 return deleted.empty() ? raise(*list, event, sample)
                                        : list->registration.ask(rhino_display_event{
-                                             .values = nullptr,
                                              .replacement = &supplied,
-                                             .xform = {},
-                                             .point = {},
                                              .object = pending->source,
-                                             .component = {},
-                                             .edit = {},
                                              .kind = rhino_display_event_kind_grips_deleted,
-                                             .held = std::numeric_limits<std::uint32_t>::max(),
+                                             .held = no_part,
                                              .parts = deleted.data(),
                                              .part_count = deleted.size(),
                                              .grip_replacement = &pending->result
@@ -936,21 +929,21 @@ auto Enabler_slot::TurnOnGrips(CRhinoObject* object) const -> void {
 }
 
 Grips::Grips(const ON_UUID& product, std::stop_token closing)
-    : slot_{values::Process_slots<Enabler_slot>::slot_for(product)}, closing_{std::move(closing)} {
-    std::call_once(slot_->registration, [&] {
-        slot_->m_grips_id = product;
-        slot_->registered = RhinoApp().FindGripsEnabler(product) == slot_.get() || RhinoApp().RegisterGripsEnabler(slot_.get());
+    : slot_{values::process_slot<Enabler_slot>(product)}, closing_{std::move(closing)} {
+    std::call_once(slot_.registration, [&] {
+        slot_.m_grips_id = product;
+        slot_.registered = RhinoApp().FindGripsEnabler(product) == &slot_ || RhinoApp().RegisterGripsEnabler(&slot_);
     });
 }
 
 auto Grips::reserve_owner() -> void {
-    auto& owners = slot_->owners;
+    auto& owners = slot_.owners;
     const auto needed = owners.size() + 1UZ;
     owners.reserve(needed <= owners.capacity() ? needed : std::max(needed, std::min(owners.max_size(), std::saturating_mul(owners.capacity(), 2UZ))));
 }
 
 auto Grips::add(Grip_owner owner) -> void {
-    auto& registrations = slot_->owners;
+    auto& registrations = slot_.owners;
     const auto replaced = [&](const Grip_owner& held) { return held.document == owner.document && held.object == owner.object && held.binding.registration.lock().get() == this; };
     std::ranges::for_each(registrations | std::views::filter(replaced), [](const Grip_owner& held) static { *held.binding.attached = false; });
     std::erase_if(registrations, replaced);
@@ -958,7 +951,7 @@ auto Grips::add(Grip_owner owner) -> void {
 }
 
 auto Grips::release(const Grip_owner& owner) noexcept -> void {
-    std::erase_if(slot_->owners, [&owner](const Grip_owner& held) { return held.binding.token == owner.binding.token; });
+    std::erase_if(slot_.owners, [&owner](const Grip_owner& held) { return held.binding.token == owner.binding.token; });
 }
 
 auto Grips::register_grips(const CRhinoObjectGrips& grips, std::uint64_t token) -> void {

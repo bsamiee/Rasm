@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Foundation/Foundation.h>
-#include <Metal/Metal.h>
-#include <objc/objc.h>
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <objc/objc.h>
 #include <simd/simd.h>
 
 #include <array>
@@ -40,6 +40,12 @@ struct Storage : Placement {
     std::size_t step{};
     bool written{};
     bool ordered{};
+
+    Storage(id<MTLAllocation> held, bool writes)
+        : Placement{Placement::of(held)}, resource{held}, written{writes} {}
+
+    explicit(false) Storage(const Access& access)
+        : Storage{access.resource, access.written} {}
 };
 
 struct History {
@@ -123,6 +129,7 @@ struct Command_slot {
     Commands into{};
     id<MTLFence> _Nullable fence{};
     std::optional<NSUInteger> span{};
+    bool completed{};
     History history{};
     NSMutableSet<id<NSObject>>* resources{[NSMutableSet new]};
     std::vector<std::function<void()>> encodings{};
@@ -159,7 +166,7 @@ struct Work {
     std::function<double(simd_ulong3)> amount{[](simd_ulong3) static { return 0.0; }};
     std::function<std::expected<void, Failure>(Command_slot&, std::span<const Storage>, simd_ulong3, simd_ulong3)> encode{};
     std::function<void(id<MTL4CommandQueue>)> enqueue{};
-    std::vector<Access> touched{};
+    std::vector<Storage> accesses{};
     std::optional<const std::shared_ptr<const void>&> plan{};
     std::shared_ptr<Timing> timing{};
     std::string_view kernel{};
@@ -167,18 +174,15 @@ struct Work {
     bool constrained{};
 
     auto cost() const -> scheduling_cost;
-    auto needs_trial() const -> bool;
+    auto needs_trial(const scheduling_cost& price, bool preparing = true) const -> bool;
     auto admitted(double timeout, bool recording) const -> std::expected<void, Failure>;
-    auto record(Command_slot& slot, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure>;
+    auto record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure>;
 
     auto priced() const -> double;
-    auto seconds(simd_ulong3 part) const -> double;
-    auto halves(simd_ulong3 part, double limit, double timeout = 0.0) const -> std::optional<Halves>;
+    auto halves(simd_ulong3 part, bool measured) const -> std::optional<Halves>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto storages(std::span<const Access> accesses, std::size_t step = 0U) -> std::vector<Storage>;
 
 auto kernels_of(std::span<const Pass> passes) -> std::vector<Kernel>;
 

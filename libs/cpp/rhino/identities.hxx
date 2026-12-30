@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -27,65 +28,61 @@ static_assert(Same_layout<rhino_uuid, ON_UUID> && offsetof(rhino_uuid, data2) ==
               && offsetof(rhino_uuid, data4) == offsetof(ON_UUID, Data4));
 static_assert(Same_layout<rhino_component_index, ON_COMPONENT_INDEX> && offsetof(rhino_component_index, index) == offsetof(ON_COMPONENT_INDEX, m_index));
 
-class Object_cursor {
-public:
-    using difference_type = std::ptrdiff_t;
-    using value_type = CRhinoObject;
-
-    explicit Object_cursor(CRhinoObjectIterator& source [[clang::lifetimebound]])
-        : source_{source}, current_{source.First()} {}
-
-    auto operator*() const noexcept -> const CRhinoObject& { return *current_; }
-
-    auto operator++() -> Object_cursor& {
-        current_ = source_.get().Next();
-        return *this;
-    }
-
-    auto operator++(int) -> void { ++*this; }
-
-    friend auto operator==(const Object_cursor& cursor, std::default_sentinel_t) noexcept -> bool { return cursor.current_ == nullptr; }
-
-private:
-    std::reference_wrapper<CRhinoObjectIterator> source_;
-    const CRhinoObject* _Nullable current_;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LOOKUPS]
 
-inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> {
-    return require_main_thread().and_then([serial] { return data::outcomes::present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing); });
+template <typename... Args, std::invocable<Args...> Lookup>
+auto host_lookup(Lookup lookup, Args&&... args) {
+    return require_main_thread().and_then([&] { return data::outcomes::present(std::invoke(lookup, std::forward<Args>(args)...), Rhino_error::missing); });
 }
+
+inline auto document_of(std::uint32_t serial) { return host_lookup(CRhinoDoc::FromRuntimeSerialNumber, serial); }
 
 inline auto open_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> {
     return document_of(serial).and_then([](CRhinoDoc& found) static { return data::outcomes::present(found.IsClosing() ? nullptr : &found, Rhino_error::missing); });
 }
 
-inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Rhino_error> {
-    return require_main_thread().and_then([serial] { return data::outcomes::present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing); });
-}
+inline auto view_of(std::uint32_t serial) { return host_lookup(CRhinoView::FromRuntimeSerialNumber, serial); }
 
-inline auto display_attributes_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, Rhino_error> {
-    return require_main_thread().and_then([&mode] { return data::outcomes::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(std::bit_cast<ON_UUID>(mode)), Rhino_error::missing); });
-}
+inline auto display_attributes_of(const rhino_uuid& mode) { return host_lookup(CRhinoDisplayAttrsMgr::FindDisplayAttrs, std::bit_cast<ON_UUID>(mode)); }
 
-inline auto display_attributes_of(const DisplayAttrsMgrListDesc& description) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, Rhino_error> {
-    return require_main_thread().and_then([&description] { return data::outcomes::present(description.m_pAttrs, Rhino_error::missing); });
-}
+inline auto display_attributes_of(const DisplayAttrsMgrListDesc& description) { return host_lookup(&DisplayAttrsMgrListDesc::m_pAttrs, description); }
 
-inline auto object_of(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Rhino_error> {
-    return require_main_thread().and_then([&object] {
-        return data::outcomes::present(
-            object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Rhino_error::missing);
-    });
+inline auto object_of(const rhino_object& object) {
+    return host_lookup(
+        [&object] { return data::outcomes::borrowed(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id))); });
 }
 
 inline auto identity_of(const CRhinoObject& object) -> rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rhino_uuid>(object.ModelObjectId())}; }
 
-inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
-    return {Object_cursor{source}, std::default_sentinel};
+template <typename Node, std::invocable<Node*> Next, std::unsigned_integral... Count>
+auto linked(std::optional<Node&> first [[clang::lifetimebound]], Next next, Count... count) {
+    struct Cursor {
+        using difference_type = std::ptrdiff_t;
+        using value_type = std::remove_cv_t<Node>;
+
+        std::optional<Node&> current;
+        [[no_unique_address]] Next advance;
+
+        auto operator*() const noexcept -> Node& { return *current; }
+
+        auto operator++() -> Cursor& {
+            current = data::outcomes::borrowed(std::invoke(advance, &*current));
+            return *this;
+        }
+
+        auto operator++(int) -> void { ++*this; }
+
+        auto operator==(std::default_sentinel_t) const noexcept -> bool { return !current; }
+    };
+
+    return std::ranges::subrange{Cursor{.current = first, .advance = std::move(next)}, std::default_sentinel, count...};
+}
+
+template <typename Iterator>
+auto objects_in(Iterator& source [[clang::lifetimebound]]) {
+    return linked(data::outcomes::borrowed(source.First()), std::bind_front([](Iterator& objects, const auto*) static { return objects.Next(); }, std::ref(source)));
 }
 
 inline constexpr auto present_objects = std::views::transform([](const CRhinoObject* _Nullable object) static { return data::outcomes::borrowed(object); }) | std::views::join;

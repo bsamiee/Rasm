@@ -12,7 +12,6 @@
 #include <format>
 #include <memory>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -104,12 +103,13 @@ auto register_benchmarks() -> void {
             benchmark::RegisterBenchmark(std::format("materials/{}/{}", kind, name), bake, name, region)->UseManualTime()->Unit(benchmark::kMicrosecond);
         };
         const auto opened = Library::open();
-        const auto stages = opened ? opened->stages() : std::span<const material_stage>{};
-        std::ranges::for_each(stages | std::views::filter([](const material_stage& stage) static { return stage.surfaces == 1U && stage.preset_count > 0U; }), [&](const material_stage& stage) {
-            const auto presets = data::outcomes::borrowed(stage.presets, stage.preset_count);
-            benchmark::RegisterBenchmark(std::format("materials/build/{}", stage.name), build, std::format("{}/{}", stage.name, presets.front().name))->Unit(benchmark::kMillisecond);
-            std::ranges::for_each(presets, [&](const material_preset& preset) { baked("bake", std::format("{}/{}", stage.name, preset.name), square(512U)); });
-        });
+        std::ranges::for_each(
+            (opened ? opened->stages() : decltype(opened->stages()){}) | std::views::filter([](const material_stage& stage) static { return stage.surfaces == 1U && stage.preset_count > 0U; }),
+            [&](const material_stage& stage) {
+                const auto presets = data::outcomes::borrowed(stage.presets, stage.preset_count);
+                benchmark::RegisterBenchmark(std::format("materials/build/{}", stage.name), build, std::format("{}/{}", stage.name, presets.front().name))->Unit(benchmark::kMillisecond);
+                std::ranges::for_each(presets, [&](const material_preset& preset) { baked("bake", std::format("{}/{}", stage.name, preset.name), square(512U)); });
+            });
         constexpr std::array layers{0UZ, 1UZ, 2UZ, 4UZ, 8UZ};
         const auto chains = std::views::concat(layers | std::views::transform(tarnished), recipes | std::views::transform([](std::string_view recipe) static { return std::string{recipe}; }));
         std::ranges::for_each(std::array{1024U, 4096U}, [&](std::uint32_t side) {

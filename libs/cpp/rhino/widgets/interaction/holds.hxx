@@ -36,20 +36,23 @@ struct Pointer_observation {
 };
 
 struct Holding {
-    std::shared_ptr<List> list;
+    Holding(std::shared_ptr<List> source, std::flat_map<std::uint32_t, double> steps, std::optional<std::uint32_t> target, std::shared_ptr<Authority> capture);
+
+    const std::shared_ptr<List> list;
+    const std::shared_ptr<Authority> authority;
+    const std::flat_map<std::uint32_t, double> increments;
     Lowering lowering;
-    std::flat_map<std::uint32_t, double> increments;
     std::optional<Drag> drag{};
-    std::uint32_t document;
     ON_UUID viewport{};
-    std::optional<Part_origin> origin{};
-    std::shared_ptr<Authority> authority{};
-    std::optional<Edit_sample> accepted{};
+    const std::optional<Part_origin> origin;
+    std::shared_ptr<const Edit_sample> accepted{};
     std::optional<Pointer_observation> observation{};
 
     auto part() const -> std::optional<std::uint32_t> {
-        return drag ? list->part_from(*drag->base.snapshot.rows, drag->part) : origin.and_then([this](const Part_origin& held) { return list->part_from(*held.rows, held.part); });
+        return origin.and_then([this](const Part_origin& held) { return list->part_from(*held.rows, held.part); });
     }
+
+    auto contact() const -> rhino_display_contact;
 };
 
 struct Cancel_hold {
@@ -80,8 +83,6 @@ auto press(const std::shared_ptr<List>& list,
 
 auto record(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
 
-auto contact_of(const Holding& held) -> std::optional<rhino_display_contact>;
-
 // --- [MOVING]
 
 auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, values::Rhino_error>;
@@ -94,7 +95,7 @@ auto apply_move(Holding& held, std::uint32_t component, double value, Clock::tim
 
 auto apply_move(Holding& held, rhino_range columns, std::span<const double> requested, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span<const double> requested, std::span<double> resolved) -> std::expected<void, values::Rhino_error>;
+auto apply_move(Holding& held, std::flat_map<std::uint32_t, double> selection) -> std::expected<void, values::Rhino_error>;
 
 // --- [ENDING]
 

@@ -20,7 +20,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -42,7 +41,6 @@
 #include "scalars.hxx"
 
 using data::outcomes::all;
-using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::require;
 using data::outcomes::traverse;
@@ -68,18 +66,18 @@ auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& 
         return list.marked[index].selected || (input.kind == rhino_input_kind_choose && equal(values.empty() ? list.values[input.component].current : values[input.component], input.choice));
     };
     const bool faulted = interaction.pressed && interaction.pressed->faulted;
-    return is_disabled(list, part)                      ? rhino_style_state_disabled
-           : in_group(rows, group, interaction.held())  ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
-           : selected(part) || selected(group)          ? rhino_style_state_selected
-           : in_group(rows, group, interaction.hovered) ? rhino_style_state_hover
-                                                        : rhino_style_state_idle;
+    return is_disabled(list, part)                           ? rhino_style_state_disabled
+           : in_group(rows, group, interaction.held())       ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
+           : selected(part) || selected(group)               ? rhino_style_state_selected
+           : in_group(rows, group, interaction.hovered.part) ? rhino_style_state_hover
+                                                             : rhino_style_state_idle;
 }
 
 auto change_state(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void {
     auto& change = list.changes[part];
     const auto until = from != to && change.to != to ? std::optional{Clock::after(now, list.rows->longest_transition)} : std::nullopt;
     std::ranges::for_each(until, [&](Clock::time_point end) {
-        change = {.at = now, .from = from, .to = to, .hover_viewport = from == rhino_style_state_hover ? list.interaction.hover_viewport : 0U};
+        change = {.at = now, .from = from, .to = to, .hover_viewport = from == rhino_style_state_hover ? list.interaction.hovered.viewport : 0U};
         list.settled = std::max(list.settled, end);
     });
 }
@@ -88,7 +86,7 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     const Rows& rows = *list.rows;
     const auto group = [&rows](std::uint32_t part) { return rows.parts[part].group; };
     const auto& current = list.interaction;
-    std::array groups{current.held().transform(group), current.hovered.transform(group), next.held().transform(group), next.hovered.transform(group)};
+    std::array groups{current.held().transform(group), current.hovered.part.transform(group), next.held().transform(group), next.hovered.part.transform(group)};
     std::ranges::sort(groups);
     const auto touched = std::ranges::subrange{groups.begin(), std::ranges::unique(groups).begin()} | std::views::join;
     const auto members = [&rows](std::uint32_t index) -> std::span<const std::uint32_t> { return rows.facts[index].members; };
@@ -422,13 +420,15 @@ auto keeps(const List& live, const Rows& next) -> bool {
     };
     const auto edit = live.editing.lock();
     const auto pressed = live.interaction.held();
+    const auto kept_part = [&](std::uint64_t id) { return shown.part_index(id).transform(part).value_or(false); };
     const bool same_columns = live.values.size() == next.values.size();
     const bool kept = !edit
-                      || (same_columns && std::ranges::all_of(edit->parts, part) && std::ranges::all_of(edit->components, component)
+                      || (same_columns && std::ranges::all_of(edit->parts, kept_part) && std::ranges::all_of(edit->components, component)
                           && std::ranges::equal(shown.components, next.components, {}, &rhino_component::id, &rhino_component::id));
     const bool captured = edit || pressed;
     constexpr auto admission = rhino_presence_flags_hidden | rhino_presence_flags_disabled;
-    return live.read_depth() == 0U && (!captured || (shown.presence & admission) == (next.presence & admission)) && kept && (!pressed || (edit && edit->parts.contains(*pressed)) || part(*pressed));
+    return live.read_depth() == 0U && (!captured || (shown.presence & admission) == (next.presence & admission)) && kept
+           && (!pressed || (edit && edit->parts.contains(shown.parts[*pressed].id)) || part(*pressed));
 }
 
 auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> List_snapshot {
@@ -509,7 +509,8 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void {
         const auto generation = list.defined;
         const auto state = lock_scene(list.state);
         const auto current = [&] { return state && list.current(generation) && list.registration.active() && state->lists.find(list.handle); };
-        const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<Event> {
+        const auto retire = [&](rhino_display_event_kind kind, Interaction::Target& target) -> std::optional<Event> {
+            const auto& [part, serial] = target;
             const auto review = [&] -> std::optional<Event> {
                 const auto view = viewport::viewport_of(serial);
                 const auto last = std::ranges::find(list.evaluations, serial, &Evaluation::viewport);
@@ -526,18 +527,18 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void {
                            && (row.shown.program.count == 0U ? row.shown.constant > 0.0 : shown());
                 };
                 const auto release = [&] -> std::optional<Event> {
-                    part.reset();
-                    serial = 0U;
+                    target = {};
                     list.measurements.clear();
-                    return last == list.evaluations.end() ? Event::in(kind, view) : Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id};
+                    return last == list.evaluations.end() ? Event::in(kind, view, std::nullopt)
+                                                          : Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id, .held = no_part};
                 };
                 return part && view && values::contain(false, eligible) ? std::nullopt : release();
             };
             return part || serial != 0U ? list.read(now, review) : std::nullopt;
         };
         auto& interaction = list.interaction;
-        const auto hover = retire(rhino_display_event_kind_hovered, interaction.hovered, interaction.hover_viewport);
-        const auto focus = retire(rhino_display_event_kind_focused, interaction.focused, interaction.focus_viewport);
+        const auto hover = retire(rhino_display_event_kind_hovered, interaction.hovered);
+        const auto focus = retire(rhino_display_event_kind_focused, interaction.focused);
         const auto due = [&](const std::optional<Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
             return event && !part && current() ? std::optional<const Event&>{*event} : std::nullopt;
         };
@@ -545,9 +546,9 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void {
         const auto notify = [&list](const Event& event) { widgets::notify(list, event); };
         return standing()
             .transform([&] {
-                notify({.kind = rhino_display_event_kind_adopted, .definition = generation});
-                std::ranges::for_each(due(hover, interaction.hovered), notify);
-                std::ranges::for_each(due(focus, interaction.focused), notify);
+                notify({.kind = rhino_display_event_kind_adopted, .held = interaction.hovered.part.value_or(no_part), .definition = generation});
+                std::ranges::for_each(due(hover, interaction.hovered.part), notify);
+                std::ranges::for_each(due(focus, interaction.focused.part), notify);
             })
             .and_then(standing)
             .transform([&] { return host_handles(*state, list.handle); })
@@ -565,13 +566,11 @@ namespace {
 auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     const Rows& rows = *next.rows;
     const Rows& prior = *list.rows;
-    auto edit = list.editing.lock();
     const auto mapped = [&](std::uint32_t part) { return rows.part_index(prior.parts[part].id); };
-    next.interaction.hovered = list.interaction.hovered.and_then(mapped);
-    next.interaction.focused = list.interaction.focused.and_then(mapped);
+    next.interaction.hovered.part = list.interaction.hovered.part.and_then(mapped);
+    next.interaction.focused.part = list.interaction.focused.part.and_then(mapped);
     next.interaction.pressed = next.interaction.pressed.and_then(
         [&](const Press& held) { return mapped(held.part).transform([&](std::uint32_t part) { return Press{.part = part, .faulted = held.faulted, .hold = held.hold}; }); });
-    auto parts = edit ? edit->parts | std::views::transform(mapped) | std::views::join | std::ranges::to<std::flat_multiset<std::uint32_t>>() : std::flat_multiset<std::uint32_t>{};
     const bool hidden = magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_hidden);
     auto departure = hidden ? std::nullopt : departure_of(list, rows, now);
     std::ranges::for_each(indices_of(rows.primitives), [&](std::uint32_t primitive) {
@@ -652,8 +651,6 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     list.evaluations.swap(entering);
     std::ranges::for_each(departure, [&](Departure& held) { list.departures.push_back(std::move(held)); });
     list.measurements.clear();
-    std::ranges::for_each(borrowed(edit.get()), [&](Active_edit& active) { active.parts.swap(parts); });
-    edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);
     notify_redefinition(list, now);

@@ -1,6 +1,6 @@
 """Surfaces another library forms at any place and pitch, such as a print, read as a design is."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 import ctypes
 from pathlib import Path
 from typing import Self
@@ -11,6 +11,7 @@ import msgspec
 import numpy
 
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.textures.materials.library import LampResponse
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import averaged, Window
 from rasm.textures.materials.programs import Raster, stepped, Tile
@@ -52,14 +53,20 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 image.surface_close.argtypes, image.surface_close.restype = (ctypes.c_void_p,), None
             except (OSError, AttributeError) as error:
                 return Error(Fault.of(Reason.UNREADABLE, path, error))
-            handle, reason = ctypes.c_void_p(), ctypes.create_string_buffer(1024)
-            if image.surface_open(bytes(folder), ctypes.byref(handle), reason, len(reason)):
-                return Error(Fault.of(Reason.FAILED, folder, reason.value.decode(errors="replace")))
-            opened = cls(folder=folder, listing=listing, image=image, handle=handle)
-            finalize(handle, image.surface_close, handle.value)
-            return Ok(opened)
+
+            def opened(_: None, /) -> Self:
+                finalize(handle, image.surface_close, handle.value)
+                return cls(folder=folder, listing=listing, image=image, handle=handle)
+
+            handle = ctypes.c_void_p()
+            return _called(folder, image.surface_open, bytes(folder), ctypes.byref(handle)).map(opened)
 
         return Listing.read((folder / "listing.json",)).bind(loaded)
+
+    @property
+    def lamp_response(self) -> LampResponse:
+        """Spectral response of this library's surfaces."""
+        return LampResponse(self.image.shading_lamp_response)
 
     def raster(self, tile: Tile, /, *, origin: tuple[float, float] = (0.0, 0.0)) -> Outcome[Raster]:
         """Lays the surface over the size and pitch of a tile, `origin` the point in meters under its first corner.
@@ -78,16 +85,26 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             ends = numpy.cumsum([channel.lanes for channel in properties.values()])[:-1]
 
             def formed(part: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-                values, reason = numpy.empty((part.height, part.width, lanes.size), numpy.float32), ctypes.create_string_buffer(1024)
+                values = numpy.empty((part.height, part.width, lanes.size), numpy.float32)
                 area = _Area(origin[0] + part.left * texel, origin[1] + part.top * texel, texel, part.width, part.height)
-                if self.image.surface_form(self.handle, ctypes.byref(area), lanes.ctypes.data, lanes.size, values.ctypes.data, reason, len(reason)):
-                    return Error(Fault.of(Reason.FAILED, self.folder, reason.value.decode(errors="replace")))
+                status = _called(self.folder, self.image.surface_form, self.handle, ctypes.byref(area), lanes.ctypes.data, lanes.size, values.ctypes.data)
+                if isinstance(status, Error):
+                    return status
                 yield 1.0
                 return Ok(dict(zip(properties, numpy.split(averaged(values, reduction), ends, axis=-1), strict=True)))
 
             return stepped(formed, window, reduction, rows=window.height)
 
         return Ok(Raster(listing=self.listing, shape=tile.shape, texel=texel, uv_map=tile.uv_map, repeats=tile.repeats, read=read))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _called(folder: Path, operation: Callable[[*tuple[object, ...]], int], /, *arguments: object) -> Outcome[None]:
+    """Runs a surface operation with a diagnostic buffer, turning a nonzero code into a fault."""
+    reason = ctypes.create_string_buffer(1024)
+    return Error(Fault.of(Reason.FAILED, folder, reason.value.decode(errors="replace"))) if operation(*arguments, reason, len(reason)) else Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

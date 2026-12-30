@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,6 +18,7 @@
 
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/world.h"
+#include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
@@ -27,11 +29,11 @@ namespace test::simulation {
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr auto frame_step = 1.0 / 60.0;
-inline constexpr simulation_fluid_parameters weighty{.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F}, .buoyancy = 1.0F, .sharpness = 1.0F};
+inline constexpr simulation_fluid_parameters weighty{.gravity = {.y = -9.81F}, .buoyancy = 1.0F, .sharpness = 1.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto summed(auto&& values) -> double { return std::ranges::fold_left(std::forward<decltype(values)>(values), 0.0, std::plus{}); }
+auto summed(std::ranges::input_range auto&& values) -> double { return std::ranges::fold_left(std::forward<decltype(values)>(values), 0.0, std::plus{}); }
 
 constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
 
@@ -41,10 +43,10 @@ constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { re
 
 struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
-    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held;
+    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held{};
 
     Library() {
-        const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        const scheduling_shaders shaders{.path = SIMULATION_SHADERS};
         NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
         const auto [status, error] = metal::answered(simulation_library_open, gpu.queue(), &shaders, 1UZ, &opening, std::out_ptr(held));
@@ -84,7 +86,7 @@ struct Library {
 
 struct World {
     std::reference_wrapper<const Library> library;
-    std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held;
+    std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held{};
 
     explicit World(const Library& owner, const simulation_clock& clock = {.frame = frame_step})
         : library{owner} {
@@ -93,7 +95,7 @@ struct World {
 
     template <typename Made, auto Destroy>
     auto create(auto open, auto&&... stated) const -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-        std::unique_ptr<Made, std::constant_wrapper<Destroy>> made;
+        std::unique_ptr<Made, std::constant_wrapper<Destroy>> made{};
         metal::done(open, held.get(), std::forward<decltype(stated)>(stated)..., std::out_ptr(made));
         return made;
     }
@@ -112,20 +114,24 @@ struct World {
         return out;
     }
 
-    auto stored(double time, auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+    auto at(double time, std::invocable<const simulation_frame&> auto read) const {
         reach(time);
         const auto shown = frame();
-        return library.get().read((__bridge id<MTLTexture>)read_at(read, solver, *shown, quantity).picture.texture);
+        return std::invoke(std::move(read), *shown);
+    }
+
+    auto stored(double time, auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+        return at(time, [&](const simulation_frame& shown) { return library.get().read((__bridge id<MTLTexture>)read_at(read, solver, shown, quantity).picture.texture); });
     }
 };
 
 // --- [FLUIDS]
 
 struct Setting {
-    simulation_clock clock{.frame = frame_step, .history = 0U};
+    simulation_clock clock{.frame = frame_step};
     simulation_domain domain{};
     simulation_resolution resolution{.cell = 0.02F, .refinement = 1U, .courant = 2.0F, .steps = 32U, .cycles = 6U, .solver = simulation_solver_automatic};
-    simulation_fluid_scene scene{.fluid = {.sharpness = 1.0F}, .air = {.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F}};
+    simulation_fluid_scene scene{.fluid = {.sharpness = 1.0F}, .air = {.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F}};
     std::vector<simulation_fluid_source> sources{};
     std::vector<simulation_body> bodies{};
 
@@ -151,13 +157,13 @@ struct Setting {
 
 struct Fluid {
     World world;
-    std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
+    std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held{};
 
     Fluid(const Library& library, const Setting& setting)
-        : world{library, setting.clock}, held{[&] {
-              const auto scene = setting.stated();
-              return world.create<simulation_fluid, simulation_fluid_destroy>(simulation_fluid_create, &setting.domain, &setting.resolution, &scene);
-          }()} {}
+        : world{library, setting.clock} {
+        const auto scene = setting.stated();
+        held = world.create<simulation_fluid, simulation_fluid_destroy>(simulation_fluid_create, &setting.domain, &setting.resolution, &scene);
+    }
 
     auto edit(const Setting& setting) const -> void {
         const auto scene = setting.stated();
@@ -199,7 +205,7 @@ inline auto plume(simulation_solver solver, bool blocked, std::uint32_t cells = 
     setting.resolution.solver = solver;
     setting.scene.fluid = weighty;
     setting.sources = {given(ball({.x = 0.32F, .y = 0.08F, .z = 0.32F}, 0.06F), {.temperature = 593.0F, .smoke = 1e-3F}, 50.0F, {0.0F, 100.0F})};
-    setting.bodies.assign(blocked ? 1U : 0U, simulation_body{.shape = ball({.x = 0.32F, .y = 0.4F, .z = 0.32F}, 0.09F), .velocity = {.x = 0.3F, .y = 0.0F, .z = 0.0F}});
+    setting.bodies.assign(blocked ? 1U : 0U, simulation_body{.shape = ball({.x = 0.32F, .y = 0.4F, .z = 0.32F}, 0.09F), .velocity = {.x = 0.3F}});
     return setting;
 }
 

@@ -117,7 +117,7 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
 
 auto Kernel_list::first() const -> std::optional<const Kernel&> { return data::outcomes::borrowed(first_); }
 
-Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, std::array<std::uint32_t, 3U> first, std::uint32_t width))
+Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, decltype(Kernel::run) run)
     : kernel{.name = name, .group = group, .run = run, .dispatch = grouped ? dispatch_groups : dispatch_rows, .next = std::exchange(emulation_kernels.first_, &kernel)} {}
 
 auto kernels_in(const std::filesystem::path& library) -> std::expected<std::shared_ptr<const Kernel_list>, std::string> {

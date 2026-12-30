@@ -31,6 +31,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "display_lists.h"
 #include "motions.hxx"
+#include "rhino/arguments.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
@@ -85,33 +86,29 @@ auto geometry_of(const ON_Geometry& source, std::type_identity<std::variant<std:
             return Geometry{std::shared_ptr<const Kind>{std::shared_ptr<ON_Object>{std::move(copy)}, &held}};
         });
     };
-    const Overloaded adopt_as{
-        [] -> std::expected<Geometry, values::Rhino_error> { return std::unexpected{values::Rhino_error::unsupported}; },
-        [&source, &own]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, values::Rhino_error> {
-            const auto typed = borrowed(Kind::Cast(&source));
-            return typed ? own(*typed) : self(rest...);
-        }
-    };
-    return adopt_as(std::type_identity<Class>{}...);
-}
-
-auto geometry_of(const ON_Geometry& source) -> std::expected<Geometry, values::Rhino_error> {
-    const auto beam = borrowed(ON_Extrusion::Cast(&source));
-    const auto converted = [&](const ON_Extrusion& extrusion) -> std::expected<Geometry, values::Rhino_error> {
+    const auto converted = [](const ON_Extrusion& extrusion) static -> std::expected<Geometry, values::Rhino_error> {
         std::unique_ptr<const ON_Brep> form{extrusion.BrepForm()};
         return require(form != nullptr, values::Rhino_error::declined).transform([&] { return Geometry{std::shared_ptr<const ON_Brep>{std::move(form)}}; });
     };
-    return beam ? converted(*beam) : geometry_of(source, std::type_identity<Geometry::variant>{});
+    return values::visit_object<ON_Extrusion, Class...>(source, Overloaded{converted, own});
+}
+
+template <rhino_display_pool Pool, typename Element>
+auto pool_of(const rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, Refusal> {
+    const rhino_span& span = list.pools[Pool];
+    return values::bounded_count<std::uint32_t>(span.count)
+        .and_then([&span](std::uint32_t count) { return values::elements_of(static_cast<const Element*>(span.data), count); })
+        .transform_error(refused_in(Pool));
 }
 
 auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal> {
-    return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
+    return pool_of<rhino_display_pool_geometries, const void*>(list).and_then([prior](std::span<const void* const> pointers) {
         return traverse(
             indices_of(pointers),
             [&](std::uint32_t index) {
                 const auto pointer = borrowed(static_cast<const ON_Geometry*>(pointers[index]));
                 const auto inherited = [&] { return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range}; };
-                return pointer ? geometry_of(*pointer) : inherited();
+                return pointer ? geometry_of(*pointer, std::type_identity<Geometry::variant>{}) : inherited();
             },
             refused_in(rhino_display_pool_geometries));
     });
@@ -222,7 +219,7 @@ auto check(const Rows& rows, const rhino_state_style& surface) -> std::expected<
 auto check(const Rows& rows, const rhino_style& style) -> std::expected<void, values::Rhino_error> {
     return all(check(rows, style.preview),
         within(rows.fonts.size(), style.font),
-        point_styles.decode(style.point_style),
+        point_style_of(style.point_style),
         values::flag_set_of(style.flags),
         require(!magic_enum::enum_flags_test(style.flags, rhino_style_flags_taper)
                     || (style.taper_position >= 0.0F && style.taper_position <= 1.0F && style.taper_thickness >= 0.0F && style.end_thickness >= 0.0F && std::isfinite(style.taper_thickness)
@@ -490,7 +487,7 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
 // --- [PREPARATION]
 
 auto retain_drawing(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, rhino_handle drawing, bool bitmap) -> std::expected<void, values::Rhino_error> {
-    const auto accept = [bitmap](const viewport::Drawing& held) { return require(!bitmap || held.bitmap(), values::Rhino_error::mismatched); };
+    const auto accept = [bitmap](const viewport::Drawing& held) { return require(!bitmap || data::outcomes::alternative<viewport::Bitmap>(held), values::Rhino_error::mismatched); };
     const auto held = rows.drawing(drawing);
     return held ? accept(*held) : drawings.find(drawing).and_then([&](const std::shared_ptr<viewport::Drawing>& found) {
         return accept(*found).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(drawing), found); });
@@ -545,13 +542,7 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
 
 auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhino_error> {
     const auto make = [&raw](const auto& shape, const void* held = nullptr) -> std::expected<Primitive, values::Rhino_error> {
-        return Primitive{
-            .hatch_pitch = raw.hatch_pitch,
-            .hatch_angle = raw.hatch_angle,
-            .fill = raw.fill,
-            .shape = shape,
-            .resource = held != nullptr ? std::shared_ptr<const void>{CFRetain(held), &CFRelease} : nullptr
-        };
+        return Primitive{.hatch_pitch = raw.hatch_pitch, .hatch_angle = raw.hatch_angle, .fill = raw.fill, .shape = shape, .resource = (__bridge id)held};
     };
     const auto& data = raw.data;
     return values::visit_enumerator(raw.kind,
@@ -582,10 +573,7 @@ constexpr Overloaded decode_pool{
 
 template <rhino_display_pool Pool, auto Column, typename Element = std::ranges::range_value_t<decltype(std::declval<const Rows&>().*Column)>>
 constexpr Pool_column column{
-    .copy =
-        [](const rhino_display_list& list, Rows& rows) static {
-            return pool_of<Pool, Element>(list).transform_error(refused_in(Pool)).and_then(decode_pool).transform([&rows](auto values) { rows.*Column = std::move(values); });
-        },
+    .copy = [](const rhino_display_list& list, Rows& rows) static { return pool_of<Pool, Element>(list).and_then(decode_pool).transform([&rows](auto values) { rows.*Column = std::move(values); }); },
     .prepare = prepare<Pool, Column>
 };
 
@@ -663,50 +651,35 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
         .transform([](const ON_Font& face) static { return Font{.face = face}; });
 }
 
-auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal> {
+auto decode_text(Rows& rows, const rhino_display_list& list) -> std::expected<void, Refusal> {
     return pool_of<rhino_display_pool_fonts, rhino_font>(list)
-        .transform_error(refused_in(rhino_display_pool_fonts))
-        .and_then([&rows, &list](std::span<const rhino_font> fonts) {
+        .and_then([&](std::span<const rhino_font> fonts) {
             return pool_of<rhino_display_pool_characters, std::uint16_t>(list)
-                .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
-                .transform_error(refused_in(rhino_display_pool_characters))
-                .and_then([&rows, fonts](decltype(Rows::strings) strings) {
+                .and_then([&](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)).transform_error(refused_in(rhino_display_pool_characters)); })
+                .and_then([&](decltype(Rows::strings) strings) {
                     rows.strings = std::move(strings);
                     return traverse(fonts, [&rows](const rhino_font& font) { return font_of(rows, font); }, refused_in(rhino_display_pool_fonts));
                 });
         })
-        .transform([&rows](std::vector<Font> resolved) {
-            rows.fonts = std::move(resolved);
-            return std::move(rows);
-        });
-}
-
-auto copy_pools(const rhino_display_list& list) -> std::expected<Rows, Refusal> {
-    Rows rows{};
-    rows.scale = list.scale;
-    rows.singular = list.singular;
-    rows.plural = list.plural;
-    rows.frame = list.frame;
-    rows.presence = list.presence;
-    rows.alternate = list.alternate;
-    return each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&rows] { return std::move(rows); });
+        .transform([&rows](std::vector<Font> resolved) { rows.fonts = std::move(resolved); });
 }
 
 }
 
 auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
-    return copy_pools(list)
-        .and_then([&list, prior](Rows rows) {
-            return geometries_of(list, prior ? std::span<const Geometry>{prior->geometries} : std::span<const Geometry>{}).transform([&rows](std::vector<Geometry> geometries) {
-                rows.geometries = std::move(geometries);
-                return std::move(rows);
-            });
+    Rows rows{.scale = list.scale, .singular = list.singular, .plural = list.plural, .frame = list.frame, .presence = list.presence, .alternate = list.alternate};
+    return each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); })
+        .and_then([&] { return geometries_of(list, prior ? std::span<const Geometry>{prior->geometries} : std::span<const Geometry>{}); })
+        .and_then([&](std::vector<Geometry> geometries) {
+            rows.geometries = std::move(geometries);
+            return decode_text(rows, list);
         })
-        .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
-        .and_then([&drawings](Rows rows) {
+        .and_then([&] { return check(rows); })
+        .and_then([&] {
             rows.style_spans.reserve(rows.styles.size());
-            return check(rows).and_then([&] { return each(columns, [&](const Pool_column& pool) { return pool.prepare(rows, drawings); }); }).transform([&] { return std::move(rows); });
-        });
+            return each(columns, [&](const Pool_column& pool) { return pool.prepare(rows, drawings); });
+        })
+        .transform([&] { return std::move(rows); });
 }
 
 // --- [READS]
@@ -782,11 +755,16 @@ auto reads_of(const Rows& rows, std::span<const Part_reads> parts, std::span<con
 
 // --- [REFRESHES]
 
-auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_reads> parts, std::span<const Program_reads> primitives, std::vector<std::uint32_t> order) -> Rows {
-    const auto every = indices_of(rows.parts) | std::ranges::to<std::vector>();
+auto prepare_refreshes(Rows& rows, const Programs& programs, std::span<const Part_reads> parts, std::span<const Program_reads> primitives, std::vector<std::uint32_t> order) -> void {
+    rows.defined = {.frames = std::move(order), .presences = indices_of(rows.parts) | std::ranges::to<std::vector>()};
+    const auto& every = rows.defined.presences;
     std::vector<bool> moving(parts.size());
     const auto follows = [&moving](const Program_reads& reads) { return reads.measures || std::ranges::any_of(reads.parts, [&moving](std::uint32_t source) -> bool { return moving[source]; }); };
-    std::ranges::for_each(order, [&](std::uint32_t part) { moving[part] = follows(parts[part].frame); });
+    std::ranges::for_each(rows.defined.frames, [&](std::uint32_t part) {
+        const Program_reads& frame = parts[part].frame;
+        moving[part] = follows(frame);
+        rows.facts[part].pinned = frame.pins || std::ranges::any_of(frame.parts, [&rows](std::uint32_t source) { return rows.facts[source].pinned; });
+    });
     const auto turns = [&](std::uint32_t part) { return moving[part] || rows.parts[part].frame_kind == rhino_frame_kind_facing || rows.parts[part].frame_kind == rhino_frame_kind_sized; };
     const auto reframes = [&](std::uint32_t part) { return turns(part) || programs.measured.contains(part); };
     const auto fades = [&rows](std::uint32_t part) {
@@ -795,13 +773,12 @@ auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_re
     const auto nears = [&rows](std::uint32_t part) { return std::ranges::contains(themes_of(rows, rows.parts[part]), rhino_reveal_near, &rhino_style::reveal); };
     const auto crowds = [&rows](std::uint32_t part) { return rows.parts[rows.parts[part].group].rank != 0U; };
     const bool crowding = std::ranges::any_of(every, [&](std::uint32_t part) { return rows.parts[part].rank != 0U && parts[part].presence.sights; });
-    rows.valued = {.frames = order | where([&](std::uint32_t part) { return reframes(part) || rows.parts[part].motions.count != 0U || parts[part].frame.varies; }), .presences = every};
-    rows.viewed = {
-        .frames = order | where(reframes), .presences = every | where([&](std::uint32_t part) { return turns(part) || fades(part) || nears(part) || crowds(part) || follows(parts[part].presence); })
-    };
+    rows.valued = {.frames = rows.defined.frames | where([&](std::uint32_t part) { return reframes(part) || rows.parts[part].motions.count != 0U || parts[part].frame.varies; }), .presences = every};
+    rows.viewed = {.frames = rows.defined.frames | where(reframes), .presences = every | where([&](std::uint32_t part) {
+                       return turns(part) || fades(part) || nears(part) || crowds(part) || follows(parts[part].presence);
+                   })};
     rows.sighting = {.presences = every | where([&](std::uint32_t part) { return parts[part].presence.sights || (crowding && crowds(part)); })};
     rows.ranked = every | where([&rows](std::uint32_t part) { return rows.parts[part].rank != 0U; });
-    rows.defined = {.frames = std::move(order), .presences = every};
     rows.rulers.clear();
     rows.pictures.clear();
     rows.referencing = false;
@@ -822,7 +799,6 @@ auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_re
         rows.tracks_pointer = rows.tracks_pointer || is_shape<rhino_field, rhino_inset>(primitive) || (ruler && (ruler->reach > 0.0 || ruler->major_reach > 0.0 || ruler->minor_reach > 0.0));
     });
     rows.nearby = rows.tracks_pointer ? std::vector<std::uint32_t>{} : every | where(nears);
-    return rows;
 }
 
 // --- [FACTS]
@@ -989,7 +965,7 @@ auto facts_of(const Rows& rows, const Programs& programs, std::uint32_t index, s
 
 // --- [PREPARATION]
 
-auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
+auto own_primitives(Rows& rows) -> std::expected<void, Refusal> {
     const auto unowned = static_cast<std::uint32_t>(rows.parts.size());
     rows.owners.assign(rows.primitives.size(), unowned);
     return each(indices_of(rows.parts), [&](std::uint32_t part) {
@@ -1000,12 +976,11 @@ auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     }).and_then([&] {
         const auto missing = std::ranges::find(rows.owners, unowned);
         return require(missing == rows.owners.end(), values::Rhino_error::invalid)
-            .transform_error(refused_in(rhino_display_pool_primitives, static_cast<std::uint32_t>(missing - rows.owners.begin())))
-            .transform([&] { return std::move(rows); });
+            .transform_error(refused_in(rhino_display_pool_primitives, static_cast<std::uint32_t>(missing - rows.owners.begin())));
     });
 }
 
-auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Refusal> {
+auto order_parts(Rows& rows, const Programs& programs) -> std::expected<void, Refusal> {
     const auto parts = rows.parts | std::views::transform(std::bind_front(part_reads, std::cref(rows), std::cref(programs))) | std::ranges::to<std::vector>();
     const auto primitives = rows.primitives | std::views::transform([&](const Primitive& primitive) { return reads_in(rows, programs, primitive); }) | std::ranges::to<std::vector>();
     const auto sighting = std::ranges::find_if(parts, [](const Part_reads& part) static { return part.frame.sights; });
@@ -1025,18 +1000,16 @@ auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Ref
                 menu = menu_backdrop(row) ? std::optional{part} : magic_enum::enum_flags_test(row.flags, rhino_part_flags_menu) ? menu : std::nullopt;
                 rows.facts[part].menu = menu;
             });
-            std::ranges::for_each(order, [&](std::uint32_t part) {
-                const Program_reads& frame = parts[part].frame;
-                rows.facts[part].pinned = frame.pins || std::ranges::any_of(frame.parts, [&rows](std::uint32_t source) { return rows.facts[source].pinned; });
-            });
-            return with_refreshes(std::move(rows), programs, parts, primitives, std::move(order));
+            prepare_refreshes(rows, programs, parts, primitives, std::move(order));
         });
 }
 
 }
 
 auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal> {
-    return own_primitives(std::move(rows)).and_then([](Rows owned) { return measure_programs(owned).and_then([&](const Programs& programs) { return order_parts(std::move(owned), programs); }); });
+    return own_primitives(rows).and_then([&] { return measure_programs(rows); }).and_then([&](const Programs& programs) { return order_parts(rows, programs); }).transform([&] {
+        return std::move(rows);
+    });
 }
 
 }

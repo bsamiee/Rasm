@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 import ctypes
 from dataclasses import dataclass, field
 from pathlib import Path
+import sys
 from typing import override, Self
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
@@ -17,7 +18,7 @@ import rasm.bindings.listing
 from rasm.bindings.metal import Pixels, Queue, Texture
 from rasm.bindings.values import Records
 from rasm.records.faults import keyed, Outcome
-from rasm.textures.materials.listing import Listing, SHIPPED
+from rasm.textures.materials.listing import Listing, Plane, SHIPPED
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -27,22 +28,32 @@ class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False,
 
     @override
     def failure(self, error: object, /) -> Mapping[str, object]:
-        """Reads and releases the error of an edit, a design or a call that forms it."""
-        try:
-            held = self.read("material_error_read", error)
-            cases = self.records.listing.interface.cases["material_refusal"]
-            refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
-            limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
-            return {
-                "message": held.message.decode(),
-                "control": held.place.decode() or None,
-                "row": held.row - 1 if held.row else None,
-                "refusal": refusal,
-                "value": held.value if refusal in {"outside", "approved"} else None,
-                **limits,
-            }
-        finally:
-            self.functions["material_error_destroy"](error)
+        """Reads the error of an edit, a design or a call that forms it."""
+        held = self.read("material_error_read", error)
+        cases = self.records.listing.interface.cases["material_refusal"]
+        refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
+        limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
+        return {
+            "message": held.message.decode(),
+            "control": held.place.decode() or None,
+            "row": held.row - 1 if held.row else None,
+            "refusal": refusal,
+            "value": held.value if refusal in {"outside", "approved"} else None,
+            **limits,
+        }
+
+
+class LampResponse(msgspec.Struct, frozen=True, eq=False):
+    """Native operation that computes fluorescence gains and a spectral color matrix for a lamp."""
+
+    function: Callable[[float, int, object, object, object], None]
+
+    def __call__(self, temperature: float, bodies: Plane, /) -> tuple[Plane, Plane]:
+        """Computes gains for rows of RGB, yield, center and width, and the 7 by 3 spectral matrix at `temperature` in kelvin."""
+        packed = numpy.ascontiguousarray(bodies, numpy.float32).reshape(-1, 6)
+        gains, colors = numpy.empty((len(packed), 3), numpy.float32), numpy.empty((7, 3), numpy.float32)
+        self.function(temperature, len(packed), *(plane.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) for plane in (packed, gains, colors)))
+        return gains.reshape((*bodies.shape[:-1], 3)), colors
 
 
 class _Memory(msgspec.Struct, frozen=True, eq=False):
@@ -97,9 +108,15 @@ class MaterialLibrary:
         def loaded(listing: Listing, /) -> Outcome[Self]:
             cases = {**listing.interface.cases, "material_property": {name: channel.property for name, channel in listing.channels.items()}}
             records = Records(listing=rasm.bindings.listing.Listing(interface=msgspec.structs.replace(listing.interface, cases=cases)))
-            shared: Outcome[Queue | None] = Ok(None) if not sources else Queue.shared() if queue is None else Ok(queue)
-            device = shared.map(lambda held: _Memory(records) if held is None else held)
-            native = _Library.open(shared.default_value(None), path=path, records=records, shaders=sources, archives=archives, kept=kept)
+            device: Outcome[Queue | _Memory]
+            if sources and sys.platform == "darwin":
+                shared = Queue.shared() if queue is None else Ok(queue)
+                device = shared
+                queue_used = shared.default_value(None)
+            else:
+                device = Ok(_Memory(records))
+                queue_used = None
+            native = _Library.open(queue_used, path=path, records=records, shaders=sources, archives=archives, kept=kept)
             return native.map(lambda native: cls(listing=listing, native=native, device=device))
 
         return Listing.read(file.with_suffix(".json") for file in sources or (beside,)).bind(loaded)
@@ -127,7 +144,12 @@ class MaterialLibrary:
         known = self._domains.get(owner)
         return keyed((name, self.uploaded(plane)) for name, plane in planes.items()).map(lambda made: self._domains.setdefault(owner, made)) if known is None else Ok(known)
 
+    @property
+    def lamp_response(self) -> LampResponse:
+        """Spectral response of this library's materials."""
+        return LampResponse(self.native.functions["material_lamp_response"])
+
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MaterialLibrary"]
+__all__ = ["LampResponse", "MaterialLibrary"]

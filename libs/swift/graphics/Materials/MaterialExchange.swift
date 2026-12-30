@@ -267,7 +267,7 @@ extension MaterialBake {
         try await bands(over: rows.isEmpty ? 0..<0 : 0..<domain.height, progress: progress) { lines async throws(RenderingError) in
             let texture = try texture(of: lines, rows: rows.count)
             try await write(Window(rows: texture, rowMask: mask, first: .init(x: 0, y: UInt32(lines.lowerBound))))
-            let planes = rows.indices.map(texture.texels(slice:))
+            let planes = rows.indices.map { slice in texture.rgba32FloatTexels(slice: slice) }
             let parts = await (0..<(lines.count * width)).chunks(ofCount: step * width).concurrentMap { texels in
                 read(
                     texels.map { texel in
@@ -283,8 +283,6 @@ extension MaterialBake {
     }
 }
 
-extension SIMD3<Float> { init(_ packed: packed_float3) { self.init(packed.x, packed.y, packed.z) } }
-
 extension MaterialLibrary {
     @concurrent public func domain(
         over mesh: MaterialScene.Mesh, texels: SIMD2<Int>, padding: Int = 8, tile: SIMD2<Float> = .zero, slot: UInt32 = .max
@@ -294,7 +292,7 @@ extension MaterialLibrary {
         defer { withExtendedLifetime((self, mesh, arena)) {} }
         let body = unsafe mesh.record(in: arena)
         let raster = mesh_raster(slot: slot, corner: tile, width: UInt32(clamping: texels.x), height: UInt32(clamping: texels.y), reach: UInt32(clamping: padding))
-        let atlas = try unsafe runtime.made { atlas, error in unsafe runtime.atlas_create(handle, arena.stored(body).unsafelyUnwrapped, arena.stored(raster).unsafelyUnwrapped, atlas, error) }
+        let atlas = try unsafe runtime.made { atlas, error in unsafe runtime.atlas_create(handle, arena.value(body), arena.value(raster), atlas, error) }
         defer { unsafe runtime.atlas_destroy(atlas) }
         let laid = unsafe runtime.atlas_domain_read(atlas)
         return unsafe MaterialProgram.Domain(

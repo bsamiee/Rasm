@@ -141,7 +141,7 @@ extension MaterialSurface: Equatable {
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
         unsafe (rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain) = (light.panorama, light.radiance, light.backdrop, light.turn, light.gain)
         unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
-        return unsafe arena.stored(rig)
+        return unsafe arena.value(rig)
     }
 
     public convenience init(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
@@ -282,7 +282,7 @@ extension MaterialSurface: Equatable {
         public init(_ surface: MaterialSurface, as form: Form) { self.init([surface], as: form) }
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
-            let depth = unsafe arena.stored(self.depth)
+            let depth = unsafe arena.value(self.depth)
             let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
                 try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, depth: depth, texels: surfaceTexels, arena: arena)
             }
@@ -299,7 +299,7 @@ extension MaterialSurface: Equatable {
                 unsafe shape.positions = try library.unretained(positions)
             case .mesh(let mesh):
                 unsafe shape.form = .mesh
-                unsafe shape.mesh = arena.stored(mesh.record(in: arena))
+                unsafe shape.mesh = arena.value(mesh.record(in: arena))
             case .strands(let strands):
                 unsafe shape.form = .strands
                 unsafe shape.points = arena.buffer(strands.points)

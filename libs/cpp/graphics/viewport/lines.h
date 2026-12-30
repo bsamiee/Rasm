@@ -139,7 +139,7 @@ typedef struct SUBJECT(form) viewport_drawing {
 } viewport_drawing;
 
 typedef struct viewport_mesh {
-    const packed_float3* positions;
+    const packed_float3* _Nullable positions MEANING("One place per vertex, null for an empty mesh");
     const uint32_t* _Nullable triangles MEANING("Three vertices for each triangle");
     const uint32_t* _Nullable lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
     const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner, or at each vertex. Null for flat faces");
@@ -238,7 +238,7 @@ typedef struct viewport_line_sample {
 MEANING("Finds the edges of a mesh, each with the first two triangles beside it, those that can draw a line before the others and both in the order of their vertices. Vertices at one place count as "
         "one, so a seam of normals is no free edge, and a triangle that closes to a line, as at a pole, parts no two faces. Takes room for three edges for each triangle and one for each line")
 viewport_edge_counts viewport_edges_write(const viewport_mesh* mesh,
-    viewport_edge* edges,
+    viewport_edge* _Nullable edges MEANING("Null for a mesh with no triangles or lines"),
     uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
     uint32_t* _Nullable marks MEANING("One number for each edge, 1 where a line runs along it"));
 #endif

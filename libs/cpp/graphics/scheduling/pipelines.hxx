@@ -1,12 +1,11 @@
 #pragma once
 
-#include <Metal/Metal.h>
-#include <objc/objc.h>
+#import <Metal/Metal.h>
+#import <objc/objc.h>
 
 #include <array>
 #include <bitset>
 #include <chrono>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -64,11 +63,7 @@ public:
         return required<id<MTLComputePipelineState>>(compute, "a draw has no compute pipeline", Cause::invalid);
     }
 
-    auto raster() const [[clang::lifetimebound]] -> std::optional<const Raster_state&> {
-        return state_.visit<std::optional<const Raster_state&>>(data::outcomes::Overloaded{
-            [](const Raster_state& state [[clang::lifetimebound]]) static -> const Raster_state& { return state; }, [](id<MTLComputePipelineState>) static { return std::nullopt; }
-        });
-    }
+    auto raster() const [[clang::lifetimebound]] -> std::optional<const Raster_state&> { return data::outcomes::alternative<Raster_state>(state_); }
 
     auto built() const -> Built;
 
@@ -91,8 +86,7 @@ public:
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto begin(std::span<const Kernel> kernels) -> void;
-    auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
-    auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
+    auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}, bool preparing = false) -> std::expected<void, Failure>;
     auto save() -> void;
 
 private:
@@ -108,7 +102,6 @@ private:
     auto holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure>;
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
-    auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
     auto describe_earlier(const Kernel& kernel, const Raster& raster) const -> std::expected<MTLRenderPipelineDescriptor*, Failure>;
     auto describe_raster(const Kernel& kernel, const Raster& raster, MTL4FunctionDescriptor* fragment, MTL4StaticLinkingDescriptor* _Nullable linking) const
         -> std::expected<MTL4PipelineDescriptor*, Failure>;

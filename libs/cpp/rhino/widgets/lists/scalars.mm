@@ -119,12 +119,10 @@ auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, c
 auto active_in(const Reader& reader, std::uint32_t part, rhino_style_state state) noexcept [[clang::nonallocating]] -> bool {
     const auto& evaluation = reader.evaluation();
     const auto& interaction = reader.list().interaction;
-    const bool focus = state == rhino_style_state_focused;
-    const auto viewport = focus ? interaction.focus_viewport : interaction.hover_viewport;
-    const auto target = focus ? interaction.focused : interaction.hovered;
+    const auto& target = state == rhino_style_state_focused ? interaction.focused : interaction.hovered;
     const auto group = reader.rows().parts[part].group;
-    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && (viewport == 0U || viewport == evaluation.viewport)
-           && (target == group || in_group(reader.rows(), group, target));
+    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && target.visible_in(evaluation.viewport)
+           && (target.part == group || in_group(reader.rows(), group, target.part));
 }
 
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
@@ -314,6 +312,8 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
             };
             rows.stack = std::max(rows.stack, measurement.deepest);
             rows.tracks_pointer = rows.tracks_pointer || measurement.observation.pointer;
+            const auto shared = program.count > 1U && !measurement.observation.per_reader ? std::optional{key} : std::nullopt;
+            rows.programs.insert(shared.begin(), shared.end());
         };
         return require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
             .transform_error(reason)
@@ -323,17 +323,12 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
             });
     }).transform([&] {
         const auto operations_of = [&rows](std::uint64_t key) { return slice(rows.operations, std::bit_cast<rhino_range>(key)); };
-        const auto shared = [&operations_of](std::uint64_t key) {
-            const auto operations = operations_of(key);
-            return operations.size() > 1U && std::ranges::none_of(operations, [](const rhino_operation& operation) static { return step_of(operation).observation.per_reader; });
-        };
         const auto reading = [&](rhino_operation_kind kind) {
             return programs.reads | std::views::keys | std::views::transform(operations_of) | std::views::join | std::views::filter([kind](const rhino_operation& operation) {
                 return operation.kind == kind;
             });
         };
         const auto parts = [&reading](rhino_operation_kind kind) { return reading(kind) | std::views::transform(&rhino_operation::component) | std::ranges::to<std::flat_set<std::uint32_t>>(); };
-        std::ranges::for_each(programs.reads | std::views::keys | std::views::filter(shared), [&rows](std::uint64_t key) { rows.programs.insert(key); });
         programs.measured = parts(rhino_operation_kind_point_at);
         rows.sighted = parts(rhino_operation_kind_seen).extract();
         rows.places = reading(rhino_operation_kind_taken)
