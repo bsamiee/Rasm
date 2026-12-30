@@ -56,7 +56,7 @@ const UvTool = Schema.Struct({
     conflicts: Schema.optionalKey(Schema.Unknown),
     index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
 });
-const Producer = Schema.Struct({ ...Struct.Record(['projects', 'platforms'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) });
+const Producer = Schema.Struct({ ...Struct.Record(['projects', 'platforms', 'archives'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) });
 const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Producer.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Struct(Struct.Record(['sdist', 'wheel'] as const, Schema.optionalKey(Hooked))).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });

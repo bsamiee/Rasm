@@ -1,6 +1,5 @@
 using Taraz.CSharp;
 using Taraz.CSharp.Projections;
-using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Projections;
@@ -8,9 +7,6 @@ namespace Taraz.Tests.CSharp.Projections;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EncodedHandoffTests : CSharpRuleTest<IntermediateValueRule> {
-    private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
-    private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
-
     [Fact]
     public Task OnlyLosslessBytesThatReachTheDecoderConstituteARasterHandoff()
         => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
@@ -114,7 +110,6 @@ public sealed class EncodedHandoffTests : CSharpRuleTest<IntermediateValueRule> 
                 }
             }
             """,
-            TestState = { AdditionalFiles = { s_roles, s_rhinoRoles } },
             ExpectedDiagnostics = {
                 Diagnostic("TNET0209").WithLocation(0).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
                 Diagnostic("TNET0209").WithLocation(1).WithArguments("SKBitmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
@@ -154,6 +149,5 @@ public sealed class EncodedHandoffTests : CSharpRuleTest<IntermediateValueRule> 
             }
         }
         """,
-            TestState = { AdditionalFiles = { s_roles } },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

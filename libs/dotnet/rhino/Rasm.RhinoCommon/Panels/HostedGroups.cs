@@ -15,9 +15,6 @@ namespace Rasm.RhinoCommon.Panels;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostedGroups {
-    private static readonly (Assembly Assembly, string Name) s_presets = (typeof(HostedGroups).Assembly, "presets");
-    private static readonly (Assembly Assembly, string Name) s_options = (typeof(HostedGroups).Assembly, "options");
-
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> actions)
             => scope => Mount(scope, groups, clock, state(scope), actions);
@@ -30,23 +27,24 @@ public static class HostedGroups {
         where TState : notnull
         => new() { Identity = typeof(TState), Presentation = presentation, Children = [groups.In(clock, _ => settings.State)] };
 
-    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> History<TState>(HistoryBinding history) where TState : notnull
+    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> History<TState>(HistoryBinding history, Option<(Assembly Assembly, string Name)> resource = default) where TState : notnull
         => _ => IO.pure(Seq<Command<TState>>(
-            Row.Run<TState>(nameof(HistoryBinding.Undo), _ => history.Undo.Map(unit)) with { Resource = s_options },
-            Row.Run<TState>(nameof(HistoryBinding.Redo), _ => history.Redo.Map(unit)) with { Resource = s_options },
-            Row.Run<TState>(nameof(HistoryBinding.Clear), _ => history.Clear) with { Resource = s_options }));
+            Row.Run<TState>(nameof(HistoryBinding.Undo), _ => history.Undo.Map(unit)) with { Resource = resource },
+            Row.Run<TState>(nameof(HistoryBinding.Redo), _ => history.Redo.Map(unit)) with { Resource = resource },
+            Row.Run<TState>(nameof(HistoryBinding.Clear), _ => history.Clear) with { Resource = resource }));
 
-    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, Func<TState, T, bool> shown, Func<TState, T, Fin<TState>> apply)
+    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, Func<TState, T, bool> shown, Func<TState, T, Fin<TState>> apply,
+        Option<(Assembly Assembly, string Name)> resource = default)
         where TState : notnull where T : notnull {
         return refresh =>
             from first in presets.Read
             from listed in atomIO(first)
             from followed in HostEvent.Of(presets.Changed).Signal(perTurn: true).Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)).Map(unit) >> refresh)
             select Seq<Command<TState>>(
-                Row.Change("Back", Stepped(listed, -1)) with { Resource = s_presets },
-                Row.Change("Next", Stepped(listed, 1)) with { Resource = s_presets },
+                Row.Change("Back", Stepped(listed, -1)) with { Resource = resource },
+                Row.Change("Next", Stepped(listed, 1)) with { Resource = resource },
                 Row.Choose<TState, PresetEntry<T>>("Presets", _ => listed.Value, Applied) with {
-                    Resource = s_presets,
+                    Resource = resource,
                     Face = static (_, preset) => new Item<PresetEntry<T>>(preset.Name),
                     Identity = Some(static Key (PresetEntry<T> preset) => Item.KeyOf(preset.Id)),
                 });

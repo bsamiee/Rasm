@@ -26,4 +26,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Localization">
+        <EmbeddedResource Include="Localization.*.xml" WithCulture="false" />
+    </ItemGroup>
 </Project>

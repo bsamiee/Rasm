@@ -136,7 +136,7 @@ const plugin = Plugin({
                     const nativeAssets = runtimeProjects.flatMap(Struct.get('nativeAssets'));
                     const nativeInputs = nativeAssets.length > 0 ? produced(['**/bindings/*.digest', ...nativeAssets.flatMap(({ file }) => [literal(file), literal(`${file}.digest`)])]) : [];
                     const content = node.nativeContent.map((folder) => ({ target: buildName, projects: [posix.basename(folder)], configuration: posix.basename(posix.dirname(folder)) }));
-                    const archives = platform === 'darwin' && node.nativeRuntimes.includes('darwin') ? Array.dedupe(node.implicit.map(Struct.get('name'))) : [];
+                    const archives = Array.dedupe(node.nativeAssets.filter(({ archive }) => archive !== '').map(Struct.get('project')));
                     const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
                     const compiles = compiled.reachable([node], 'outgoing', true);
                     const compileInputs = [
@@ -150,7 +150,7 @@ const plugin = Plugin({
                                 .flatMap((output) => [literal(output), `${literal(output)}/**`]),
                         ]),
                     ];
-                    const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
+                    const compileFiles = node.inputs;
                     const assembles = node.implicit.some(Struct.get('copied')) || runtimeProjects.length > 1;
                     const isConfigured = ({ configuration }: (typeof node.implicit)[number]) => configuration !== '';
                     const nativeBuilds = (projects: typeof closure) => {
@@ -160,7 +160,7 @@ const plugin = Plugin({
                     const natives = assembles && (node.platforms.length === 0 || node.platforms.some((system) => system === platform)) ? nativeBuilds(runtimeProjects) : [];
                     const unconfigured = [...linked.map(({ target }) => target.name), ...node.implicit.filter(Predicate.not(isConfigured)).map(Struct.get('name'))];
                     const prerequisites = [...(content.length > 0 || node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives];
-                    const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
+                    const build = node.publishable ? (key?: string) => ['-t:Publish', '-p:_IsPublishing=true', ...(key === 'release' ? ['-p:PackAllNativeRuntimes=true'] : [])] : () => ['-t:Build'];
                     const hosted = node.testHost !== null;
                     const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && 'headless' in node.configurations;
                     const containers = node.packages.includes('Testcontainers');
@@ -193,15 +193,15 @@ const plugin = Plugin({
                     ];
                     const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', input))];
                     type Configuration = typeof node.evaluated;
-                    const configure = (settings: (configuration: Configuration) => object) => ({ options: settings(node.evaluated), configurations: Record.map(node.configurations, settings) });
+                    const configure = (settings: (configuration: Configuration, key?: string) => object) => ({ options: settings(node.evaluated), configurations: Record.map(node.configurations, settings) });
                     const solutionsByConfiguration = Record.fromIterableWith(Array.dedupe([node.evaluated.configuration, ...Record.values(node.configurations).map(Struct.get('configuration'))]), (configuration) => {
                         const key = configuration.toLowerCase();
                         return [configuration, Record.fromIterableWith(closure, (each) => [each.file, { configuration: (each.configurations[key] ?? each.evaluated).configuration, platform: each.platform }] as const)] as const;
                     });
-                    const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, flags: readonly string[], outputs: (configuration: Configuration) => readonly string[]): TargetConfiguration => ({
+                    const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, flags: (key?: string) => readonly string[], outputs: (configuration: Configuration) => readonly string[]): TargetConfiguration => ({
                         executor: context.executor('build'),
                         weight: buildWeight,
-                        ...configure((settings) => ({ project: node.file, buildProjectReferences: false, solution: solutionsByConfiguration[settings.configuration], command: ['msbuild', ...flags, `-p:Configuration=${settings.configuration}`], outputs: outputs(settings) })),
+                        ...configure((settings, key) => ({ project: node.file, buildProjectReferences: false, solution: solutionsByConfiguration[settings.configuration], command: ['msbuild', ...flags(key), `-p:Configuration=${settings.configuration}`], outputs: outputs(settings) })),
                         cache: true,
                         inputs: [...hashed, ...program],
                     });
@@ -315,7 +315,7 @@ const plugin = Plugin({
                                         target: {
                                             ...compile(
                                                 [...assembleInputs('default', '{projectRoot}/README.md'), ...produced(node.nativeContent.map((folder) => posix.join(literal(folder), '**/*'))), ...(archives.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])],
-                                                ['-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true'],
+                                                (key?: string) => ['-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', ...(key === 'release' ? ['-p:PackAllNativeRuntimes=true'] : [])],
                                                 ({ packed }) => [posix.join(escapeGlob(packed || node.root), '*.nupkg')],
                                             ),
                                             dependsOn: [buildName, ...nativeBuilds([node]), ...content, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],

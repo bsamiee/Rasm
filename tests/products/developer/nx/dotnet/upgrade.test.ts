@@ -1,16 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Number, Record, String, Struct } from 'effect';
 import { describe, expect } from 'vitest';
+import { MSBUILD_ANALYZER } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const CATALOG = 'Directory.Packages.props';
 const ROLLBACK = 'workloads.json';
-const ANALYZER = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
 
 const PINS: Record.ReadonlyRecord<string, { readonly requirement: string; readonly currentVersion: string; readonly listed: readonly string[]; readonly expectedVersion: string }> = {
     'Net1.0.0': { requirement: 'moves an exact version to the newest release, in a row whose id holds that version', currentVersion: '1.0.0', listed: ['1.0.0', '1.9.0', '1.10.0'], expectedVersion: '1.10.0' },
@@ -53,7 +52,7 @@ const it = Workspace.it.extend('upgrade', { scope: 'file' }, async ({ fileWorksp
         ),
     );
     const read = (file: string) => readFileSync(join(fileWorkspace.root, file), 'utf-8');
-    const run = (...options: readonly string[]) => ({ printed: execFileSync(...fileWorkspace.spawned('dotnet', [ANALYZER, 'upgrade', 'Workspace.slnx', '--workloads', ROLLBACK, ...options], { encoding: 'utf-8' })), catalog: read(CATALOG), rollback: read(ROLLBACK) });
+    const run = (...options: readonly string[]) => ({ printed: execFileSync(...fileWorkspace.spawned('dotnet', [MSBUILD_ANALYZER, 'upgrade', 'Workspace.slnx', '--workloads', ROLLBACK, ...options], { encoding: 'utf-8' })), catalog: read(CATALOG), rollback: read(ROLLBACK) });
     return { preview: run('--dry-run'), applied: run() };
 });
 

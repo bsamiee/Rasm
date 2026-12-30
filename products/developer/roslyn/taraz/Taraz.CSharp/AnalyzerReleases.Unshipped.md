@@ -30,6 +30,7 @@ TNET0210 | ControlFlow | Error | Sentinel
 TNET0211 | ControlFlow | Error | SentinelRecord
 TNET0212 | ControlFlow | Error | QueryBind
 TNET0213 | ControlFlow | Error | CachedCompilation
+TNET0214 | ControlFlow | Error | BannedSymbol
 TNET0301 | State | Error | MutableState
 TNET0302 | State | Error | StaleInitializer
 TNET0303 | State | Error | DroppedStructEdit

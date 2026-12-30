@@ -17,7 +17,6 @@
         <RecordUpright>simulation_particle_air.wind;simulation_particle_gravity.acceleration</RecordUpright>
         <RecordNamespace>$(RootNamespace).Pipelines</RecordNamespace>
         <RecordUsings>Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Imaging.Volumes;$(RootNamespace).Commands</RecordUsings>
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackMetalFlags</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -119,20 +118,4 @@
     <ItemGroup Label="Denoising">
         <BindingHeader Include="$(NativeSources)denoising/denoising.h" MethodClassName="DenoisingNative" LibraryPath="$(DenoisingLibrary)" Using="Rasm.Imaging" />
     </ItemGroup>
-
-    <ItemGroup Label="Package Files">
-        <None Include="@(MetalHeader)" Pack="true" PackagePath="include/$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(FullPath)'))" />
-        <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.*;$(RepositoryRoot).config/dotnet/ConsumerItems.targets" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="$(InterfaceDigestScript)" Pack="true" PackagePath="cmake/" />
-    </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="PackMetalFlags">
-        <WriteLinesToFile File="$(IntermediateOutputPath)metal.cfg" Lines="$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(MetalConfigFile)')), '(?ms)^# --- \[(?:WARNINGS|ANALYZER)\].*?(?=^# --- \[|\z)', ''))" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)metal.cfg" PackagePath="buildTransitive/" />
-            <FileWrites Include="$(IntermediateOutputPath)metal.cfg" />
-        </ItemGroup>
-    </Target>
 </Project>

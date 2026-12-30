@@ -30,6 +30,10 @@
         <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Taraz/Templates/Template.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
+    <ItemGroup Label="Tables">
+        <EmbeddedResource Include="Tables/*.txt;$(MSBuildThisFileDirectory)Taraz/Tables/*.txt" LogicalName="Tables/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PackAnalyzers">

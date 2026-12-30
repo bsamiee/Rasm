@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
+import { workspaceRoot } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
 import { Formatter, Record, String, Struct } from 'effect';
@@ -15,7 +16,7 @@ const BUILD_CHECK = {
     '.editorconfig': [
         'root = true',
         '[*]',
-        ...readFileSync(join(import.meta.dirname, '../../../../../..', '.editorconfig'), 'utf-8')
+        ...readFileSync(join(workspaceRoot, '.editorconfig'), 'utf-8')
             .split('\n')
             .filter((row) => /^build_check\.\w+\.severity\s*=\s*none\b/v.test(row)),
     ].join('\n'),
@@ -211,7 +212,7 @@ describe('compiler server', () => {
 describe('batch order', () => {
     const it = test.extend('runs', ({ analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
-        analyzer.command(`exec "${execPath}" --input-type=module -e '
+        analyzer.command(`case "$1" in --list-sdks) exit ;; esac\nexec "${execPath}" --input-type=module -e '
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 const [, log, , subject] = process.argv;

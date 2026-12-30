@@ -8,8 +8,6 @@ namespace Taraz.Tests.Rhino.Interop;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, RhinoCodeFix, CSharpCodeFixTest<RefusedArgumentRule, RhinoCodeFix>, DefaultVerifier> {
-    private static readonly (string Path, string Content) s_arguments = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "Arguments.Rhino.txt");
-
     [Fact]
     public Task ApplicationCurvatureStylesDoNotUseTheGeometryValues()
         => VerifyAsync("""
@@ -289,7 +287,6 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     private static Task VerifyAsync(string source, params DiagnosticResult[] expected) {
         CSharpCodeFixTest<RefusedArgumentRule, RhinoCodeFix> test = new() {
-            TestState = { AdditionalFiles = { s_arguments } },
             TestCode = source,
         };
         test.ExpectedDiagnostics.AddRange(expected);

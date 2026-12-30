@@ -35,7 +35,7 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "6pyGeDOjZV2hS7mhWtivc\u002Bk4hjEN1AxZpwGREMtlN5hVgzezbCi2r2lnkJfRL1fVCkwXxOI7oO20rvAYY3FJpw==",
         "dependencies": {
@@ -59,12 +59,6 @@
         "requested": "[1.0.179, )",
         "resolved": "1.0.179",
         "contentHash": "ighz1dbslqt2MKASbq3BFvc3W2SyhzQFeOB6lo0FUeDv7oVmBLVkoh0TIlcupJggkq1JmZn/rxIrAkl8E3BK0w=="
-      },
-      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
-        "type": "Direct",
-        "requested": "[5.6.0, )",
-        "resolved": "5.6.0",
-        "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Direct",
@@ -114,7 +108,7 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "gtwe7NfL\u002BlRW4SSAuYbJ/pJI4TcVTY7y/jdvYlUlvCoxYMn/e63d2BpgwVNPAWliy72YZ07NdyTo5bIxLM3Kgw==",
         "dependencies": {
@@ -392,7 +386,7 @@
         "type": "Project",
         "dependencies": {
           "GraphShape": "[1.2.1, )",
-          "Grasshopper2": "[9.4.26361.15291-daily, 9.5.0)",
+          "Grasshopper2": "[9.4.26361.15291-daily, 10.0.0)",
           "Kiwi": "[3.0.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
@@ -411,7 +405,7 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 10.0.0)",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
@@ -552,7 +546,7 @@
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
           "RectangleBinPack.CSharp": "[1.0.4, )",
-          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 10.0.0)",
           "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
@@ -772,7 +766,7 @@
       },
       "Grasshopper": {
         "type": "CentralTransitive",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "TuJ4Im2f961aiKA\u002BK1dbVrhyEMw1xRURV99GEdS9O3biZGozFzGQfrXbZG6WYbAYZqjKaaucITH3dt71lRQuLA==",
         "dependencies": {
@@ -1917,7 +1911,7 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "6pyGeDOjZV2hS7mhWtivc\u002Bk4hjEN1AxZpwGREMtlN5hVgzezbCi2r2lnkJfRL1fVCkwXxOI7oO20rvAYY3FJpw==",
         "dependencies": {
@@ -1941,12 +1935,6 @@
         "requested": "[1.0.179, )",
         "resolved": "1.0.179",
         "contentHash": "ighz1dbslqt2MKASbq3BFvc3W2SyhzQFeOB6lo0FUeDv7oVmBLVkoh0TIlcupJggkq1JmZn/rxIrAkl8E3BK0w=="
-      },
-      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
-        "type": "Direct",
-        "requested": "[5.6.0, )",
-        "resolved": "5.6.0",
-        "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Direct",
@@ -1990,7 +1978,7 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "gtwe7NfL\u002BlRW4SSAuYbJ/pJI4TcVTY7y/jdvYlUlvCoxYMn/e63d2BpgwVNPAWliy72YZ07NdyTo5bIxLM3Kgw==",
         "dependencies": {
@@ -2268,7 +2256,7 @@
         "type": "Project",
         "dependencies": {
           "GraphShape": "[1.2.1, )",
-          "Grasshopper2": "[9.4.26361.15291-daily, 9.5.0)",
+          "Grasshopper2": "[9.4.26361.15291-daily, 10.0.0)",
           "Kiwi": "[3.0.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
@@ -2287,7 +2275,7 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 10.0.0)",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
@@ -2428,7 +2416,7 @@
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
           "RectangleBinPack.CSharp": "[1.0.4, )",
-          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 10.0.0)",
           "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
@@ -2648,7 +2636,7 @@
       },
       "Grasshopper": {
         "type": "CentralTransitive",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "TuJ4Im2f961aiKA\u002BK1dbVrhyEMw1xRURV99GEdS9O3biZGozFzGQfrXbZG6WYbAYZqjKaaucITH3dt71lRQuLA==",
         "dependencies": {

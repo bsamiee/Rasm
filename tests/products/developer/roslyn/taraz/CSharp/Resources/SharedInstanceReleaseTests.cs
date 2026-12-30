@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Taraz.CSharp.Resources;
-using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Resources;
@@ -9,8 +8,6 @@ namespace Taraz.Tests.CSharp.Resources;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceReleaseRule> {
-    private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
-
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
         => VerifyReleaseAsync("""
@@ -169,7 +166,7 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
             """);
 
     private static Task VerifyReleaseAsync(string source, string? fixedSource = null, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() { TestCode = source, TestState = { AdditionalFiles = { s_rhinoRoles } } };
+        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() { TestCode = source };
         if (fixedSource is null) test.FixedState.InheritanceMode = StateInheritanceMode.AutoInheritAll;
         else test.FixedCode = fixedSource;
         test.ExpectedDiagnostics.AddRange(expected);

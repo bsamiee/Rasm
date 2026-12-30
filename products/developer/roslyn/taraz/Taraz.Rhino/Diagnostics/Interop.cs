@@ -54,4 +54,10 @@ internal static partial class Descriptors {
         "`{0}` calls Rhino's native library on a path where `HostUtils.RunningInRhino` can be false, read it after that test succeeds",
         "`HostUtils.RunningInRhino` is false when a call into the native library fails, and the `RhinoApp` properties that read native state throw there. A body " +
         "that tests it also runs outside Rhino, so each of these reads needs the test to have succeeded first.");
+
+    public static readonly DiagnosticDescriptor BannedSymbol = Create(
+        "TRH0407", InteropCategory,
+        "Banned Rhino or Grasshopper symbol used, use its replacement",
+        "`{0}` is banned: {1}",
+        "The symbol is listed in BannedSymbols.Rhino.txt with the reason and replacement.");
 }

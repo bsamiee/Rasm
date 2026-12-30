@@ -349,7 +349,7 @@ const SwiftPackage = {
                             importer: { flags: importer, inputs: [...inputs, ...headerInputs(searchPathsOf(importer))] },
                             isSymlink: declaredPath !== targetPath,
                             hasCMakeLists: headerRoot !== undefined && files.includes(posix.join(targetPath, 'CMakeLists.txt')),
-                            hasOwnProject: suite || (!hasBenchmarks && target.type !== 'test' && target.name !== dump.name),
+                            hasOwnProject: suite || (target.type !== 'test' && target.name !== dump.name),
                             suite: suite ? { gated: usages.some(([used]) => used === BENCHMARK_PLUGIN) } : undefined,
                             shaders,
                             host: Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => frameworks.has(framework))?.[1],

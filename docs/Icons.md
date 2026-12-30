@@ -31,7 +31,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
 - `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
 - `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
-- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.targets`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
+- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Darbast`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `webIcons` (`@rasm/iconography/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
@@ -43,8 +43,8 @@ Each host form, its build owner, and files it writes:
 | :-----: | :------------ | :--------------------------------------------------- | :----------------------------------------------------- |
 |  [01]   | Apple         | `@rasm/nx-swift/icons`, `actool`                     | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
 |  [02]   | Adobe UXP     | `@rasm/uxp/vite.node`                                | Plugin and panel PNGs per theme and scale              |
-|  [03]   | Rhino         | `Rasm.RhinoCommon.targets`, `Rasm.Rhino.Rui.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
-|  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
+|  [03]   | Rhino         | `Darbast`                                            | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
+|  [04]   | Grasshopper 2 | `Darbast`                                            | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
 |  [05]   | Blender       | `rasm.addons.icons`                                  | Previews tinted per place                              |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
 |  [07]   | Web           | `@rasm/web-hosting/vite/site-icons.node`             | ICO, adaptive SVG, touch and manifest PNGs, links      |
@@ -82,7 +82,7 @@ Rhino plug-ins draw on transparency in Rhino 9's toolbar language, Open Color gr
 - Strokes stay heavier than the 0.5-unit outlines of Rhino's own command glyphs, a third of a pixel at a 24 px button
 - Command faces take their typed key as file name (`Lancet.svg`), and toolbars fall back to the mark for a command with none
 - Linework paints `RhinoIconColor` in light and `RhinoIconDarkColor` in dark, and `RhinoIconPart` rows fill and outline one class each in both themes
-- Plug-in `icons/` masters and library `RhinoIcon` items paint `<stem>.svg` and `<stem>_darkmode.svg` for Rhino assets and `.rui` writer
+- Plug-in `icons/` masters paint `<stem>.svg` and `<stem>_darkmode.svg` for Rhino assets and `.rui` writer
 - `IconResource.PlugIn` reads the `mark.svg` pair for license, splash, and toolbar art
 - Forms that cannot switch theme paint the mark in `RhinoPlugInIconColor`, a mid-tone clearing 3:1 on Settings backgrounds `#ffffff` and `#212121`
 - `PlugIn.ico` stores mid-tone mark PNG frames at 16, 24, 32, 48, and 256 px, matching every size `DescriptionType.Icon` snaps to

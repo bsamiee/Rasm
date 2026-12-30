@@ -11,8 +11,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Packaging">
-        <_PackageBuildFiles>build/**;buildTransitive/**</_PackageBuildFiles>
-        <DefaultItemExcludes Condition="'$(IsPackable)' == 'true'">$(DefaultItemExcludes);$(_PackageBuildFiles)</DefaultItemExcludes>
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
@@ -62,12 +60,10 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="libs/dotnet/data/Rasm.Sqlite/buildTransitive/Rasm.Sqlite.targets" />
-    <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
+    <Import Project=".config/dotnet/Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project=".config/dotnet/RhinoHost.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" />
     <Import Project=".config/dotnet/Records.targets" Condition="'$(RecordForm)' != ''" />
-    <Import Project=".config/dotnet/ConsumerItems.targets" Condition="'$(IsPackable)' == 'true'" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
@@ -95,11 +91,6 @@
 
     <ItemGroup Label="Friend Assemblies" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
         <InternalsVisibleTo Include="$(AssemblyName).Tests;$(AssemblyName).Pure.Tests;$(AssemblyName).Benchmarks" />
-    </ItemGroup>
-
-    <ItemGroup Label="Packaging" Condition="'$(IsPackable)' == 'true'">
-        <None Include="$(_PackageBuildFiles)" Pack="true" PackagePath="%(Identity)" />
-        <ConsumerItem Include="&lt;AdditionalFiles Include=&quot;%24(MSBuildThisFileDirectory)MemberRoles.$(MSBuildProjectName).txt&quot; Visible=&quot;false&quot; /&gt;" Condition="Exists('buildTransitive/MemberRoles.$(MSBuildProjectName).txt')" />
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
@@ -144,12 +135,13 @@
         <NativeLibrary Update="@(_BoundLibrary)" MethodClassName="%(_BoundLibrary.MethodClassName)" />
         <NativeLibrary Update="@(NativeLibrary->HasMetadata('MethodClassName'))" BindingDigest="$(_BindingOutputDir)%(MethodClassName).digest" />
         <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)'->Distinct())" />
+        <NativeLibrary Update="$(MetalLibrary)" Condition="'$(MetalLibrary)' != ''" PipelineArchive="$(MetalLibrary).mtl4archive" />
         <NativeLibrary Update="@(NativeLibrary)" LibraryName="%(Identity)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" />
         <_NativeRuntime Include="@(NativeLibrary->Metadata('RuntimeIdentifiers'))" RuntimeIdentifier="%(Identity)" Folder="%(Identity)" />
         <_NativeRuntime Update="$(NETCoreSdkRuntimeIdentifier)" Folder="$(NativePreset)" />
-        <_NativeRuntime Update="$(MacOSRuntimeIdentifier)" LibraryFile="lib%(LibraryName).dylib" PipelineArchive="%(LibraryName).mtl4archive" />
-        <_NativeRuntime Update="$(LinuxRuntimeIdentifiers)" LibraryFile="lib%(LibraryName).so" />
-        <_NativeRuntime Update="$(WindowsRuntimeIdentifiers)" LibraryFile="%(LibraryName).dll" />
+        <_NativeRuntime Update="$(MacOSRuntimeIdentifier)" LibraryFile="lib%(LibraryName).dylib" />
+        <_NativeRuntime Update="$(LinuxRuntimeIdentifiers)" LibraryFile="lib%(LibraryName).so" PipelineArchive="" />
+        <_NativeRuntime Update="$(WindowsRuntimeIdentifiers)" LibraryFile="%(LibraryName).dll" PipelineArchive="" />
         <NativeAsset Include="@(_NativeRuntime->'$(NativeOutputRoot)%(Folder)/%(NxImplicitDependency)/%(LibraryFile)')" />
 
         <NxImplicitDependency Include="@(NativeAsset->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" Configuration="$([System.Text.RegularExpressions.Regex]::Replace('$(NativePreset)', '^xcode.*', ''))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
@@ -211,15 +203,20 @@
 
     <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
         <ItemGroup>
-            <_BoundNativeAsset Include="@(NativeAsset->HasMetadata('BindingDigest'))" />
-            <NativeAsset Include="@(NativeAsset->WithMetadataValue('Extension', '.dylib')->HasMetadata('PipelineArchive')->'%(RootDir)%(Directory)%(PipelineArchive)'->Exists())" />
-            <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" />
-            <_MissingNativeAsset Include="@(NativeAsset)" Condition="!Exists('%(NativeAsset.FullPath)')" />
+            <_PackedNativeAsset Include="@(NativeAsset)" Condition="'$(PackAllNativeRuntimes)' == 'true' or '%(NativeAsset.RuntimeIdentifier)' == '$(_NativeRuntimeIdentifier)'" />
+            <_BoundNativeAsset Include="@(_PackedNativeAsset->HasMetadata('BindingDigest'))" />
+            <_PackedNativeAsset Include="@(_PackedNativeAsset->WithMetadataValue('Extension', '.dylib')->HasMetadata('PipelineArchive')->'%(RootDir)%(Directory)%(PipelineArchive)'->Exists())" />
+            <TfmSpecificPackageFile Include="@(_PackedNativeAsset)" PackagePath="runtimes/%(_PackedNativeAsset.RuntimeIdentifier)/native/" />
+            <_MissingNativeAsset Include="@(_PackedNativeAsset)" Condition="!Exists('%(_PackedNativeAsset.FullPath)')" />
         </ItemGroup>
-        <Error Condition="'@(_MissingNativeAsset)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingNativeAsset->'%(FullPath), which nx build %(NxImplicitDependency) writes on %(RuntimeIdentifier)', ' and ')" />
+        <Error Condition="'@(_MissingNativeAsset)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingNativeAsset->'%(FullPath) (%(NxImplicitDependency) for %(RuntimeIdentifier))', ' and ')" />
     </Target>
 
     <Target Name="CompareNativeInterfaces" BeforeTargets="_CopyFilesMarkedCopyLocal" AfterTargets="PackNativeAssets" Condition="'@(_BoundNativeAsset)' != ''">
+        <Error Condition="!Exists('%(_BoundNativeAsset.FullPath).digest')"
+            Text="%(_BoundNativeAsset.FullPath) lacks its interface digest sidecar %(_BoundNativeAsset.FullPath).digest. Rebuild %(_BoundNativeAsset.NxImplicitDependency) for %(_BoundNativeAsset.RuntimeIdentifier) before copying or packing it." />
+        <Error Condition="!Exists('%(_BoundNativeAsset.BindingDigest)')"
+            Text="%(_BoundNativeAsset.FullPath) lacks binding digest %(_BoundNativeAsset.BindingDigest)." />
         <Error Condition="'$([System.IO.File]::ReadAllText(`%(_BoundNativeAsset.FullPath).digest`).Trim())' != '$([System.IO.File]::ReadAllText(`%(_BoundNativeAsset.BindingDigest)`).Trim())'"
             Text="%(_BoundNativeAsset.FullPath) was built from different headers than %(_BoundNativeAsset.BindingDigest) records. Rebuild %(_BoundNativeAsset.NxImplicitDependency) for %(_BoundNativeAsset.RuntimeIdentifier) before copying or packing it." />
     </Target>

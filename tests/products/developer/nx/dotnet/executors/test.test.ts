@@ -56,7 +56,7 @@ describe('build prerequisites', () => {
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
         const assets = join(workspace.root, 'tests/application/obj/project.assets.json');
-        workspace.commands({ dotnet: `case "$1" in --version) echo 10.0.100; exit ;; restore) mkdir -p '${dirname(assets)}'; echo '{}' > '${assets}' ;; esac\necho "$1" >> '${log}'` }, { folder });
+        workspace.commands({ dotnet: `case "$1" in --version) echo 10.0.100; exit ;; --list-sdks) exit ;; restore) mkdir -p '${dirname(assets)}'; echo '{}' > '${assets}' ;; esac\necho "$1" >> '${log}'` }, { folder });
         const verbs = async () => {
             await workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1 });
             return readFileSync(log, 'utf-8').trim().split('\n');

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
@@ -25,9 +24,9 @@ internal sealed record FormedSurface(Guid Design, Seq<SurfaceTarget> Wearers) {
 
 [Guid("c1d6a0f4-3b52-4e0c-9a57-7e1f28b4d963")]
 internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
-    public static ContentDefinition<FormedSurface> Definition { get; } = new(
+    private static ContentDefinition<FormedSurface> BaseDefinition { get; } = new(
         "Procedural on One Object", "A procedural material with the shelter, rain and edges of the object that wears it",
-        new IconResource.Embedded(typeof(FormedMaterial).Assembly, "material.svg"), new FormedSurface(Guid.Empty, [])) {
+        new FormedSurface(Guid.Empty, [])) {
         Fields = [
             ContentField.Of<FormedSurface, Guid>("source", static surface => surface.Design, static (surface, id) => surface with { Design = id }),
             ContentField.Of<FormedSurface, string>("wearers", static surface => string.Join(' ', surface.Wearers.Map(static wearer
@@ -41,6 +40,8 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         ],
         Embedded = Pictures,
     };
+
+    public static ContentDefinition<FormedSurface> Definition => BaseDefinition with { Icon = DesignMaterial.RegisteredIcon };
 
     private static Option<SurfaceTarget> Wearer(string text) => text.Split(':') switch {
         [var id, var type, var index] => from owner in parseGuid(id)

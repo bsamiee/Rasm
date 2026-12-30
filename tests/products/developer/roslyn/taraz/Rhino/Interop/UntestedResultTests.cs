@@ -8,8 +8,6 @@ namespace Taraz.Tests.Rhino.Interop;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, RhinoCodeFix, CSharpCodeFixTest<UntestedResultRule, RhinoCodeFix>, DefaultVerifier> {
-    private static readonly (string Path, string Content) s_nullResults = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "NullResults.Rhino.txt");
-
     [Fact]
     public Task AnUnsuccessfulSearchCannotSupplyAnArrayIndex()
         => VerifyAsync("""
@@ -110,7 +108,6 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
 
     private static Task VerifyAsync(string source, params DiagnosticResult[] expected) {
         CSharpCodeFixTest<UntestedResultRule, RhinoCodeFix> test = new() {
-            TestState = { AdditionalFiles = { s_nullResults } },
             TestCode = source,
         };
         test.ExpectedDiagnostics.AddRange(expected);

@@ -49,5 +49,5 @@ cache-keys = [
     { file = "hatch_build.py" },
     { env = "CLANG_PATH" },
     { file = "../../../cpp/{data,graphics}/**/*.{h,in,jq,json,metal,sh}" },
-    { file = "../../../../.artifacts/cmake/xcode/rasm-graphics/*.{dylib,json,metallib,mtl4archive}" },
+    { file = "../../../../.artifacts/cmake/xcode/rasm-graphics/*.{dylib,json,metallib}" },
 ]

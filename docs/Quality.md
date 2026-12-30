@@ -156,9 +156,9 @@ Owners in order: Stylelint core row, plugin row, custom plugin rule, review. Def
 
 Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbols` row, custom analyzer rule:
 - Custom analyzer rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
-- `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts
+- `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in non-plug-in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts (`TNET0214` and `TRH0407`)
 - Banned rows hold members whose every call is a defect, `CS0618` owns `[Obsolete]` members, and `CA2000` owns undisposed results
-- Taraz rules read `MemberRoles*.txt`, whose `<documentation id>;<role>` rows state what a signature cannot (`FilledOutput`, an `out` always set)
+- Taraz rules read embedded `Tables/MemberRoles*.txt`, `<AssemblyMetadata Include="Taraz.MemberRole" ... />` on referenced assemblies, and any `MemberRoles*.txt` `AdditionalFiles`, whose `<documentation id>;<role>` rows state what a signature cannot (`FilledOutput`, an `out` always set)
 - Roslyn uses `.editorconfig` for formatting in the editor, compiler diagnostics, and `dotnet format whitespace`
 - Name owners are `IDE0001` and `IDE0002` (qualifiers, `global::`, inferred type arguments), `IDE0005` (`using` lines), and `TNET0107` (aliases)
 - `TNET0101` and `TNET0102` report a one-reader member where it can be folded into its caller

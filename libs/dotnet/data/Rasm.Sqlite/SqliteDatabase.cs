@@ -1,6 +1,5 @@
 using System.Data;
 using System.Data.Common;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LinqToDB;
@@ -250,22 +249,12 @@ internal static class SqliteNative {
     private const string ProviderName = "e_sqlite3";
     private const string VectorEntry = "sqlite3_vec_init";
 
-    internal static Lazy<Fin<Unit>> Provider { get; } = new(static () => {
-        Assembly assembly = typeof(SqliteNative).Assembly;
-        Fin<string> library = OperatingSystem.IsWindows()
-            ? toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
-                .Find(static attribute => attribute.Key is "SqliteWindowsLibrary")
-                .Bind(static attribute => Optional(attribute.Value))
-                .Filter(static name => name.Length > 0)
-                .ToFin(Fault.Of(StorageReason.Unavailable, "SqliteWindowsLibrary"))
-            : ProviderName;
-        return library.Bind(name => Try.lift(() => {
-            SQLite3Provider_dynamic_cdecl.Setup(ProviderName, new Exports(System.Runtime.InteropServices.NativeLibrary.Load(name, assembly, searchPath: null)));
-            raw.SetProvider(new SQLite3Provider_dynamic_cdecl());
-            raw.FreezeProvider();
-            return unit;
-        }).Run().MapFail(error => Fault.Of(StorageReason.Unavailable, name, inner: error)));
-    });
+    internal static Lazy<Fin<Unit>> Provider { get; } = new(static () => Try.lift(static () => {
+        SQLite3Provider_dynamic_cdecl.Setup(ProviderName, new Exports(System.Runtime.InteropServices.NativeLibrary.Load(ProviderName, typeof(SqliteNative).Assembly, searchPath: null)));
+        raw.SetProvider(new SQLite3Provider_dynamic_cdecl());
+        raw.FreezeProvider();
+        return unit;
+    }).Run().MapFail(static error => Fault.Of(StorageReason.Unavailable, ProviderName, inner: error)));
 
     internal static Option<string> Vector(SqliteConnection connection) {
         (string system, string suffix) = OperatingSystem.IsWindows() ? ("win", "dll") : OperatingSystem.IsMacOS() ? ("osx", "dylib") : ("linux", "so");

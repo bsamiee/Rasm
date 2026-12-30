@@ -7,12 +7,9 @@ namespace Taraz.Tests.CSharp.Interop;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RefusedArgumentTests {
-    private static readonly (string Path, string Content) s_arguments = MetadataReferences.Table(typeof(RefusedArgumentRule).Assembly, "Arguments.txt");
-
     [Fact]
     public Task TheMetricThatReachesTheTreeDeterminesWhetherPruningIsSound()
         => new CSharpCodeFixTest<RefusedArgumentRule, CSharpCodeFix> {
-            TestState = { AdditionalFiles = { s_arguments } },
             TestCode = """
                 using System.Collections.Generic;
                 using SuperClusterKDTree;
@@ -48,7 +45,6 @@ public sealed class RefusedArgumentTests {
     [Fact]
     public Task AllowsCoordinateMetricsAndPairwiseCosine()
         => new CSharpCodeFixTest<RefusedArgumentRule, CSharpCodeFix> {
-            TestState = { AdditionalFiles = { s_arguments } },
             TestCode = """
                 using System;
                 using System.Collections.Generic;

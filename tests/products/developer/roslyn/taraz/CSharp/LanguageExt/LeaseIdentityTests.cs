@@ -7,8 +7,6 @@ namespace Taraz.Tests.CSharp.LanguageExt;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LeaseIdentityTests : CSharpRuleTest<EffectReleaseRule> {
-    private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
-
     [Fact]
     public Task ReleasesKeyedByContentEqualValuesShareOneRegistration()
         => new CSharpCodeFixTest<EffectReleaseRule, CSharpCodeFix> {
@@ -28,6 +26,5 @@ public sealed class LeaseIdentityTests : CSharpRuleTest<EffectReleaseRule> {
                     internal static IO<nuint> Measured() => use(static () => new NSMutableDictionary()).Map(static map => map.Count);
                 }
                 """,
-            TestState = { AdditionalFiles = { s_roles } },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

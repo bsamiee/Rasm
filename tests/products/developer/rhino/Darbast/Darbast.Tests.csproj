@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Exercises the Darbast toolbar writer runner locating and invoking the plug-in assembly toolbar writer.</Description>
+
+        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../../../../products/developer/rhino/Darbast/Darbast.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Icons">
+        <EmbeddedResource Include="Open.svg" LogicalName="Open.svg" WithCulture="false" />
+    </ItemGroup>
+</Project>

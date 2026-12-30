@@ -43,7 +43,7 @@ internal static partial class Descriptors {
         "Dropped outcome beside an `out` value read afterward, branch on the outcome",
         "`{0}` returns its outcome beside an `out` value, and code reads that value with no test of the outcome, branch on what `{0}` returns",
         "Branch on the result before reading an output that can be invalid on failure. " +
-            "A method with a `FilledOutput` row in MemberRoles.txt or MemberRoles.<name>.txt promises to populate it on every path.");
+            "A method with a `FilledOutput` row in MemberRoles or `Taraz.MemberRole` assembly metadata promises to populate it on every path.");
 
     public static readonly DiagnosticDescriptor BypassedFactory = Create(
         "TNET0206", ControlFlowCategory,
@@ -55,7 +55,7 @@ internal static partial class Descriptors {
         "TNET0207", ControlFlowCategory,
         "Member refuses the supplied argument",
         "`{0}` takes `{1}` for `{2}`, where it {3}",
-        "Each Arguments.txt or Arguments.<name>.txt file names a member, its parameter, the refused values and the reason. A report needs every value reaching the parameter to match.");
+        "Embedded Arguments tables name a member, its parameter, the refused values and the reason. A report needs every value reaching the parameter to match.");
 
     public static readonly DiagnosticDescriptor UntestedResult = Create(
         "TNET0208", ControlFlowCategory,
@@ -100,4 +100,10 @@ internal static partial class Descriptors {
         "`{0}` holds `{1}` between pipeline steps, so each edit reruns every later step and keeps the old compilation in memory, return plain values from this step",
         "Symbols, syntax, semantic models, and locations belong to one compilation and never equal those of the next one. " +
             "A step returning names, texts, and equatable records lets the driver reuse its cached output.");
+
+    public static readonly DiagnosticDescriptor BannedSymbol = Create(
+        "TNET0214", ControlFlowCategory,
+        "Banned symbol used, use its replacement",
+        "`{0}` is banned: {1}",
+        "The symbol is listed in BannedSymbols.txt or BannedSymbols.Library.txt with the reason and replacement.");
 }

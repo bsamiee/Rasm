@@ -1,8 +1,0 @@
-<Project>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Symbol Lists">
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)*.Rhino.txt" Visible="false" />
-    </ItemGroup>
-</Project>

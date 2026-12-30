@@ -15,4 +15,8 @@
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
         <PackageReference Include="QuikGraph" />
     </ItemGroup>
+
+    <ItemGroup Label="Analyzer Metadata">
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="O:Rasm.Traversals.IOResources.Ensuring;Cleanup" />
+    </ItemGroup>
 </Project>

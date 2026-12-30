@@ -1,12 +1,11 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+    <Import Project="$(RepositoryRoot)products/developer/rhino/Darbast/Sdk/Sdk.props" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Plug-Ins">
         <RhinoHost>true</RhinoHost>
-        <TargetExt>.rhp</TargetExt>
-        <IsPublishable>true</IsPublishable>
         <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>

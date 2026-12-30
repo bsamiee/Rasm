@@ -32,6 +32,7 @@
                     }
                 ],
                 "weight": 5,
+                "parallelism": false,
                 "inputs": [
                     "...",
                     {

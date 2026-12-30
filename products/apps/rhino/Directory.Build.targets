@@ -4,10 +4,24 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
-        <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Darbast/Darbast.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
+    <Import Project="$(RepositoryRoot)products/developer/rhino/Darbast/Sdk/Sdk.targets" />
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="SelectPlugInLibraries" AfterTargets="ResolveNativeAssets" Condition="'$(PlugInId)' != '' and '@(_LoadedNativeAsset)' != ''">
+        <ItemGroup>
+            <_SelectedPlugInNative Include="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' != 'true'" />
+            <_SelectedPlugInNative Include="@(_LoadedNativeAsset->Distinct())" Condition="'$(PackAllNativeRuntimes)' == 'true' and $([System.String]::Copy(';$(NativeRuntimeIdentifiers);').Contains(';%(_LoadedNativeAsset.RuntimeIdentifier);'))" />
+            <PlugInNativeLibrary Include="@(_SelectedPlugInNative)" RelativePath="runtimes/%(_SelectedPlugInNative.RuntimeIdentifier)/native/%(_SelectedPlugInNative.Filename)%(_SelectedPlugInNative.Extension)" />
+            <PlugInExcludedPublishFile Include="@(_RuntimeNativeAsset)" />
+            <_MissingPlugInNative Include="@(PlugInNativeLibrary)" Condition="'$(PackAllNativeRuntimes)' == 'true' and !Exists('%(PlugInNativeLibrary.FullPath)')" />
+            <_BoundNativeAsset Include="@(PlugInNativeLibrary->HasMetadata('BindingDigest'))" Exclude="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' == 'true' and '$(_IsPublishing)' == 'true'" />
+        </ItemGroup>
+        <Error Condition="'@(_MissingPlugInNative)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingPlugInNative->'%(FullPath) (%(NxImplicitDependency) for %(RuntimeIdentifier))', ' and ')" />
+    </Target>
 </Project>

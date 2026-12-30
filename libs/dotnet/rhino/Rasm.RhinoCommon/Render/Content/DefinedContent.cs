@@ -31,7 +31,8 @@ public interface IDefinedContent<TState> where TState : notnull {
     public ContentBinding<TState> Binding { get; }
 }
 
-public sealed record ContentDefinition<TState>(string Caption, string Help, IconResource Icon, TState Default) where TState : notnull {
+public sealed record ContentDefinition<TState>(string Caption, string Help, TState Default) where TState : notnull {
+    public Option<IconResource> Icon { get; init; }
     public Option<Func<TState, TState, TState>> Context { get; init; }
     public Seq<ContentField<TState>> Fields { get; init; }
     public Seq<string> Sections { get; init; }
@@ -109,7 +110,8 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
         => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()))
             + definition.Embedded.Map(files => Session.Run(files(content, State)).IfFail(static _ => Seq<string>())).IfNone([]);
 
-    internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
+    internal bool Icon(Size size, out Bitmap? bitmap)
+        => (bitmap = definition.Icon.Bind(icon => Session.Run(Icons.Raster(icon, size)).ToOption()).ValueUnsafe()) is not null;
 
     internal Unit Sections()
         => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new ContentSection(

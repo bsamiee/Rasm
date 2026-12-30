@@ -1,9 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Formatter, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '#/msbuild-analyzer';
+import { MSBUILD_ANALYZER, test } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -132,10 +130,9 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
 const it = test
     .extend('evaluate', { scope: 'file' }, ({ fileWorkspace }) => {
         const { root } = fileWorkspace.write({ ...SUPPORT, ...Record.map(CASES, ([text]) => text) });
-        const analyzer = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
         execFileSync(...fileWorkspace.spawned('dotnet', ['restore', 'apps/Lib/Lib.csproj'], { stdio: 'ignore' }));
         return (input: string) => {
-            const [command, words, options] = fileWorkspace.spawned('dotnet', [analyzer, root], { encoding: 'utf-8', input });
+            const [command, words, options] = fileWorkspace.spawned('dotnet', [MSBUILD_ANALYZER, root], { encoding: 'utf-8', input });
             return Schema.decodeSync(Report)(execFileSync(command, words, { ...options, env: { ...options.env, ProofSchemaRoot: 'schemas', ProofUnrelated: 'other' } })).nodes;
         };
     })

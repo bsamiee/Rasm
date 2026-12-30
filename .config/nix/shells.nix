@@ -263,7 +263,14 @@
                 name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
               )
             )}";
-            MACOS_SDKROOT = "${inputs.nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_27.src}";
+            MACOS_SDKROOT =
+              let
+                darwin = inputs.nixpkgs.legacyPackages.aarch64-darwin;
+                sdk = lib.findFirst (n: darwin ? "apple-sdk_${toString n}") (throw "no apple-sdk_* in nixpkgs") (
+                  lib.reverseList (lib.range 1 99)
+                );
+              in
+              "${darwin."apple-sdk_${toString sdk}".src}";
           };
         };
 
@@ -579,7 +586,6 @@
         nuget-local = pkgs.symlinkJoin {
           name = "nuget-local";
           paths = [
-            pkgs.local.clangsharp.feed
             pkgs.local.language-ext
             pkgs.local.rhino-sdk-dotnet
           ];
@@ -650,13 +656,14 @@
           "cmake"
           "llvm"
         ];
-        folders = pkgs.linkFarm "windows-toolchain-folders" {
+        folders = pkgs.linkFarm "windows-toolchain-folders" ({
           inherit (config.devEnvs.dotnet.variables)
             NUGET_FALLBACK_PACKAGES
             NUGET_LOCAL_SOURCE
             RhinoMacAssemblies
             ;
-        };
+          ClangSharpFeed = pkgs.local.clangsharp.feed;
+        });
       };
     };
 }

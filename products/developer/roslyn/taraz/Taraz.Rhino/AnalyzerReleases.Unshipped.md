@@ -35,6 +35,7 @@ TRH0403 | Interop | Error | PrivatePointer
 TRH0404 | Interop | Error | VariantCast
 TRH0405 | Interop | Error | UnpassedOptions
 TRH0406 | Interop | Error | AbsentHostRead
+TRH0407 | Interop | Error | BannedSymbol
 TRH0501 | Eto | Error | CachedInstance
 TRH0502 | Eto | Error | BackgroundControl
 TRH0503 | Eto | Error | PlatformTwin

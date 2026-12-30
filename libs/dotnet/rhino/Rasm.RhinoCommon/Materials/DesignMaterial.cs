@@ -148,7 +148,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     }
 
     private static readonly DesignForming s_processor = new();
-    private static readonly Atom<Option<(TimeProvider Clock, Option<DesignForming> Forming)>> s_host = Atom(Option<(TimeProvider Clock, Option<DesignForming> Forming)>.None);
+    private static readonly Atom<Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>> s_host = Atom(Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>.None);
 
     private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
     private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
@@ -209,9 +209,10 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             Presets = [("1,024", 1_024), ("2,048", 2_048), ("4,096", 4_096), ("8,192", 8_192)],
         }) { Name = "Texture coordinates and height" };
 
-    public static ContentDefinition<MaterialFinish> Definition { get; } = new(
+    internal static Option<IconResource> RegisteredIcon => s_host.Value.Bind(static host => host.Icon);
+
+    private static ContentDefinition<MaterialFinish> BaseDefinition { get; } = new(
         "Procedural", "A surface built and weathered at physical scale",
-        new IconResource.Embedded(typeof(DesignMaterial).Assembly, "material.svg"),
         new MaterialFinish(MaterialListing.Current.Materials.Find(static material => material.Role == Some(MaterialRole.Substance))
             .ToFin(Fault.Of(ImagingReason.Missing, MaterialRole.Substance)).Bind(static material => material.Open()).ThrowIfFail())) {
         Context = Some<Func<MaterialFinish, MaterialFinish, MaterialFinish>>(static (held, finish) =>
@@ -247,8 +248,10 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         Embedded = Pictures,
     };
 
-    public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default) => [
-        Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
+    public static ContentDefinition<MaterialFinish> Definition => BaseDefinition with { Icon = RegisteredIcon };
+
+    public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default, Option<IconResource> icon = default) => [
+        Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming, icon))).Map(unit)
             >> DocumentEvents.Each(doc => Linked(doc, clock))
             >> Contents.BeforeRender<DesignMaterial>(static material => material.Prepare())
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))

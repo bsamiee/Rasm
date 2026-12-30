@@ -66,7 +66,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
     const shipped = packaged ? Effect.succeed({ dotnet, binary: PACKAGED, program: Array.empty<string>(), sources: Array.empty<string>(), installed: [PACKAGED] }) : missing(NxWorkspace.relativize(workspaceRoot, PACKAGED));
     const published = Effect.gen(function* () {
         const program = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,**/*.props,**/*.targets,packages.lock.json}')];
-        const sources = [...program, ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.{props,targets}'];
+        const sources = [...program, ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}'];
         const options = ['-property:RunAnalyzers=false'];
         const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdks, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
         const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);

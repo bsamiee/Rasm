@@ -24,9 +24,9 @@ Files of the .NET workspace and the change each owns:
 |  [14]   | `.config/dotnet/Records.jq`                                | Typed records and parameter writers from the native listing                |
 |  [15]   | `.config/dotnet/workloads.json`                            | Workload manifest versions and SDK feature bands                           |
 |  [16]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
-|  [17]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
-|  [18]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals and build files of projects Rhino loads     |
-|  [19]   | `.config/dotnet/ConsumerItems.targets`                     | Items a package adds to each project that installs it                      |
+|  [17]   | `.config/dotnet/Analyzers.targets`                         | Taraz project references, fixes, and `Compile.Link` visibility             |
+|  [18]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals and usings of projects Rhino loads                     |
+|  [19]   | `.config/dotnet/Metal.targets`                             | Metal library compile, embed, and `AnalyzeMetal`                           |
 |  [20]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
 |  [21]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
 |  [22]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of the C library, `messages/`      |
@@ -41,10 +41,9 @@ Files of the .NET workspace and the change each owns:
 |  [31]   | `tests/support/dotnet/Harness.props`                       | Shared references, fixtures and entry points, harness of a named host      |
 |  [32]   | `tests/support/dotnet/RhinoHost/*.targets`                 | Suites inside Rhino, beside an installed Rhino, or on its assemblies alone |
 |  [33]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
-|  [34]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
-|  [35]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
-|  [36]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
-|  [37]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
+|  [34]   | `products/developer/rhino/Darbast/Sdk/`                    | Rhino MSBuild SDK: plug-in layout, icons, Yak manifest, `.rui` runner      |
+|  [35]   | `products/developer/roslyn/taraz/*/Tables/`                | Embedded Taraz banned-symbol, argument, null-result, and member-role rows  |
+|  [36]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
 |  [38]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
 |  [39]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
 |  [40]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
@@ -58,9 +57,8 @@ Placement rules:
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
 - Keep settings of one host or generator in `.config/dotnet/`. Nx keys a project by each file it imports
-- `RhinoHost.targets` imports the `buildTransitive/` files of every library in `libs/dotnet/rhino`, in name order, so each file reads what another sets only in items and targets
 - Root targets import these files above their own items, which read the references a file adds
-- ClangSharp and SQLite targets load for all projects. `EmbedMetalLibrary`, `RhinoHost`, `RecordForm` and `IsPackable` select Metal, Rhino, record generation and consumer items respectively
+- ClangSharp loads for all projects. `EmbedMetalLibrary`, `RhinoHost` and `RecordForm` select Metal, Rhino and record generation respectively
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in projects that state `SupportedPlatforms`, host Rhino, compile Metal or target `-macos`
 - Metal compiles read `.config/metal.cfg`, which root targets name for `EmbedMetalLibrary`
 - Metal sources compile to one object each, rebuilt with the headers it includes, and `LinkMetal` links the current list
@@ -194,9 +192,8 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [18]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
 |  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
 |  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
-|  [21]   | `ConsumerItem`                                        | XML of an MSBuild item each project installing the package gets             |
-|  [22]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both |
-|  [23]   | `RecordEnumeration`, `RecordName` (`Declaration`)     | .NET enum every binding takes for a C one, and name of a listed record      |
+|  [21]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both |
+|  [22]   | `RecordEnumeration`, `RecordName` (`Declaration`)     | .NET enum every binding takes for a C one, and name of a listed record      |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -328,7 +325,7 @@ Inference rules:
 - Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
 - Projects with a native dependency, a platform limit or an OS test in their own file keep it
 - Set `IsRidAgnostic` to `false` for any other library with output that differs by OS
-- Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
+- Analyzer, generator and plug-in references hash their whole output
 - Environment variables evaluation reads across the reference closure join task hashes
 - Restores of projects write one solution of them in the workspace data of Nx, whose `Directory.Solution.props` selects static-graph evaluation
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
@@ -476,17 +473,12 @@ Release projects state `Version` in their project file and are packable or publi
 - Libraries default to packable. Embedded generators opt out. The Rhino application plug-ins are publishable
 - `Taraz.CSharp` holds its code fixes inside its analyzer assembly
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
-- `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
+- `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `Darbast` packs as an `MSBuildSdk` with `Sdk/` and `tools/`
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
-- Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on, and their packed `.props` file references its assembly
-- Only the first target framework writes `buildTransitive/<PackageId>.props` from `ConsumerItem` rows, as NuGet imports one file for all frameworks
-- Packed `.targets` files read their own folder and what the consumer's project states, as `RepositoryRoot` and folder props exist here alone
-- NuGet imports packages by dependency, then ID, so a packed file reads properties of an unrelated package in items and targets alone
-- `Rasm.Metal` packs the ClangSharp and consumer item targets, resolver and digest script its build files read
-- It packs every header its own include, `scheduling/` and `vector/` among them
-- It packs the lines of `metal.cfg` ahead of `[WARNINGS]`, as a consumer’s shaders need our language and arithmetic flags and none of our checks
+- Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on through NuGet compile references
+- `Rasm.Metal` builds its embedded Metal library in-repo via `.config/dotnet/Metal.targets` and `.config/metal.cfg`
 - Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
-- Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and stop when the file of one system is missing
+- Packable projects place each `NativeLibrary` file for the running host under `runtimes/<rid>/native/` on a local pack, and stop when any file of a target runtime is missing under `-c release` (`PackAllNativeRuntimes=true`)
 - A `None` or `Content` item with `Pack="true"` under `$(NativeOutputRoot)$(NativePreset)/<project>/` makes `pack` build that project with the named preset and hash its output. Declare the file even when it is absent. Put the condition for copying a file on an ordinary build on `CopyToOutputDirectory`
 - `PackNativeAssets` includes `<library>.mtl4archive` beside `lib<library>.dylib` when the Metal archive is present. An assembly embedding the same CMake shaders records the archive name in its metadata
 - For shaders compiled by the assembly itself, `PipelineCache` looks for `<assembly>.mtl4archive`. It reads shipped pipelines before the local cache and writes only to the cache
@@ -513,8 +505,8 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Rasm.RhinoCommon.targets` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform`, omitting assemblies and runtime folders for other systems
-- The lists include each native library for the selected runtimes under `runtimes/<rid>/native/`. A local publish copies the libraries present. A pack needs them all, including those a release builds on other machines
+- `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform` (consuming `PlugInNativeLibrary` and `PlugInExcludedPublishFile` supplied by the consumer's MSBuild targets), omitting assemblies and runtime folders for other systems
+- On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` passes only the running host's native libraries and `Darbast` lists only the host Yak platform when native libraries are present. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
 - `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
@@ -525,7 +517,7 @@ Taraz.CSharp:
 - `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` for `RhinoHost` or projects using RhinoCommon or Grasshopper 2
 - `Taraz.Rhino` keeps its `Taraz.CSharp` package dependency during restore and sets `ReferenceOutputAssembly="false"` during the build
 - Packages hold assemblies under `analyzers/dotnet/roslyn<version>/cs/` of the compiler they reference, a folder older compilers skip
-- `CollectMemberRoles` adds the `MemberRoles.<Name>.txt` of a project and of each project it references, transitive ones included
+- Libraries declare Taraz member roles through `<AssemblyMetadata Include="Taraz.MemberRole" Value="<id>;<role>" />`, which Taraz reads from the compilation and its referenced assemblies alongside embedded `Tables/*.txt` resources and any caller `AdditionalFiles`
 - After release, reference `Taraz.CSharp` with `GlobalPackageReference`. Follow [lint plugins](LintPlugins.md)
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
 - Retain GitHub releases and tags of consumed analyzer versions, as help links resolve rule pages at each package version tag

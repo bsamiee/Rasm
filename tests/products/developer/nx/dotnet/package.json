@@ -30,16 +30,13 @@
                 ],
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
+                    "{workspaceRoot}/{.editorconfig,Directory.Build.props,Directory.Packages.props,global.json}",
                     "{workspaceRoot}/tests/{Directory.Build.props,Directory.Build.targets,testconfig.json}",
                     {
                         "dependentTasksOutputFiles": "products/developer/nx/dotnet/msbuild/dist/**"
                     },
                     {
                         "runtime": "dotnet --version"
-                    },
-                    {
-                        "env": "NUGET_LOCAL_SOURCE"
                     },
                     {
                         "env": "NUGET_FALLBACK_PACKAGES"

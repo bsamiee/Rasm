@@ -21,7 +21,7 @@ internal sealed record Reference(string Root, string Declared, bool Linked, bool
 
 internal sealed record Implicit(string Name, string Configuration, bool Linked, bool Copied);
 
-internal sealed record NativeAsset(string Project, string File);
+internal sealed record NativeAsset(string Project, string File, string Archive);
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
@@ -54,7 +54,6 @@ internal sealed record Node(
     ImmutableArray<string> Inputs,
     ImmutableArray<string> Imports,
     ImmutableArray<string> TestInputs,
-    ImmutableArray<string> Supplied,
     ImmutableArray<string> Assemblies,
     ImmutableArray<string> Bases,
     ImmutableArray<string> Packages,
@@ -263,11 +262,11 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                from type in types
                from item in toSeq(instance.GetItems(type))
                select item.GetMetadataValue("FullPath");
-        Seq<(string Runtime, bool Loaded, string Project, string Path)> natives =
+        Seq<(string Runtime, bool Loaded, string Project, string Path, string Archive)> natives =
             (from instance in instances
              from asset in toSeq(instance.GetItems("NativeAsset"))
              let runtime = asset.GetMetadataValue("RuntimeIdentifier")
-             select (runtime, runtime.Equals(instance.GetPropertyValue("_NativeRuntimeIdentifier"), StringComparison.OrdinalIgnoreCase), asset.GetMetadataValue("NxImplicitDependency"), asset.GetMetadataValue("FullPath"))).Strict();
+             select (runtime, runtime.Equals(instance.GetPropertyValue("_NativeRuntimeIdentifier"), StringComparison.OrdinalIgnoreCase), asset.GetMetadataValue("NxImplicitDependency"), asset.GetMetadataValue("FullPath"), asset.GetMetadataValue("PipelineArchive"))).Strict();
         Seq<string> Expanded(ProjectInstance instance, string text, string file)
             => toSeq(instance.ExpandString(ThisFile.Replace(text.Replace("%", ProjectCollection.Escape("%"), StringComparison.Ordinal), reference => ProjectCollection.Escape(ProjectCollection.Escape(_definition(file).ExpandString(reference.Value)))))
                 .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Map(ProjectCollection.Unescape);
@@ -356,13 +355,6 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                 Patterns(read + locks + held.Loaded.Map(at => Path.Combine(root, at)), Outside, static (_, _) => true),
                 Sorted(inside + held.Loaded),
                 Patterns(imports + content + locks + held.Loaded.Map(at => Path.Combine(root, at)), Outside, (type, _) => contents.Exists(type.Equals)),
-                Patterns(
-                    from instance in instances
-                    from item in toSeq(instance.GetItems("None"))
-                    where item.GetMetadataValue("Pack").Equals("true", StringComparison.OrdinalIgnoreCase) && item.GetMetadataValue("PackagePath").Replace('\\', '/').StartsWith("buildTransitive/", StringComparison.OrdinalIgnoreCase)
-                    select item.GetMetadataValue("FullPath"),
-                    supplied => Under(supplied, root),
-                    (type, glob) => type is "None" && Under(glob.FixedDirectoryPart + '.', Path.Combine(folder, "buildTransitive"))),
                 Sorted((evaluated + declared.Bind(static mode => mode.Instances)).Map(Assembly).Map(Placed)),
                 [.. bases.Map(at => Relative(root, at)).Distinct()],
                 Sorted(from locked in locks
@@ -386,7 +378,7 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .Distinct()
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
                 [.. natives.Filter(asset => asset.Loaded && Under(asset.Path, root))
-                    .Map(asset => new NativeAsset(asset.Project, Relative(root, asset.Path)))
+                    .Map(asset => new NativeAsset(asset.Project, Relative(root, asset.Path), asset.Archive))
                     .Distinct()
                     .OrderBy(static asset => asset.File, StringComparer.Ordinal)],
                 Sorted(from instance in evaluated

@@ -58,6 +58,7 @@ dotnet_code_quality.CA1802.api_surface = all
 dotnet_code_quality.CA2000.dispose_ownership_transfer_at_constructor = true
 dotnet_code_quality.CA2000.excluded_type_names_with_derived_types = T:Foundation.NSError
 dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_automatically = true
+dotnet_code_quality.CA2241.additional_string_formatting_methods = M:Rasm.RhinoCommon.Documents.LocalText.Of(System.String,System.ReadOnlySpan{System.Object})
 
 # --- [IDE_ANALYZERS] --------------------------------------------------------------------
 

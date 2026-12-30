@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>MSBuild SDK for Rhino 9 and Grasshopper 2 plug-ins: isolated AssemblyLoadContext shells, themed SVG icons, toolbar (.rui) generation, and Yak manifests</Description>
+        <PackageTags>rhino;rhinocommon;grasshopper;grasshopper2;msbuild;sdk;yak;rui</PackageTags>
+
+        <OutputType>Exe</OutputType>
+        <RollForward>Major</RollForward>
+        <UseAppHost>false</UseAppHost>
+        <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+        <GenerateDependencyFile>false</GenerateDependencyFile>
+
+        <IsPackable>true</IsPackable>
+        <DevelopmentDependency>true</DevelopmentDependency>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <PackageType>MSBuildSdk</PackageType>
+        <DefaultItemExcludes>$(DefaultItemExcludes);Sdk/**</DefaultItemExcludes>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackSdk</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="SDK Files">
+        <None Include="Sdk/**" Pack="true" PackagePath="Sdk/%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackSdk">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectRuntimeConfigFilePath)" PackagePath="tools/" />
+        </ItemGroup>
+    </Target>
+</Project>

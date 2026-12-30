@@ -7,7 +7,7 @@ Covers Roslyn analyzers, which derive diagnostics and fix text from bound source
 Checks go to the first owner able to state them, as each later owner costs a package and its upkeep:
 1. SDK analyzers (`CA`, `IDE`, compiler `CS`) at the severity `AnalysisLevel` and the global config set
 2. Analyzer packages (Meziantou, Roslynator, VS Threading, ErrorProne.NET), one owner per defect and every overlapping rule off
-3. BannedApiAnalyzers for members banned by name, each line stating its replacement
+3. Taraz banned-symbol tables (`TNET0214`, `TRH0407`) for members banned by name, each line stating its replacement
 4. Custom analyzer package for defects no package states: code standards of the libraries a codebase builds on, and traps of its host SDKs
 
 Custom packages take one shape:
@@ -16,10 +16,9 @@ Custom packages take one shape:
 - Code fixes compile into their analyzer's assembly, as compilers instantiate the `[DiagnosticAnalyzer]` types metadata names and load no fix
 - Analyzer types each carry `[DiagnosticAnalyzer]`, as `Assembly.GetTypes` loads fix types and fails in a compiler without Workspaces
 - `roslyn_correctness.assembly_reference_validation = relaxed` replaces RS1038, which reports any Workspaces reference, with RS1022 on analyzer types
-- Banned-symbol lists are `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
-- Member lists a rule reads are `AdditionalFiles` of one documentation id per line, so each package states its own members
-- `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
-- `PrivateAssets="none"` on the BannedApiAnalyzers reference carries it to each consumer with the lists
+- Banned-symbol, argument, null-result, and default member-role lists are embedded `Tables/*.txt` resources inside the analyzer assemblies, with Rhino tables skipped when the compilation references no Rhino/Grasshopper/Eto assembly and `BannedSymbols.Library.txt` scoped to non-plug-in libraries
+- Referenced libraries declare member roles via `<AssemblyMetadata Include="Taraz.MemberRole" Value="<id>;<role>" />`, and callers or tests can still supply `AdditionalFiles` named `MemberRoles.*.txt`
+- `CompilerVisibleProperty` and `CompilerVisibleItemMetadata` items expose MSBuild properties and metadata a rule reads through `AnalyzerConfigOptionsProvider`
 - `DiagnosticSuppressor` serves sites of a vendor rule that stays on (`CA1034` on nested union cases, `CA1000` on static members a generator requires)
 - Vendor rules a custom rule replaces whole are off in the global config, each row naming its owner
 

@@ -24,8 +24,6 @@ C# reads no source file as an assembly root: the project file declares each asse
 - Executables hold `Program.cs`, one static `Program` whose expression-bodied `Main` runs one composed effect, in place of top-level statements
 - Plug-ins declare their definition and registrations in one root type. The host discovers the entry class compiled from the package’s source
 - Global usings are `Using` items root targets key on a direct reference, and assembly attributes are `AssemblyAttribute` items
-- `buildTransitive/<PackageId>.props` and `.targets` hold MSBuild integration a package imports into consumers, as NuGet imports that name alone
-- Sources a package compiles into each consumer (a native library resolver) pack into `buildTransitive/`
 
 | [INDEX] | [SMELL]                                                                  | [REBUILD]                                 |
 | :-----: | :----------------------------------------------------------------------- | :---------------------------------------- |

@@ -12,8 +12,6 @@ public static class MetadataReferences {
     private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);
 
-    private static string TarazRoot { get; } = Path.Join(AppContext.BaseDirectory, Metadata(nameof(TarazRoot)));
-
     public static string TargetFramework { get; } = Metadata(nameof(TargetFramework));
 
     public static ImmutableArray<MetadataReference> Framework { get; } = References(nameof(Framework));
@@ -30,13 +28,6 @@ public static class MetadataReferences {
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
-
-    public static IEnumerable<string> TableDirectories => Directory.EnumerateDirectories(TarazRoot, "buildTransitive", SearchOption.AllDirectories);
-
-    public static (string Path, string Content) Table(Assembly assembly, string fileName) {
-        string path = Path.Join(TarazRoot, assembly.GetName().Name, "buildTransitive", fileName);
-        return (path, File.ReadAllText(path));
-    }
 
     internal static IEnumerable<DiagnosticAnalyzer> DiagnosticAnalyzers(IEnumerable<Assembly> assemblies)
         => assemblies

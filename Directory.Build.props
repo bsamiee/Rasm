@@ -16,7 +16,7 @@
         <TargetFramework>$(RuntimeTargetFramework)</TargetFramework>
         <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
         <SharedTargetFrameworks>$(RuntimeTargetFramework);$(ToolTargetFramework)</SharedTargetFrameworks>
-        <RhinoSdkLine>[9.4.26361.15291-daily, 9.5)</RhinoSdkLine>
+        <RhinoSdkLine>[9.4.26361.15291-daily, 10.0)</RhinoSdkLine>
         <LinuxRuntimeIdentifiers>linux-arm64;linux-x64</LinuxRuntimeIdentifiers>
         <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>
         <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
@@ -79,7 +79,7 @@
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
         <NuGetAudit>false</NuGetAudit>
         <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
-        <RestoreFallbackFolders Condition="Exists('$(RepositoryRoot).cache/nuget-local')">$(RepositoryRoot).cache/nuget-local</RestoreFallbackFolders>
+        <RestoreFallbackFolders Condition="'$(NUGET_FALLBACK_PACKAGES)' == '' and Exists('$(RepositoryRoot).cache/nuget-local')">$(RepositoryRoot).cache/nuget-local</RestoreFallbackFolders>
         <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     </PropertyGroup>

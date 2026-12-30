@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
@@ -120,16 +121,69 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
     internal IEnumerable<ImmutableArray<string>> Rows(string table)
         => _facts.Rows.GetOrAdd(table, name => [
-            .. from file in Options.AdditionalFiles
-               let path = Path.GetFileName(file.Path)
-               where path.StartsWith($"{name}.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-               let text = file.GetText(CancellationToken.None)
-               where text is not null
-               from line in text.Lines
-               let row = line.ToString().Trim()
-               where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
-               select row.Split(';').Select(static field => field.Trim()).ToImmutableArray(),
+            .. EmbeddedRows(name),
+            .. string.Equals(name, "MemberRoles", StringComparison.OrdinalIgnoreCase) ? MetadataRoleRows() : [],
+            .. AdditionalRows(name),
         ]);
+
+    private IEnumerable<ImmutableArray<string>> EmbeddedRows(string table) {
+        bool hasRhino = Compilation.ReferencedAssemblyNames.Any(static reference => reference.Name is "RhinoCommon" or "Grasshopper2" or "Eto");
+        bool isLibrary = Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary
+            && Compilation.GetTypeByMetadataName("RhinoEntry.Entry") is null
+            && !HasAssemblyMetadata(Compilation.Assembly, "Body");
+        return from resource in typeof(CompilationStart).Assembly.GetManifestResourceNames()
+               where resource.StartsWith("Tables/", StringComparison.Ordinal)
+               let file = resource["Tables/".Length..]
+               where MatchesTable(file, table)
+                   && (hasRhino || !file.EndsWith(".Rhino.txt", StringComparison.OrdinalIgnoreCase))
+                   && (isLibrary || !string.Equals(file, "BannedSymbols.Library.txt", StringComparison.OrdinalIgnoreCase))
+               from row in ReadResource(resource)
+               select row;
+    }
+
+    private IEnumerable<ImmutableArray<string>> MetadataRoleRows()
+        => from assembly in Compilation.SourceModule.ReferencedAssemblySymbols.Prepend(Compilation.Assembly)
+           from attribute in assembly.GetAttributes()
+           where IsAssemblyMetadata(attribute)
+           let entry = attribute.ConstructorArguments is [{ Value: "Taraz.MemberRole" }, { Value: string value }] ? value.Trim() : ""
+           where entry.Length > 0
+           select entry.Split(';').Select(static field => field.Trim()).ToImmutableArray();
+
+    private IEnumerable<ImmutableArray<string>> AdditionalRows(string table)
+        => from file in Options.AdditionalFiles
+           let path = Path.GetFileName(file.Path)
+           where MatchesTable(path, table)
+           let text = file.GetText(CancellationToken.None)
+           where text is not null
+           from row in ParseRows(text)
+           select row;
+
+    private static bool MatchesTable(string fileName, string table)
+        => fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+        && (string.Equals(fileName, $"{table}.txt", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith($"{table}.", StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<ImmutableArray<string>> ReadResource(string resource) {
+        using Stream? stream = typeof(CompilationStart).Assembly.GetManifestResourceStream(resource);
+        return stream is null ? [] : [.. ParseRows(SourceText.From(stream))];
+    }
+
+    private static IEnumerable<ImmutableArray<string>> ParseRows(SourceText text)
+        => from line in text.Lines
+           let row = line.ToString().Trim()
+           where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
+           select row.Split(';').Select(static field => field.Trim()).ToImmutableArray();
+
+    private static bool HasAssemblyMetadata(IAssemblySymbol assembly, string key)
+        => assembly.GetAttributes().Any(attribute => IsAssemblyMetadata(attribute)
+            && attribute.ConstructorArguments is [{ Value: string name }, _]
+            && string.Equals(name, key, StringComparison.Ordinal));
+
+    private static bool IsAssemblyMetadata(AttributeData attribute)
+        => attribute.AttributeClass is {
+            Name: "AssemblyMetadataAttribute",
+            ContainingNamespace: { Name: "Reflection", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } },
+        };
 
     // --- [FLOW]
 

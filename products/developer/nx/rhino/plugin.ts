@@ -1,5 +1,4 @@
 import { posix } from 'node:path';
-import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { MSBuild } from '@rasm/nx-dotnet/msbuild';
@@ -39,7 +38,7 @@ const plugin = Plugin({
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
             const closure = Traversal.from([node], (project) => project.references.filter(({ linked, copied }) => linked && copied).flatMap((reference) => Array.fromNullishOr(projects.get(reference.root))));
             const libraries = (systems: typeof hosts) => Array.dedupe(closure.filter((project) => systems.some((system) => project.nativeRuntimes.includes(system))).flatMap((project) => project.implicit.map(Struct.get('name'))));
-            const archives = platform === 'darwin' && hosts.includes('darwin') ? libraries(['darwin']) : [];
+            const archives = hosts.includes('darwin') ? Array.dedupe(closure.flatMap((project) => project.nativeAssets.filter(({ archive }) => archive !== '').map(Struct.get('project')))) : [];
             const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/*' }], configurations: Record.map(configurations, () => ({})) };
             const pack = {
                 verb: 'pack',
@@ -49,7 +48,7 @@ const plugin = Plugin({
                 configurations: configurationPlatforms,
                 target: {
                     ...target,
-                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [`^${context.targetName('archive')}`] : [])],
+                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
                     executor: context.executor('pack'),
                     options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
                     metadata: { description: `Packs ${name} into Rhino Yak archives` },

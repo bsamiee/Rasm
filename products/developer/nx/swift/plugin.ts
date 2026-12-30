@@ -238,14 +238,14 @@ const plugin = Plugin({
             const suites = (hasScheme ? [] : targets).flatMap((target) =>
                 Array.fromNullishOr(target.suite).map((suite): ProjectPart => {
                     const inputs = Array.dedupe(packageInputs([target]));
-                    const bench = { packagePath: folder, ...(dynamicManifest && { dynamicManifest }), ...(options.outputPath !== undefined && { outputPath: resolveOutput(options.outputPath, target.path, target.name) }) };
+                    const bench = { packagePath: folder, ...(dynamicManifest && { dynamicManifest }), ...(options.outputPath !== undefined && { outputPath: resolveOutput(options.outputPath, target.root, target.name) }) };
                     const invocation = suite.gated
                         ? { options: { ...bench, target: target.name }, configurations: { stacks: { mode: 'stacks' } }, description: `Runs Release benchmark target ${target.name} of ${packageName} via ordo-one/benchmark, comparing it with the merge base`, help: 'swift package benchmark --help' }
                         : { options: { ...bench, mode: 'executable', executable: target.name }, description: `Runs companion executable ${target.name} of ${packageName} in release`, help: 'swift run --help' };
                     return {
                         file,
                         name: target.name,
-                        root: target.path,
+                        root: target.root,
                         technology,
                         host: links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders.length > 0) ? 'metal' : target.host,
                         targets: [
@@ -262,7 +262,7 @@ const plugin = Plugin({
                 }),
             );
             const members = targets
-                .filter((target) => target.name === packageName || (!hasBenchmarks && target.type !== 'test' && ownsCheck(target)))
+                .filter((target) => (hasScheme || target.suite === undefined) && (target.name === packageName || (target.hasOwnProject && ownsCheck(target))))
                 .map((target): ProjectPart => {
                     const project = target.name === packageName ? { name, root } : { name: target.name, root: target.path };
                     const reachableNodes = reachable([target]);
@@ -698,6 +698,7 @@ const plugin = Plugin({
         const failures = new Map<string, Error>([...legacy, ...xcode.failures, ...unreadable, ...conflicts].map(({ file, error }) => [file, error] as const));
         const projects = Record.fromIterableWith(partsByRoot, ([root, group]) => {
             const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
+            const host = owner.host ?? group.find((part) => part.host !== undefined)?.host;
             const release = owner.release ?? group.find((part) => part.release !== undefined)?.release;
             const cleans = group.flatMap(({ clean }) => Array.fromNullishOr(clean));
             const buildFiles = Array.dedupe(group.flatMap((part) => part.buildFiles ?? []));
@@ -722,7 +723,7 @@ const plugin = Plugin({
                 root,
                 {
                     name: owner.name,
-                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: SwiftPackage.platforms, ...(buildFiles.length > 0 && { buildFiles }), ...(owner.host !== undefined && { host: owner.host }) },
+                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: SwiftPackage.platforms, ...(buildFiles.length > 0 && { buildFiles }), ...(host !== undefined && { host }) },
                     ...(release !== undefined && { release: { version: { versionActionsOptions: { ...release } } } }),
                     targets: rows.map((row) => ({ ...row, platforms: SwiftPackage.platforms, target: { ...row.target, ...UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => ({}), onDefined: (rowInputs) => ({ inputs: rowInputs }) }) } })),
                     clean: cleans,

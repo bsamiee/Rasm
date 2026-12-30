@@ -1,0 +1,14 @@
+<Project>
+    <PropertyGroup Condition="'$(UsingMicrosoftNETSdk)' != 'true'">
+        <_DarbastOwnsNetSdk>true</_DarbastOwnsNetSdk>
+    </PropertyGroup>
+    <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" Condition="'$(_DarbastOwnsNetSdk)' == 'true'" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Plug-Ins">
+        <RhinoEnableWindowsFormsTargeting>false</RhinoEnableWindowsFormsTargeting>
+        <TargetExt>.rhp</TargetExt>
+        <IsPublishable>true</IsPublishable>
+    </PropertyGroup>
+</Project>

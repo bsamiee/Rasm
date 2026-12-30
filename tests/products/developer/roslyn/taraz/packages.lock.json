@@ -16,7 +16,7 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "6pyGeDOjZV2hS7mhWtivc\u002Bk4hjEN1AxZpwGREMtlN5hVgzezbCi2r2lnkJfRL1fVCkwXxOI7oO20rvAYY3FJpw==",
         "dependencies": {
@@ -171,7 +171,7 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
         "resolved": "9.4.26361.15291-daily",
         "contentHash": "gtwe7NfL\u002BlRW4SSAuYbJ/pJI4TcVTY7y/jdvYlUlvCoxYMn/e63d2BpgwVNPAWliy72YZ07NdyTo5bIxLM3Kgw==",
         "dependencies": {
@@ -378,10 +378,7 @@
         }
       },
       "taraz.csharp": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.CodeAnalysis.BannedApiAnalyzers": "[5.6.0, )"
-        }
+        "type": "Project"
       },
       "taraz.rhino": {
         "type": "Project",
@@ -412,12 +409,6 @@
         "requested": "[5.13.0, )",
         "resolved": "5.13.0",
         "contentHash": "FlGLBJKKn0KkzWjlsN2hRYk5E3i5LLMCmsPetUNbjgK1oQrN/3V1qOjF\u002BlIgvon6qRV23uYEyw3mKYX7D8aF8A=="
-      },
-      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
-        "type": "CentralTransitive",
-        "requested": "[5.6.0, )",
-        "resolved": "5.6.0",
-        "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.CodeAnalysis.CSharp.Workspaces": {
         "type": "CentralTransitive",

@@ -1,14 +1,9 @@
 <Project>
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" />
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Banned APIs"
-        Condition="'$(IsRoslynComponent)' != 'true' and !@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))">
-        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
-        <PackageReference Include="@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.BannedApiAnalyzers'))" PrivateAssets="all"
-            Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
+    <ItemGroup Label="Source Ownership">
+        <CompilerVisibleItemMetadata Include="Compile" MetadataName="Link" />
     </ItemGroup>
 
     <ItemGroup Label="Source Analyzers"
@@ -19,22 +14,4 @@
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon'))
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
-
-    <ItemGroup Label="Symbol Lists">
-        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp')->WithoutMetadataValue('Filename', 'BannedSymbols'))"
-            Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))" />
-        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))"
-            Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))" />
-    </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="CollectMemberRoles" AfterTargets="IncludeTransitiveProjectReferences" BeforeTargets="BeforeCompile;CoreCompile" Condition="@(AdditionalFiles->AnyHaveMetadataValue('Filename', 'MemberRoles'))">
-        <ItemGroup>
-            <_MemberRoles Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'buildTransitive', 'MemberRoles.$(MSBuildProjectName).txt'))" />
-            <_MemberRoles Include="@(ProjectReference->WithoutMetadataValue('ReferenceOutputAssembly', 'false')->'%(RootDir)%(Directory)buildTransitive/MemberRoles.%(Filename).txt')" />
-            <_MemberRoles Remove="@(AdditionalFiles)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
-            <AdditionalFiles Include="@(_MemberRoles->Distinct()->Exists())" Visible="false" />
-        </ItemGroup>
-    </Target>
 </Project>

@@ -20,11 +20,6 @@
         <FileWrites Include="@(_RecordSource);$(_RecordOutputDir)records.json;$(_RecordOutputDir)headers;$(_RecordOutputDir)types" />
     </ItemGroup>
 
-    <ItemGroup Label="Consumer Items" Condition="'$(RecordForm)' != 'Parameters' or '@(RecordSpace)' != ''">
-        <RecordEnumeration Update="@(RecordEnumeration)" Own="$([System.String]::Copy('%(Identity)').StartsWith('$(RootNamespace).', StringComparison.Ordinal))" />
-        <ConsumerItem Include="@(RecordEnumeration->WithMetadataValue('Own', 'True')->'&lt;RecordEnumeration Include=&quot;%(Identity)&quot; Declaration=&quot;%(Declaration)&quot; /&gt;')" />
-    </ItemGroup>
-
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
         <_RecordDeclaration Include="@(RecordHeader);@(RecordPreset)" Header="$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(FullPath)'))" />
         <ListingInput Include="$(_ParametersRoot)**/*;$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json" />

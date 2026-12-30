@@ -70,7 +70,6 @@
 
     <ItemGroup Label="Sources">
         <EmbeddedResource Include="Documents/messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
-        <RhinoIcon Include="Materials/icons/*.svg;Panels/icons/*.svg" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
@@ -163,5 +162,15 @@
         <Publicize Include="RhinoCommon:UnsafeNativeMethods.ON_Object_Delete" />
         <Publicize Include="RhinoCommon:UnsafeNativeMethods.ON_UserData_RegisterCustomUserData" />
         <Publicize Include="RhinoCommon:UnsafeNativeMethods.RHC_RhinoUnWeldMeshVertexes" />
+    </ItemGroup>
+
+    <ItemGroup Label="Analyzer Metadata">
+        <AssemblyMetadata Include="RhinoToolbarWriter" Value="$(RootNamespace).PlugIns.Toolbars.RuiDocument" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.RhinoCommon.Conversions.Present``1(System.Boolean,``0);OptionalWhen" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.RhinoCommon.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.RhinoCommon.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});BlockingRelease" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="O:Rasm.RhinoCommon.Scopes.Released;Cleanup" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="O:Rasm.RhinoCommon.Session.OnMainThread;UiDispatch" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.RhinoCommon.Display.Drawing.DrawState.Pushed(System.Action{Rhino.Display.DisplayPipeline},System.Action{Rhino.Display.DisplayPipeline});PairedCallbacks" />
     </ItemGroup>
 </Project>

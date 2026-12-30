@@ -58,7 +58,7 @@
         <Project Path="products/developer/nx/dotnet/msbuild/MsbuildAnalyzer.csproj" />
     </Folder>
     <Folder Name="/products/developer/rhino/">
-        <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
+        <Project Path="products/developer/rhino/Darbast/Darbast.csproj" />
     </Folder>
     <Folder Name="/products/developer/roslyn/taraz/">
         <Project Path="products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
@@ -135,7 +135,7 @@
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/tests/products/developer/rhino/">
-        <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
+        <Project Path="tests/products/developer/rhino/Darbast/Darbast.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/roslyn/">
         <Project Path="tests/products/developer/roslyn/taraz/Taraz.Tests.csproj" />

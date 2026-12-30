@@ -43,8 +43,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Registration">
-        <None Include="$(TarazRoot)*/buildTransitive/*.txt;$(TarazRoot)*/rules/**/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
-        <AssemblyMetadata Include="TarazRoot" Value="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(TarazRoot)'))" />
+        <None Include="$(TarazRoot)*/rules/**/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
         <AssemblyMetadata Include="TargetFramework" Value="$(TargetFramework)" />
     </ItemGroup>
 

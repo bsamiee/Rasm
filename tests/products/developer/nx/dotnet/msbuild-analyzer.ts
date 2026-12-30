@@ -1,7 +1,12 @@
 import { join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { msbuildReport } from '@rasm/testing-nx/msbuild-report';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Struct } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MSBUILD_ANALYZER = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,4 +40,4 @@ ${body}`,
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { test };
+export { MSBUILD_ANALYZER, test };

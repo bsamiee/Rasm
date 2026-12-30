@@ -484,6 +484,7 @@ const plugin = Plugin({
                 const commands = [wheelBuild, ...(isNative ? [platformWheel] : [])];
                 const foreign = cross.filter((wheel) => here.includes(wheel)).map((wheel) => ['env', `WHEEL_PLATFORM=${wheel}`, ...platformWheel]);
                 const packed = UvWorkspace.nativeBuilds(builds, context.targetName('build'));
+                const archives = process.platform === 'darwin' && isNative ? Array.dedupe(builds.flatMap(Struct.get('archives'))) : [];
                 const build = packaged
                     ? [
                           {
@@ -495,7 +496,7 @@ const plugin = Plugin({
                                   options: { commands, cwd: root },
                                   ...(isNative && { configurations: { release: { commands: [...(here.includes(SHARED) ? commands : [platformWheel]), ...foreign] } } }),
                                   cache: true,
-                                  ...(packed.length > 0 && { dependsOn: [...packed, ...(process.platform === 'darwin' && isNative ? [{ projects: Array.dedupe(packed.flatMap(Struct.get('projects'))), target: context.targetName('archive') }] : [])] }),
+                                  ...(packed.length > 0 && { dependsOn: [...packed, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])] }),
                                   inputs: [
                                       ...projectFiles,
                                       ...cacheKeys,

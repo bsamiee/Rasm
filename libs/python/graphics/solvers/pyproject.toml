@@ -35,6 +35,7 @@ targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/solvers" }
 
 [tool.hatch.build.hooks.custom]
+archives      = ["rasm-simulation"]
 configuration = "xcode"
 exports       = ["simulation_", "scheduling_placement_heap"]
 headers       = ["graphics/simulation", "graphics/effects", "graphics/shading"]

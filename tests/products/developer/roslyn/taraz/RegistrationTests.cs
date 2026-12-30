@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Taraz.CSharp;
@@ -48,12 +49,21 @@ public sealed class RegistrationTests {
         CompilationStart host = new(Referenced(), new([]), [.. s_rules]);
 
         Assert.Empty(
-            from directory in MetadataReferences.TableDirectories
-            from list in Directory.EnumerateFiles(directory, "*.txt")
-            from line in File.ReadLines(list)
-            let id = line.Split(';')[0]
+            from assembly in new[] { typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly }
+            from resource in assembly.GetManifestResourceNames()
+            where resource.StartsWith("Tables/", StringComparison.Ordinal) && resource.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+            from id in TableIds(assembly, resource)
             where host.Members(id).IsEmpty
-            select $"{Path.GetFileName(list)}: {id}");
+            select $"{resource}: {id}");
+    }
+
+    private static IEnumerable<string> TableIds(System.Reflection.Assembly assembly, string resource) {
+        using Stream stream = assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException(resource);
+        using StreamReader reader = new(stream);
+        while (reader.ReadLine() is { } line) {
+            string row = line.Trim();
+            if (row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)) yield return row.Split(';')[0].Trim();
+        }
     }
 
     private static CSharpCompilation Referenced()
