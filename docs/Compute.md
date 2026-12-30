@@ -57,7 +57,7 @@ Forge puts links before the real tools on `PATH`. Linked programs use Boat when 
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
 - Sandboxes serve linked builds and suites. Commands selecting local execution run in the caller's checkout under its own shell and limits.
-- Ogden uses the project account for linked commands. The Mac has no transparent Boat account. Its linked tools fall through to local programs. An explicit `navgan run` can use Boat credentials without enabling linked routing.
+- Both Ogden and the Mac use the project account for linked commands. Macs keep local toolchain drivers (`devSandbox.drivers = false`) and route `nx`, `vitest` and `docker` to Boat sandboxes where `devSandbox.docker = true` provides Docker, handing Darwin-only targets back through `CALLER_PLATFORM=darwin`.
 - Keep a short related sequence on one warm checkout. When the work is complete, fetch any ignored outputs from the member that produced them. Run `navgan release` before removing the worktree. Forge can also release the checkout when its last T3 thread settles.
 
 ### [02.2]-[WORKTREES]

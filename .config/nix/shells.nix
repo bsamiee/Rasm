@@ -11,28 +11,6 @@
       inherit (config.devShells.default) versions;
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
-      mingw = pkgs.stdenvNoCC.mkDerivation (final: {
-        pname = "llvm-mingw";
-        version = "20261215";
-        src = pkgs.fetchurl {
-          url = "https://github.com/mstorsjo/llvm-mingw/releases/download/${final.version}/llvm-mingw-${final.version}-ucrt-ubuntu-22.04-x86_64.tar.xz";
-          hash = "sha256-f06UxMOiJkTVXRYcFcPAy0quI3OoOvh+Rgu4wK9wWL4=";
-        };
-        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-        buildInputs = [
-          pkgs.stdenv.cc.cc.lib
-          pkgs.zlib
-          pkgs.zstd
-        ];
-        dontStrip = true;
-        dontAutoPatchelf = true;
-        postFixup = ''autoPatchelf "$out"/bin "$out"/lib/*.so.*'';
-        installPhase = ''
-          mkdir -p "$out"
-          cp -a bin lib include {generic,x86_64,aarch64}-w64-mingw32 "$out/"
-          rm -r "$out"/bin/{i686-*,armv7-*,arm64ec-*,aarch64-*-widl,x86_64-*-widl,lldb*,clangd} "$out"/lib/liblldb*
-        '';
-      });
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -292,6 +270,7 @@
           };
           setup = lib.optionalAttrs isDarwin {
             clangd = {
+              editor = true;
               needs = [
                 "pnpm"
                 "vcpkg"
@@ -322,6 +301,7 @@
             ++ lib.optional (isLinux && isx86_64) pkgs.weston;
             variables = {
               BLENDER_BUILD_HASH = blender-ext.buildHash;
+              MAHAK_LIBRARY = "\${MAHAK_LIBRARY:-\${SCANS_DIR-}}";
             }
             // lib.optionalAttrs bundled { BLENDER_BIN = lib.getExe blender-daily; };
           };
@@ -435,7 +415,7 @@
         windows = lib.mkIf (isLinux && isx86_64) {
           requires = [ "cpp" ];
           dotnet = { };
-          variables.LLVM_MINGW = "${mingw}";
+          variables.LLVM_MINGW = "${pkgs.local.llvm-mingw}";
         };
 
         release.requires = [
@@ -484,9 +464,9 @@
           ]
           ++ lib.optional isDarwin "apple";
           packages = [
-            (pkgs.callPackage inputs.arbitre-recipe.outPath { })
             pkgs.gersemi
             pkgs.gh-actions-lock
+            pkgs.local.arbitre
             pkgs.local.jscpd
             pkgs.local.pandoc
             pkgs.local.pkl
@@ -656,14 +636,16 @@
           "cmake"
           "llvm"
         ];
-        folders = pkgs.linkFarm "windows-toolchain-folders" ({
+        folders = pkgs.linkFarm "windows-toolchain-folders" {
           inherit (config.devEnvs.dotnet.variables)
             NUGET_FALLBACK_PACKAGES
             NUGET_LOCAL_SOURCE
             RhinoMacAssemblies
             ;
-          ClangSharpFeed = pkgs.local.clangsharp.feed;
-        });
+        };
+        sources = pkgs.linkFarm "windows-toolchain-sources" {
+          clangsharp = pkgs.local.clangsharp.feed;
+        };
       };
     };
 }

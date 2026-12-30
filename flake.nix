@@ -11,10 +11,6 @@
       url = "github:AdobeDocs/uxp-after-effects";
       flake = false;
     };
-    arbitre-recipe = {
-      url = "file+https://raw.githubusercontent.com/NixOS/nixpkgs/be34f8f9fe230e12b19a08f4ff8f6db3347e6b88/pkgs/by-name/ar/arbitre/package.nix";
-      flake = false;
-    };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
