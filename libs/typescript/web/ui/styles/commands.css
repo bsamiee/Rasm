@@ -5,15 +5,21 @@
 
     .part-CommandPalette-viewport { position: fixed; inset: 0; display: grid; place-items: start center; padding-block: var(--command-palette-top, 12dvb) var(--space-s); padding-inline: var(--space-s); }
 
-    .part-CommandPalette-popup { --enter-scale: 0.98; inline-size: min(100%, var(--command-palette-inline-size, 40rem)); container: command-palette / inline-size; overflow: clip; transform-origin: top; }
+    .part-CommandPalette-popup { --enter-scale: 0.98; inline-size: min(100%, var(--command-palette-inline-size, 40rem)); overflow: clip; transform-origin: top; }
 
-    .part-CommandPalette-inline { container: command-palette / inline-size; }
+    :is(.part-CommandPalette-popup, .part-CommandPalette-inline) { container: command-palette / inline-size; }
 
-    .part-CommandPalette-frame { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; max-block-size: min(100dvb - var(--command-palette-top, 12dvb) - var(--space-s), var(--command-palette-block-size, 30rem)); }
+    .part-CommandPalette-frame {
+        display: grid;
+        grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+        max-block-size: var(--command-palette-block-size, 30rem);
+
+        .part-CommandPalette-popup & { max-block-size: min(100dvb - var(--command-palette-top, 12dvb) - var(--space-s), var(--command-palette-block-size, 30rem)); }
+    }
 
     .part-CommandPalette-header { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; padding-block: var(--space-xs); padding-inline: var(--space-s); }
 
-    .part-CommandPalette-field { flex: 1 1 10rem; min-inline-size: 0; font-size: max(1rem, var(--text-1)); outline: 0; }
+    .part-CommandPalette-field { flex: 1 1 10rem; min-inline-size: 0; font-size: max(1rem, var(--text-1)); line-height: var(--leading-1); outline: 0; }
 
     .part-CommandPalette-progress {
         block-size: var(--border-width);
@@ -66,7 +72,7 @@
 
         &:first-child, .part-CommandPalette-sectionLabel + & { scroll-margin-block-start: 2rem; }
 
-        > .part-text { display: grid; flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+        @media (forced-colors: active) { .part-description { color: inherit; } }
     }
 
     .part-CommandPalette-preview { padding: var(--space-s); border-inline-start: var(--border-width) solid var(--color-separator); }

@@ -67,7 +67,15 @@
     @media (forced-colors: active) {
         :where([class*='part-']:is(button, a, [role='tab'])) { border: var(--border-width) solid ButtonBorder; }
 
-        :where([class*='part-']:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'])) { color: HighlightText; forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+        :where([class*='part-']:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'])) {
+            --part-background-hover: Highlight;
+            --part-background-pressed: Highlight;
+
+            color: HighlightText;
+            forced-color-adjust: none;
+            background: Highlight;
+            border-color: Highlight;
+        }
 
         :where([class*='part-']:is(:disabled, [aria-disabled='true'], [data-disabled])) { color: GrayText; border-color: GrayText; }
     }
