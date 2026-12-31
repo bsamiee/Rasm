@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Text.Json.Nodes;
-using LanguageExt.UnsafeValueAccess;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Media;

@@ -80,9 +80,9 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
         ILookup<string, float[]> corners = await CornersAsync(root, path);
         Assert.Equal(Seq(4f, 5f, 6f), Listed(root["nodes"]![0]!["translation"]));
-        Assert.Equal<float[]>([[0f, 0f, 0f], [1f, 0f, 0f], [0f, 0f, -1f]], corners["POSITION"]);
-        Assert.Equal<float[]>([[1f, 0f, 0f, 1f], [1f, 0f, 0f, 1f], [1f, 0f, 0f, 1f]], corners["TANGENT"]);
-        Assert.Equal<float[]>([[0f, 1f], [1f, 1f], [0f, 0f]], corners["TEXCOORD_0"]);
+        Assert.Equal([[0f, 0f, 0f], [1f, 0f, 0f], [0f, 0f, -1f]], corners["POSITION"]);
+        Assert.Equal([[1f, 0f, 0f, 1f], [1f, 0f, 0f, 1f], [1f, 0f, 0f, 1f]], corners["TANGENT"]);
+        Assert.Equal([[0f, 1f], [1f, 1f], [0f, 0f]], corners["TEXCOORD_0"]);
     }
 
     [Theory]
@@ -99,9 +99,9 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
         (JsonNode upright, string plain) = await WrittenAsync(MaterialMaps.Of(coated).ThrowIfFail(), Some(MaterialShape.Mesh(faces)));
 
         Assert.Equal((6, 4), (Vertices(root), Vertices(upright)));
-        Assert.Equal<float[]>([[0f, 0f, 0f], [1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 0f], [0f, 1f, 0f], [-1f, 0f, 0f]], split["POSITION"]);
-        Assert.Equal<float[]>([[0f, 1f], [1f, 1f], [0f, 0f], [0f, 1f], [0f, 0f], [1f, 1f]], split["TEXCOORD_0"]);
-        Assert.Equal<float[]>([.. Enumerable.Repeat<float[]>([1f, 0f, 0f, 1f], 3), .. Enumerable.Repeat<float[]>([-1f, 0f, 0f, -1f], 3)], split["TANGENT"]);
+        Assert.Equal([[0f, 0f, 0f], [1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 0f], [0f, 1f, 0f], [-1f, 0f, 0f]], split["POSITION"]);
+        Assert.Equal([[0f, 1f], [1f, 1f], [0f, 0f], [0f, 1f], [0f, 0f], [1f, 1f]], split["TEXCOORD_0"]);
+        Assert.Equal([.. Enumerable.Repeat<float[]>([1f, 0f, 0f, 1f], 3), .. Enumerable.Repeat<float[]>([-1f, 0f, 0f, -1f], 3)], split["TANGENT"]);
         Assert.Empty((await CornersAsync(upright, plain))["TANGENT"]);
 
         static int Vertices(JsonNode root) => (int)root["accessors"]![(int)root["meshes"]![0]!["primitives"]![0]!["attributes"]!["POSITION"]!]!["count"]!;
@@ -117,7 +117,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
             File.ReadAllBytesAsync(Path.Join(Path.GetDirectoryName(path), Uri.UnescapeDataString(image)), TestContext.Current.CancellationToken)));
         material_texel read = await ReturnedAsync(path);
 
-        Assert.Equal<(int, int)>([(1, 1), (1, 1), (1, 1)], headers.Select(static data => (BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(20)))));
+        Assert.Equal([(1, 1), (1, 1), (1, 1)], headers.Select(static data => (BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(20)))));
         Expect.Close([0f, 1f, 1f, 0f, 0.5f, 0.25f], [read.slope.X, read.slope.Y, read.coat_slope.X, read.coat_slope.Y, read.visibility, read.surface.conductor[3]], 0.02f);
         Assert.Null((await WrittenAsync(MaterialMaps.Of(coated).ThrowIfFail())).Root["images"]);
     }

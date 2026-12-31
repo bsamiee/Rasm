@@ -63,7 +63,7 @@ public sealed record TextureMatch(string Source, string Material) {
         ILookup<string, string> following = read.Bind(static row => row.Name.Following).ToLookup(static row => row.Lead, static row => row.Next, StringComparer.OrdinalIgnoreCase);
         Seq<(TextureMatch Match, TextureName Name, Seq<TextureKnown> Kinds)> told = read.Map(row => (row.Match, row.Name,
             TextureSet.Stated(row.Match.Metadata.Fields).Match(Some: file => Seq(row.Name.Stated(file)), None: () => row.Name.Kinds(following)))).Strict();
-        ILookup<string, TextureFile> earlier = told.Bind(static row => row.Kinds.Bind(kind => row.Kinds.Find(held => held.End <= kind.First).Map(held => (kind.Ending, held.File)).ToSeq()))
+        ILookup<string, TextureFile> earlier = told.Bind(static row => row.Kinds.Choose(kind => row.Kinds.Find(held => !held.IsStated && held.End <= kind.First).Map(held => (kind.Ending, held.File))))
             .ToLookup(static row => row.Ending, static row => row.File, StringComparer.OrdinalIgnoreCase);
         ILookup<string, (TextureMatch Match, TextureName Name, Option<TextureKnown> Found)> sets = told.Map(row => (row.Match, row.Name, Found: row.Kinds.Find(kind => !Shared(kind.Ending))))
             .ToLookup(static row => row.Found.Map(static found => found.Material).IfNone(row.Name.Whole), StringComparer.OrdinalIgnoreCase);
