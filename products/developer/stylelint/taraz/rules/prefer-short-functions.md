@@ -20,9 +20,9 @@
 Calls stay unreported where the shorter spelling can give another value:
 - `min(C, max(A, B))` -> returns `C` when the limits cross, where `clamp(A, B, C)` returns `A`
 - `max(var(--floor), min(B, C))` -> the variable can hold more than one argument
-- `scale(random(1, 2), random(1, 2))` -> each argument takes its own random value
+- `scale(random(1, 2), random(1, 2))` -> each argument takes its own random value. Two calls to a custom function can do the same
 
-Calls with a comment in the removed text report without a fix.
+The rule skips feature tests, style comparisons and the custom properties they compare. Calls with a comment in the removed text report without a fix. A keyword replacement keeps a space where it would join the next token.
 
 ## [02]-[EXAMPLES]
 

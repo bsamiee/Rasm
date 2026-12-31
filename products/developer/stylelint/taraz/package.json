@@ -1,7 +1,7 @@
 {
     "name": "stylelint-taraz",
     "version": "0.1.0",
-    "description": "Stylelint rules, config, and theme references for modern CSS: design tokens, cascade layers, typed custom properties, light-dark(), color gamut, grid tracks, and Shadow DOM",
+    "description": "Stylelint rules and shared configuration for design tokens, cascade layers, CSS functions, layout, color and motion, with support for generated theme references",
     "keywords": [
         "cascade-layers",
         "container-queries",
@@ -29,7 +29,7 @@
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/package.json": "./package.json"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -46,6 +46,7 @@
         "@csstools/custom-function-parser": "catalog:",
         "@csstools/media-query-list-parser": "catalog:",
         "@csstools/selector-resolve-nested": "catalog:",
+        "css-tree": "catalog:",
         "effect": "catalog:",
         "postcss-selector-parser": "catalog:"
     },

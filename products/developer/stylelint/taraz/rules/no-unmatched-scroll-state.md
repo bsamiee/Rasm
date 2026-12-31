@@ -4,7 +4,7 @@
 
 ## [01]-[REPORTS]
 
-The container can sit in the stylesheet or in one of its Stylelint `referenceFiles`. Queries that name a container stay unreported.
+The container can sit in the stylesheet or in one of its Stylelint `referenceFiles`. In `container`, the type follows the slash. The name `scroll-state` alone supplies no type. The rule considers each unnamed query in a list and skips names and values in `style()` comparisons. A type supplied at runtime may establish the container.
 
 ## [02]-[EXAMPLES]
 

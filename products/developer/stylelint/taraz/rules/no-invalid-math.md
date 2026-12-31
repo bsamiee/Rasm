@@ -6,6 +6,8 @@
 
 Each math function reports the first such sum it holds, at the sum itself. A zero needs a unit as well, and `pi`, `e` and `infinity` are numbers.
 
+An arithmetic expression in a media query still counts. Feature tests can deliberately use unsupported syntax. The rule leaves those tests and style query comparisons alone.
+
 Sums that hold `var()`, `env()`, `attr()`, a color channel or `sibling-index()` stay unreported, as their type comes later. The rule checks numbers alone, so `1px + 2s` and `min(1px, 2)` pass.
 
 ## [02]-[EXAMPLES]

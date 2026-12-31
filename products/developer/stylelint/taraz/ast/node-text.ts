@@ -10,18 +10,18 @@ type Edit = Span & { readonly text: string };
 abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Class<{ readonly node: N; readonly text: string }> {
     #applied: readonly Edit[] = [];
 
-    static cached<N extends AtRule | Declaration | Rule, T extends NodeText<N>>(read: (node: N) => string, make: (fields: { readonly node: N; readonly text: string }) => T): (node: N) => T {
+    protected static cached<N extends AtRule | Declaration | Rule, T extends NodeText<N>>(read: (node: N) => string, View: new (fields: { readonly node: N; readonly text: string }) => T): (node: N) => T {
         const parsed = new WeakMap<N, T>();
         return (node) => {
             const text = read(node);
             const prior = parsed.get(node);
-            const current = prior?.text === text ? prior : make({ node, text });
+            const current = prior?.text === text ? prior : new View({ node, text });
             parsed.set(node, current);
             return current;
         };
     }
 
-    static verbatim(text: string, raw: { readonly raw: string; readonly value: string } | undefined): string {
+    protected static verbatim(text: string, raw: { readonly raw: string; readonly value: string } | undefined): string {
         return raw?.value === text ? raw.raw : text;
     }
 

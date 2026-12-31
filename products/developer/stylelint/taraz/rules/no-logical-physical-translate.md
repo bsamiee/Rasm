@@ -4,9 +4,7 @@
 
 ## [01]-[REPORTS]
 
-Rules report a nonzero horizontal `translate` value or `translate()`, `translateX()`, or `translate3d()` argument under one of these placements:
-- `inset-inline`, `inset-inline-start`, or `inset-inline-end` other than `auto` or a global keyword -> horizontal percentage translation
-- Class or attribute selector ending in `inline-start` or `inline-end` -> any nonzero horizontal translation
+The rule looks for a nonzero horizontal percentage in `translate`, `translate()`, `translateX()` or `translate3d()` beside an active `inset-inline`, `inset-inline-start` or `inset-inline-end`. An explicit vertical or sideways writing mode puts the inline axis on the vertical axis. Class and attribute names alone establish no placement.
 
 Explicit `:dir()` selectors and matching overrides for the same transform property cover the movement. Overrides must reach the base selector and its conditional scope. Takes no options.
 

@@ -1,5 +1,4 @@
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import stylelint from 'stylelint';
@@ -51,7 +50,7 @@ describe(themeReference, () => {
 
         const { results } = await stylelint.lint({
             code: '@layer components { @media (--wide) { .card { color: var(--brand); z-index: --double(2); opacity: var(--unavailable); } } }',
-            config: { plugins: [...plugin.plugins], referenceFiles: [themeReference(join(scratch.path, '*.theme'), (file) => readFile(file, 'utf-8'))], rules: { 'taraz/no-unknown-references': true } },
+            config: { plugins: [...plugin.plugins], referenceFiles: [themeReference(join(scratch.path, '*.theme'), (_file, source) => source)], rules: { 'taraz/no-unknown-references': true } },
         });
 
         expect(results.flatMap(({ warnings }) => warnings.map(({ text }) => text))).toStrictEqual([expect.stringContaining('"--unavailable"')]);

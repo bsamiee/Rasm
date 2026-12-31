@@ -4,7 +4,7 @@
 
 ## [01]-[REPORTS]
 
-Conditions reaching `threshold` distinct properties report at their first declaration. Branches after `else` and cyclic queries of a property during its own computation contribute no count. Reuse an element's custom property to store the test result and keep branch order and fallbacks. Complete media alternatives can share an `@media` block where both outcomes and their cascade stay equivalent.
+Conditions reaching `threshold` distinct properties report at their first declaration. Only the opening test counts. Later branches depend on earlier outcomes, and a chain sharing its opening test needs one report. An opening `else` and a cyclic query on the property being computed contribute no count. Keep branch order and fallbacks when sharing a condition. Complete media alternatives can share an `@media` block where both outcomes and their cascade stay equivalent.
 
 ## [02]-[OPTIONS]
 

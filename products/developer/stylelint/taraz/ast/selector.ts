@@ -14,10 +14,7 @@ const parser = selectorParser();
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Selector extends NodeText<Rule> {
-    static readonly of = NodeText.cached(
-        (rule: Rule) => NodeText.verbatim(rule.selector, rule.raws.selector),
-        (fields): Selector => new Selector(fields),
-    );
+    static readonly of = NodeText.cached((rule: Rule) => NodeText.verbatim(rule.selector, rule.raws.selector), Selector);
 
     readonly offset = 0;
     readonly #parsed = Result.try(() => parser.astSync(this.text));
@@ -54,11 +51,12 @@ class Selector extends NodeText<Rule> {
 
     static compound(node: selectorParser.Node): readonly selectorParser.Node[] {
         const parts = node.parent?.split(selectorParser.isCombinator) ?? [[node]];
-        return parts.filter((part) => part.includes(node)).flatMap((part) => part.filter((item) => !selectorParser.isCombinator(item)));
+        return parts.find((part) => part.includes(node))?.filter((item) => !selectorParser.isCombinator(item)) ?? [];
     }
 
     has(...pseudos: readonly string[]): boolean {
-        return Selector.nodes(this.ast).some(Selector.isPseudo(...pseudos));
+        const matches = Selector.isPseudo(...pseudos);
+        return this.ast?.walkPseudos((pseudo) => !matches(pseudo)) === false;
     }
 
     // --- [IDENTITY]
@@ -107,7 +105,8 @@ class Selector extends NodeText<Rule> {
     }
 
     get subjects(): ReadonlySet<string> | undefined {
-        return this.resolved && Selector.#subjects(this.resolved.nodes);
+        const { resolved } = this;
+        return resolved && Selector.#subjects(resolved.nodes);
     }
 
     // --- [CONTEXT]
@@ -128,8 +127,8 @@ class Selector extends NodeText<Rule> {
 
     descendsFrom(ancestor: Selector): boolean {
         const outer = ancestor.resolved?.nodes ?? [];
-        const listed = outer.length > 1 ? parser.astSync(`:is(${outer.map((selector) => String(selector).trim()).join(',')})`).nodes : [];
-        const enclosing = [...outer, ...listed].map((selector) => ({ text: normalize(String(selector)), size: selector.length }));
+        const listed = outer.length > 1 ? [{ text: normalize(`:is(${outer.map((selector) => String(selector).trim()).join(',')})`), size: 1 }] : [];
+        const enclosing = [...outer.map((selector) => ({ text: normalize(String(selector)), size: selector.length })), ...listed];
         return (
             this.resolved?.every(({ nodes }) => {
                 const cuts = nodes.flatMap((node, index) => (selectorParser.isCombinator(node) ? [{ index, value: node.value }] : []));

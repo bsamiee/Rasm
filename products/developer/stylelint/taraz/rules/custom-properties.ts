@@ -1,6 +1,6 @@
 import { type ColorData, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
+import { isTokenComma, isTokenDimension, isTokenIdent, isTokenNumeric, isTokenPercentage, isTokenString } from '@csstools/css-tokenizer';
 import { type FunctionParameter, parseDashedFunctionArguments, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
@@ -58,6 +58,12 @@ const decodeTypes = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple
 
 const isFlagged = (color: ColorData | false, kinds: readonly (keyof typeof NATIVE)[]): boolean => color !== false && kinds.some((kind) => color.syntaxFlags.has(NATIVE[kind].flag));
 
+const shadowValues = (shadow: readonly ComponentValue[]) => {
+    const lengths = shadow.filter((part) => Value.token(part, isTokenNumeric) !== undefined);
+    const ring = lengths.length === 4 && lengths.slice(0, 3).every((part) => Value.token(part, isTokenNumeric)?.[4].value === 0);
+    return ring ? shadow.filter((part) => part !== lengths.at(-1)) : shadow;
+};
+
 // --- [NO_REDUNDANT_REFERENCES]
 
 const fallbackTemplates = Template.table([
@@ -109,14 +115,15 @@ const collectCalls = Function.memoize(({ name, signature, body, parameters, loca
 
 const customProperties = [
     defineRule('no-raw-token-literals', {
-        messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers` },
+        messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in ${prop.startsWith('--') ? 'custom property' : 'property'} "${prop}". Use a token` },
         options: {
             tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
+            tokenUnits: Schema.Record(Schema.String, Patterns.to).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
             types: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['color', 'easing-function']))),
             allowRelativeColors: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
             ignoreColorSyntaxes: Schema.Literals(Struct.keys(NATIVE)).pipe(Schema.Array, Schema.optionalKey),
         },
-        check: ({ result, sheet, lexer, options: { tokenLayers, types: defaultTypes, allowRelativeColors, ignoreColorSyntaxes }, report }) => {
+        check: ({ result, sheet, lexer, options: { tokenLayers, tokenUnits, types: defaultTypes, allowRelativeColors, ignoreColorSyntaxes }, report }) => {
             const settings = result.stylelint.config?.rules ?? {};
             const types = Option.match(decodeTypes(settings['value-type-custom-property-required-list']), { onNone: () => defaultTypes, onSome: ([names]) => names });
             const grammar = types.includes('color') ? lexer.getType('color-function')?.syntax : undefined;
@@ -124,19 +131,38 @@ const customProperties = [
             const ignoredKinds = ignoreColorSyntaxes ?? Struct.keys(NATIVE).filter((kind) => Equal.equals(settings[NATIVE[kind].rule], [NATIVE[kind].enabled]));
             const reportedKinds = Struct.keys(NATIVE).filter((kind) => !ignoredKinds.includes(kind));
 
-            const findLiterals = (nodes: readonly ComponentValue[], text: string): readonly ComponentValue[] =>
-                nodes.flatMap((node) => {
-                    const { start, end } = Value.span(node);
-                    const isMissedByHost = ignoreColorSyntaxes === undefined && (Value.text([node]).includes('\\') || /[\[\]\{\}]/v.test(`${text[start - 1] ?? ''}${text[end] ?? ''}`));
-                    const isRawToken = types.includes('color') && isTokenNode(node) && isFlagged(Value.color(node), isMissedByHost ? Struct.keys(NATIVE) : reportedKinds);
-                    const isTyped = types.some((type) => type !== 'color' && (type !== 'easing-function' || Value.ident(node) === undefined) && Value.matches(lexer, type, [node]));
-                    const isSubstitution = Value.isCall('attr', 'env', 'if', 'url', 'var')(node);
-                    const isRelative = isFunctionNode(node) && Value.isIdent('from')(Value.significant(node.value)[0]);
-                    const isRawColor = colorFunctions.has(Value.callee(node) ?? '') && (isRelative ? !allowRelativeColors : Value.matches(lexer, 'color-function', [node]));
-                    const inner = (isFunctionNode(node) && !isSubstitution) || isSimpleBlockNode(node) ? node.value : [];
-                    return isRawToken || (isTyped && !isSubstitution && !isSimpleBlockNode(node)) || isRawColor ? [node] : findLiterals([...Value.alternatives(node).flat(), ...inner], text);
+            const units = new Map(Object.entries(tokenUnits));
+            const isLiteral = (node: ComponentValue, text: string): boolean => {
+                const { start, end } = Value.span(node);
+                const isMissedByHost = ignoreColorSyntaxes === undefined && (Value.text([node]).includes('\\') || /[\[\]\{\}]/v.test(`${text[start - 1] ?? ''}${text[end] ?? ''}`));
+                const isRawToken = types.includes('color') && isTokenNode(node) && isFlagged(Value.color(node), isMissedByHost ? Struct.keys(NATIVE) : reportedKinds);
+                const isTyped = types.some((type) => type !== 'color' && (type !== 'easing-function' || Value.ident(node) === undefined) && Value.matches(lexer, type, [node]));
+                const isRelative = isFunctionNode(node) && Value.isIdent('from')(Value.significant(node.value)[0]);
+                const isRawColor = colorFunctions.has(Value.callee(node) ?? '') && (isRelative ? !allowRelativeColors : Value.matches(lexer, 'color-function', [node]));
+                return isRawToken || isTyped || isRawColor;
+            };
+            return sheet.declarations
+                .filter((decl) => (Nodes.isCustom(decl) || units.size > 0) && !Stylesheet.isWithinLayer(decl, tokenLayers) && !Nodes.guards(decl).some(Nodes.isAt('property')))
+                .flatMap((decl) => {
+                    const value = Value.of(decl);
+                    const prop = Nodes.property(decl);
+                    const custom = Nodes.isCustom(decl);
+                    const scan = (nodes: readonly ComponentValue[], context?: string): readonly ComponentValue[] =>
+                        nodes.flatMap((node) => {
+                            const dimension = Value.token(node, isTokenDimension)?.[4];
+                            const percentage = Value.token(node, isTokenPercentage)?.[4].value;
+                            const unit = dimension?.unit.toLowerCase() ?? (percentage === undefined || percentage === 100 ? undefined : '%');
+                            const matches = unit === undefined ? undefined : units.get(unit);
+                            const guarded = matches !== undefined && (dimension?.value ?? percentage) !== 0 && (matches(prop) || (context !== undefined && matches(context)));
+                            const substitution = Value.isCall('attr', 'env', 'if', 'url', 'var')(node);
+                            const typed = custom && !substitution && !isSimpleBlockNode(node) && isLiteral(node, value.text);
+                            const inner = (isFunctionNode(node) && !substitution) || isSimpleBlockNode(node) ? node.value : [];
+                            const name = isFunctionNode(node) && !substitution && !Value.isMath(node) ? `${Value.callee(node)}()` : context;
+                            return guarded || typed ? [node] : scan([...Value.alternatives(node).flat(), ...inner], name);
+                        });
+                    const nodes = prop === 'box-shadow' ? Value.split(value.nodes, isTokenComma).flatMap(shadowValues) : value.nodes;
+                    return scan(nodes).map((node) => report('rejected', value.on(node), Value.text([node]), prop));
                 });
-            return sheet.declarations.filter((decl) => Nodes.isCustom(decl) && !Stylesheet.isWithinLayer(decl, tokenLayers)).flatMap((decl) => findLiterals(Value.of(decl).nodes, Value.of(decl).text).map((node) => report('rejected', Value.of(decl).on(node), Value.text([node]), decl.prop)));
         },
     }),
 
@@ -165,7 +191,7 @@ const customProperties = [
                             decl.remove();
                         },
                     };
-                    return report('localForward', { ...value.on([...value.parts]), fix }, name, target.name);
+                    return report('localForward', { ...value.on([...value.parts]), fix: value.text.includes('/*') || decl.raws.between?.includes('/*') === true ? undefined : fix }, name, target.name);
                 }),
         ],
     }),

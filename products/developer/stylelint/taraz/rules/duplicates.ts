@@ -12,9 +12,8 @@ import { defineRule } from '#/define-rule';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SIMPLE_PSEUDOS = [':active', ':checked', ':disabled', ':empty', ':enabled', ':first-child', ':focus', ':hover', ':last-child', ':link', ':root', ':visited'];
 const GENERATED = [':after', ':before', '::after', '::before'];
-const INTERACTIVE = [...GENERATED, ':hover', ':focus', ':focus-visible', ':focus-within', ':active', ':disabled', ':enabled', ':checked', ':indeterminate', ':popover-open', ':open', ':visited', ':target'];
+const INTERACTIVE = [':hover', ':focus', ':focus-visible', ':focus-within', ':active', ':disabled', ':enabled', ':checked', ':indeterminate', ':popover-open', ':open', ':visited', ':target'];
 const COUNTERS = new Map([
     [':nth-child', { counter: 'sibling-index()', operand: 'sibling-index()' }],
     [':nth-last-child', { counter: 'calc(sibling-count() - sibling-index() + 1)', operand: '(sibling-count() - sibling-index() + 1)' }],
@@ -37,24 +36,9 @@ const createValueKey = (nodes: Value['nodes'], slots?: ReadonlyMap<number, numbe
 
 const createBodyKey = (body: readonly Declaration[]) => body.map((decl) => [decl.raws.before?.trim() ?? '', Nodes.property(decl), decl.important === true, createValueKey(Value.of(decl).nodes)] as const);
 
-const readPseudoClasses = (rule: Rule): Option.Option<readonly string[]> => {
-    const isSimple = Selector.isPseudo(...SIMPLE_PSEUDOS);
-    const pseudoNames = Selector.nodes(Selector.of(rule).ast).map((node) => {
-        const [list] = selectorParser.isPseudo(node) ? node.nodes : [];
-        const sole = list?.length === 1 ? list.first : undefined;
-        const isSimpleNot = Selector.isPseudo(':not')(node) && node.length === 1 && sole !== undefined && (!selectorParser.isPseudo(sole) || isSimple(sole));
-        const isPlain = !selectorParser.isPseudo(node) || isSimpleNot || (list === undefined && isSimple(node));
-        const isNamespaced = 'qualifiedName' in node && node.qualifiedName('') !== '';
-        const isFlagged = selectorParser.isAttribute(node) && (node.insensitive === true || node.sensitive === true);
-        const isForeign = selectorParser.isString(node) || isNamespaced || isFlagged || (selectorParser.isCombinator(node) && ![' ', '+', '>', '~'].includes(node.value));
-        const names = !isPlain && Selector.isPseudo(':is', ':not', ':where')(node) && list !== undefined ? [Selector.pseudoName(node)] : [];
-        return isForeign || (!isPlain && names.length === 0) ? Option.none() : Option.some(names);
-    });
-    return Selector.of(rule).ast === undefined ? Option.none() : Option.map(Option.all(pseudoNames), (names) => Array.dedupe(names.flat()).toSorted());
-};
+const drawsIndependently = (decl: Declaration): boolean => Value.of(decl).calls.some((call) => Value.isCustomCall(call) || Value.isCall('random', 'random-item')(call));
 
-const isSharable = (prior: Rule, rule: Rule): boolean =>
-    Nodes.guards(rule).every(Nodes.isAt('container', 'layer', 'media', 'scope', 'starting-style', 'supports')) && Selector.of(prior).canonical !== Selector.of(rule).canonical && Option.exists(Option.all([readPseudoClasses(prior), readPseudoClasses(rule)]), ([left, right]) => Equal.equals(left, right));
+const hasComments = (rule: Rule) => rule.raws.selector !== undefined || rule.raws.between?.includes('/*') === true || rule.nodes.some((node) => Nodes.isComment(node) || (Nodes.isDeclaration(node) && (node.raws.value !== undefined || node.raws.between?.includes('/*') === true)));
 
 const createFunctionKey = ({ node, signature, body, parameters, locals, results }: Stylesheet['functions'][number]) => {
     const [bound, scope] = [parameters, locals].map((names) => new Map([...names].map((name, slot) => [name, slot])));
@@ -65,7 +49,7 @@ const createFunctionKey = ({ node, signature, body, parameters, locals, results 
         .some((part) => Value.isCustomCall(part) || Value.isCall('inherit', 'random', 'random-item', 'style')(part) || Value.isIdent('inherit')(part) || (Value.isCall('var')(part) && Value.variable(part).target === undefined));
     const isPlain = body.every((decl) => (Nodes.isCustom(decl) || results.includes(decl)) && decl.important !== true && (decl.raws.before?.trim() ?? '') === '') && Nodes.descendants(node).every((child) => Nodes.isDeclaration(child) || Nodes.isComment(child) || Nodes.isAt('media', 'supports')(child));
     const rows = body.map((decl) => {
-        const conditions = Array.takeWhile(Nodes.guards(decl), (guard) => guard !== node).map((guard) => [guard.name.toLowerCase(), createValueKey(Value.of(guard).nodes)]);
+        const conditions = Array.takeWhile(Nodes.guards(decl), (guard) => guard !== node).map((guard) => [Nodes.atRuleName(guard), createValueKey(Value.of(guard).nodes)]);
         return [scope?.get(Nodes.property(decl)) ?? Nodes.property(decl), conditions, key(Value.of(decl).nodes)];
     });
     const inputs = signature.parameters.map((parameter, index) => [parameter.getParameterType(), parameter.getDefaultValue() !== null, key(defaults[index] ?? [], bound)]);
@@ -95,10 +79,31 @@ const readVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bool
     Match.orElse(() => undefined),
 );
 
+const readFamily = (rule: Rule) =>
+    Selector.of(rule)
+        .families((node) => {
+            const state = Selector.isPseudo(...INTERACTIVE)(node) && node.length === 0;
+            return state ? { wildcard: ':*', variant: Selector.pseudoName(node) } : readVariant(node, false);
+        })
+        .filter(({ node, variant }) => Predicate.isString(variant) && selectorParser.isRoot(node.parent?.parent));
+
+const isSharable = (prior: Rule, rule: Rule): boolean => {
+    const families = readFamily(prior);
+    return Nodes.guards(rule).every(Nodes.isAt('container', 'layer', 'media', 'scope', 'starting-style', 'supports')) && readFamily(rule).some(({ family, variant }) => families.some((other) => other.family === family && other.variant !== variant));
+};
+
 const readShape = (rule: Rule) => {
     const declarations = Nodes.declarations(rule).filter((decl) => !Nodes.isCustom(decl));
     const display = Nodes.winner(declarations, 'display');
-    return declarations.length < 2 ? undefined : Formatter.formatJson([declarations.map((decl) => [Nodes.property(decl), decl.important === true]), display && Value.canonical(Value.of(display).nodes).toLowerCase()]);
+    const values = declarations.map((decl) => Formatter.formatJson(createValueKey(Value.of(decl).nodes)));
+    const positions = Array.zipWith(declarations, values, (decl, value) => {
+        const { parts } = Value.of(decl);
+        const keyword = parts.length === 1 && Value.ident(parts[0]) !== undefined;
+        return [Nodes.property(decl), decl.important === true, keyword ? undefined : values.indexOf(value)] as const;
+    });
+    const shared = positions.flatMap(([property, , first], index) => (first === undefined || positions[first]?.[0] === property ? [] : [values[index]]));
+    const shape = Formatter.formatJson([positions, display && Value.canonical(Value.of(display).nodes).toLowerCase()]);
+    return shared.length === 0 || declarations.some(drawsIndependently) ? undefined : { shape, shared: Formatter.formatJson(shared) };
 };
 
 const countDistinct = <A>(items: readonly A[], key: (item: A) => unknown): number => new Set(items.map(key)).size;
@@ -114,12 +119,14 @@ const readPoint = (index: number, { parts }: Value): Point | undefined => {
     return token && Option.getOrUndefined(Option.all({ index: BigDecimal.fromNumber(index), value: BigDecimal.fromNumber(token[4].value), unit: Option.some(unit) }));
 };
 
-const isNumeric = ({ parts }: Value): boolean => Value.within(parts, Predicate.not(Value.isMath)).some((part) => Value.token(part, isTokenNumeric) !== undefined);
-
 const fitLine = (points: readonly Point[]) => {
     const [start, next] = points;
     const line = start === undefined || next === undefined ? undefined : { start, run: BigDecimal.subtract(next.index, start.index), rise: BigDecimal.subtract(next.value, start.value) };
-    const isStraight = line !== undefined && points.every(({ index, value, unit }) => unit === line.start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(line.start.value), BigDecimal.multiply(line.run)), index.pipe(BigDecimal.subtract(line.start.index), BigDecimal.multiply(line.rise))));
+    const isStraight =
+        line !== undefined &&
+        !BigDecimal.isZero(line.rise) &&
+        !BigDecimal.isZero(line.run) &&
+        points.every(({ index, value, unit }) => unit === line.start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(line.start.value), BigDecimal.multiply(line.run)), index.pipe(BigDecimal.subtract(line.start.index), BigDecimal.multiply(line.rise))));
     return isStraight ? line : undefined;
 };
 
@@ -152,20 +159,19 @@ const duplicates = [
             });
             const rules = adjacent
                 .filter(({ prior, rule, priorBody, body }) => priorBody.length > 0 && body.length > 0 && Equal.equals(createBodyKey(priorBody), createBodyKey(body.slice(0, priorBody.length))) && isSharable(prior, rule))
-                .filter(({ priorBody, body }) => !body.slice(priorBody.length).some((decl) => Value.within(Value.of(decl).nodes).some((part) => Value.isIdent('revert-rule')(part) || Value.isCustomCall(part))))
+                .filter(({ priorBody, body }) => !priorBody.some(drawsIndependently) && !body.slice(priorBody.length).some((decl) => Value.within(Value.of(decl).nodes).some((part) => Value.isIdent('revert-rule')(part) || Value.isSubstitution(part))))
                 .map(({ prior, rule, priorBody, body }) => {
                     const isWhole = body.length === priorBody.length;
                     const fix = {
                         node: rule.parent ?? rule,
                         apply: () => {
                             prior.assign({ selectors: Array.dedupe([...prior.selectors, ...rule.selectors]) });
-                            prior.append(rule.nodes.filter((child) => isWhole && Nodes.isComment(child)));
                             (isWhole ? [rule] : body.slice(0, priorBody.length)).forEach((repeat) => {
                                 repeat.remove();
                             });
                         },
                     };
-                    const isWritten = prior.raws.selector === undefined && rule.raws.selector === undefined;
+                    const isWritten = !hasComments(prior) && !hasComments(rule);
                     return report(isWhole ? 'repeated' : 'repeatedPrefix', { ...Selector.of(rule).at(), fix: isWritten ? fix : undefined }, prior.selector);
                 });
             const implementations = Stylesheet.groups(sheet.functions, ({ name }) => name).flatMap(([definition, ...others]) => (others.length === 0 ? [{ ...definition, key: createFunctionKey(definition) }] : []));
@@ -184,12 +190,13 @@ const duplicates = [
     }),
 
     defineRule('no-repeated-if-expression', {
-        messages: { rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Reuse one custom property for the test and retain branch order and fallbacks` },
+        messages: { rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Share the condition and preserve branch order and fallbacks` },
         options: { threshold: RunLength },
         check: ({ sheet, options, report }) => {
             const tests = sheet.calls('if').flatMap(({ value: { node }, call }) => {
-                const conditions = Array.takeWhile(Value.branches(call), ({ condition }) => !Value.isIdent('else')(Value.significant(condition)[0])).map(({ condition }) => condition);
-                return Nodes.isDeclaration(node) ? conditions.map((nodes) => ({ nodes, node, property: Nodes.property(node) })) : [];
+                const [first] = Value.branches(call);
+                const nodes = first?.condition ?? [];
+                return Nodes.isDeclaration(node) && !Value.isIdent('else')(Value.significant(nodes)[0]) ? [{ nodes, node, property: Nodes.property(node) }] : [];
             });
             const conditionUses = tests
                 .filter(({ nodes, property }) => !Value.queries(nodes).some(({ name }) => name === property))
@@ -212,17 +219,17 @@ const duplicates = [
     defineRule('no-repeated-variant-rules', {
         fixable: true,
         messages: {
-            attribute: (count: number, family: string) => `Found ${count} variant rules on "${family}" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors`,
+            attribute: (count: number, family: string) => `Found ${count} variant rules on "${family}" assigning one changing value to multiple properties. Share that value across its uses`,
             siblingIndex: (count: number, prop: string, selector: string, counter: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration with ${counter} and retain the matching indices`,
-            indexedHooks: (count: number, prop: string, selector: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration through a custom property and retain the index selectors`,
         },
         options: { minRun: RunLength, includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))) },
         check: ({ sheet, options, report }) => {
             const members = sheet.rules.filter((rule) => !Stylesheet.isWithinLayer(rule, options.tokenLayers)).flatMap((rule) => Selector.of(rule).families((node) => readVariant(node, options.includeNthOfType)));
 
-            const namedVariants = members.flatMap(({ family, rule, variant, ast }) => {
-                const shape = Predicate.isString(variant) && !Selector.nodes(ast).some(Selector.isPseudo(...INTERACTIVE)) ? readShape(rule) : undefined;
-                return shape === undefined ? [] : [{ family, rule, variant, shape }];
+            const namedVariants = members.flatMap(({ family, rule, variant, node, ast }) => {
+                const isNamed = Predicate.isString(variant) || Selector.isPseudo(':nth-of-type', ':nth-last-of-type')(node);
+                const shape = isNamed && selectorParser.isRoot(node.parent?.parent) && Nodes.isFlat(rule) && !Selector.nodes(ast).some(Selector.isPseudo(...GENERATED, ...INTERACTIVE)) ? readShape(rule) : undefined;
+                return shape === undefined ? [] : [{ family, rule, variant, ...shape }];
             });
             const variants = Stylesheet.groups(
                 namedVariants,
@@ -230,42 +237,44 @@ const duplicates = [
                 ({ family }) => family,
                 ({ shape }) => shape,
             )
+                .filter((repeats) => countDistinct(repeats, ({ shared }) => shared) > 1)
                 .map((repeats) => ({ first: repeats[0], count: countDistinct(repeats, ({ variant }) => variant) }))
-                .filter(({ count }) => count > 1)
+                .filter(({ first, count }) => count >= (Predicate.isString(first.variant) ? 2 : options.minRun))
                 .map(({ first, count }) => report('attribute', first.rule, count, first.family));
 
             const assignments = members.flatMap(({ family, rule, variant, node, ast }) => {
                 const compound = Selector.compound(node);
                 const isSubject = ast.nodes.flatMap(({ nodes }) => nodes.slice(-1)).some((last) => compound.includes(last)) && compound.every((part) => !selectorParser.isPseudoElement(part) || Selector.isPseudo(...GENERATED, '::marker')(part));
                 const position = isSubject && selectorParser.isPseudo(node) ? COUNTERS.get(Selector.pseudoName(node)) : undefined;
-                return Predicate.isNumber(variant) ? Nodes.declarations(rule).map((decl) => ({ family, rule, variant, position, decl, point: readPoint(variant, Value.of(decl)) })) : [];
+                return Predicate.isNumber(variant) && position !== undefined ? Nodes.declarations(rule).map((decl) => ({ family, rule, variant, position, decl, point: readPoint(variant, Value.of(decl)) })) : [];
             });
             const indexedRules = Stylesheet.groups(
-                assignments.filter(({ decl, point }) => point !== undefined || isNumeric(Value.of(decl))),
+                assignments,
                 ({ rule }) => rule.parent,
                 ({ family }) => family,
                 ({ decl }) => `${Nodes.property(decl)}${decl.important === true ? '!' : ''}`,
             )
                 .map((uses) => ({ uses, count: countDistinct(uses, ({ variant }) => variant) }))
-                .filter(({ uses, count }) => count >= options.minRun && countDistinct(uses, ({ point, decl }) => (point === undefined ? Value.canonical(Value.of(decl).parts) : `${BigDecimal.format(point.value)}${point.unit}`)) > 1)
+                .filter(({ uses, count }) => count >= options.minRun && count === uses.length)
                 .flatMap(({ uses, count }) => {
                     const [{ rule, decl, position, family }, ...others] = uses;
                     const property = Nodes.property(decl);
                     const points = uses.flatMap(({ point }) => point ?? []);
-                    const line = position !== undefined && count === uses.length && points.length === count && others.every((use) => use.position === position) ? fitLine(points) : undefined;
-                    const isRun = !Nodes.isCustom(decl) && uses.every((use, index) => use.rule.nodes.length === 1 && (index === 0 || use.rule.prev() === uses[index - 1]?.rule));
-                    const [fix] = Option.toArray(line !== undefined && position !== undefined && isRun ? writeFormula(line, position) : Option.none()).map((value): FixObject => ({
-                        node: rule.parent ?? rule,
-                        apply: () => {
-                            rule.assign({ selectors: uses.map((use) => use.rule.selector) });
-                            decl.assign({ value });
-                            others.forEach((use) => {
-                                use.rule.remove();
-                            });
-                        },
-                    }));
-                    const hooks = Nodes.isCustom(decl) ? [] : [report('indexedHooks', rule, count, property, family)];
-                    return line === undefined || position === undefined ? hooks : [report('siblingIndex', { node: rule, fix }, count, property, family, position.counter)];
+                    const line = points.length === count ? fitLine(points) : undefined;
+                    const isRun = !sheet.isShadow && !Nodes.isCustom(decl) && uses.every((use, index) => use.rule.nodes.length === 1 && !hasComments(use.rule) && (index === 0 || use.rule.prev() === uses[index - 1]?.rule));
+                    return (line === undefined ? [] : Option.toArray(writeFormula(line, position))).map((value) => {
+                        const fix: FixObject = {
+                            node: rule.parent ?? rule,
+                            apply: () => {
+                                rule.assign({ selectors: uses.map((use) => use.rule.selector) });
+                                decl.assign({ value });
+                                others.forEach((use) => {
+                                    use.rule.remove();
+                                });
+                            },
+                        };
+                        return report('siblingIndex', { node: rule, fix: isRun ? fix : undefined }, count, property, family, position.counter);
+                    });
                 });
             return [...variants, ...indexedRules];
         },

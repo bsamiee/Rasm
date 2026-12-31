@@ -1,7 +1,9 @@
 import { calc, mathFunctionNames, ParseError } from '@csstools/css-calc';
 import { type ComponentValue, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
 import { isTokenOpenParen } from '@csstools/css-tokenizer';
-import { Option, Result, Schema } from 'effect';
+import { Function, Option, type Predicate, Result, Schema } from 'effect';
+import { Nodes } from '#/ast/nodes';
+import type { Stylesheet } from '#/ast/stylesheet';
 import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
@@ -9,6 +11,20 @@ import { defineRule } from '#/define-rule';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const createRow = (find: string, replace: string) => ({ message: 'rejected', find, replace }) as const;
+
+const expressions = (sheet: Stylesheet, names: readonly string[], boundary: Predicate.Predicate<ComponentValue> = Function.constFalse) => {
+    const values = new Set(sheet.calls(...names).map(({ value }) => value));
+    const compared = new Set(sheet.calls('style').flatMap(({ call }) => Value.reads([call]).map(({ name }) => name)));
+    const isQuery = Value.isCall('style', 'supports');
+    const matches = Value.isCall(...names);
+    return [...values]
+        .filter(({ node }) => !Nodes.isAt('supports')(node) && !(Nodes.isDeclaration(node) && compared.has(Nodes.property(node))))
+        .flatMap((value) =>
+            Value.within(value.nodes, (node) => isQuery(node) || boundary(node))
+                .filter(matches)
+                .map((call) => ({ value, call })),
+        );
+};
 
 // --- [NO_INVALID_MATH]
 
@@ -52,29 +68,34 @@ const functions = [
     defineRule('no-invalid-math', {
         messages: { rejected: (sum: string) => `Browsers drop "${sum}", as a number and a value with a unit have no sum. Write the unit of both` },
         check: ({ sheet, report }) =>
-            [...new Set(sheet.calls(...mathFunctionNames).map(({ value }) => value))].flatMap((value) =>
-                Value.within(value.nodes, Value.isMath)
-                    .filter(Value.isMath)
-                    .flatMap((call) => {
-                        const text = Value.text([call]);
-                        const { start } = Value.span(call);
-                        const fault = Result.try(() => calc(text, { onParseError: throwError })).pipe(Result.getFailure, Option.filter(isParseError));
-                        return Option.toArray(fault).map(({ sourceStart, sourceEnd }) => report('rejected', value.at({ start: start + sourceStart, end: start + sourceEnd + 1 }), text.slice(sourceStart, sourceEnd + 1)));
-                    }),
-            ),
+            expressions(sheet, [...mathFunctionNames], Value.isMath).flatMap(({ value, call }) => {
+                const text = Value.text([call]);
+                const { start } = Value.span(call);
+                const fault = Result.try(() => calc(text, { onParseError: throwError })).pipe(Result.getFailure, Option.filter(isParseError));
+                return Option.toArray(fault).map(({ sourceStart, sourceEnd }) => report('rejected', value.at({ start: start + sourceStart, end: start + sourceEnd + 1 }), text.slice(sourceStart, sourceEnd + 1)));
+            }),
     }),
 
     defineRule('no-nested-calc', {
         fixable: true,
-        messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },
+        messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(). Math functions take calc sums directly` },
         check: ({ sheet, lexer, report }) =>
-            sheet.calls(...mathFunctionNames, 'calc-size').flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => collectOperands(nodes).flatMap(({ part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => report(message, value.on(part, edits), call.getName()))))),
+            expressions(sheet, [...mathFunctionNames, 'calc-size']).flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => collectOperands(nodes).flatMap(({ part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => report(message, value.on(part, edits), call.getName()))))),
     }),
 
     defineRule('prefer-short-functions', {
         fixable: true,
         messages: { rejected: (name: string, equal: string) => `This ${name}() equals "${equal}"` },
-        check: ({ sheet, lexer, report }) => sheet.calls(...shortTemplates.callees).flatMap(({ value, call }) => Option.toArray(shortTemplates(value, call, lexer)).map(({ message, edits, text }) => report(message, value.on(call, edits), call.getName(), text))),
+        check: ({ sheet, lexer, report }) =>
+            expressions(sheet, shortTemplates.callees)
+                .filter(({ call }) => !Value.isCall('scale')(call) || !Value.within(call.value).some(Value.isCustomCall))
+                .flatMap(({ value, call }) =>
+                    Option.toArray(shortTemplates(value, call, lexer)).map(({ message, edits, text }) => {
+                        const next = value.text[Value.span(call).end] ?? '';
+                        const separate = !text.endsWith(')') && Value.ident(Value.parse(text + next)[0]) !== text;
+                        return report(message, value.on(call, separate ? edits.map((edit) => ({ ...edit, text: `${edit.text} ` })) : edits), call.getName(), text);
+                    }),
+                ),
     }),
 ];
 

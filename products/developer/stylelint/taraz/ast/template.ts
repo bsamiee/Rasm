@@ -1,5 +1,5 @@
 import { type ComponentValue, isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
-import { isTokenAtKeyword, isTokenCloseParen } from '@csstools/css-tokenizer';
+import { isTokenAtKeyword, isTokenCloseParen, tokenize } from '@csstools/css-tokenizer';
 import type { Lexer } from 'css-tree';
 import { Array, Data, Option } from 'effect';
 import { Value } from '#/ast/value';
@@ -11,7 +11,11 @@ type Bindings = ReadonlyMap<string, { readonly nodes: readonly ComponentValue[];
 class Template<M extends string> extends Data.Class<{ readonly message: M; readonly find: readonly ComponentValue[]; readonly literals: readonly string[]; readonly holes: readonly string[] }> {
     static table<const M extends string>(rows: readonly { readonly message: M; readonly find: string; readonly replace: string }[]) {
         const templates = Map.groupBy(
-            rows.map(({ message, find, replace }) => new Template({ message, find: Value.parse(find), literals: replace.split(/@[\w\-]+/v), holes: Array.fromIterable(replace.matchAll(/(?<=@)[\w\-]+/gv)).map(([hole]) => hole) })),
+            rows.map(({ message, find, replace }) => {
+                const holes = tokenize({ css: replace }).filter(isTokenAtKeyword);
+                const literals = Array.zipWith([0, ...holes.map((token) => token[3] + 1)], [...holes.map((token) => token[2]), replace.length], (start, end) => replace.slice(start, end));
+                return new Template({ message, find: Value.parse(find), literals, holes: holes.map((token) => token[4].value) });
+            }),
             ({ find }) => Value.callee(find[0]),
         );
         return Object.assign(
@@ -52,7 +56,7 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
         const nodes = Value.trim(target);
         const prior = bindings.get(hole);
         const isFirst = hole === 'declaration-value' || (target.some((node) => !isWhiteSpaceOrCommentNode(node)) && Value.matches(lexer, hole.replace(/(?<!\d)\d+$/v, ''), nodes));
-        const isRepeat = prior !== undefined && Value.canonical(prior.nodes) === Value.canonical(nodes) && !Value.within(nodes).some(Value.isCall('random'));
+        const isRepeat = prior !== undefined && Value.canonical(prior.nodes) === Value.canonical(nodes) && !Value.within(nodes).some(Value.isCall('random', 'random-item'));
         const span = nodes.length === 0 ? { start: edge, end: edge } : Value.span([...nodes]);
         return (prior === undefined ? isFirst : isRepeat) ? Option.some(new Map([...bindings, [hole, prior ?? { nodes, ...span }]])) : Option.none();
     }

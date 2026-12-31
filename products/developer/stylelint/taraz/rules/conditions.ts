@@ -1,5 +1,7 @@
-import { isTokenComment, tokenize } from '@csstools/css-tokenizer';
+import { isFunctionNode } from '@csstools/css-parser-algorithms';
+import { isTokenComma, isTokenComment, isTokenDelim, isTokenURL, tokenize } from '@csstools/css-tokenizer';
 import { Array, Predicate } from 'effect';
+import type { Declaration } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
@@ -13,16 +15,27 @@ const STATES = new Map([
     ['required', { pseudo: ':required', elements: new Set(['select', 'textarea']) }],
 ]);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const hasScrollState = (decl: Declaration): boolean => {
+    const { parts } = Value.of(decl);
+    const types = Nodes.property(decl) === 'container-type' ? parts : (Value.split(parts, (token) => isTokenDelim(token) && token[4].value === '/')[1] ?? []);
+    return parts.some(Value.isSubstitution) || parts.some(Value.isIdent('inherit', 'revert', 'revert-layer', 'revert-rule')) || types.some(Value.isIdent('scroll-state'));
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const conditions = [
     defineRule('no-unmatched-scroll-state', {
-        messages: { rejected: 'No element declares "container-type: scroll-state", so this scroll-state() query never matches' },
+        messages: { rejected: 'No scroll-state() container in this sheet or its references. Set container-type: scroll-state on the queried ancestor or include its stylesheet in referenceFiles' },
         check: ({ sheet, sheets, report }) => {
-            const queries = new Set(sheet.calls('scroll-state').map(({ value }) => value));
-            const unnamedQueries = [...queries].filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Value.ident(first) === undefined || Value.isIdent('and', 'not', 'or')(first)));
-            const isDeclared = unnamedQueries.length > 0 && sheets.some((entry) => entry.declared('container', 'container-type').some((decl) => Value.of(decl).idents.has('scroll-state')));
-            return isDeclared ? [] : unnamedQueries.map(({ node }) => report('rejected', node));
+            const queries = sheet.at('container').filter((rule) =>
+                Value.split(Value.of(rule).nodes, isTokenComma).some((query) => {
+                    const [first] = Value.significant(query);
+                    return (Value.ident(first) === undefined || Value.isIdent('not')(first)) && Value.within(query, isFunctionNode).some(Value.isCall('scroll-state'));
+                }),
+            );
+            return queries.length > 0 && !sheets.some((entry) => entry.declared('container', 'container-type').some(hasScrollState)) ? queries.map((rule) => report('rejected', rule)) : [];
         },
     }),
 
@@ -30,11 +43,13 @@ const conditions = [
         fixable: true,
         messages: { rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state` },
         check: ({ sheet, report }) => {
-            const prefixes = sheet
-                .at('namespace')
-                .filter(({ params }) => !params.includes('http://www.w3.org/1999/xhtml'))
-                .map((atRule) => Value.of(atRule).parts.slice(0, 1))
-                .map((first) => (Value.ident(first[0]) === undefined ? undefined : Value.canonical(first)));
+            const prefixes = sheet.at('namespace').flatMap((atRule) => {
+                const { parts } = Value.of(atRule);
+                const uri = parts.at(-1);
+                const address = Value.isCall('url')(uri) ? Value.significant(uri.value)[0] : uri;
+                const name = Value.nameOf(address) ?? Value.token(address, isTokenURL)?.[4].value;
+                return name === 'http://www.w3.org/1999/xhtml' ? [] : [parts.length === 2 ? Value.nameOf(parts[0]) : undefined];
+            });
             const foreignPrefixes = new Set<string | true | undefined>(['*', true, ...prefixes]);
             return sheet.rules
                 .filter((rule) => rule.selector.includes('[') && !Nodes.guards(rule).some((guard) => Nodes.isAt('supports')(guard) && Value.of(guard).calls.some(Value.isCall('selector'))))

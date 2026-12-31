@@ -1,5 +1,6 @@
-import { Array, Effect, HashSet, Schema } from 'effect';
-import { type AnyNode, type AtRule, type Declaration, list } from 'postcss';
+import { parseFromTokens } from '@csstools/cascade-layer-name-parser';
+import { Effect, Formatter, Schema } from 'effect';
+import type { AtRule, Declaration } from 'postcss';
 import stylelint from 'stylelint';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
@@ -69,7 +70,10 @@ const LONGHANDS = new Map(
 
 const readName = (atRule: AtRule): string => {
     const { parts } = Value.of(atRule);
-    return `@${atRule.name.toLowerCase()} ${Value.canonical(atRule.nodes === undefined ? parts.slice(0, 1) : parts)}`;
+    const [first] = parts;
+    const name = Nodes.isAt('function', 'mixin')(atRule) ? Value.callee(first) : undefined;
+    const key = atRule.nodes === undefined || parts.length === 1 ? Value.nameOf(first) : undefined;
+    return `@${Nodes.atRuleName(atRule)} ${name ?? key ?? Value.canonical(parts)}`;
 };
 
 const isLater = (later: Declaration, decl: Declaration): boolean => Nodes.offset(later) > Nodes.offset(decl) && (later.important === true || decl.important !== true);
@@ -83,19 +87,13 @@ const isOverriding = (later: Declaration, decl: Declaration): boolean => {
 
 // --- [REQUIRE_LAYER]
 
-const isAnonymous = (node: AnyNode): boolean => Nodes.isAt('layer')(node) && node.params.length === 0;
-
-const findOrderStatements = (sheet: Stylesheet): readonly AtRule[] => sheet.at('layer').filter((atRule) => atRule.nodes === undefined && Nodes.ancestors(atRule).every((ancestor) => Nodes.isRoot(ancestor) || (Nodes.isAt('layer')(ancestor) && !isAnonymous(ancestor))));
-
-const readLayerPaths = (atRule: AtRule) => {
-    const parent = Stylesheet.layerOf(atRule);
-    return Stylesheet.layerNames(Value.of(atRule)).map((name) => {
-        const steps = name.segments().map((_, index) => name.slice(0, index + 1));
-        return [parent, ...steps.map((step) => parent?.concat(step) ?? step)].map((layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }));
-    });
+const layerNames = (node: AtRule) => {
+    const value = Value.of(node);
+    const [, layer, ...conditions] = value.parts;
+    const imported = Value.isCall('layer')(layer) && conditions.length === 0 && layer.value.length > 0;
+    const named = imported ? parseFromTokens(Value.tokens(layer.value)) : [];
+    return Nodes.isAt('layer')(node) ? Stylesheet.layerNames(value) : named;
 };
-
-const pairScopes = (path: ReturnType<typeof readLayerPaths>[number]) => Array.zip(path, path.slice(1)).map(([scope, layer]) => ({ scope: scope.segments, layer: layer.segments, label: layer.label }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -107,7 +105,7 @@ const cascade = [
             startingStyle: (property: string, later: string) => `"${later}" below overrides "${property}" in this @starting-style. Move @starting-style after it`,
         },
         check: ({ sheet, report }) => {
-            const definitions = Stylesheet.groups(sheet.at('counter-style', 'custom-media', 'font-palette-values', 'keyframes', 'position-try', 'property'), ({ parent }) => parent, readName).flatMap((repeats) => repeats.slice(0, -1));
+            const definitions = Stylesheet.groups(sheet.at('counter-style', 'custom-media', 'font-palette-values', 'function', 'keyframes', 'mixin', 'position-try', 'property'), ({ parent }) => parent, readName).flatMap((repeats) => repeats.slice(0, -1));
             const resets = sheet.declared(...LONGHANDS.keys()).flatMap((later) => {
                 const longhands = LONGHANDS.get(Nodes.property(later));
                 const siblings = later.parent === undefined ? [] : Nodes.declarations(later.parent);
@@ -135,64 +133,50 @@ const cascade = [
         fixable: true,
         messages: {
             unlayered: (selector: string) => `Expected rule "${selector}" to be nested inside a named @layer`,
-            unordered: (layer: string) => `Layer "${layer}" is missing from the @layer order statement. Add the layer to the order or use a declared layer`,
+            redundantOrder: 'Layer order is already established. Remove this @layer statement',
             fragmentedLayer: (layer: string) => `Unexpected duplicate @layer "${layer}" block in the same context. Consolidate into one block`,
         },
         options: { noFragmentedLayers: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) },
-        check: ({ sheet, sheets, options, report }) => {
-            const { root } = sheet;
+        check: ({ sheet, options, report }) => {
             const unlayered = sheet.rules.filter((rule) => Nodes.owner(rule) === undefined && Stylesheet.layerOf(rule) === undefined && !Nodes.guards(rule).some(Nodes.isKeyframes));
-            const layerRules = sheet.at('layer').flatMap((atRule) =>
-                readLayerPaths(atRule)
-                    .slice(0, atRule.nodes === undefined ? undefined : 1)
-                    .map((path) => ({ atRule, path, label: path.at(-1)?.label ?? '', context: Nodes.ancestors(atRule).find((ancestor) => !Nodes.isAt('layer')(ancestor) || isAnonymous(ancestor)) ?? root })),
-            );
-
-            const declaredPairs = sheets.flatMap(findOrderStatements).flatMap(readLayerPaths).flatMap(pairScopes);
-            const scopes = HashSet.fromIterable(declaredPairs.map(({ scope }) => scope));
-            const layers = HashSet.fromIterable(declaredPairs.map(({ layer }) => layer));
-            const missingLayers = layerRules.flatMap(({ atRule, path, context }) => {
-                const missing = pairScopes(path).find(({ scope, layer }) => HashSet.has(scopes, scope) && !HashSet.has(layers, layer));
-                return missing === undefined ? [] : [{ atRule, label: missing.label, context }];
+            const entries = sheet.nodes.filter(Nodes.isAt('import', 'layer')).map((node) => ({ node, names: layerNames(node) }));
+            const paths = entries.flatMap(({ node, names }) => {
+                const context = Nodes.ancestors(node).find((parent) => !Nodes.isAt('layer')(parent) || Stylesheet.layerNames(Value.of(parent)).length === 0);
+                const prefix = Stylesheet.layerOf(node)?.segments() ?? [];
+                return names.flatMap((name) => {
+                    const parts = name.segments();
+                    return parts.map((_, index) => ({ node, context, path: Formatter.formatJson([...prefix, ...parts.slice(0, index + 1)]) }));
+                });
             });
-            const isSettled = missingLayers.every(({ context }) => context === root) || new Set(missingLayers.map(({ label }) => label)).size === 1;
-            const orders = isSettled ? findOrderStatements(sheet).filter(({ parent, raws }) => parent === root && raws.params === undefined) : [];
-            const unordered = missingLayers
-                .filter(({ atRule }) => atRule.nodes !== undefined && !Nodes.guards(atRule).some(isAnonymous))
-                .map(({ atRule, label }) => {
-                    const node = orders.findLast((order) => Nodes.offset(order) < Nodes.offset(atRule));
-                    const fix = node && {
-                        node,
+            const introductions = new Set(
+                Stylesheet.groups(
+                    paths,
+                    ({ context }) => context,
+                    ({ path }) => path,
+                ).map(([first]) => first.node),
+            );
+            const redundant = entries.filter(({ node, names }) => Nodes.isAt('layer')(node) && node.nodes === undefined && names.length > 0 && !introductions.has(node));
+            const fragmented = (options.noFragmentedLayers ? entries : []).toReversed().flatMap(({ node, names: [name] }) => {
+                const prior = node.prev();
+                const adjacent = prior !== undefined && Nodes.isAt('layer')(prior) && prior.nodes !== undefined && node.nodes !== undefined;
+                const [previous] = adjacent ? Stylesheet.layerNames(Value.of(prior)) : [];
+                return adjacent && name !== undefined && previous !== undefined && name.equal(previous) ? [{ node, name, prior }] : [];
+            });
+            return [
+                ...unlayered.map((rule) => report('unlayered', rule, rule.selector)),
+                ...redundant.map(({ node }) => report('redundantOrder', node)),
+                ...fragmented.map(({ node, name, prior }) => {
+                    const fix = {
+                        node: sheet.root,
                         apply: () => {
-                            node.assign({ params: Array.dedupe([...list.comma(node.params), label]).join(', ') });
+                            prior.append(node.nodes ?? []);
+                            node.remove();
                         },
                     };
-                    return report('unordered', { ...Value.of(atRule).at(), fix }, label);
-                });
-
-            const blocks = layerRules.filter(({ atRule }) => atRule.nodes !== undefined && options.noFragmentedLayers);
-            const fragmented = Stylesheet.groups(blocks, ({ label }) => label).flatMap((siblings) =>
-                Stylesheet.groups(
-                    siblings.map((item, index) => ({ ...item, index })),
-                    ({ context }) => context,
-                ).flatMap((fragments) => {
-                    const [{ atRule: first, label, index }, ...others] = fragments;
-                    const rules = fragments.flatMap(({ atRule }) => (atRule.nodes ?? []).filter(Nodes.isRule).map((rule) => Selector.of(rule).canonical));
-                    const isRun = fragments.at(-1)?.index === index + others.length;
-                    const canJoin = isRun && new Set(rules).size === rules.length && !others.some(({ atRule }) => Nodes.descendants(atRule).some(Nodes.isAt('layer', 'property')));
-                    return others.map(({ atRule }) => {
-                        const fix = {
-                            node: root,
-                            apply: () => {
-                                first.append(atRule.nodes ?? []);
-                                atRule.remove();
-                            },
-                        };
-                        return report('fragmentedLayer', { node: atRule, fix: canJoin ? fix : undefined }, label);
-                    });
+                    const annotated = [node.raws.afterName, Value.of(node).text, node.raws.between].some((text) => text?.includes('/*'));
+                    return report('fragmentedLayer', { node, fix: annotated ? undefined : fix }, name.name());
                 }),
-            );
-            return [...unlayered.map((rule) => report('unlayered', rule, rule.selector)), ...unordered, ...fragmented];
+            ];
         },
     }),
 ];

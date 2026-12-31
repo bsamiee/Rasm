@@ -52,6 +52,27 @@ testRule('no-raw-token-literals', { reject: { 'hex and named colors when native 
 
 testRule('no-raw-token-literals', { rules: { 'color-no-hex': true, 'color-named': 'never' }, reject: { 'escaped named color missed by native color-named': { code: String.raw`.card{--fg:«r\65 d»;--bg:#abc;}` } } });
 
+testRule('no-raw-token-literals', {
+    setting: [true, { tokenLayers: [], tokenUnits: { px: [/^--frame-/v, 'box-shadow', 'border-radius', 'translate'], ms: ['--fade', 'transition'], s: 'animation-duration', '%': 'color-mix()' } }],
+    accept: {
+        'a registration and a zero duration for reduced motion': '@property --fade { syntax: "<time>"; initial-value: 1ms; inherits: false; } .a { --fade: 0ms; animation-duration: 0s; }',
+        'an outline rendered with paired spread shadows': '.a { box-shadow: 0 0 0 1px var(--canvas), inset 0 0 0 1px var(--canvas); }',
+        'unrelated dimensions and percentages': '.a { --line: 1px solid currentcolor; inline-size: 700px; border-radius: 50%; background: linear-gradient(transparent 42%, currentcolor); }',
+        'query thresholds and token math': '.a { --frame-width: if(media(width > 700px): var(--wide); else: var(--small)); translate: calc(var(--offset) * 2); }',
+        'a mix with a token weight and a complete endpoint': '.a { background: color-mix(in oklab, var(--scrim) var(--strength), transparent 100%); }',
+        'custom property names preserve case': '.a { --Frame-width: 6px; }',
+    },
+    reject: {
+        'a theme supplied elsewhere owns values even in the local token layer': { code: '@layer tokens { :root { --frame-gutter: «16px»; --frame-width: min(«700px», 100% - var(--frame-gutter)); --frame-radius: «22px»; --fade: «150ms» ease; --edge: «oklch(50% 0.1 200deg)»; } }' },
+        'a shadow over a token color beside a ring': { code: '.a { box-shadow: 0 0 0 1px var(--ink), 0 «22px» «56px» «-10px» var(--ink); }' },
+        'a mix weight in a ring color': { code: '.a { box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) «20%», transparent); }' },
+        'a weight inside color math': { code: '.a { background: color-mix(in oklab, var(--scrim) calc(«42%» * var(--shown)), transparent); }' },
+        'a length inside transform arithmetic': { code: '.a { translate: 0 calc((var(--shown) - 1) * «4px»); }' },
+        'motion in a fallback and a conditional branch': { code: '.a { transition: opacity var(--fade, «100ms»); animation-duration: if(media(prefers-reduced-motion: reduce): 0s; else: «.2s»); }' },
+        'escaped property and uppercase unit': { code: String.raw`.a { border-rad\000069us: «10PX»; }`, messages: /"10PX" in property "border-radius"/v },
+    },
+});
+
 testRule('no-redundant-references', {
     accept: {
         'inherited alias over a child-redefined property': '.parent { --alias: var(--base); } .child { --base: 8px; width: var(--alias); }',
@@ -71,6 +92,7 @@ testRule('no-redundant-references', {
             fixed: '.a { width: var(--width, 2px); max-width: var(--Width, var(--width, 30px)); min-width: var(--width, max(var(--width), 5px)); }',
         },
         'escaped repeated var() with an empty fallback': { code: String.raw`.a { width: var(--wide, «V\41 R(--w\69 de,)»); }`, fixed: '.a { width: var(--wide, ); }' },
+        'a comment inside a forwarding local stays with its binding': { code: '@function --size(--n) { --x: «var(/* source */ --n)»; result: var(--x); }' },
         'function local forwarding a parameter unchanged': { code: '@function --scale(--factor <number>) { --m: «var(--factor)»; result: calc(2 * var(--m)); }', messages: /"--m" forwards "--factor"/v, fixed: '@function --scale(--factor <number>) { result: calc(2 * var(--factor)); }' },
         'function local forwarding another local unchanged': { code: '@function --scale() { --factor: 3; --m: «var(--factor)»; result: calc(2 * var(--m)); }', fixed: '@function --scale() { --factor: 3; result: calc(2 * var(--factor)); }' },
     },

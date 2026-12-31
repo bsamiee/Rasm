@@ -4,6 +4,8 @@
 
 ## [01]-[REPORTS]
 
+An ellipsis can appear directly, in an `if()` result or in a substitution fallback. The rule follows those values and ignores the condition being tested.
+
 Wrapping text can overflow when a word is too long. Clipped and scrollable inline overflow support ellipsis. A scrollable block axis makes visible inline overflow compute to `auto`.
 
 Physical and logical declarations share an axis after writing mode resolves. Substitutions and declarations with uncertain cascade priority can leave inline overflow unresolved. Keyframes use overflow from the animated element.

@@ -1,11 +1,10 @@
-import { type ComponentValue, isFunctionNode, isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
-import { type CSSToken, isTokenDelim, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Effect, Filter, Function, Number, Option, Predicate, Schema, SchemaGetter, Struct } from 'effect';
+import { type ComponentValue, isFunctionNode, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
+import { isTokenDelim, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
+import { Array, Effect, Filter, Predicate, Schema, SchemaGetter, Struct } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
-import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
 import { Patterns } from '#/patterns';
@@ -14,7 +13,6 @@ import { Patterns } from '#/patterns';
 
 const TRANSLATIONS = ['translate', 'transform'];
 const TRACKS = { columns: ['grid-template-columns', 'grid-auto-columns'], rows: ['grid-template-rows', 'grid-auto-rows'] } as const;
-const REPORTED_SIZES = { rejectedFlex: { type: 'flex', isReported: Function.constTrue }, rejectedAutoRepeat: { type: 'length', isReported: Number.isGreaterThan(0) } } as const;
 const VISIBLE = ['initial', 'unset', 'visible'];
 const WRITING_AXES = [
     { inline: 'overflow-x', block: 'overflow-y', modes: new Set(['horizontal-tb', 'initial', 'lr', 'lr-tb', 'rl', 'rl-tb']) },
@@ -37,7 +35,7 @@ const UnitTable = Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe
 const documentUnits = Schema.decodeSync(UnitTable)({ '/^(font|font-size|line-height)$/i': ['px'] });
 
 const findDimensions = (value: Value, units: ReadonlySet<string>) =>
-    Value.within(value.nodes, Value.isCall('url')).flatMap((node) => {
+    Value.within(value.nodes, Value.isCall('url', 'supports', 'style', 'media')).flatMap((node) => {
         const unit = Value.token(node, isTokenDimension)?.[4].unit.toLowerCase() ?? '';
         return units.has(unit) ? [{ unit, site: value.on(node) }] : [];
     });
@@ -46,18 +44,23 @@ const findDimensions = (value: Value, units: ReadonlySet<string>) =>
 
 const readHorizontalValues = (nodes: readonly ComponentValue[]): readonly ComponentValue[] => {
     const [first] = Value.significant(nodes);
-    return Value.isCall('if')(first) ? Value.alternatives(first).flatMap(readHorizontalValues) : Array.fromNullishOr(first);
+    return Value.isSubstitution(first) ? Value.alternatives(first).flatMap(readHorizontalValues) : Array.fromNullishOr(first);
 };
 
 const readOperands = (decl: Declaration): readonly { readonly operand: readonly ComponentValue[]; readonly node: ComponentValue }[] => {
-    const { nodes, calls } = Value.of(decl);
-    return Nodes.property(decl) === 'translate' ? readHorizontalValues(nodes).map((node) => ({ operand: [node], node })) : calls.filter(Value.isCall('translate', 'translatex', 'translate3d')).map((node) => ({ operand: Value.args(node)[0] ?? [], node }));
+    const { nodes } = Value.of(decl);
+    return Nodes.property(decl) === 'translate'
+        ? readHorizontalValues(nodes).map((node) => ({ operand: [node], node }))
+        : Value.within(nodes, Value.isCall('style', 'supports', 'media'))
+              .filter(Value.isCall('translate', 'translatex', 'translate3d'))
+              .map((node) => ({ operand: Value.args(node)[0] ?? [], node }));
 };
 
-const isMoving = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean =>
+const isMoving = (nodes: readonly ComponentValue[]): boolean =>
     nodes.some((node) => {
         const [reduced = node] = Value.simplify([node], { rawPercentages: true });
-        return isFunctionNode(reduced) || isSimpleBlockNode(reduced) ? isMoving(reduced.value, test) : isTokenNode(reduced) && test(reduced.value);
+        const operands = isFunctionNode(reduced) || isSimpleBlockNode(reduced) ? reduced.value : [];
+        return Value.isSubstitution(reduced) ? Value.alternatives(reduced).some(isMoving) : (Value.token(reduced, isTokenPercentage)?.[4].value ?? 0) !== 0 || isMoving(operands);
     });
 
 const readFamilies = (rule: Rule): readonly string[] => {
@@ -73,13 +76,6 @@ const hasPrecedence = (later: Declaration, own: Declaration | undefined): boolea
 
 // --- [NO_OVERFLOWING_GRID_TRACKS]
 
-const flexTemplates = Template.table<keyof typeof REPORTED_SIZES>([{ message: 'rejectedFlex', find: '@flex', replace: 'minmax(0, @flex)' }]);
-
-const autoRepeatTemplates = Template.table<keyof typeof REPORTED_SIZES>([
-    { message: 'rejectedAutoRepeat', find: 'minmax(@length, @declaration-value)', replace: 'minmax(min(100%, @length), @declaration-value)' },
-    { message: 'rejectedAutoRepeat', find: '@length', replace: 'min(100%, @length)' },
-]);
-
 const splitAxes = (nodes: readonly ComponentValue[]): readonly Record<keyof typeof TRACKS, readonly ComponentValue[]>[] => {
     const slash = nodes.findIndex((node) => Value.token(node, isTokenDelim)?.[4].value === '/');
     const [only, ...others] = Value.significant(nodes);
@@ -87,17 +83,15 @@ const splitAxes = (nodes: readonly ComponentValue[]): readonly Record<keyof type
     return branches.length > 0 ? branches.flatMap(splitAxes) : [slash === -1 ? { rows: nodes, columns: [] } : { rows: nodes.slice(0, slash), columns: nodes.slice(slash + 1) }];
 };
 
-// --- [NO_UNBOUNDED_FIELD_SIZING]
-
-const isBound = (decl: Declaration): boolean => /^(?:max-)?(?:block-size|height|inline-size|width)$/v.test(Nodes.property(decl)) && !Value.of(decl).parts.every(Value.isIdent('auto', 'fit-content', 'max-content', 'min-content', 'none', ...Value.wide));
-
 // --- [REQUIRE_ELLIPSIS_OVERFLOW]
+
+const hasEllipsis = (nodes: readonly ComponentValue[]): boolean => nodes.some((node) => Value.isIdent('ellipsis')(node) || Value.alternatives(node).some(hasEllipsis));
 
 const computeOverflow = (declarations: readonly Declaration[], physical: string, logical: string): string | undefined => {
     const selected = Nodes.winner(declarations, 'overflow', physical, logical);
     const parts = selected === undefined ? [] : Value.of(selected).parts;
     const [first, second = first] = parts;
-    const word = Value.ident(selected?.prop.toLowerCase() === 'overflow' && physical === 'overflow-y' ? second : first) ?? '';
+    const word = Value.ident(selected !== undefined && Nodes.property(selected) === 'overflow' && physical === 'overflow-y' ? second : first) ?? '';
     const computed = selected === undefined || VISIBLE.includes(word) ? 'visible' : word;
     return parts.some(isFunctionNode) ? undefined : computed;
 };
@@ -124,13 +118,13 @@ const layout = [
                     const units = new Set(rows.flatMap((row) => row.units));
                     return units.size === 0 ? [] : declarations.flatMap((decl) => findDimensions(Value.of(decl), units).map(({ unit, site }) => report('rejectedDecl', site, unit, decl.prop)));
                 }),
-                ...(sheet.isShadow ? sheet.at('media', 'container') : []).flatMap((atRule) => findDimensions(Value.of(atRule), queryUnits).map(({ unit, site }) => report('rejectedQuery', site, unit, atRule.name))),
+                ...(sheet.isShadow ? sheet.at('container') : []).flatMap((atRule) => findDimensions(Value.of(atRule), queryUnits).map(({ unit, site }) => report('rejectedQuery', site, unit, atRule.name))),
             ];
         },
     }),
 
     defineRule('no-logical-physical-translate', {
-        messages: { rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()` },
+        messages: { rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction. Use a :dir() override or a var() sign set under :dir()` },
         check: ({ lexer, sheet, sheets, report }) => {
             const translations = sheet.declared(...TRANSLATIONS).flatMap((decl) => (Nodes.isRule(decl.parent) && !Selector.of(decl.parent).isDirected ? [{ decl, rule: decl.parent }] : []));
             const rules = translations.length === 0 ? [] : sheets.flatMap((entry) => entry.rules).filter((rule) => Selector.of(rule).isDirected);
@@ -145,24 +139,29 @@ const layout = [
             const overridesByFamily = Map.groupBy(overrides, ({ family }) => family);
             const inheritedOverrides = overrides.filter(({ isInherited }) => isInherited);
             return translations.flatMap(({ decl, rule }) => {
-                const { canonical, resolved } = Selector.of(rule);
+                const { canonical } = Selector.of(rule);
                 const declarations = Nodes.declarations(rule);
                 const guards = Nodes.guards(rule);
                 const isApplicable = ({ scope }: (typeof overrides)[number]): boolean => scope.every((guard) => Nodes.isGuarded(guards, guard));
                 const directedOverrides = (overridesByFamily.get(canonical) ?? []).filter(isApplicable);
-                const isPlaced = Selector.nodes(resolved).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && /inline-(?:end|start)$/iv.test(node.value ?? ''));
-                const isInset = declarations.some((entry) => /^inset-inline(?:-end|-start)?$/v.test(Nodes.property(entry)) && !Value.of(entry).parts.every(Value.isIdent('auto', ...Value.wide)));
+                const writing = Nodes.winner(declarations, 'writing-mode');
+                const isVertical = writing !== undefined && WRITING_AXES.some(({ inline, modes }) => inline === 'overflow-y' && !Value.of(writing).idents.isDisjointFrom(modes));
+                const isInset = ['inset-inline-start', 'inset-inline-end'].some((property, index) => {
+                    const entry = Nodes.winner(declarations, 'inset-inline', property);
+                    const parts = entry === undefined ? [] : Value.of(entry).parts;
+                    const inset = parts[index] ?? parts[0];
+                    return inset !== undefined && !Value.isIdent('auto', ...Value.wide)(inset);
+                });
                 const isOverridden = directedOverrides.some((entry) => entry.property === Nodes.property(decl) && entry.decl.root() === sheet.root && hasPrecedence(entry.decl, decl));
                 const isDirected = (name: string): boolean => {
                     const local = Nodes.winner(declarations, name);
                     const isNumeric = local !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(lexer, type, Value.of(local).nodes));
                     return directedOverrides.some((entry) => entry.property === name && hasPrecedence(entry.decl, local)) || (!isNumeric && inheritedOverrides.some((entry) => entry.property === name && entry.family !== canonical && isApplicable(entry)));
                 };
-                return ((isPlaced || isInset) && !isOverridden ? readOperands(decl) : [])
+                return (isInset && !isVertical && !isOverridden && Nodes.winner(declarations, Nodes.property(decl)) === decl ? readOperands(decl) : [])
                     .filter(({ operand }) => {
                         const reads = Value.reads(operand);
-                        const isMoved = (isPlaced && reads.length > 0) || isMoving(operand, (token) => (isTokenPercentage(token) || (isPlaced && isTokenDimension(token))) && token[4].value !== 0);
-                        return isMoved && !reads.some(({ name }) => isDirected(name));
+                        return isMoving(operand) && !reads.some(({ name }) => isDirected(name));
                     })
                     .map(({ node }) => report('rejected', Value.of(decl).on(node), rule.selector, Value.text([node])));
             });
@@ -170,32 +169,22 @@ const layout = [
     }),
 
     defineRule('no-overflowing-grid-tracks', {
-        fixable: true,
-        messages: {
-            rejectedFlex: (track: string) => `Unexpected track size "${track}" outside minmax(). Use "minmax(0, ${track})" to prevent intrinsic min-content overflow`,
-            rejectedAutoRepeat: (track: string) => `Unexpected fixed minimum in "${track}" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow`,
-        },
+        messages: { rejectedFlex: (track: string) => `Track "${track}" outside minmax() has an automatic minimum. Use minmax(0, ${track}) to let it shrink below its content`, rejectedAutoRepeat: (track: string) => `The fixed minimum in "${track}" can exceed the container. Limit it with min(100%, …)` },
         options: { axes: Schema.Literals(Struct.keys(TRACKS)).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(Struct.keys(TRACKS)))), ignoreSelectors: Patterns },
         check: ({ sheet, options, lexer, report }) => {
             const axes = Struct.keys(TRACKS).filter((axis) => options.axes.includes(axis));
-            const tracks = (value: Value, nodes: readonly ComponentValue[], rows = flexTemplates): readonly ReturnType<typeof report>[] =>
+            const tracks = (value: Value, nodes: readonly ComponentValue[], type: 'flex' | 'length' = 'flex'): readonly ReturnType<typeof report>[] =>
                 Value.significant(nodes).flatMap((node) => {
-                    const checkNested = (): ReturnType<typeof tracks> => {
-                        const [first = [], list = []] = isFunctionNode(node) ? Value.args(node) : [];
-                        const isAutomatic = Value.isIdent('auto-fill', 'auto-fit')(Value.significant(first)[0]);
-                        const floors = rows === autoRepeatTemplates && Value.isCall('minmax')(node) ? [first] : [];
-                        return Value.isCall('repeat')(node) ? tracks(value, list, isAutomatic ? autoRepeatTemplates : flexTemplates) : [...floors, ...Value.alternatives(node)].flatMap((branch) => tracks(value, branch, rows));
+                    const minimum = type === 'length' && Value.isCall('minmax')(node) ? Value.args(node)[0] : undefined;
+                    const sizes = Value.simplify(minimum ?? [node]);
+                    const dimension = Value.token(sizes[0], isTokenDimension);
+                    const isRisk = dimension !== undefined && (type === 'flex' || dimension[4].value > 0) && Value.matches(lexer, type, sizes);
+                    const nested = (): ReturnType<typeof tracks> => {
+                        const [count = [], list = []] = Value.isCall('repeat')(node) ? Value.args(node) : [];
+                        const branches = minimum === undefined ? Value.alternatives(node) : [minimum];
+                        return list.length > 0 ? tracks(value, list, Value.isIdent('auto-fill', 'auto-fit')(Value.significant(count)[0]) ? 'length' : 'flex') : branches.flatMap((branch) => tracks(value, branch, type));
                     };
-                    return rows(value, node, lexer).pipe(
-                        Option.filter(({ message, bindings }) => {
-                            const { type, isReported } = REPORTED_SIZES[message];
-                            return Value.simplify(bindings.get(type)?.nodes ?? []).some((size) => {
-                                const dimension = Value.token(size, isTokenDimension);
-                                return dimension !== undefined && isReported(dimension[4].value) && Value.matches(lexer, type, [size]);
-                            });
-                        }),
-                        Option.match({ onNone: checkNested, onSome: ({ message, edits }) => [report(message, value.on(node, edits), Value.text([node]))] }),
-                    );
+                    return isRisk ? [report(type === 'flex' ? 'rejectedFlex' : 'rejectedAutoRepeat', value.on(node), Value.text([node]))] : nested();
                 });
             const lists = [...sheet.declared('grid', 'grid-template').map((decl) => ({ decl, nodes: splitAxes(Value.of(decl).nodes).flatMap((entry) => axes.map((axis) => entry[axis])) })), ...sheet.declared(...axes.flatMap((axis) => TRACKS[axis])).map((decl) => ({ decl, nodes: [Value.of(decl).nodes] }))];
             return lists
@@ -207,25 +196,12 @@ const layout = [
         },
     }),
 
-    defineRule('no-unbounded-field-sizing', {
-        messages: { rejected: 'A field sized by its content grows with every character. Give it a maximum size, such as "max-inline-size: 40ch"' },
-        check: ({ sheet, report }) =>
-            sheet
-                .declared('field-sizing')
-                .filter((decl) => Value.of(decl).idents.has('content'))
-                .filter((decl) => {
-                    const owner = Nodes.owner(decl);
-                    return owner !== undefined && Selector.of(owner).subjects?.isSubsetOf(new Set(['select'])) !== true && !sheet.related(owner).element.some((rule) => Nodes.declarations(rule).some(isBound));
-                })
-                .map((decl) => report('rejected', decl)),
-    }),
-
     defineRule('require-ellipsis-overflow', {
         messages: { rejected: 'Set non-visible inline overflow to make "text-overflow: ellipsis" take effect' },
         check: ({ sheet, sheets, report }) =>
             sheet
                 .declared('text-overflow')
-                .filter((decl) => Value.of(decl).idents.has('ellipsis') && !Nodes.guards(decl).some(Nodes.isKeyframes))
+                .filter((decl) => hasEllipsis(Value.of(decl).nodes) && !Nodes.guards(decl).some(Nodes.isKeyframes))
                 .filter((decl) => {
                     const [inner, [owner]] = Array.span(Nodes.ancestors(decl), Predicate.not(Nodes.isRule));
                     const family = Nodes.isRule(owner) ? Selector.of(owner).canonical : undefined;

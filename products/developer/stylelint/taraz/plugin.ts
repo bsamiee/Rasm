@@ -13,16 +13,21 @@ import { painting } from '#/rules/painting';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugins = [...animations, ...cascade, ...conditions, ...customProperties, ...duplicates, ...functions, ...layout, ...painting];
-
-const taraz = {
+const { prelude } = Schema.decodeUnknownSync(Schema.Struct({ prelude: Schema.String }))(syntaxPatches.next.atrules['function']);
+const config = {
     plugins,
-    languageOptions: { syntax: { atRules: { function: { prelude: Schema.decodeUnknownSync(Schema.Struct({ prelude: Schema.String }))(syntaxPatches.next.atrules['function']).prelude.replace(/(?<parameter><function-parameter>)#\?/v, "[ $<parameter> [ ',' $<parameter> ]* ]?") } } } },
-    rules: Object.assign(
-        Record.fromIterableWith(plugins, ({ ruleName }): readonly [string, true] => [ruleName, true]),
-        { 'color-named': 'never', 'color-no-hex': true, 'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w\-])--[\w\-]+\(/v] } }], 'no-unknown-custom-media': null, 'no-unknown-custom-properties': null, 'syntax-string-no-invalid': true },
-    ),
+    languageOptions: { syntax: { atRules: { function: { prelude: prelude.replace(/(?<parameter><function-parameter>)#\?/v, "[ $<parameter> [ ',' $<parameter> ]* ]?") } } } },
+    rules: {
+        ...Record.fromIterableWith(plugins, ({ ruleName }) => [ruleName, true] as const),
+        'color-named': 'never',
+        'color-no-hex': true,
+        'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w\-])--[\w\-]+\(/v] } }],
+        'no-unknown-custom-media': null,
+        'no-unknown-custom-properties': null,
+        'syntax-string-no-invalid': true,
+    },
 } satisfies Config;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default taraz;
+export default config;

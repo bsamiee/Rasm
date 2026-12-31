@@ -1,4 +1,4 @@
-import { isTokenIdent, tokenize } from '@csstools/css-tokenizer';
+import { ident } from 'css-tree';
 import type { AnyNode, AtRule, ChildNode, Container, Declaration, Root, Rule } from 'postcss';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,27 +13,26 @@ const isType =
         node?.type === type;
 
 const isAtRule = isType('atrule');
+const atRuleName = ({ name }: AtRule): string => Nodes.unescape(name).toLowerCase();
 const isAt =
     (...names: readonly string[]) =>
     (node: AnyNode): node is AtRule =>
-        isAtRule(node) && names.includes(node.name.toLowerCase());
+        isAtRule(node) && names.includes(atRuleName(node));
 
 const Nodes = {
     // --- [KINDS]
 
     isAt,
     isAtRule,
+    atRuleName,
     isComment: isType('comment'),
     isDeclaration: isType('decl'),
     isRoot: isType('root'),
     isRule: isType('rule'),
     isConditional: isAt('container', 'media', 'starting-style', 'supports'),
-    isKeyframes: (node: AnyNode): node is AtRule => isAtRule(node) && /^(?:-[a-z]+-)?keyframes$/iv.test(node.name),
+    isKeyframes: (node: AnyNode): node is AtRule => isAtRule(node) && /^(?:-[a-z]+-)?keyframes$/v.test(atRuleName(node)),
     offset: ({ source }: AnyNode): number => source?.start?.offset ?? 0,
-    unescape: (name: string): string => {
-        const [token] = name.includes('\\') ? tokenize({ css: name }) : [];
-        return isTokenIdent(token) ? token[4].value : name;
-    },
+    unescape: (name: string): string => (name.includes('\\') ? ident.decode(name) : name),
 
     // --- [CONTENTS]
 
@@ -45,12 +44,9 @@ const Nodes = {
     // --- [ANCESTRY]
 
     ancestors: ({ parent }: Styled | Root): readonly (AtRule | Root | Rule)[] => (parent === undefined || parent.type === 'document' ? [] : [parent, ...Nodes.ancestors(parent)]),
-    owner: ({ parent }: Styled): Rule | undefined => {
-        const rule = Nodes.isRule(parent) ? parent : undefined;
-        return Nodes.isAtRule(parent) ? Nodes.owner(parent) : rule;
-    },
+    owner: (node: Styled): Rule | undefined => Nodes.ancestors(node).find(Nodes.isRule),
     guards: (node: Styled): readonly AtRule[] => Nodes.ancestors(node).filter(Nodes.isAtRule),
-    isGuarded: (guards: readonly AtRule[], by: AtRule): boolean => guards.some((guard) => guard === by || (Nodes.isConditional(by) && guard.name.toLowerCase() === by.name.toLowerCase() && guard.params === by.params)),
+    isGuarded: (guards: readonly AtRule[], by: AtRule): boolean => guards.some((guard) => guard === by || (Nodes.isConditional(by) && atRuleName(guard) === atRuleName(by) && guard.params === by.params)),
     covers: (outer: Styled, inner: Styled): boolean => {
         const wide = Nodes.guards(outer);
         const narrow = Nodes.guards(inner);

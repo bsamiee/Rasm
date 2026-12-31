@@ -6,7 +6,9 @@
 
 Each message names its case:
 - `rejectedDecl` -> declaration unit its property row rejects, the primary table in document stylesheets and `isolated` in Shadow DOM ones
-- `rejectedQuery` -> `@media` or `@container` prelude in a Shadow DOM stylesheet using a unit of the `isolated` table
+- `rejectedQuery` -> container size query in a Shadow DOM stylesheet using a unit of the `isolated` table
+
+[Media queries](https://drafts.csswg.org/mediaqueries-5/#units) resolve font units against initial values. The page's font settings cannot change their thresholds. The rule skips feature tests and style comparisons inside values.
 
 ## [02]-[OPTIONS]
 
@@ -30,11 +32,12 @@ Rejected in a Shadow DOM stylesheet:
 
 ```css
 :host { padding: 1rem; }
-@media (width >= 40rem) { .box { padding: 8px; } }
+@container (width >= 40rem) { .box { padding: 8px; } }
 ```
 
 Accepted in a Shadow DOM stylesheet:
 
 ```css
 :host { font-size: 14px; padding: 0.5em; }
+@media (width >= 40rem) { .box { padding: 8px; } }
 ```

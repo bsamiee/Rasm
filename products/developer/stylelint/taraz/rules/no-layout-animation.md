@@ -18,6 +18,8 @@ Discrete properties such as `display` and `position` change once, so they stay u
 
 Rules style a shape when they select an SVG shape element, or when a rule of the same element sets a geometry property such as `cx`. A transition of `all`, written or implied, reports in either case.
 
+The rule reads easing and behavior from the CSS grammar and follows property choices in `if()`. An explicit zero duration turns off interpolation. `interpolate-size` can enable transitions to intrinsic sizes, and a scroll timeline can drive keyframes. Both still incur the cost of the properties they animate.
+
 ## [02]-[EXAMPLES]
 
 Rejected:

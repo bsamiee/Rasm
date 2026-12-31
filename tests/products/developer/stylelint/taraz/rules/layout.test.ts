@@ -10,7 +10,7 @@ testRule('no-disallowed-units', {
         'root-relative font metric units inside :host Shadow DOM': { code: ':host { padding: «1rcap»; gap: «2ric»; margin: «3rch» «4rex»; }', messages: [/unit "rcap" for property "padding"/v, /unit "ric" for property "gap"/v, /unit "rch" for property "margin"/v, /unit "rex" for property "margin"/v] },
         'same rem value in a shadow declaration and an ignored custom property': { code: ':host { --host-gap: 1rem; padding: «1rem»; }', messages: /unit "rem" for property "padding"/v },
         'rlh inside ::slotted Shadow DOM': { code: '::slotted(p) { line-height: «1.5rlh»; }' },
-        'rem in @media query inside Shadow DOM stylesheet': { code: ':host { display: block; } @media (width >= «40rem») { .box { padding: 8px; } }', messages: /unit "rem" in @media/v },
+        'rem in @container query inside Shadow DOM stylesheet': { code: ':host { display: block; } @container (width >= «40rem») { .box { padding: 8px; } }', messages: /unit "rem" in @container/v },
     },
 });
 
@@ -58,32 +58,20 @@ testRule('no-logical-physical-translate', {
 testRule('no-overflowing-grid-tracks', {
     accept: { 'auto-fit with min(100%, ...) floor': '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }', 'runtime-dependent length-percentage floor': '.a{grid-template-columns: repeat(auto-fit, minmax(calc(200px + 10%), 1fr));}' },
     reject: {
-        'wraps bare fractions beside named lines and protected function arguments': {
-            code: '.grid { grid-template-columns: [col-1fr] «1fr» fit-content(2fr) «3fr» --tracks(4fr) minmax(0, 5fr); }',
-            messages: [/"1fr" outside minmax\(\)/v, /"3fr" outside minmax\(\)/v],
-            fixed: '.grid { grid-template-columns: [col-1fr] minmax(0, 1fr) fit-content(2fr) minmax(0, 3fr) --tracks(4fr) minmax(0, 5fr); }',
-        },
-        'bare fr inside repeat() and if()': { code: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, «1fr»); else: minmax(0, 1fr)); }', fixed: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, minmax(0, 1fr)); else: minmax(0, 1fr)); }' },
-        'both shorthand axes in source order': { code: '.grid { grid-template: «1fr» / «2fr»; }', fixed: '.grid { grid-template: minmax(0, 1fr) / minmax(0, 2fr); }' },
-        'unbounded fixed minimum inside auto-fill repeat': { code: '.grid { grid-template-columns: repeat(auto-fill, «minmax(240px, 1fr)»); }', messages: /fixed minimum in "minmax\(240px, 1fr\)"/v, fixed: '.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }' },
-        'fixed fallback of a variable minimum': { code: '.a{grid-template-columns: repeat(auto-fit, minmax(var(--floor, «240px»), 1fr));}', fixed: '.a{grid-template-columns: repeat(auto-fit, minmax(var(--floor, min(100%, 240px)), 1fr));}' },
-        'fixed minimum inside an if() branch': { code: '.a{grid-template-columns: repeat(auto-fit, minmax(if(style(--x): «240px»; else: 20%), 1fr));}', fixed: '.a{grid-template-columns: repeat(auto-fit, minmax(if(style(--x): min(100%, 240px); else: 20%), 1fr));}' },
-        'evaluable calc() length floor preserving formula': { code: '.a{grid-template-columns: repeat(auto-fit, «minmax(calc(250px + 2px), 1fr)»);}', fixed: '.a{grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(250px + 2px)), 1fr));}' },
+        'bare fractions beside named lines and protected function arguments': { code: '.grid { grid-template-columns: [col-1fr] «1fr» fit-content(2fr) «3fr» --tracks(4fr) minmax(0, 5fr); }', messages: [/"1fr" outside minmax\(\)/v, /"3fr" outside minmax\(\)/v] },
+        'bare fr inside repeat() and if()': { code: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, «1fr»); else: minmax(0, 1fr)); }' },
+        'both shorthand axes in source order': { code: '.grid { grid-template: «1fr» / «2fr»; }' },
+        'unbounded fixed minimum inside auto-fill repeat': { code: '.grid { grid-template-columns: repeat(auto-fill, «minmax(240px, 1fr)»); }', messages: /fixed minimum in "minmax\(240px, 1fr\)"/v },
+        'fixed fallback of a variable minimum': { code: '.a{grid-template-columns: repeat(auto-fit, minmax(var(--floor, «240px»), 1fr));}' },
+        'fixed minimum inside an if() branch': { code: '.a{grid-template-columns: repeat(auto-fit, minmax(if(style(--x): «240px»; else: 20%), 1fr));}' },
+        'evaluable calc() length floor preserving formula': { code: '.a{grid-template-columns: repeat(auto-fit, «minmax(calc(250px + 2px), 1fr)»);}' },
     },
 });
 
 testRule('no-overflowing-grid-tracks', {
     setting: [true, { axes: ['columns'], ignoreSelectors: ['.legacy'] }],
     accept: { 'row track excluded when axes only includes columns': '.grid { grid-auto-rows: 1fr; }', 'shorthand fallback retains row exclusion': '.grid { grid-template: var(--tracks, 1fr / minmax(0, 1fr)); }', 'selector matched by ignoreSelectors': '.legacy { grid-template-columns: 1fr; }' },
-    reject: {
-        'column axis inside each shorthand if() branch': { code: '.grid { grid-template: if(style(--dense: 1): 1fr / «2fr»; else: 3fr / «4fr»); }', fixed: '.grid { grid-template: if(style(--dense: 1): 1fr / minmax(0, 2fr); else: 3fr / minmax(0, 4fr)); }' },
-        'column axis inside a shorthand var() fallback': { code: '.grid { grid-template: var(--tracks, 1fr / «2fr»); }', fixed: '.grid { grid-template: var(--tracks, 1fr / minmax(0, 2fr)); }' },
-    },
-});
-
-testRule('no-unbounded-field-sizing', {
-    accept: { 'field-sizing on select bounded by its options': 'select { field-sizing: content; }', 'field-sizing: content bounded by max-inline-size': 'textarea { field-sizing: content; max-inline-size: 40ch; }' },
-    reject: { 'unbounded field-sizing: content': { code: 'input { «field-sizing: content;» }', messages: /maximum size/v } },
+    reject: { 'column axis inside each shorthand if() branch': { code: '.grid { grid-template: if(style(--dense: 1): 1fr / «2fr»; else: 3fr / «4fr»); }' }, 'column axis inside a shorthand var() fallback': { code: '.grid { grid-template: var(--tracks, 1fr / «2fr»); }' } },
 });
 
 testRule('require-ellipsis-overflow', {

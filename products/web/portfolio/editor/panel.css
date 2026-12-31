@@ -266,7 +266,7 @@
         block-size: var(--target);
         touch-action: none;
 
-        &::before { position: absolute; inset-block-start: 50%; inline-size: 100%; block-size: 2px; content: ''; background: var(--color-neutral-border); translate: 0 -50%; }
+        &::before { position: absolute; inset-block-start: 50%; inline-size: 100%; block-size: calc(2 * var(--border-width)); content: ''; background: var(--color-neutral-border); translate: 0 -50%; }
     }
 
     .slider-thumb {

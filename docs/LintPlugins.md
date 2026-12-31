@@ -52,7 +52,8 @@ Each plugin holds one shared layer its rules read:
 - Node guards, call heads, static values, token equality, and precedence-aware wrapping sit in the layer once
 - Package type catalogs resolve once per compilation through one generic cache
 - Caches revalidate against the current node text, so a fix leaves no later rule on a stale parse
-- Stylelint reference caches key on the `referenceRoots` array the host keeps stable
+- Stylelint shares parsed references by lexer and `referenceRoots` array. The current sheet comes first and appears once
+- Stylelint takes theme files or globs through `themeReference`. Renderers receive the resolved path and source and return CSS or a promise of CSS
 - Inline redundant forwarding. Group handlers by node type when a rule covers more than one form
 
 ## [06]-[DEPENDENCIES]

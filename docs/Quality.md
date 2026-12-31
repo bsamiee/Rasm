@@ -150,7 +150,12 @@ Each checker reads one kind of input and owns defects visible in it:
 
 ### [04.2]-[CSS]
 
-Owners in order: Stylelint core row, plugin row, custom plugin rule, review. Defects needing browser-compat data or the cascade across selectors stay in review, as rules over them report correct code.
+Stylelint core takes each defect it can express, followed by an external plugin, then a Taraz rule. Review covers browser support and the cascade across selectors, including the focus indicator in forced colors.
+
+- Core checks color and easing in declarations. Taraz checks custom properties. A package with `theme.config.ts` or a direct UI theme dependency takes its colors, easing curves, durations, mix weights, pixel spacing, sizes, radii, shadows and travel from the theme, even in `@layer tokens`
+- The nearest package supplies sibling sheets and declared dependencies as references. Its theme file supplies generated CSS. Without one, the UI theme includes motion, and motion alone supplies its own defaults
+- Logical properties replace individual physical sides and axes. One shorthand can still set both axes together
+- Stylelint checks imports within each sheet. Review the bundler graph for repeated imports across CSS and TypeScript in one document. An inline sheet in a separate shadow root has its own consumers
 
 ### [04.3]-[CSHARP]
 

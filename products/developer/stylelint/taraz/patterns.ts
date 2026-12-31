@@ -5,7 +5,7 @@ import { Effect, Predicate, Schema, SchemaGetter, SchemaIssue } from 'effect';
 const matcher = (pattern: string | RegExp): Predicate.Predicate<string> => {
     const literal = Predicate.isString(pattern) ? /^\/(?<body>.*)\/(?<flags>[a-z]*)$/v.exec(pattern)?.groups : undefined;
     const expression = literal === undefined ? pattern : new RegExp(literal['body'] ?? '', literal['flags']);
-    return (text) => (Predicate.isString(expression) ? text === expression : text.search(expression) !== -1);
+    return Predicate.isString(expression) ? (text) => text === expression : (text) => text.search(expression) !== -1;
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

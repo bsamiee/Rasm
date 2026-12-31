@@ -1,6 +1,6 @@
 # [NO_OVERRIDDEN_DECLARATIONS]
 
-`taraz/no-overridden-declarations` reports declarations that a later declaration always replaces. It covers the cases `declaration-block-no-shorthand-property-overrides` leaves out. Reference: [shorthand properties](https://drafts.csswg.org/css-cascade-5/#shorthand).
+`taraz/no-overridden-declarations` reports declarations that a later declaration always replaces. It covers the cases `declaration-block-no-shorthand-property-overrides` leaves out. [Shorthand properties](https://drafts.csswg.org/css-cascade-5/#shorthand).
 
 ## [01]-[REPORTS]
 
@@ -10,7 +10,7 @@ A browser case in the repository asks Chromium which longhands each of its short
 
 Declarations inside `@starting-style` report when a later rule with the same selector sets the same property under no narrower condition. `@starting-style` adds no specificity, so the later value wins and the transition never starts.
 
-Definitions with a name report when a later one of the same name sits beside them, as the later one replaces the whole definition: `@counter-style`, `@custom-media`, `@font-palette-values`, `@keyframes`, `@position-try` and `@property`. A definition under `@media` or `@supports` stays unreported, as it replaces the other only while its condition holds.
+A later sibling definition of the same kind and name replaces an earlier `@counter-style`, `@custom-media`, `@font-palette-values`, `@function`, `@keyframes`, `@mixin`, `@position-try` or `@property`. [Keyframe names](https://drafts.csswg.org/css-animations-1/#keyframes) preserve case across quoted strings, identifiers and CSS escapes. [Functions](https://drafts.csswg.org/css-mixins-1/#defining-custom-functions) compete by name even when their parameters differ. Separate conditional blocks can supply independent definitions.
 
 Declarations marked `!important` report only before another `!important` one.
 

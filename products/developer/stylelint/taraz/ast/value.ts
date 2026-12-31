@@ -1,9 +1,9 @@
-import { calc, mathFunctionNames } from '@csstools/css-calc';
+import { calcFromComponentValues, mathFunctionNames } from '@csstools/css-calc';
 import { color } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, isWhitespaceNode, parseListOfComponentValues, sourceIndices } from '@csstools/css-parser-algorithms';
-import { type CSSToken, isTokenColon, isTokenComma, isTokenDimension, isTokenIdent, isTokenNumeric, isTokenSemicolon, stringify, tokenize, TokenType } from '@csstools/css-tokenizer';
+import { cloneTokens, type CSSToken, isTokenColon, isTokenComma, isTokenDimension, isTokenIdent, isTokenNumeric, isTokenPercentage, isTokenSemicolon, isTokenString, isTokenWhitespace, stringify, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
-import type { Lexer } from 'css-tree';
+import { ident, type Lexer, parse } from 'css-tree';
 import { Array, Function, Predicate, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { NodeText } from '#/ast/node-text';
@@ -15,10 +15,7 @@ type Name = { readonly name: string; readonly span: ReturnType<typeof Value.span
 
 class Value extends NodeText<AtRule | Declaration> {
     static readonly wide = ['inherit', 'initial', 'revert', 'revert-layer', 'revert-rule', 'unset'] as const;
-    static readonly of = NodeText.cached(
-        (node: AtRule | Declaration) => (Nodes.isDeclaration(node) ? NodeText.verbatim(node.value, node.raws.value) : NodeText.verbatim(node.params, node.raws.params)),
-        (fields): Value => new Value(fields),
-    );
+    static readonly of = NodeText.cached((node: AtRule | Declaration) => (Nodes.isDeclaration(node) ? NodeText.verbatim(node.value, node.raws.value) : NodeText.verbatim(node.params, node.raws.params)), Value);
 
     readonly nodes = Value.parse(this.text);
 
@@ -47,19 +44,21 @@ class Value extends NodeText<AtRule | Declaration> {
     // --- [TEXT]
 
     static tokens(nodes: readonly ComponentValue[]): CSSToken[] {
-        return nodes.flatMap((node) => node.tokens()).filter(Predicate.isNotUndefined);
+        return nodes.flatMap((node) => node.tokens());
     }
 
     static text(nodes: readonly ComponentValue[]): string {
-        return stringify(...Value.tokens(nodes));
+        return stringify(Value.tokens(nodes));
     }
 
     static canonical(nodes: readonly ComponentValue[]): string {
         return Value.tokens(Value.trim(nodes, isWhiteSpaceOrCommentNode))
             .map((token) => {
-                const word = isTokenIdent(token) ? token[4].value : token[1].replace(/^\s+$/v, ' ');
-                const unit = isTokenDimension(token) ? token[4].unit : token[1].replace(/^[^%]*/v, '');
-                return isTokenNumeric(token) ? `${token[4].value}${unit}` : word;
+                const word = isTokenIdent(token) ? token[4].value : token[1];
+                const suffix = isTokenPercentage(token) ? '%' : '';
+                const unit = isTokenDimension(token) ? token[4].unit : suffix;
+                const text = isTokenWhitespace(token) ? ' ' : word;
+                return isTokenNumeric(token) ? `${token[4].value}${unit}` : text;
             })
             .join('');
     }
@@ -106,6 +105,10 @@ class Value extends NodeText<AtRule | Declaration> {
 
     static ident(node: ComponentValue | undefined): string | undefined {
         return Value.token(node, isTokenIdent)?.[4].value.toLowerCase();
+    }
+
+    static nameOf(node: ComponentValue | undefined): string | undefined {
+        return Value.token(node, isTokenIdent)?.[4].value ?? Value.token(node, isTokenString)?.[4].value;
     }
 
     static isIdent(...names: readonly string[]) {
@@ -185,29 +188,39 @@ class Value extends NodeText<AtRule | Declaration> {
     }
 
     static queries(nodes: readonly ComponentValue[]): ReturnType<typeof Value.reads> {
-        return Value.reads(Value.within(nodes, Value.isCall('style')).filter(Value.isCall('style')));
+        return Value.reads(Value.within(nodes, Value.isCall('style', 'url')).filter(Value.isCall('style')));
     }
 
     // --- [MEDIA]
 
-    static features(queries: readonly MediaQuery[]): readonly MediaFeature[] {
-        return queries.flatMap((query) => (isMediaQueryInvalid(query) ? [] : gatherNodeAncestry(query).keys().filter(isMediaFeature).toArray()));
-    }
+    static readonly features = Function.memoize((queries: readonly MediaQuery[]): readonly MediaFeature[] => queries.flatMap((query) => (isMediaQueryInvalid(query) ? [] : gatherNodeAncestry(query).keys().filter(isMediaFeature).toArray())));
 
-    static media(source: FunctionNode | readonly ComponentValue[]): readonly MediaQuery[] {
+    static readonly media = Function.memoize((source: FunctionNode | readonly ComponentValue[]): readonly MediaQuery[] => {
         const listed = parseFromTokens(Value.tokens(isFunctionNode(source) ? source.value : source));
         return isFunctionNode(source) && Value.features(listed).length === 0 ? parseFromTokens(source.tokens().with(0, [TokenType.OpenParen, '(', source.name[3], source.name[3], undefined])) : listed;
-    }
+    });
 
     // --- [GRAMMAR]
 
-    static simplify(nodes: readonly ComponentValue[], options?: Parameters<typeof calc>[1]): readonly ComponentValue[] {
+    static simplify(nodes: readonly ComponentValue[], options?: Parameters<typeof calcFromComponentValues>[1]): readonly ComponentValue[] {
         const parts = Value.significant(nodes);
-        return parts.length === 1 && Value.isMath(parts[0]) ? Value.significant(Value.parse(calc(Value.text(parts), options))) : parts;
+        return parts.length === 1 && Value.isMath(parts[0]) ? Value.significant(calcFromComponentValues([parseListOfComponentValues(cloneTokens(Value.tokens(parts)))], options)[0] ?? []) : parts;
     }
 
     static matches(lexer: Lexer, type: string, nodes: readonly ComponentValue[]): boolean {
         return lexer.matchType(type, Value.text(nodes)).error === null;
+    }
+
+    static names(lexer: Lexer, property: string, type: string, parts: readonly ComponentValue[]): readonly string[] {
+        const css = parts.filter(Predicate.not(Value.isSubstitution)).map(String).join(' ');
+        const value = Result.getOrUndefined(Result.try(() => parse(css, { context: 'value' })));
+        const fragments = value === undefined ? [] : lexer.findValueFragments(property, value, 'Type', type);
+        return fragments
+            .flatMap(({ nodes }) => nodes.toArray())
+            .flatMap((part) => {
+                const name = part.type === 'Identifier' ? ident.decode(part.name) : undefined;
+                return Array.fromNullishOr(part.type === 'String' ? part.value : name);
+            });
     }
 
     static mismatches(lexer: Lexer, syntax: string, nodes: readonly ComponentValue[]): boolean {

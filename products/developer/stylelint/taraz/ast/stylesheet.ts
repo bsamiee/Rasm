@@ -1,8 +1,9 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
 import type { ComponentValue, FunctionNode } from '@csstools/css-parser-algorithms';
-import { isTokenComma } from '@csstools/css-tokenizer';
+import { isTokenComma, isTokenDimension } from '@csstools/css-tokenizer';
 import { parseFromTokens } from '@csstools/custom-function-parser';
 import { parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
+import type { Lexer } from 'css-tree';
 import { Array, Data, Function, Number } from 'effect';
 import type { AtRule, ChildNode, Declaration, Root, Rule } from 'postcss';
 import type { PostcssResult } from 'stylelint';
@@ -12,24 +13,32 @@ import { Value } from '#/ast/value';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
+type Slot = { readonly tokens: readonly ComponentValue[]; readonly slot: number };
+
+class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number; readonly lexer: Lexer }> {
     static readonly #read = new WeakMap<Root, Stylesheet>();
+    static readonly #references = Function.memoize((lexer: Lexer) => Function.memoize((roots: readonly Root[]): readonly Stylesheet[] => roots.map((root) => Stylesheet.of(root, lexer))));
 
     readonly rules = this.nodes.filter(Nodes.isRule);
     readonly keyframes = this.nodes.filter(Nodes.isKeyframes);
-    readonly #frames = Map.groupBy(this.keyframes, ({ params }) => params.trim().toLowerCase());
+    readonly #frames = Map.groupBy(this.keyframes, (node) => Value.nameOf(Value.of(node).parts[0]));
     readonly declarations = this.nodes.filter(Nodes.isDeclaration);
     readonly properties = Map.groupBy(this.declarations, Nodes.property);
-    readonly #atRules = Map.groupBy(this.nodes.filter(Nodes.isAtRule), ({ name }) => name.toLowerCase());
+    readonly #atRules = Map.groupBy(this.nodes.filter(Nodes.isAtRule), Nodes.atRuleName);
     readonly isShadow = this.rules.some((rule) => rule.selector.includes(':') && Selector.of(rule).has(':host', ':host-context', '::slotted'));
 
-    static of(root: Root, result?: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'>): Stylesheet {
+    static of(root: Root, lexer: Lexer, result?: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'>): Stylesheet {
         const revision = Number.sumAll([...Object.values(result?.fixersData ?? {}), result?.rangesOfComputedEditInfos.length ?? 0]);
         const prior = Stylesheet.#read.get(root);
-        const sheet = prior?.revision === revision ? prior : new Stylesheet({ root, nodes: Nodes.descendants(root), revision });
+        const sheet = prior?.revision === revision && prior.lexer === lexer ? prior : new Stylesheet({ root, nodes: Nodes.descendants(root), revision, lexer });
         Stylesheet.#read.set(root, sheet);
         return sheet;
     }
+
+    readonly withReferences = Function.memoize((roots: readonly Root[]): readonly Stylesheet[] => {
+        const file = this.root.source?.input.file;
+        return [this, ...Stylesheet.#references(this.lexer)(roots).filter(({ root }) => root !== this.root && (file === undefined || root.source?.input.file !== file))];
+    });
 
     // --- [INDEX]
 
@@ -46,12 +55,17 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     });
     static readonly #selectors = Function.memoize(({ rules }: Stylesheet) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
     static readonly #functions = Function.memoize((sheet: Stylesheet) =>
-        sheet.at('function').flatMap((node) => {
-            const signature = parseFromTokens(Value.tokens(Value.of(node).nodes));
-            const parameters = new Set(signature === false ? [] : signature.parameters.map((parameter) => parameter.getName()));
-            const body = Nodes.nestedDeclarations(node);
-            return signature === false ? [] : [{ node, signature, name: signature.getName(), parameters, locals: parameters.union(new Set(body.filter(Nodes.isCustom).map(Nodes.property))), body, results: body.filter((decl) => Nodes.property(decl) === 'result') }];
-        }),
+        sheet
+            .at('function')
+            .flatMap((node) => {
+                const signature = parseFromTokens(Value.tokens(Value.of(node).nodes));
+                return signature === false ? [] : [{ node, signature }];
+            })
+            .map(({ node, signature }) => {
+                const parameters = new Set(signature.parameters.map((parameter) => parameter.getName()));
+                const body = Nodes.nestedDeclarations(node);
+                return { node, signature, name: signature.getName(), parameters, locals: parameters.union(new Set(body.filter(Nodes.isCustom).map(Nodes.property))), body, results: body.filter((decl) => Nodes.property(decl) === 'result') };
+            }),
     );
 
     at(...names: readonly string[]): readonly AtRule[] {
@@ -83,10 +97,11 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
         return { element: [...element], enclosing: [...peers(outside).difference(element)] };
     }
 
-    frames(decl: Declaration): readonly Declaration[] {
-        const names = /^animation(?:-name)?$/v.test(Nodes.property(decl)) ? Value.of(decl).idents : [];
-        return [...names].flatMap((name) => this.#frames.get(name) ?? []).flatMap(Nodes.nestedDeclarations);
-    }
+    readonly frames = Function.memoize((decl: Declaration): readonly Declaration[] => {
+        const property = Nodes.property(decl);
+        const names = /^animation(?:-name)?$/v.test(property) ? Stylesheet.#slots(Value.of(decl).nodes).flatMap(({ tokens }) => Value.names(this.lexer, property, 'keyframes-name', tokens)) : [];
+        return [...new Set(names)].flatMap((name) => this.#frames.get(name) ?? []).flatMap(Nodes.nestedDeclarations);
+    });
 
     // --- [MEDIA]
 
@@ -116,23 +131,41 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     // --- [TRANSITIONS]
 
-    static #slots(nodes: readonly ComponentValue[]): readonly { readonly tokens: readonly ComponentValue[]; readonly slot: number }[] {
-        return Value.split(nodes, isTokenComma).flatMap((item, slot) => {
+    static readonly #slots = Function.memoize((nodes: readonly ComponentValue[]): readonly Slot[] =>
+        Value.split(nodes, isTokenComma).flatMap((item, slot) => {
             const tokens = Value.significant(item);
             const [first] = tokens;
-            return tokens.length === 1 && Value.isCall('if')(first) ? Value.alternatives(first).flatMap((branch) => Stylesheet.#slots(branch).map((entry) => ({ ...entry, slot }))) : [{ tokens, slot }];
-        });
+            return tokens.length === 1 && Value.isCall('if')(first) ? Value.alternatives(first).flatMap((branch) => Stylesheet.#slots(branch).map((entry) => ({ ...entry, slot: slot + entry.slot }))) : [{ tokens, slot }];
+        }),
+    );
+
+    static #isInstant({ tokens }: Slot): boolean {
+        const time = tokens.find((part) => Value.isMath(part) || Value.isSubstitution(part) || Value.token(part, isTokenDimension) !== undefined);
+        return time !== undefined && Value.token(Value.simplify([time])[0], isTokenDimension)?.[4].value === 0;
     }
 
     static transitions(declarations: readonly Declaration[]) {
-        const readValues = (property: string): readonly Value[] => Array.fromNullishOr(Nodes.winner(declarations, 'transition', property)).map(Value.of);
-        const behaviors = readValues('transition-behavior').flatMap(({ nodes }) => Value.split(nodes, isTokenComma));
-        return readValues('transition-property').flatMap((value) =>
-            Stylesheet.#slots(value.nodes).map(({ tokens, slot }) => {
-                const behavior = behaviors[slot % behaviors.length] ?? [];
-                return { value, tokens, isDiscrete: behavior.some((token) => Value.isIdent('allow-discrete', 'inherit', 'revert', 'revert-layer')(token) || Value.isSubstitution(token)) };
-            }),
-        );
+        const winner = (property: string) => Nodes.winner(declarations, 'transition', property);
+        const properties = winner('transition-property');
+        const read = (property: string) => {
+            const setting = winner(property);
+            const slots = setting === undefined || setting === properties ? [] : Stylesheet.#slots(Value.of(setting).nodes);
+            const choices = Map.groupBy(slots, ({ slot }) => slot);
+            const choicesAt = (slot: number) => (choices.size === 0 ? [] : (choices.get(slot % choices.size) ?? []));
+            return (item: Slot) => (setting === properties ? [item] : choicesAt(item.slot));
+        };
+        const behavior = read('transition-behavior');
+        const duration = read('transition-duration');
+        return Array.fromNullishOr(properties)
+            .map(Value.of)
+            .flatMap((value) =>
+                Stylesheet.#slots(value.nodes).map((item) => {
+                    const durations = duration(item);
+                    const isInstant = durations.length > 0 && durations.every(Stylesheet.#isInstant);
+                    const isDiscrete = behavior(item).some(({ tokens }) => tokens.some((token) => Value.isIdent('allow-discrete', 'inherit', 'revert', 'revert-layer', 'revert-rule')(token) || Value.isSubstitution(token)));
+                    return { value, tokens: item.tokens, isInstant, isDiscrete };
+                }),
+            );
     }
 
     get transitions(): ReturnType<typeof Stylesheet.transitions> {

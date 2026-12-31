@@ -4,13 +4,13 @@
 
 ## [01]-[REPORTS]
 
-Attribute and BEM variants report when distinct values repeat the same sequence of standard properties and priorities. Property order preserves shorthand precedence. Variants with different display modes or interactive pseudo-classes can represent distinct layouts. Parameterize repeated declarations with custom properties, `if()`, typed `attr()`, or relative colors.
+Attribute and BEM variants report when two or more properties use one value together and that value changes across variants. The sequence of properties, priorities and shared values must align. Each variant can choose independent values for the same property names. Keywords such as `start` depend on their property and stay separate. Different display modes, interactive states and negated tests stay separate.
 
-Index variants report when `minRun` distinct positive positions assign different numeric values to one property at the same cascade priority. The rule compares compatible units and accounts for gaps between indices. A sequence of `50ms`, `0.1s` and `150ms` at positions 1 through 3 becomes `calc(50ms * sibling-index())`. For `:nth-last-child()`, use `calc(sibling-count() - sibling-index() + 1)`. Preserve the matched indices.
+A sequence of `:nth-child()` or `:nth-last-child()` positions reports when the property on the selected element follows one exact linear formula with a finite decimal step. Positions can have gaps. A sequence of `50ms`, `0.1s` and `150ms` at positions 1 through 3 becomes `calc(0.05s * sibling-index())`. Reverse positions use `calc(sibling-count() - sibling-index() + 1)`. [Sibling functions](https://drafts.csswg.org/css-values-5/#sibling-index)
 
-Type-specific indices, positions on ancestors and irregular sequences can share a declaration through a custom property. The rule reports indexed custom properties only when a single formula describes their values.
+Irregular sequences and ancestor positions keep their separate declarations. Type-specific positions count siblings of one type. With `includeNthOfType`, these can report shared values across properties once they reach `minRun`.
 
-Fixes join adjacent single-declaration rules into one selector list with the exact formula. Custom properties, separated rules and formulas without a finite decimal step take a manual edit.
+Fixes join adjacent single-declaration rules into a selector list that preserves the matched positions. Custom properties, shadow sheets, comments and separated rules require a manual edit.
 
 ## [02]-[OPTIONS]
 
@@ -22,19 +22,17 @@ Fixes join adjacent single-declaration rules into one selector list with the exa
 
 ## [03]-[EXAMPLES]
 
-Rejected:
+These variants repeat a measurement.
 
 ```css
-.btn--sm { padding: 4px; font-size: 12px; }
-.btn--md { padding: 8px; font-size: 14px; }
-.btn--lg { padding: 12px; font-size: 16px; }
+.btn--sm { padding: var(--small); gap: var(--small); }
+.btn--lg { padding: var(--large); gap: var(--large); }
 ```
 
-Accepted:
+Each variant can supply the measurement once.
 
 ```css
-.badge[data-tone="info"] { --tone: var(--info); }
-.badge[data-tone="warn"] { --tone: var(--warn); }
-.badge[data-tone="danger"] { --tone: var(--danger); }
-.badge { background: var(--tone); }
+.btn--sm { --space: var(--small); }
+.btn--lg { --space: var(--large); }
+.btn { padding: var(--space); gap: var(--space); }
 ```
