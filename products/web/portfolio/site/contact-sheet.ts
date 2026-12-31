@@ -11,8 +11,9 @@ import { Portfolio } from '#/model/portfolio';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ContactSheetProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Portfolio.Composition.fields.id });
-
 const ContactSheetMessage = UiSchema.TaggedEnum({ RequestedClose: {}, MovedSlide: { id: Schema.String } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const picked = RovingFocus.Event.isAnyOf(['Picked', 'Toggled']);
 

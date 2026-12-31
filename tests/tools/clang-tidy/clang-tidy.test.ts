@@ -7,95 +7,164 @@ import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Effect, FileSystem, Path, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
+const MACOS_SDK = runProcess(['xcrun', '--sdk', 'macosx', '--show-sdk-path']).pipe(Effect.map(({ text }) => ['-fobjc-arc', '-isysroot', text]));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeFixes = Schema.decodeUnknownEffect(Schema.Struct({ Diagnostics: Schema.Array(Schema.Struct({ DiagnosticName: Schema.String, DiagnosticMessage: Schema.Struct({ FileOffset: Schema.Int }) })) }));
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+const compareReports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHECKS)[number]) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const folder = yield* temporaryFolder({ [unit]: source });
+    const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
+    const fixes = path.join(folder, `${unit}.yaml`);
+    const analysis = yield* runProcess(['clang-tidy', '--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', unit.endsWith('.c') ? '-std=c2y' : '-std=c++2d', ...sdk], { cwd: folder, accepts: (result) => result.hasExitCode(0, 1) });
+    const diagnostics = yield* fs.readFileString(fixes).pipe(
+        Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
+        Effect.flatMap(decodeFixes),
+        Effect.map(({ Diagnostics }) => Diagnostics),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+    );
+    const bytes = Buffer.from(source);
+    const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [{ line: index + 1, check: `custom-${rule}` }] : []));
 
-// --- [CASES]
+    assert.sameDeepMembers(
+        diagnostics.map(({ DiagnosticName, DiagnosticMessage: { FileOffset } }) => ({ line: bytes.toString('utf-8', 0, FileOffset).split('\n').length, check: DiagnosticName })),
+        expected,
+    );
+    assert.isTrue(analysis.hasExitCode(Math.min(expected.length, 1)));
+});
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
 
 const CHECKS = [
     {
-        rule: 'object-pointer-bit-cast',
-        unit: 'bit-cast.cpp',
-        source: `#include <bit>
-struct Frame {};
-struct Surface {};
-auto reinterpret_frame(Frame* value) { return std::bit_cast<Surface*>(value); } // diagnostic
-auto preserve_representation(float value) { return std::bit_cast<unsigned>(value); }
-auto convert_callback(void (*callback)(Frame&)) { return std::bit_cast<void (*)(Surface&)>(callback); }
+        rule: 'comma-statement',
+        unit: 'comma.cpp',
+        source: `#include <cstdlib>
+struct List { int seen; };
+auto redraw(List& list) -> void;
+auto hidden(List& list) -> int { return (redraw(list), list.seen); } // diagnostic
+auto refused(bool valid, int value) -> int { return valid ? value : (std::abort(), value); }
+template <typename... Values> auto every(Values&... values) -> void { (redraw(values), ...); }
+auto both(List& first, List& second) -> void { every(first, second); }
 `,
     },
     {
-        rule: 'member-visit',
-        unit: 'visit.cpp',
-        source: `#include <variant>
-struct Visitor { auto operator()(auto... values) const { return (values + ...); } };
-auto one(std::variant<int, double> value) { return std::visit<double>(Visitor{}, value); } // diagnostic
-auto pair(std::variant<int, double> first, std::variant<int, double> second) { return std::visit<double>(Visitor{}, first, second); }
-auto member(std::variant<int, double> value) { return value.visit<double>(Visitor{}); }
+        rule: 'hidden-condition',
+        unit: 'hidden.cpp',
+        source: `#include <algorithm>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <vector>
+struct Panel { std::vector<int> rows; };
+auto redraw(Panel& panel) -> void;
+auto lookup(const Panel& panel, int key) -> std::vector<int>;
+auto find(Panel* panel) -> std::optional<int>;
+auto price(int row) -> int;
+constexpr auto show = [](const auto&) {};
+auto gated(Panel& panel, bool due) -> void { std::ranges::for_each(due ? std::span{panel.rows} : std::span<int>{}, show); } // diagnostic
+auto named(Panel& panel, bool due) -> void {
+    const auto gate = due ? std::span{panel.rows} : std::span<int>{};
+    std::ranges::for_each(gate, show); // diagnostic
+}
+auto sifted(const Panel& panel) -> void { std::ranges::for_each(std::views::single(panel.rows.size()) | std::views::filter([](auto size) { return size > 0; }), show); } // diagnostic
+auto voided(int row, bool due) -> void { static_cast<void>(due && price(row) > 0); } // diagnostic
+auto mapped(Panel& panel) -> void {
+    const auto _ = find(&panel).transform([&](int row) { redraw(panel); return row; }); // diagnostic
+}
+auto cleared(Panel& panel, bool full) -> void { std::erase_if(panel.rows, [full](int) { return full; }); } // diagnostic
+auto unread(Panel& panel, int floor) -> std::optional<int> { return find(&panel).transform([floor](int) { return price(floor); }); } // diagnostic
+auto searched(const Panel& panel, int key) -> void { std::ranges::for_each(lookup(panel, key), show); }
+auto either(const Panel& first, const Panel& second, bool due) -> void { std::ranges::for_each(due ? first.rows : second.rows, show); }
+auto filtered(const Panel& panel) -> void { std::ranges::for_each(panel.rows | std::views::filter([](int row) { return row > 0; }), show); }
+auto chosen(bool due) -> std::optional<int> { return due ? std::optional{1} : std::nullopt; }
+auto read(Panel& panel) -> std::optional<int> { return find(&panel).transform([](int row) { return row + 1; }); }
 `,
     },
     {
-        rule: 'variant-access',
-        unit: 'alternatives.cpp',
-        source: `#include <array>
-#include <variant>
-auto alternative(std::variant<int, double>& value) { return std::get<0>(value); } // diagnostic
-auto maybe_alternative(const std::variant<int, double>& value) { return std::get_if<double>(&value); } // diagnostic
-auto coordinate(const std::array<int, 2>& value) { return std::get<0>(value); }
-auto get_if(const std::array<int, 2>*) -> int;
-auto local(const std::array<int, 2>& value) { return get_if(&value); }
+        rule: 'self-assignment',
+        unit: 'assignment.cpp',
+        source: `#include <optional>
+#include <utility>
+#include <vector>
+struct Cache { std::optional<std::vector<int>> rows; int hits; auto refresh(bool same) -> void; };
+auto build() -> std::optional<std::vector<int>>;
+auto copied(Cache& cache, bool same) -> void { cache.rows = same ? cache.rows : build(); } // diagnostic
+auto moved(Cache& cache, bool same) -> void { cache.rows = same ? std::move(cache.rows) : build(); } // diagnostic
+auto Cache::refresh(bool same) -> void { rows = same ? rows : build(); } // diagnostic
+auto taken(Cache& cache, Cache& next, bool same) -> void { cache.rows = same ? std::move(next.rows) : build(); }
+auto scalar(Cache& cache, bool same) -> void { cache.hits = same ? cache.hits : 0; }
 `,
     },
     {
-        rule: 'type-test',
-        unit: 'variant-test.cpp',
-        source: `#include <cstddef>
-#include <variant>
-auto active(std::variant<int, double> value) { return value.index(); } // diagnostic
-auto holds(std::variant<int, double> value) { return std::holds_alternative<double>(value); } // diagnostic
-auto compared(std::variant<int, double> value) { return value.index() == 1U; } // diagnostic
-auto chosen(std::variant<int, double> value, const int (&rows)[2]) { return rows[value.index()]; } // diagnostic
-auto routed(std::variant<int, double> value) -> int { switch (value.index()) { case 0U: return 1; default: return 2; } } // diagnostic
-auto mixed(std::size_t seed, std::size_t tag) -> std::size_t;
-auto digest(std::size_t seed, std::variant<int, double> value) { return mixed(seed, value.index()); }
-struct Cursor { auto index() const -> int; };
-auto position(Cursor cursor) { return cursor.index(); }
+        rule: 'try-boundary',
+        unit: 'exception-boundary.cpp',
+        source: `#include <functional>
+auto load() -> int;
+auto ad_hoc() -> int {
+    try { return load(); } catch (...) { return 0; } // diagnostic
+}
+template<class F> auto boundary(F perform) -> int {
+    try { return perform(); } catch (...) { return 0; }
+}
+template<std::invocable F> auto contain(F&& perform) -> int {
+    try { return std::invoke(std::forward<F>(perform)); } catch (...) { return 0; }
+}
+template<std::invocable F> auto forward_directly(F&& perform) -> int {
+    try { return std::forward<F>(perform)(); } catch (...) { return 0; }
+}
+template<std::invocable F> auto convert_result(F&& perform) -> double {
+    try { return std::invoke_r<double>(std::move(perform)); } catch (...) { return 0; }
+}
+template<class T> auto wrong(T&& value) -> int {
+    try { return value + 1; } catch (...) { return 0; } // diagnostic
+}
+auto handled() { return boundary([] { return load(); }) + contain(load) + forward_directly(load) + convert_result(load); }
 `,
     },
     {
-        rule: 'rtti',
-        unit: 'type-query.cpp',
-        source: `#include <typeinfo>
-struct Shape { virtual ~Shape() = default; };
-struct Circle : Shape {};
-auto narrow(Shape* shape) { return dynamic_cast<Circle*>(shape); } // diagnostic
-auto kind(Shape& shape) -> const std::type_info& { return typeid(shape); } // diagnostic
-auto read_kind(const std::type_info& kind) { return kind.name(); }
-auto upcast(Circle* circle) { return static_cast<Shape*>(circle); }
+        rule: 'try-boundary',
+        unit: 'exception-boundary.mm',
+        source: `#import <Foundation/NSException.h>
+#include <functional>
+auto load() -> int;
+auto ad_hoc() -> int {
+    @try { return load(); } @catch (NSException* caught) { return 0; } // diagnostic
+}
+template<std::invocable F> auto contain(F&& perform) -> int {
+    try {
+        @try { return std::invoke(std::forward<F>(perform)); }
+        @catch (NSException* caught) { return 0; }
+    } catch (...) { return 0; }
+}
+auto handled() { return contain(load); }
 `,
     },
+
     {
-        rule: 'const-cast',
-        unit: 'const-cast.cpp',
+        rule: 'attribute-ban',
+        unit: 'attributes.cpp',
         source: `#include <stdlib.h>
-auto exposed(const void* allocation) { return const_cast<void*>(allocation); } // diagnostic
-void release(void*);
-void local(const void* allocation) { release(const_cast<void*>(allocation)); } // diagnostic
-void foreign(const void* allocation) { free(const_cast<void*>(allocation)); }
-`,
-    },
-    {
-        rule: 'unscoped-enum',
-        unit: 'enum-scope.cpp',
-        source: `#include <cstdint>
-enum Parsed { parsed, rejected }; // diagnostic
-enum class Decode : std::uint8_t { parsed, rejected };
-extern "C" { enum wire_state { wire_ready, wire_closed }; }
+extern "C" int posix_memalign(void** block, size_t alignment, size_t bytes) noexcept(noexcept(::posix_memalign(block, alignment, bytes))) { return 0; }
+[[gnu::nonnull]] auto consume(int* value) -> void; // diagnostic
+[[gnu::returns_nonnull]] auto provide() -> int*; // diagnostic
+[[nodiscard]] auto count() -> int; // diagnostic
+[[deprecated]] auto legacy() -> void; // diagnostic
+[[gnu::always_inline]] auto inlined() -> int { return 1; } // diagnostic
+auto prioritize(bool ready) {
+    if (ready) [[likely]] { return 7; } // diagnostic
+    return 4;
+}
+[[gnu::cold]] auto recover() -> void;
+auto count_exact() -> int;
+extern "C" [[nodiscard]] int surface_open(const char* folder);
 `,
     },
     {
@@ -108,61 +177,6 @@ struct Offset {
     int value;
     friend auto operator+(Offset left, Offset right) -> Offset { return {left.value + right.value}; }
 };
-`,
-    },
-    {
-        rule: 'type-name',
-        unit: 'type-name.cpp',
-        source: `#include <cstdint>
-struct local_node {}; // diagnostic
-struct Local_node {};
-extern "C" {
-    struct WireNode;
-    struct HostDocument;
-    struct Wire_edge; // diagnostic
-    struct WireFrame { std::uint32_t offset; }; // diagnostic
-    struct wire_node;
-    auto receive(struct wire_node*, struct HostDocument*) -> void;
-}
-struct WireNode { std::uint32_t offset; }; // diagnostic
-struct wire_node { std::uint32_t offset; };
-`,
-    },
-    {
-        rule: 'type-name',
-        unit: 'type-name.c',
-        source: `#include <stdint.h>
-typedef struct HOST_Document HOST_Document;
-typedef struct HostView HostView;
-typedef struct wire_node WireNode; // diagnostic
-typedef struct wire_edge { uint32_t offset; } WireEdge; // diagnostic
-struct WireFrame { uint32_t offset; }; // diagnostic
-typedef struct wire_node wire_node;
-void wire_receive(const wire_node* node, HOST_Document* document, HostView* view);
-`,
-    },
-    {
-        rule: 'union-access',
-        unit: 'union-field.cpp',
-        source: `union Word { unsigned bits; float value; };
-auto project(const Word& word) { return word.bits; } // diagnostic
-auto indirect(const Word* word) { return word->bits; } // diagnostic
-struct Register { unsigned bits; };
-auto ordinary(const Register& word) { return word.bits; }
-extern "C" { union wire_word { unsigned bits; float value; }; }
-auto wire(const wire_word& word) { return word.bits; }
-`,
-    },
-    {
-        rule: 'index-sequence',
-        unit: 'indices.cpp',
-        source: `#include <utility>
-template<class... Items> auto ordinals(Items...) {
-    return std::index_sequence_for<Items...>{}; // diagnostic
-}
-template<class... Items> auto count(Items...) { return sizeof...(Items); }
-template<unsigned... N> struct index_sequence {};
-auto layout() { return index_sequence<4, 2, 9>{}; }
 `,
     },
     {
@@ -217,17 +231,307 @@ auto alternatives() -> std::type_identity<std::tuple<int, float>>;
 `,
     },
     {
-        rule: 'sentinel-return',
-        unit: 'sentinel.cpp',
-        source: `#include <optional>
-#include <string_view>
-auto missing() -> int { return (-1); } // diagnostic
-auto no_match() -> std::string_view::size_type { return std::string_view::npos; } // diagnostic
-auto lookup() -> std::optional<int> { return std::nullopt; }
-auto compare(int delta) -> int { return -delta; }
-extern "C" auto wire_missing() -> int { return -1; }
+        rule: 'type-name',
+        unit: 'type-name.cpp',
+        source: `#include <cstdint>
+struct local_node {}; // diagnostic
+struct Local_node {};
+extern "C" {
+    struct WireNode;
+    struct HostDocument;
+    struct Wire_edge; // diagnostic
+    struct WireFrame { std::uint32_t offset; }; // diagnostic
+    struct wire_node;
+    auto receive(struct wire_node*, struct HostDocument*) -> void;
+}
+struct WireNode { std::uint32_t offset; }; // diagnostic
+struct wire_node { std::uint32_t offset; };
 `,
     },
+    {
+        rule: 'type-name',
+        unit: 'type-name.c',
+        source: `#include <stdint.h>
+typedef struct HOST_Document HOST_Document;
+typedef struct HostView HostView;
+typedef struct wire_node WireNode; // diagnostic
+typedef struct wire_edge { uint32_t offset; } WireEdge; // diagnostic
+struct WireFrame { uint32_t offset; }; // diagnostic
+typedef struct wire_node wire_node;
+void wire_receive(const wire_node* node, HOST_Document* document, HostView* view);
+`,
+    },
+    {
+        rule: 'value-alias',
+        unit: 'alias.cpp',
+        source: `enum class Mode { leading, trailing };
+constexpr Mode selected = Mode::leading; // diagnostic
+constexpr Mode same = selected; // diagnostic
+constexpr auto ordinal = static_cast<int>(same);
+constexpr long widened = ordinal;
+constexpr int stored = ordinal;
+const int* address() { return &stored; }
+inline constexpr auto exported = selected;
+
+struct Record { int value; };
+constexpr Record seed{3};
+constexpr auto copied = seed;
+constexpr auto value = seed.value;
+constexpr int count = 8;
+constexpr int repetitions = count; // diagnostic
+auto read_count() -> int { return ((repetitions)); }
+int f(int& raw, const int& immutable, Record& record) {
+    auto& forwarded = raw; // diagnostic
+    const auto& same_view = immutable; // diagnostic
+    const auto& readonly_view = raw;
+    auto snapshot = raw;
+    auto& projection = record.value;
+    auto& [projected] = record;
+    return forwarded + same_view + readonly_view + snapshot + projection + projected;
+}
+`,
+    },
+
+    {
+        rule: 'ambient-input',
+        unit: 'clock.cpp',
+        source: `#include <chrono>
+namespace Catch { struct AssertionHandler { AssertionHandler(); }; }
+auto library_now() { return std::chrono::steady_clock::now(); } // diagnostic
+auto asserted() { const Catch::AssertionHandler handler; return std::chrono::steady_clock::now(); }
+auto elapsed(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point finish) { return finish - start; }
+extern "C" auto host_now() { return std::chrono::steady_clock::now(); }
+int main() { return std::chrono::steady_clock::now().time_since_epoch().count() == 0; }
+`,
+    },
+    {
+        rule: 'library-output',
+        unit: 'library-output.cpp',
+        source: `#include <cstdio>
+#include <iostream>
+auto announce() { return std::puts("ready"); } // diagnostic
+auto log(int value) -> void { std::clog << value; } // diagnostic
+auto display() -> const char* { return "ready"; }
+struct Output { auto puts(const char*) -> void; };
+auto write(Output& target) -> void { target.puts("ready"); }
+`,
+    },
+    {
+        rule: 'library-output',
+        unit: 'program-output.cpp',
+        source: `#include <cstdio>
+auto display() { return std::puts("ready"); }
+int main() { return display() < 0; }
+`,
+    },
+
+    {
+        rule: 'enum-chain',
+        unit: 'chain.cpp',
+        source: `enum class Kind { one, two, three };
+auto chained(Kind kind) -> int { return kind == Kind::one ? 1 : kind == Kind::two ? 2 : 3; } // diagnostic
+auto single(Kind kind) -> int { return kind == Kind::one ? 1 : 2; }
+auto unrelated(Kind first, Kind second) -> int { return first == Kind::one ? 1 : second == Kind::two ? 2 : 3; }
+`,
+    },
+    {
+        rule: 'enumerator-fallback',
+        unit: 'dispatch.cpp',
+        source: `#include <utility>
+enum class Kind { one, two };
+namespace magic_enum {
+template <typename Visitor, typename Enum> auto enum_switch(Visitor&& visit, Enum) -> int { return visit(0); }
+}
+template <typename... Arms> struct Overloaded : Arms... { using Arms::operator()...; };
+auto swallowed(Kind kind) -> int { return magic_enum::enum_switch(Overloaded{[](int value) { return value; }, [](auto) { return 1; }}, kind); } // diagnostic
+auto uniform(Kind kind) -> int { return magic_enum::enum_switch([](auto value) { return static_cast<int>(value); }, kind); }
+auto closed(Kind kind) -> int {
+    switch (kind) {
+        case Kind::one: return 1;
+        case Kind::two: return 2;
+    }
+    std::unreachable();
+}
+`,
+    },
+    {
+        rule: 'positional-table',
+        unit: 'table.cpp',
+        source: `#include <array>
+#include <cstddef>
+#include <utility>
+enum class Kind { one, two };
+struct Plain { int value; };
+struct Row { Kind kind; int value; };
+constexpr std::array values{1, 2};
+constexpr std::array plain{Plain{1}, Plain{2}};
+constexpr std::array rows{Row{Kind::one, 1}, Row{Kind::two, 2}};
+auto scalar(Kind kind) -> int { return values[static_cast<std::size_t>(std::to_underlying(kind))]; } // diagnostic
+auto record(Kind kind) -> int { return plain[static_cast<std::size_t>(kind)].value; } // diagnostic
+auto named(Kind kind) -> int { return rows[static_cast<std::size_t>(kind)].value; }
+auto indexed(std::size_t index) -> int { return values[index]; }
+static_assert(values[static_cast<std::size_t>(Kind::two)] == 2);
+`,
+    },
+    {
+        rule: 'unscoped-enum',
+        unit: 'enum-scope.cpp',
+        source: `#include <cstdint>
+enum Parsed { parsed, rejected }; // diagnostic
+enum class Decode : std::uint8_t { parsed, rejected };
+extern "C" { enum wire_state { wire_ready, wire_closed }; }
+`,
+    },
+
+    {
+        rule: 'c-export',
+        unit: 'wire.hpp',
+        source: `#include <cstdint>
+extern "C" {
+    void close_wire(); // diagnostic
+    auto fixed(unsigned long offset) noexcept -> void; // diagnostic
+    auto read(int* value) noexcept -> void; // diagnostic
+    auto safe(std::uint64_t offset, int* _Nonnull value) noexcept -> void;
+    auto label(const char* _Nullable name) noexcept -> void;
+}
+`,
+    },
+    {
+        rule: 'class-name-test',
+        unit: 'class.mm',
+        source: `#import <Foundation/Foundation.h>
+#include <cstring>
+#include <objc/runtime.h>
+auto spelled(id object) -> bool { return std::strcmp(class_getName([object class]), "Canvas") == 0; } // diagnostic
+auto named(id object) -> bool { return [NSStringFromClass([object class]) isEqualToString:@"Canvas"]; } // diagnostic
+auto tested(id object) -> bool { return [object isKindOfClass:[NSString class]]; }
+auto printed(id object) -> NSString* { return NSStringFromClass([object class]); }
+`,
+    },
+    {
+        rule: 'objc-error-order',
+        unit: 'out-error.mm',
+        source: `#import <Foundation/Foundation.h>
+struct Outcome { Outcome(NSData*, NSError*); };
+void use(Outcome);
+void use(NSError*, NSData*, NSData*);
+NSError* __autoreleasing* replacement(NSError* const*);
+@interface Inspector : NSObject
+- (NSData*)inspect:(NSError* const*)input;
+- (NSData*)inspectValue:(NSError*)input;
+@end
+void read(NSURL* url, NSError* other, Inspector* inspector) {
+    NSError* error = nil;
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], error)); // diagnostic
+    use(error, [NSData dataWithContentsOfURL:url options:0 error:&other], [NSData dataWithContentsOfURL:url options:0 error:&error]); // diagnostic
+    use(Outcome{[NSData dataWithContentsOfURL:url options:0 error:&error], error});
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], other));
+    use(Outcome([inspector inspect:&error], error));
+    use(Outcome([inspector inspectValue:*(&error)], error));
+    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:replacement(&error)], error));
+    const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
+    use(Outcome(data, error));
+}
+`,
+    },
+    {
+        rule: 'runtime-binding',
+        unit: 'symbol.cpp',
+        source: `#include <${runtimeBinding.header}>
+auto constant(${runtimeBinding.handle} bundle) { return ${runtimeBinding.lookup}(bundle, "entry"); } // diagnostic
+auto named(${runtimeBinding.handle} bundle) {
+    const char* name = "entry";
+    return ${runtimeBinding.lookup}(bundle, name); // diagnostic
+}
+auto loaded(${runtimeBinding.handle} bundle, const char* name) { return ${runtimeBinding.lookup}(bundle, name); }
+namespace extension { auto ${runtimeBinding.lookup}(${runtimeBinding.handle}, const char*) -> int; }
+auto application(${runtimeBinding.handle} bundle) { return extension::${runtimeBinding.lookup}(bundle, "entry"); }
+`,
+    },
+    {
+        rule: 'variadic-implementation',
+        unit: 'implementation.mm',
+        source: `#import <Foundation/Foundation.h>
+#include <objc/runtime.h>
+auto variadic(id object, SEL selector, ...) -> void;
+auto declared(id object, SEL selector) -> void;
+auto wrong(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)variadic, "v@:"); } // diagnostic
+auto right(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)declared, "v@:"); }
+`,
+    },
+
+    {
+        rule: 'atomic-order',
+        unit: 'atomic-order.cpp',
+        source: `#include <atomic>
+auto current(const std::atomic<int>& value) { return value.load(); } // diagnostic
+auto update(std::atomic<int>& value, int next) { value.store(next); } // diagnostic
+auto increment(std::atomic<int>& value) { return ++value; } // diagnostic
+auto acquire(const std::atomic<int>& value) { return value.load(std::memory_order_acquire); }
+auto publish(std::atomic<int>& value, int next) { value.store(next, std::memory_order_release); }
+auto borrowed(const std::atomic<int>& value) -> const std::atomic<int>& { return value; }
+`,
+    },
+    {
+        rule: 'copying-move',
+        unit: 'move.cpp',
+        source: `#include <string>
+#include <utility>
+#include <vector>
+struct Legacy {
+    Legacy();
+    Legacy(const Legacy& other);
+    auto operator=(const Legacy& other) -> Legacy&;
+};
+auto take(Legacy value) -> void;
+auto bound(Legacy value) -> void { take(std::move(value)); }
+auto copied(std::vector<Legacy>& rows, Legacy value) -> void { rows.push_back(std::move(value)); } // diagnostic
+auto store(std::string value) -> void;
+auto moved(std::string value) -> void { store(std::move(value)); }
+`,
+    },
+    {
+        rule: 'lambda-state',
+        unit: 'lambda-state.cpp',
+        source: `auto next(int count) { return [count]() mutable { return ++count; }; } // diagnostic
+auto read(int count) { return [count] { return count; }; }
+auto seed() { return [](int count) static { return count + 1; }; }
+auto consume(int count) { return [count](this auto&&) { return count; }; }
+`,
+    },
+    {
+        rule: 'static-local-state',
+        unit: 'local-state.cpp',
+        source: `#include <cstdint>
+auto next() {
+    static std::uint64_t count{}; // diagnostic
+    return ++count;
+}
+auto limit(std::uint64_t start) {
+    static const auto limit = start; // diagnostic
+    return limit;
+}
+auto budget(std::uint64_t start) {
+    static constexpr auto capacity = std::uint64_t{24};
+    const auto limit = start;
+    return capacity + limit;
+}
+`,
+    },
+    {
+        rule: 'stop-aware-thread',
+        unit: 'thread-owner.cpp',
+        source: `#include <chrono>
+#include <thread>
+auto run(std::thread& worker) -> void { worker.join(); } // diagnostic
+auto detach(std::jthread& worker) -> void { worker.detach(); } // diagnostic
+auto wait() -> void { std::this_thread::sleep_for(std::chrono::milliseconds{2}); } // diagnostic
+auto managed(std::jthread& worker) -> void { worker.request_stop(); }
+struct Operation { auto detach() -> void; };
+auto drop(Operation& operation) -> void { operation.detach(); }
+`,
+    },
+
     {
         rule: 'discarded-result',
         unit: 'discarded.cpp',
@@ -268,6 +572,93 @@ auto consumed(bool ready, int selected, const std::array<int, 3>& values) -> int
     static_cast<void>(find()); // diagnostic
     INTERNAL_CATCH_THROWS(find());
     return sample();
+}
+`,
+    },
+    {
+        rule: 'eager-fallback',
+        unit: 'fallback.cpp',
+        source: `#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+auto build() -> std::vector<int>;
+auto joined(std::optional<std::string> value, const std::string& stem) -> std::string { return value.value_or(stem + "x"); } // diagnostic
+auto built(std::optional<std::vector<int>> value) -> std::vector<int> { return value.value_or(build()); } // diagnostic
+auto empty(std::optional<std::string> value) -> std::string { return value.value_or(std::string{}); }
+auto given(std::optional<std::vector<int>> value, std::vector<int> other) -> std::vector<int> { return value.value_or(std::move(other)); }
+`,
+    },
+    {
+        rule: 'member-visit',
+        unit: 'visit.cpp',
+        source: `#include <variant>
+struct Visitor { auto operator()(auto... values) const { return (values + ...); } };
+auto one(std::variant<int, double> value) { return std::visit<double>(Visitor{}, value); } // diagnostic
+auto pair(std::variant<int, double> first, std::variant<int, double> second) { return std::visit<double>(Visitor{}, first, second); }
+auto member(std::variant<int, double> value) { return value.visit<double>(Visitor{}); }
+`,
+    },
+    {
+        rule: 'named-discard',
+        unit: 'discard.cpp',
+        source: `#include <algorithm>
+#include <expected>
+#include <vector>
+auto save(int row) -> std::expected<void, int>;
+auto show(int row) -> void;
+auto hidden(int row) -> void {
+    const auto _ = save(row); // diagnostic
+}
+auto arm(int row, bool due) -> void { due ? static_cast<void>(save(row)) : show(row); } // diagnostic
+auto folded(const std::vector<int>& rows) -> void { static_cast<void>(std::ranges::fold_left(rows, 0, [](int sum, int row) { return sum + row; })); } // diagnostic
+auto returned(int row) -> std::expected<void, int> { return save(row); }
+auto handled(int row) -> void {
+    const auto saved = save(row);
+    show(saved ? row : saved.error());
+}
+auto inserted(std::vector<int>& rows) -> void { const auto _ = rows.emplace_back(1); }
+`,
+    },
+    {
+        rule: 'sentinel-return',
+        unit: 'sentinel.cpp',
+        source: `#include <optional>
+#include <string_view>
+auto missing() -> int { return (-1); } // diagnostic
+auto no_match() -> std::string_view::size_type { return std::string_view::npos; } // diagnostic
+auto lookup() -> std::optional<int> { return std::nullopt; }
+auto compare(int delta) -> int { return -delta; }
+extern "C" auto wire_missing() -> int { return -1; }
+`,
+    },
+    {
+        rule: 'tested-optional',
+        unit: 'optional.cpp',
+        source: `#include <expected>
+#include <optional>
+auto compute() -> int;
+auto shut(int value) -> long;
+auto settled(const std::expected<void, int>& outcome) -> long;
+struct Slot { std::optional<int> held; auto read() const -> int { return held ? *held : 0; } }; // diagnostic
+auto tested(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::nullopt; } // diagnostic
+auto rewrapped(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::optional{compute()}; } // diagnostic
+auto folded(std::optional<int> value) -> int { return value ? *value : 0; } // diagnostic
+auto negated(std::optional<int> value) -> int { return !value.has_value() ? 0 : *value; } // diagnostic
+auto projected(std::optional<int> value) -> int { return value ? *value * 2 : 0; }
+auto mapped(std::optional<int> value) -> std::optional<int> { return value.transform([](int held) { return held + 1; }); }
+auto defaulted(std::optional<int> value) -> int { return value.value_or(0); }
+auto computed(std::optional<int> value) -> int { return value ? *value : compute(); }
+auto address(const std::optional<int>& value) -> const int* { return value ? &*value : nullptr; }
+auto pointer(const int* value) -> int { return value ? *value : 0; }
+auto applied(std::optional<int> value) -> long { return value ? shut(*value) : 0L; } // diagnostic
+auto settles(const std::expected<int, int>& answer) -> long { return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); }
+auto stepped(std::expected<int, int> start) -> std::expected<long, int> {
+    const auto step = [](int seed) {
+        const std::expected<int, int> answer{seed};
+        return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); // diagnostic
+    };
+    return start.transform(step);
 }
 `,
     },
@@ -324,234 +715,122 @@ auto member(const Memo& memo) { return memo.value() + memo.at(0); }
 `,
     },
     {
-        rule: 'static-local-state',
-        unit: 'local-state.cpp',
-        source: `#include <cstdint>
-auto next() {
-    static std::uint64_t count{}; // diagnostic
-    return ++count;
-}
-auto limit(std::uint64_t start) {
-    static const auto limit = start; // diagnostic
-    return limit;
-}
-auto budget(std::uint64_t start) {
-    static constexpr auto capacity = std::uint64_t{24};
-    const auto limit = start;
-    return capacity + limit;
-}
+        rule: 'type-test',
+        unit: 'variant-test.cpp',
+        source: `#include <cstddef>
+#include <variant>
+auto active(std::variant<int, double> value) { return value.index(); } // diagnostic
+auto holds(std::variant<int, double> value) { return std::holds_alternative<double>(value); } // diagnostic
+auto compared(std::variant<int, double> value) { return value.index() == 1U; } // diagnostic
+auto chosen(std::variant<int, double> value, const int (&rows)[2]) { return rows[value.index()]; } // diagnostic
+auto routed(std::variant<int, double> value) -> int { switch (value.index()) { case 0U: return 1; default: return 2; } } // diagnostic
+auto mixed(std::size_t seed, std::size_t tag) -> std::size_t;
+auto digest(std::size_t seed, std::variant<int, double> value) { return mixed(seed, value.index()); }
+struct Cursor { auto index() const -> int; };
+auto position(Cursor cursor) { return cursor.index(); }
 `,
     },
     {
-        rule: 'lambda-state',
-        unit: 'lambda-state.cpp',
-        source: `auto next(int count) { return [count]() mutable { return ++count; }; } // diagnostic
-auto read(int count) { return [count] { return count; }; }
-auto seed() { return [](int count) static { return count + 1; }; }
-auto consume(int count) { return [count](this auto&&) { return count; }; }
+        rule: 'variant-access',
+        unit: 'alternatives.cpp',
+        source: `#include <array>
+#include <variant>
+auto alternative(std::variant<int, double>& value) { return std::get<0>(value); } // diagnostic
+auto maybe_alternative(const std::variant<int, double>& value) { return std::get_if<double>(&value); } // diagnostic
+auto coordinate(const std::array<int, 2>& value) { return std::get<0>(value); }
+auto get_if(const std::array<int, 2>*) -> int;
+auto local(const std::array<int, 2>& value) { return get_if(&value); }
 `,
     },
-    {
-        rule: 'ambient-input',
-        unit: 'clock.cpp',
-        source: `#include <chrono>
-namespace Catch { struct AssertionHandler { AssertionHandler(); }; }
-auto library_now() { return std::chrono::steady_clock::now(); } // diagnostic
-auto asserted() { const Catch::AssertionHandler handler; return std::chrono::steady_clock::now(); }
-auto elapsed(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point finish) { return finish - start; }
-extern "C" auto host_now() { return std::chrono::steady_clock::now(); }
-int main() { return std::chrono::steady_clock::now().time_since_epoch().count() == 0; }
-`,
-    },
-    {
-        rule: 'library-output',
-        unit: 'library-output.cpp',
-        source: `#include <cstdio>
-#include <iostream>
-auto announce() { return std::puts("ready"); } // diagnostic
-auto log(int value) -> void { std::clog << value; } // diagnostic
-auto display() -> const char* { return "ready"; }
-struct Output { auto puts(const char*) -> void; };
-auto write(Output& target) -> void { target.puts("ready"); }
-`,
-    },
-    {
-        rule: 'library-output',
-        unit: 'program-output.cpp',
-        source: `#include <cstdio>
-auto display() { return std::puts("ready"); }
-int main() { return display() < 0; }
-`,
-    },
-    {
-        rule: 'stop-aware-thread',
-        unit: 'thread-owner.cpp',
-        source: `#include <chrono>
-#include <thread>
-auto run(std::thread& worker) -> void { worker.join(); } // diagnostic
-auto detach(std::jthread& worker) -> void { worker.detach(); } // diagnostic
-auto wait() -> void { std::this_thread::sleep_for(std::chrono::milliseconds{2}); } // diagnostic
-auto managed(std::jthread& worker) -> void { worker.request_stop(); }
-struct Operation { auto detach() -> void; };
-auto drop(Operation& operation) -> void { operation.detach(); }
-`,
-    },
-    {
-        rule: 'atomic-order',
-        unit: 'atomic-order.cpp',
-        source: `#include <atomic>
-auto current(const std::atomic<int>& value) { return value.load(); } // diagnostic
-auto update(std::atomic<int>& value, int next) { value.store(next); } // diagnostic
-auto increment(std::atomic<int>& value) { return ++value; } // diagnostic
-auto acquire(const std::atomic<int>& value) { return value.load(std::memory_order_acquire); }
-auto publish(std::atomic<int>& value, int next) { value.store(next, std::memory_order_release); }
-auto borrowed(const std::atomic<int>& value) -> const std::atomic<int>& { return value; }
-`,
-    },
-    {
-        rule: 'runtime-binding',
-        unit: 'symbol.cpp',
-        source: `#include <${runtimeBinding.header}>
-auto constant(${runtimeBinding.handle} bundle) { return ${runtimeBinding.lookup}(bundle, "entry"); } // diagnostic
-auto named(${runtimeBinding.handle} bundle) {
-    const char* name = "entry";
-    return ${runtimeBinding.lookup}(bundle, name); // diagnostic
-}
-auto loaded(${runtimeBinding.handle} bundle, const char* name) { return ${runtimeBinding.lookup}(bundle, name); }
-namespace extension { auto ${runtimeBinding.lookup}(${runtimeBinding.handle}, const char*) -> int; }
-auto application(${runtimeBinding.handle} bundle) { return extension::${runtimeBinding.lookup}(bundle, "entry"); }
-`,
-    },
-    {
-        rule: 'c-export',
-        unit: 'wire.hpp',
-        source: `#include <cstdint>
-extern "C" {
-    void close_wire(); // diagnostic
-    auto fixed(unsigned long offset) noexcept -> void; // diagnostic
-    auto read(int* value) noexcept -> void; // diagnostic
-    auto safe(std::uint64_t offset, int* _Nonnull value) noexcept -> void;
-    auto label(const char* _Nullable name) noexcept -> void;
-}
-`,
-    },
-    {
-        rule: 'attribute-ban',
-        unit: 'attributes.cpp',
-        source: `#include <stdlib.h>
-extern "C" int posix_memalign(void** block, size_t alignment, size_t bytes) noexcept(noexcept(::posix_memalign(block, alignment, bytes))) { return 0; }
-[[gnu::nonnull]] auto consume(int* value) -> void; // diagnostic
-[[gnu::returns_nonnull]] auto provide() -> int*; // diagnostic
-[[nodiscard]] auto count() -> int; // diagnostic
-[[deprecated]] auto legacy() -> void; // diagnostic
-[[gnu::always_inline]] auto inlined() -> int { return 1; } // diagnostic
-auto prioritize(bool ready) {
-    if (ready) [[likely]] { return 7; } // diagnostic
-    return 4;
-}
-[[gnu::cold]] auto recover() -> void;
-auto count_exact() -> int;
-extern "C" [[nodiscard]] int surface_open(const char* folder);
-`,
-    },
-    {
-        rule: 'try-boundary',
-        unit: 'exception-boundary.cpp',
-        source: `#include <functional>
-auto load() -> int;
-auto ad_hoc() -> int {
-    try { return load(); } catch (...) { return 0; } // diagnostic
-}
-template<class F> auto boundary(F perform) -> int {
-    try { return perform(); } catch (...) { return 0; }
-}
-template<std::invocable F> auto contain(F&& perform) -> int {
-    try { return std::invoke(std::forward<F>(perform)); } catch (...) { return 0; }
-}
-template<std::invocable F> auto forward_directly(F&& perform) -> int {
-    try { return std::forward<F>(perform)(); } catch (...) { return 0; }
-}
-template<std::invocable F> auto convert_result(F&& perform) -> double {
-    try { return std::invoke_r<double>(std::move(perform)); } catch (...) { return 0; }
-}
-template<class T> auto wrong(T&& value) -> int {
-    try { return value + 1; } catch (...) { return 0; } // diagnostic
-}
-auto handled() { return boundary([] { return load(); }) + contain(load) + forward_directly(load) + convert_result(load); }
-`,
-    },
-    {
-        rule: 'try-boundary',
-        unit: 'exception-boundary.mm',
-        source: `#import <Foundation/NSException.h>
-#include <functional>
-auto load() -> int;
-auto ad_hoc() -> int {
-    @try { return load(); } @catch (NSException* caught) { return 0; } // diagnostic
-}
-template<std::invocable F> auto contain(F&& perform) -> int {
-    try {
-        @try { return std::invoke(std::forward<F>(perform)); }
-        @catch (NSException* caught) { return 0; }
-    } catch (...) { return 0; }
-}
-auto handled() { return contain(load); }
-`,
-    },
-    {
-        rule: 'value-alias',
-        unit: 'alias.cpp',
-        source: `enum class Mode { leading, trailing };
-constexpr Mode selected = Mode::leading; // diagnostic
-constexpr Mode same = selected; // diagnostic
-constexpr auto ordinal = static_cast<int>(same);
-constexpr long widened = ordinal;
-constexpr int stored = ordinal;
-const int* address() { return &stored; }
-inline constexpr auto exported = selected;
 
-struct Record { int value; };
-constexpr Record seed{3};
-constexpr auto copied = seed;
-constexpr auto value = seed.value;
-constexpr int count = 8;
-constexpr int repetitions = count; // diagnostic
-auto read_count() -> int { return ((repetitions)); }
-int f(int& raw, const int& immutable, Record& record) {
-    auto& forwarded = raw; // diagnostic
-    const auto& same_view = immutable; // diagnostic
-    const auto& readonly_view = raw;
-    auto snapshot = raw;
-    auto& projection = record.value;
-    auto& [projected] = record;
-    return forwarded + same_view + readonly_view + snapshot + projection + projected;
-}
+    {
+        rule: 'dangling-member-projection',
+        unit: 'projection.cpp',
+        source: `#include <array>
+#include <functional>
+#include <ranges>
+struct Row { int count; };
+auto make(int count) -> Row { return {count}; }
+auto keep(Row& row) -> Row& { return row; }
+auto from_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform(&Row::count); } // diagnostic
+auto from_lambda() { return std::views::iota(0, 4) | std::views::transform([](int count) { return Row{count}; }) | std::views::transform(&Row::count); } // diagnostic
+auto direct() { return std::views::transform(std::views::transform(std::views::iota(0, 4), make), &Row::count); } // diagnostic
+auto from_reference(std::array<Row, 4>& rows) { return rows | std::views::transform(keep) | std::views::transform(&Row::count); }
+auto from_wrapper(std::array<Row, 4>& rows) { return rows | std::views::transform([](Row& row) { return std::ref(row); }) | std::views::transform(&Row::count); }
+auto projecting_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform([](Row row) { return row.count; }); }
 `,
     },
     {
-        rule: 'objc-error-order',
-        unit: 'out-error.mm',
-        source: `#import <Foundation/Foundation.h>
-struct Outcome { Outcome(NSData*, NSError*); };
-void use(Outcome);
-void use(NSError*, NSData*, NSData*);
-NSError* __autoreleasing* replacement(NSError* const*);
-@interface Inspector : NSObject
-- (NSData*)inspect:(NSError* const*)input;
-- (NSData*)inspectValue:(NSError*)input;
-@end
-void read(NSURL* url, NSError* other, Inspector* inspector) {
-    NSError* error = nil;
-    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], error)); // diagnostic
-    use(error, [NSData dataWithContentsOfURL:url options:0 error:&other], [NSData dataWithContentsOfURL:url options:0 error:&error]); // diagnostic
-    use(Outcome{[NSData dataWithContentsOfURL:url options:0 error:&error], error});
-    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:&error], other));
-    use(Outcome([inspector inspect:&error], error));
-    use(Outcome([inspector inspectValue:*(&error)], error));
-    use(Outcome([NSData dataWithContentsOfURL:url options:0 error:replacement(&error)], error));
-    const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
-    use(Outcome(data, error));
+        rule: 'impure-step',
+        unit: 'step.cpp',
+        source: `#include <algorithm>
+#include <ranges>
+#include <vector>
+struct Meter { int seen; std::vector<int> rows; };
+auto viewed(Meter& meter) { return meter.rows | std::views::transform([&meter](int row) { meter.seen += row; return meter.seen; }); } // diagnostic
+auto tested(const std::vector<int>& rows, std::vector<int>& kept) -> bool { return std::ranges::any_of(rows, [&kept](int row) { kept.push_back(row); return row > 0; }); } // diagnostic
+auto folded(Meter& meter) -> int { return std::ranges::fold_left(meter.rows, 0, [&meter](int sum, int row) { ++meter.seen; return sum + row; }); } // diagnostic
+auto local(const std::vector<int>& rows, int floor) { return rows | std::views::transform([floor](int row) { int raised = row; raised += floor; return raised; }); }
+auto accumulated(const std::vector<int>& rows) { return std::ranges::fold_left(rows, std::vector<int>{}, [](std::vector<int> held, int row) { held.push_back(row); return held; }); }
+auto visited(Meter& meter) -> void { std::ranges::for_each(meter.rows, [&meter](int row) { meter.seen += row; }); }
+`,
+    },
+    {
+        rule: 'index-sequence',
+        unit: 'indices.cpp',
+        source: `#include <utility>
+template<class... Items> auto ordinals(Items...) {
+    return std::index_sequence_for<Items...>{}; // diagnostic
 }
+template<class... Items> auto count(Items...) { return sizeof...(Items); }
+template<unsigned... N> struct index_sequence {};
+auto layout() { return index_sequence<4, 2, 9>{}; }
+`,
+    },
+    {
+        rule: 'presence-filter',
+        unit: 'presence.cpp',
+        source: `#include <optional>
+#include <ranges>
+#include <vector>
+auto parse(int row) -> std::optional<int>;
+auto twice(const std::vector<int>& rows) { return rows | std::views::transform(parse) | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); } // diagnostic
+auto valued(const std::vector<int>& rows) { return rows | std::views::transform([](int row) { return row + 1; }) | std::views::filter([](int row) { return row > 0; }); }
+auto held(const std::vector<std::optional<int>>& rows) { return rows | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); }
+`,
+    },
+
+    {
+        rule: 'const-cast',
+        unit: 'const-cast.cpp',
+        source: `#include <stdlib.h>
+auto exposed(const void* allocation) { return const_cast<void*>(allocation); } // diagnostic
+void release(void*);
+void local(const void* allocation) { release(const_cast<void*>(allocation)); } // diagnostic
+void foreign(const void* allocation) { free(const_cast<void*>(allocation)); }
+`,
+    },
+    {
+        rule: 'object-pointer-bit-cast',
+        unit: 'bit-cast.cpp',
+        source: `#include <bit>
+struct Frame {};
+struct Surface {};
+auto reinterpret_frame(Frame* value) { return std::bit_cast<Surface*>(value); } // diagnostic
+auto preserve_representation(float value) { return std::bit_cast<unsigned>(value); }
+auto convert_callback(void (*callback)(Frame&)) { return std::bit_cast<void (*)(Surface&)>(callback); }
+`,
+    },
+    {
+        rule: 'rtti',
+        unit: 'type-query.cpp',
+        source: `#include <typeinfo>
+struct Shape { virtual ~Shape() = default; };
+struct Circle : Shape {};
+auto narrow(Shape* shape) { return dynamic_cast<Circle*>(shape); } // diagnostic
+auto kind(Shape& shape) -> const std::type_info& { return typeid(shape); } // diagnostic
+auto read_kind(const std::type_info& kind) { return kind.name(); }
+auto upcast(Circle* circle) { return static_cast<Shape*>(circle); }
 `,
     },
     {
@@ -587,261 +866,15 @@ auto honest(NSProcessInfoThermalState state) {
 `,
     },
     {
-        rule: 'dangling-member-projection',
-        unit: 'projection.cpp',
-        source: `#include <array>
-#include <functional>
-#include <ranges>
-struct Row { int count; };
-auto make(int count) -> Row { return {count}; }
-auto keep(Row& row) -> Row& { return row; }
-auto from_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform(&Row::count); } // diagnostic
-auto from_lambda() { return std::views::iota(0, 4) | std::views::transform([](int count) { return Row{count}; }) | std::views::transform(&Row::count); } // diagnostic
-auto direct() { return std::views::transform(std::views::transform(std::views::iota(0, 4), make), &Row::count); } // diagnostic
-auto from_reference(std::array<Row, 4>& rows) { return rows | std::views::transform(keep) | std::views::transform(&Row::count); }
-auto from_wrapper(std::array<Row, 4>& rows) { return rows | std::views::transform([](Row& row) { return std::ref(row); }) | std::views::transform(&Row::count); }
-auto projecting_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform([](Row row) { return row.count; }); }
-`,
-    },
-    {
-        rule: 'hidden-condition',
-        unit: 'hidden.cpp',
-        source: `#include <algorithm>
-#include <optional>
-#include <ranges>
-#include <span>
-#include <vector>
-struct Panel { std::vector<int> rows; };
-auto redraw(Panel& panel) -> void;
-auto lookup(const Panel& panel, int key) -> std::vector<int>;
-auto find(Panel* panel) -> std::optional<int>;
-auto price(int row) -> int;
-constexpr auto show = [](const auto&) {};
-auto gated(Panel& panel, bool due) -> void { std::ranges::for_each(due ? std::span{panel.rows} : std::span<int>{}, show); } // diagnostic
-auto named(Panel& panel, bool due) -> void {
-    const auto gate = due ? std::span{panel.rows} : std::span<int>{};
-    std::ranges::for_each(gate, show); // diagnostic
-}
-auto sifted(const Panel& panel) -> void { std::ranges::for_each(std::views::single(panel.rows.size()) | std::views::filter([](auto size) { return size > 0; }), show); } // diagnostic
-auto voided(int row, bool due) -> void { static_cast<void>(due && price(row) > 0); } // diagnostic
-auto mapped(Panel& panel) -> void {
-    const auto _ = find(&panel).transform([&](int row) { redraw(panel); return row; }); // diagnostic
-}
-auto cleared(Panel& panel, bool full) -> void { std::erase_if(panel.rows, [full](int) { return full; }); } // diagnostic
-auto unread(Panel& panel, int floor) -> std::optional<int> { return find(&panel).transform([floor](int) { return price(floor); }); } // diagnostic
-auto searched(const Panel& panel, int key) -> void { std::ranges::for_each(lookup(panel, key), show); }
-auto either(const Panel& first, const Panel& second, bool due) -> void { std::ranges::for_each(due ? first.rows : second.rows, show); }
-auto filtered(const Panel& panel) -> void { std::ranges::for_each(panel.rows | std::views::filter([](int row) { return row > 0; }), show); }
-auto chosen(bool due) -> std::optional<int> { return due ? std::optional{1} : std::nullopt; }
-auto read(Panel& panel) -> std::optional<int> { return find(&panel).transform([](int row) { return row + 1; }); }
-`,
-    },
-    {
-        rule: 'self-assignment',
-        unit: 'assignment.cpp',
-        source: `#include <optional>
-#include <utility>
-#include <vector>
-struct Cache { std::optional<std::vector<int>> rows; int hits; auto refresh(bool same) -> void; };
-auto build() -> std::optional<std::vector<int>>;
-auto copied(Cache& cache, bool same) -> void { cache.rows = same ? cache.rows : build(); } // diagnostic
-auto moved(Cache& cache, bool same) -> void { cache.rows = same ? std::move(cache.rows) : build(); } // diagnostic
-auto Cache::refresh(bool same) -> void { rows = same ? rows : build(); } // diagnostic
-auto taken(Cache& cache, Cache& next, bool same) -> void { cache.rows = same ? std::move(next.rows) : build(); }
-auto scalar(Cache& cache, bool same) -> void { cache.hits = same ? cache.hits : 0; }
-`,
-    },
-    {
-        rule: 'enumerator-fallback',
-        unit: 'dispatch.cpp',
-        source: `#include <utility>
-enum class Kind { one, two };
-namespace magic_enum {
-template <typename Visitor, typename Enum> auto enum_switch(Visitor&& visit, Enum) -> int { return visit(0); }
-}
-template <typename... Arms> struct Overloaded : Arms... { using Arms::operator()...; };
-auto swallowed(Kind kind) -> int { return magic_enum::enum_switch(Overloaded{[](int value) { return value; }, [](auto) { return 1; }}, kind); } // diagnostic
-auto uniform(Kind kind) -> int { return magic_enum::enum_switch([](auto value) { return static_cast<int>(value); }, kind); }
-auto closed(Kind kind) -> int {
-    switch (kind) {
-        case Kind::one: return 1;
-        case Kind::two: return 2;
-    }
-    std::unreachable();
-}
-`,
-    },
-    {
-        rule: 'enum-chain',
-        unit: 'chain.cpp',
-        source: `enum class Kind { one, two, three };
-auto chained(Kind kind) -> int { return kind == Kind::one ? 1 : kind == Kind::two ? 2 : 3; } // diagnostic
-auto single(Kind kind) -> int { return kind == Kind::one ? 1 : 2; }
-auto unrelated(Kind first, Kind second) -> int { return first == Kind::one ? 1 : second == Kind::two ? 2 : 3; }
-`,
-    },
-    {
-        rule: 'positional-table',
-        unit: 'table.cpp',
-        source: `#include <array>
-#include <cstddef>
-#include <utility>
-enum class Kind { one, two };
-struct Plain { int value; };
-struct Row { Kind kind; int value; };
-constexpr std::array values{1, 2};
-constexpr std::array plain{Plain{1}, Plain{2}};
-constexpr std::array rows{Row{Kind::one, 1}, Row{Kind::two, 2}};
-auto scalar(Kind kind) -> int { return values[static_cast<std::size_t>(std::to_underlying(kind))]; } // diagnostic
-auto record(Kind kind) -> int { return plain[static_cast<std::size_t>(kind)].value; } // diagnostic
-auto named(Kind kind) -> int { return rows[static_cast<std::size_t>(kind)].value; }
-auto indexed(std::size_t index) -> int { return values[index]; }
-static_assert(values[static_cast<std::size_t>(Kind::two)] == 2);
-`,
-    },
-    {
-        rule: 'impure-step',
-        unit: 'step.cpp',
-        source: `#include <algorithm>
-#include <ranges>
-#include <vector>
-struct Meter { int seen; std::vector<int> rows; };
-auto viewed(Meter& meter) { return meter.rows | std::views::transform([&meter](int row) { meter.seen += row; return meter.seen; }); } // diagnostic
-auto tested(const std::vector<int>& rows, std::vector<int>& kept) -> bool { return std::ranges::any_of(rows, [&kept](int row) { kept.push_back(row); return row > 0; }); } // diagnostic
-auto folded(Meter& meter) -> int { return std::ranges::fold_left(meter.rows, 0, [&meter](int sum, int row) { ++meter.seen; return sum + row; }); } // diagnostic
-auto local(const std::vector<int>& rows, int floor) { return rows | std::views::transform([floor](int row) { int raised = row; raised += floor; return raised; }); }
-auto accumulated(const std::vector<int>& rows) { return std::ranges::fold_left(rows, std::vector<int>{}, [](std::vector<int> held, int row) { held.push_back(row); return held; }); }
-auto visited(Meter& meter) -> void { std::ranges::for_each(meter.rows, [&meter](int row) { meter.seen += row; }); }
-`,
-    },
-    {
-        rule: 'named-discard',
-        unit: 'discard.cpp',
-        source: `#include <algorithm>
-#include <expected>
-#include <vector>
-auto save(int row) -> std::expected<void, int>;
-auto show(int row) -> void;
-auto hidden(int row) -> void {
-    const auto _ = save(row); // diagnostic
-}
-auto arm(int row, bool due) -> void { due ? static_cast<void>(save(row)) : show(row); } // diagnostic
-auto folded(const std::vector<int>& rows) -> void { static_cast<void>(std::ranges::fold_left(rows, 0, [](int sum, int row) { return sum + row; })); } // diagnostic
-auto returned(int row) -> std::expected<void, int> { return save(row); }
-auto handled(int row) -> void {
-    const auto saved = save(row);
-    show(saved ? row : saved.error());
-}
-auto inserted(std::vector<int>& rows) -> void { const auto _ = rows.emplace_back(1); }
-`,
-    },
-    {
-        rule: 'copying-move',
-        unit: 'move.cpp',
-        source: `#include <string>
-#include <utility>
-#include <vector>
-struct Legacy {
-    Legacy();
-    Legacy(const Legacy& other);
-    auto operator=(const Legacy& other) -> Legacy&;
-};
-auto take(Legacy value) -> void;
-auto bound(Legacy value) -> void { take(std::move(value)); }
-auto copied(std::vector<Legacy>& rows, Legacy value) -> void { rows.push_back(std::move(value)); } // diagnostic
-auto store(std::string value) -> void;
-auto moved(std::string value) -> void { store(std::move(value)); }
-`,
-    },
-    {
-        rule: 'comma-statement',
-        unit: 'comma.cpp',
-        source: `#include <cstdlib>
-struct List { int seen; };
-auto redraw(List& list) -> void;
-auto hidden(List& list) -> int { return (redraw(list), list.seen); } // diagnostic
-auto refused(bool valid, int value) -> int { return valid ? value : (std::abort(), value); }
-template <typename... Values> auto every(Values&... values) -> void { (redraw(values), ...); }
-auto both(List& first, List& second) -> void { every(first, second); }
-`,
-    },
-    {
-        rule: 'class-name-test',
-        unit: 'class.mm',
-        source: `#import <Foundation/Foundation.h>
-#include <cstring>
-#include <objc/runtime.h>
-auto spelled(id object) -> bool { return std::strcmp(class_getName([object class]), "Canvas") == 0; } // diagnostic
-auto named(id object) -> bool { return [NSStringFromClass([object class]) isEqualToString:@"Canvas"]; } // diagnostic
-auto tested(id object) -> bool { return [object isKindOfClass:[NSString class]]; }
-auto printed(id object) -> NSString* { return NSStringFromClass([object class]); }
-`,
-    },
-    {
-        rule: 'variadic-implementation',
-        unit: 'implementation.mm',
-        source: `#import <Foundation/Foundation.h>
-#include <objc/runtime.h>
-auto variadic(id object, SEL selector, ...) -> void;
-auto declared(id object, SEL selector) -> void;
-auto wrong(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)variadic, "v@:"); } // diagnostic
-auto right(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)declared, "v@:"); }
-`,
-    },
-    {
-        rule: 'presence-filter',
-        unit: 'presence.cpp',
-        source: `#include <optional>
-#include <ranges>
-#include <vector>
-auto parse(int row) -> std::optional<int>;
-auto twice(const std::vector<int>& rows) { return rows | std::views::transform(parse) | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); } // diagnostic
-auto valued(const std::vector<int>& rows) { return rows | std::views::transform([](int row) { return row + 1; }) | std::views::filter([](int row) { return row > 0; }); }
-auto held(const std::vector<std::optional<int>>& rows) { return rows | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); }
-`,
-    },
-    {
-        rule: 'eager-fallback',
-        unit: 'fallback.cpp',
-        source: `#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-auto build() -> std::vector<int>;
-auto joined(std::optional<std::string> value, const std::string& stem) -> std::string { return value.value_or(stem + "x"); } // diagnostic
-auto built(std::optional<std::vector<int>> value) -> std::vector<int> { return value.value_or(build()); } // diagnostic
-auto empty(std::optional<std::string> value) -> std::string { return value.value_or(std::string{}); }
-auto given(std::optional<std::vector<int>> value, std::vector<int> other) -> std::vector<int> { return value.value_or(std::move(other)); }
-`,
-    },
-    {
-        rule: 'tested-optional',
-        unit: 'optional.cpp',
-        source: `#include <expected>
-#include <optional>
-auto compute() -> int;
-auto shut(int value) -> long;
-auto settled(const std::expected<void, int>& outcome) -> long;
-struct Slot { std::optional<int> held; auto read() const -> int { return held ? *held : 0; } }; // diagnostic
-auto tested(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::nullopt; } // diagnostic
-auto rewrapped(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::optional{compute()}; } // diagnostic
-auto folded(std::optional<int> value) -> int { return value ? *value : 0; } // diagnostic
-auto negated(std::optional<int> value) -> int { return !value.has_value() ? 0 : *value; } // diagnostic
-auto projected(std::optional<int> value) -> int { return value ? *value * 2 : 0; }
-auto mapped(std::optional<int> value) -> std::optional<int> { return value.transform([](int held) { return held + 1; }); }
-auto defaulted(std::optional<int> value) -> int { return value.value_or(0); }
-auto computed(std::optional<int> value) -> int { return value ? *value : compute(); }
-auto address(const std::optional<int>& value) -> const int* { return value ? &*value : nullptr; }
-auto pointer(const int* value) -> int { return value ? *value : 0; }
-auto applied(std::optional<int> value) -> long { return value ? shut(*value) : 0L; } // diagnostic
-auto settles(const std::expected<int, int>& answer) -> long { return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); }
-auto stepped(std::expected<int, int> start) -> std::expected<long, int> {
-    const auto step = [](int seed) {
-        const std::expected<int, int> answer{seed};
-        return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); // diagnostic
-    };
-    return start.transform(step);
-}
+        rule: 'union-access',
+        unit: 'union-field.cpp',
+        source: `union Word { unsigned bits; float value; };
+auto project(const Word& word) { return word.bits; } // diagnostic
+auto indirect(const Word* word) { return word->bits; } // diagnostic
+struct Register { unsigned bits; };
+auto ordinary(const Register& word) { return word.bits; }
+extern "C" { union wire_word { unsigned bits; float value; }; }
+auto wire(const wire_word& word) { return word.bits; }
 `,
     },
     {
@@ -865,34 +898,6 @@ auto upcast(Circle& circle) -> Shape& { return static_cast<Shape&>(circle); }
 `,
     },
 ];
-
-// --- [ANALYSIS]
-
-const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
-
-const MACOS_SDK = runProcess(['xcrun', '--sdk', 'macosx', '--show-sdk-path']).pipe(Effect.map(({ text }) => ['-fobjc-arc', '-isysroot', text]));
-
-const compareReports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHECKS)[number]) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* temporaryFolder({ [unit]: source });
-    const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
-    const fixes = path.join(folder, `${unit}.yaml`);
-    const analysis = yield* runProcess(['clang-tidy', '--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', unit.endsWith('.c') ? '-std=c2y' : '-std=c++2d', ...sdk], { cwd: folder, accepts: (result) => result.hasExitCode(0, 1) });
-    const diagnostics = yield* fs.readFileString(fixes).pipe(
-        Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
-        Effect.flatMap(decodeFixes),
-        Effect.map(({ Diagnostics }) => Diagnostics),
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
-    );
-    const bytes = Buffer.from(source);
-    const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [{ line: index + 1, check: `custom-${rule}` }] : []));
-
-    assert.sameDeepMembers(
-        diagnostics.map(({ DiagnosticName, DiagnosticMessage: { FileOffset } }) => ({ line: bytes.toString('utf-8', 0, FileOffset).split('\n').length, check: DiagnosticName })),
-        expected,
-    );
-    assert.isTrue(analysis.hasExitCode(Math.min(expected.length, 1)));
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

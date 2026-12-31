@@ -10,16 +10,21 @@ import { Array, Effect, Formatter, Function, Latch, Ref } from 'effect';
 import { HttpServerResponse } from 'effect/http';
 import { expect } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const LEFT = '/v1/cache/left';
+const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const LEFT = '/v1/cache/left';
 const it = Workspace.it.extend('repository', ({ workspace }) => workspace.write({ 'nx.json': '{ "analytics": false }', 'package.json': '{ "name": "repository", "private": true }', '.gitignore': '.cache\nnode_modules\nout\n' }).install(import.meta.resolve('nx/package.json')));
 
 const project = (name: string, command = 'true', dependsOn: readonly object[] = []) => ({
     [`${name}/project.json`]: Formatter.formatJson({ name, targets: { build: { executor: 'nx:run-commands', cache: true, dependsOn, inputs: [{ env: 'ROUND' }], outputs: [`{workspaceRoot}/out/${name}`], options: { command: `mkdir -p out && ${command} && date +%s%N > out/${name}` } } } }),
 });
+
 const build = (workspace: Workspace, env: NodeJS.ProcessEnv) => Effect.map(workspace.runEffect(execPath, [NX, 'run-many', '-t', 'build'], { env }), ({ stdout, stderr }) => `${stdout}${stderr}`);
+
 const serveRefusal = Effect.fnUntraced(function* (status: number) {
     const left = yield* Latch.make();
     const uploads = yield* Ref.make(Array.empty<string>());

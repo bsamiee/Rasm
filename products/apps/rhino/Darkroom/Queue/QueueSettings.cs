@@ -42,17 +42,15 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     [Display(Name = "Longest side of a kept preview, in pixels")][Range(1, int.MaxValue)] public int PreviewSide { get; init; } = PixelExtent.Reference.Width;
 
     internal static IO<QueueSettings> Read => PlugInSettings.Stored.Read.Map(static settings => settings.Queue);
+    internal IO<RenderQueue> Queue => Location(s_queue).Map(RenderQueue.In);
 
     internal IO<FolderPath> Location(NamePart child)
         => IO.lift(() => Folder.Match(Some: Fin.Succ, None: static () => Session.PlugIn.Bind(static plugin => FolderPath.From(plugin.SettingsDirectory)))
             .Bind(folder => folder.Subfolder([child])));
-
-    internal IO<RenderQueue> Queue => Location(s_queue).Map(RenderQueue.In);
 }
 
 internal closed record QueueNotice {
     internal sealed record Started(int Views, long Frames) : QueueNotice;
-
     internal sealed record Estimate(NodaTime.Duration Left, Instant Finish) : QueueNotice;
 
     internal sealed record Complete(int CompletedViews, int TotalViews, Seq<(string View, string Reason)> Skipped, Option<PushAttachment> FirstPrint) : QueueNotice {
@@ -67,11 +65,22 @@ internal closed record QueueNotice {
     }
 
     internal sealed record Held(string View) : QueueNotice;
-
     internal sealed record Failed(Error Reason) : QueueNotice;
 
     public Notification.Severity Severity => Row.Severity;
     public string Tag => Row.Tag;
+
+    private (Notification.Severity Severity, string Tag, string Title) Row
+        => this switch {
+            Started => (Notification.Severity.Info, "racehorse", "Notice.Queue.Started"),
+            Estimate => (Notification.Severity.Info, "hourglass", "Notice.Queue.Estimate"),
+            Complete { Skipped.IsEmpty: true, Lacking.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
+            Complete { Skipped.IsEmpty: true } => (Notification.Severity.Warning, "warning", "Notice.Queue.Incomplete"),
+            Complete => (Notification.Severity.Warning, "warning", "Notice.Queue.Short"),
+            Stopped => (Notification.Severity.Warning, "warning", "Notice.Queue.Stopped"),
+            Held => (Notification.Severity.Warning, "floppy_disk", "Notice.Queue.Held"),
+            Failed => (Notification.Severity.Serious, "x", "Notice.Queue.Failed"),
+        };
 
     public string Title(CultureInfo culture) => Wording.Write(culture, Row.Title, ("owner", Session.PlugIn.Map(static plugin => plugin.Name).IfFail(nameof(Darkroom))));
 
@@ -90,18 +99,6 @@ internal closed record QueueNotice {
             Failed failed => failed.Reason.Message,
         };
 
-    private (Notification.Severity Severity, string Tag, string Title) Row
-        => this switch {
-            Started => (Notification.Severity.Info, "racehorse", "Notice.Queue.Started"),
-            Estimate => (Notification.Severity.Info, "hourglass", "Notice.Queue.Estimate"),
-            Complete { Skipped.IsEmpty: true, Lacking.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
-            Complete { Skipped.IsEmpty: true } => (Notification.Severity.Warning, "warning", "Notice.Queue.Incomplete"),
-            Complete => (Notification.Severity.Warning, "warning", "Notice.Queue.Short"),
-            Stopped => (Notification.Severity.Warning, "warning", "Notice.Queue.Stopped"),
-            Held => (Notification.Severity.Warning, "floppy_disk", "Notice.Queue.Held"),
-            Failed => (Notification.Severity.Serious, "x", "Notice.Queue.Failed"),
-        };
-
     internal PushMessage Pushed(string title, string text)
         => new(title, text) {
             Tags = [Tag],
@@ -117,12 +114,14 @@ internal closed record QueueNotice {
 internal sealed record NoticeSettings(
     [property: Display(Name = "Server that reaches my phone (ntfy)")] Uri Server,
     [property: Display(Name = "Topic my phone subscribes to")] Option<string> Topic) {
+    public static NoticeSettings Default { get; } = new(new Uri("https://ntfy.sh"), None);
+
     [Display(Name = "Tell my phone")] public bool Phone { get; init; } = true;
     [Display(Name = "Tell me in Rhino")] public bool Here { get; init; } = true;
     [Display(Name = "Give the server this long to answer")] public NodaTime.Duration Wait { get; init; } = NodaTime.Duration.FromSeconds(10);
-
-    public static NoticeSettings Default { get; } = new(new Uri("https://ntfy.sh"), None);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class NoticeSender {
     public static IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default,

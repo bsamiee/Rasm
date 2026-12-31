@@ -11,6 +11,8 @@ import { ClaudeCodeManifest } from '#/manifest';
 
 const Options = Schema.Struct({ marketplace: ClaudeCodeManifest.MarketplaceFile, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeOptions = Schema.decodeEffect(Options);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

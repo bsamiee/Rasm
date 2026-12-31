@@ -119,6 +119,11 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     omitted: tuple[str, ...] = ()
     rasters: Mapping[str, str] = {}
 
+    @staticmethod
+    def account(folder: Path, /) -> "RecordFile[Comparison]":
+        """Record file storing `comparison.json` under `folder` without persisting `home`."""
+        return RecordFile(path=folder / "comparison.json", decoder=msgspec.json.Decoder(Comparison), encoder=lambda held: msgspec.json.encode(copy.replace(held, home="")))
+
     @property
     def folder(self) -> Path:
         """Directory under the study storing this comparison and its defect crops."""
@@ -263,11 +268,6 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
         found = completed(load_texture(frame) for pair in pairs for frame in pair).map(summarize) if pairs else Ok(self)
         return found.default_with(lambda faults: copy.replace(self, omitted=(*self.omitted, *(f"measures: {fault.message}" for fault in faults))))
-
-    @staticmethod
-    def account(folder: Path, /) -> "RecordFile[Comparison]":
-        """Record file storing `comparison.json` under `folder` without persisting `home`."""
-        return RecordFile(path=folder / "comparison.json", decoder=msgspec.json.Decoder(Comparison), encoder=lambda held: msgspec.json.encode(copy.replace(held, home="")))
 
     def save(self) -> "Outcome[Comparison]":
         """Persists `comparison.json` and returns the round-tripped record with `home` restored."""

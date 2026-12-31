@@ -8,6 +8,15 @@ namespace Taraz.Tests.CSharp.Resources;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceReleaseRule> {
+    public static TheoryData<string> SharedResources
+        => [
+            "Fonts.Sans(12f)",
+            "StandardFonts.Sans()",
+            "SystemIcons.GetFileIcon(\"a.txt\", SystemIconSize.Small)",
+            "Cursors.Default",
+            "BrushExtensionMethods.ChequerTexture",
+        ];
+
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
         => VerifyReleaseAsync("""
@@ -67,15 +76,6 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
             }
         }
         """);
-
-    public static TheoryData<string> SharedResources
-        => [
-            "Fonts.Sans(12f)",
-            "StandardFonts.Sans()",
-            "SystemIcons.GetFileIcon(\"a.txt\", SystemIconSize.Small)",
-            "Cursors.Default",
-            "BrushExtensionMethods.ChequerTexture",
-        ];
 
     [Theory]
     [MemberData(nameof(SharedResources))]

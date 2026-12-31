@@ -22,6 +22,7 @@ const interruption = { restart: true, failures: [crash], details, attachments: {
 const unattributed = { reason: { _tag: 'Refused', findings: ['Xcode did not identify the interrupted test'] } };
 const assertion = { failures: [assertionFailure], status: 65, attachments: { 'assertion.txt': 'receiver state at failure' } };
 const serial = ['-parallel-testing-enabled', 'NO'];
+
 const it = test.extend('xcodebuild', ({ workspace, recordXcode }) =>
     (attempts: Parameters<typeof recordXcode>[0], identifiers: readonly string[] = [crashed, sibling, neighbor], errors: readonly string[] = []) => {
         const recording = recordXcode(attempts, { identifiers, errors });

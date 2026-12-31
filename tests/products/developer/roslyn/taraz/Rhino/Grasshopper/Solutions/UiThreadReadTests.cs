@@ -28,6 +28,8 @@ public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, Rh
 
         """;
 
+    // --- [THREADING]
+
     [Fact]
     public Task OnlyTheLastThreadingAssignmentOnEveryPathCanProtectARead()
         => VerifyAnalyzerAsync(Components + """
@@ -95,6 +97,8 @@ public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, Rh
             internal Worker() => Threading = ThreadingState.SingleThreaded;
         }
         """);
+
+    // --- [DISPATCH]
 
     [Fact]
     public Task AThreadPoolHandoffEndsTheUiGuaranteeAndDispatchRestoresIt()

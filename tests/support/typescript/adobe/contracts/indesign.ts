@@ -2,7 +2,7 @@ import { Schema } from 'effect';
 import type { app, Justification, NothingEnum, SaveOptions, ScriptLanguage, UndoModes } from 'indesign-uxp-types/flat';
 import { HostContract } from '#/host-contract';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const inDesignContract = new HostContract({
     application: 'IDSN',

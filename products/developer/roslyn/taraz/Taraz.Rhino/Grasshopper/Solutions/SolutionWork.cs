@@ -17,7 +17,6 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
     }
 
     private readonly ImmutableArray<ISymbol> _operatorTypes = host.Members($"T:{typeof(ParallelEnumerable).FullName}", $"T:{typeof(Enumerable).FullName}");
-
     private readonly ImmutableArray<ISymbol> _parallelQueries = host.Members($"O:{typeof(ParallelEnumerable).FullName}.{nameof(ParallelEnumerable.AsParallel)}");
 
     private readonly ImmutableArray<ISymbol> _deferredTypes = host.Members(
@@ -33,11 +32,9 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
         $"P:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.IsCancellationRequested)}");
 
     private readonly ImmutableArray<ISymbol> _linkedSources = host.Members($"O:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.CreateLinkedTokenSource)}");
-
     private readonly ImmutableArray<ISymbol> _sourceTokens = host.Members($"P:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.Token)}");
 
     private readonly INamedTypeSymbol? _token = host.Type(typeof(CancellationToken));
-
     private readonly INamedTypeSymbol? _task = host.Type(typeof(Task));
 
     private readonly ImmutableArray<ISymbol> _cancellableCalls = host.Members(

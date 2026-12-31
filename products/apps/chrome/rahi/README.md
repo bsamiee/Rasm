@@ -1,12 +1,12 @@
 # [RAHI]
 
-Press one shortcut, type an address or search, and press Enter. Rahi opens the result in a new tab using Chrome’s search engine for searches.
+Press one shortcut, type an address or search, and press `Enter`. Rahi opens the result in a new tab and sends searches to Chrome's search engine.
 
 ## [01]-[SETUP]
 
-Chrome reserves its New Tab shortcut until you assign it yourself. On first install, open **Keyboard shortcuts** from Rahi’s options. Find **Rahi**, select the field for **Open the command bar** and press `Ctrl+T` (`Command+T` on a Mac) or another shortcut. You can change it any time at `chrome://extensions/shortcuts`.
+Chrome reserves its New Tab shortcut until assigned manually. On first install, open Keyboard shortcuts from Rahi's options. Find Rahi, select the field for Open the command bar, and press `Ctrl+T` (`Command+T` on a Mac) or another shortcut. Change the shortcut any time at `chrome://extensions/shortcuts`.
 
-Options also let you choose where tabs open. Choose the end of the tab strip or the spot beside your tab, inside its group.
+In options, select whether new tabs open at the end of the tab strip or beside the current tab, inside its group.
 
 ## [02]-[USE]
 
@@ -14,25 +14,29 @@ The address field opens over the current page. Type straight away. Results expan
 
 The shortcut works on pages where Chrome lets extensions run. On protected pages such as New Tab and the Chrome Web Store, the shortcut leaves the page untouched.
 
-With the field empty, choose New Tab, a recent tab or a frequently visited site. As you type, the first row shows what Enter will open.
+With the field empty, select New Tab, a recent tab, or a frequently visited site. With text in the field, the first row shows what `Enter` opens.
 
-- Addresses include explicit schemes, localhost, IP addresses, hosts with ports or paths, and domains such as `linear.app`.
-- For text such as `notes.txt`, the search comes first and the address comes second.
-- Below the typed result, choose a matching tab, bookmark or page from your history. Tab matches include titles, hosts, addresses and initials.
+Matching behavior:
+- Addresses include explicit schemes, `localhost`, IP addresses, hosts with ports or paths, and domains (`linear.app`)
+- Unrecognized domains (`notes.txt`) list search first and address second
+- Rows below the typed result list matching tabs, bookmarks, and history pages
+- Tab matching checks titles, hosts, addresses, and initials
 
-| Key | Action |
-| --- | --- |
-| `Enter` | Open a new tab or switch to the highlighted tab |
-| `Mod+Enter` | Open a new tab in the background |
-| `Mod+Backspace` | Close the highlighted tab when the field is empty |
-| `Mod+K` | Show actions for the highlighted row |
-| `↑`, `↓`, `Ctrl+P`, `Ctrl+N` | Move through rows |
-| `Alt+↑`, `Alt+↓` | Jump between groups |
+Shortcuts:
 
-`Mod` means Command on a Mac and Ctrl elsewhere. From an app window, new tabs open in the last focused browser window. Incognito windows list and open only Incognito tabs.
+| [INDEX] | [KEY]                        | [ACTION]                                          |
+| :-----: | :--------------------------- | :------------------------------------------------ |
+|  [01]   | `Enter`                      | Open new tab or switch to highlighted tab         |
+|  [02]   | `Mod+Enter`                  | Open new tab in background                        |
+|  [03]   | `Mod+Backspace`              | Close highlighted tab when field is empty         |
+|  [04]   | `Mod+K`                      | Show actions for highlighted row                  |
+|  [05]   | `↑`, `↓`, `Ctrl+P`, `Ctrl+N` | Move through rows                                 |
+|  [06]   | `Alt+↑`, `Alt+↓`             | Jump between groups                               |
 
-Rahi follows the light or dark theme, writing direction, reduced motion, reduced transparency, increased contrast and forced colors.
+`Mod` means `Command` on a Mac and `Ctrl` elsewhere. From an app window, new tabs open in the last focused browser window. Incognito windows list and open only Incognito tabs.
+
+Rahi follows light or dark theme, writing direction, reduced motion, reduced transparency, increased contrast, and forced colors.
 
 ## [03]-[NOTICES]
 
-The icons use Material Symbols Rounded (`@material-symbols/svg-400`, Apache License 2.0). Top-level domains come from the Public Suffix List (Mozilla Public License 2.0) through `tldts-icann` (MIT).
+Icons use Material Symbols Rounded (`@material-symbols/svg-400`, Apache License 2.0). Top-level domains come from the Public Suffix List (Mozilla Public License 2.0) through `tldts-icann` (MIT).

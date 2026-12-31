@@ -29,6 +29,40 @@ internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbo
             _ => [],
         };
 
+    internal IEnumerable<(IMethodSymbol Process, ImmutableArray<ExecutionThread> Threads)> Solves(CallGraph graph, ImmutableArray<Observation> facts) {
+        ILookup<ISymbol, Observation.Mode> modes = facts.OfType<Observation.Mode>().ToLookup(static mode => mode.Owner, DeclarationComparer.s_shared);
+        ILookup<ISymbol, IMethodSymbol> constructors = facts.OfType<Observation.Constructor>().ToLookup(static call => call.Owner, static call => call.Target, DeclarationComparer.s_shared);
+        IMethodSymbol? contract = grasshopper.BatchProcess;
+        return [
+            .. from solve in graph.Implementations(grasshopper.Processes)
+               let batch = contract is null ? null : MemberDispatch.Implementation(solve.Type, contract)
+               where batch is null || IsSame(batch, contract) || graph.Reached([batch], member => IsSame(member, contract), static _ => false).Any()
+               let threads = grasshopper.Hooks.OfType<IMethodSymbol>().Select(hook => MemberDispatch.Implementation(solve.Type, hook)).OfType<IMethodSymbol>()
+                   .Aggregate(
+                       solve.Type.InstanceConstructors.SelectMany(constructor => Constructed(constructor, [with(DeclarationComparer.s_shared)])).Distinct().ToImmutableArray(),
+                       (current, hook) => [.. Apply(hook, () => current).Distinct()])
+               select (solve.Method, batch is null || !IsSame(batch, contract) || threads.Contains(ExecutionThread.Worker)
+                   ? threads : threads.Add(ExecutionThread.SingleIteration)),
+            .. graph.Implementations(contract is null ? [] : [contract]).Where(static batch => IsInSource(batch.Method))
+                .Select(static batch => (batch.Method, ImmutableArray.Create(ExecutionThread.Worker))),
+        ];
+
+        IEnumerable<ExecutionThread> Apply(IMethodSymbol method, Func<IEnumerable<ExecutionThread>> inherited)
+            => modes[method].SelectMany(mode => TraverseBreadthFirst([mode], current => current.Field is { } field ? modes[field] : [])
+                    .Where(static value => value.Field is null).Select(static value => value.Thread).DefaultIfEmpty(ExecutionThread.Unknown))
+                .DefaultIfEmpty(IsInSource(method) || InAssemblyOf(method, grasshopper.Component) ? ExecutionThread.Inherited : ExecutionThread.Unknown)
+                .SelectMany(thread => thread is ExecutionThread.Inherited ? inherited() : [thread]);
+
+        IEnumerable<ExecutionThread> Constructed(IMethodSymbol constructor, ImmutableHashSet<ISymbol> seen)
+            => seen.Contains(constructor) ? [] : Apply(constructor, () => (constructors[constructor].FirstOrDefault()
+                ?? constructor.ContainingType.BaseType?.InstanceConstructors.OrderBy(static candidate => candidate.Parameters.Length)
+                    .FirstOrDefault(static candidate => candidate.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams))) switch {
+                        var target when IsSame(target?.ContainingType ?? constructor.ContainingType.BaseType, grasshopper.Component) => [ExecutionThread.Worker],
+                        null => [ExecutionThread.Unknown],
+                        var target => Constructed(target, seen.Add(constructor)),
+                    });
+    }
+
     private bool IsModeField(IFieldSymbol field) => field is { IsStatic: true, IsReadOnly: true } && IsSame(field.Type, grasshopper.InterfaceThread?.ContainingType);
 
     private Observation.Mode Mode(ISymbol owner, IOperation value)
@@ -72,38 +106,4 @@ internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbo
                 => targets.Zip(values, AssignedMode).OfType<IOperation>().LastOrDefault(),
             _ => IsMode(target) ? value : null,
         };
-
-    internal IEnumerable<(IMethodSymbol Process, ImmutableArray<ExecutionThread> Threads)> Solves(CallGraph graph, ImmutableArray<Observation> facts) {
-        ILookup<ISymbol, Observation.Mode> modes = facts.OfType<Observation.Mode>().ToLookup(static mode => mode.Owner, DeclarationComparer.s_shared);
-        ILookup<ISymbol, IMethodSymbol> constructors = facts.OfType<Observation.Constructor>().ToLookup(static call => call.Owner, static call => call.Target, DeclarationComparer.s_shared);
-        IMethodSymbol? contract = grasshopper.BatchProcess;
-        return [
-            .. from solve in graph.Implementations(grasshopper.Processes)
-               let batch = contract is null ? null : MemberDispatch.Implementation(solve.Type, contract)
-               where batch is null || IsSame(batch, contract) || graph.Reached([batch], member => IsSame(member, contract), static _ => false).Any()
-               let threads = grasshopper.Hooks.OfType<IMethodSymbol>().Select(hook => MemberDispatch.Implementation(solve.Type, hook)).OfType<IMethodSymbol>()
-                   .Aggregate(
-                       solve.Type.InstanceConstructors.SelectMany(constructor => Constructed(constructor, [with(DeclarationComparer.s_shared)])).Distinct().ToImmutableArray(),
-                       (current, hook) => [.. Apply(hook, () => current).Distinct()])
-               select (solve.Method, batch is null || !IsSame(batch, contract) || threads.Contains(ExecutionThread.Worker)
-                   ? threads : threads.Add(ExecutionThread.SingleIteration)),
-            .. graph.Implementations(contract is null ? [] : [contract]).Where(static batch => IsInSource(batch.Method))
-                .Select(static batch => (batch.Method, ImmutableArray.Create(ExecutionThread.Worker))),
-        ];
-
-        IEnumerable<ExecutionThread> Apply(IMethodSymbol method, Func<IEnumerable<ExecutionThread>> inherited)
-            => modes[method].SelectMany(mode => TraverseBreadthFirst([mode], current => current.Field is { } field ? modes[field] : [])
-                    .Where(static value => value.Field is null).Select(static value => value.Thread).DefaultIfEmpty(ExecutionThread.Unknown))
-                .DefaultIfEmpty(IsInSource(method) || InAssemblyOf(method, grasshopper.Component) ? ExecutionThread.Inherited : ExecutionThread.Unknown)
-                .SelectMany(thread => thread is ExecutionThread.Inherited ? inherited() : [thread]);
-
-        IEnumerable<ExecutionThread> Constructed(IMethodSymbol constructor, ImmutableHashSet<ISymbol> seen)
-            => seen.Contains(constructor) ? [] : Apply(constructor, () => (constructors[constructor].FirstOrDefault()
-                ?? constructor.ContainingType.BaseType?.InstanceConstructors.OrderBy(static candidate => candidate.Parameters.Length)
-                    .FirstOrDefault(static candidate => candidate.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams))) switch {
-                        var target when IsSame(target?.ContainingType ?? constructor.ContainingType.BaseType, grasshopper.Component) => [ExecutionThread.Worker],
-                        null => [ExecutionThread.Unknown],
-                        var target => Constructed(target, seen.Add(constructor)),
-                    });
-    }
 }

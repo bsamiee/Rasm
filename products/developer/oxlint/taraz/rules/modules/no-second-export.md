@@ -4,11 +4,11 @@
 
 ## [01]-[REASON]
 
-A module states one concept, and its reader imports one name for it. A second value is either part of the first or a concept that wants a module of its own.
+Modules state one concept, and readers import one name for it. Additional values belong inside the main export or in separate modules.
 
-A type the concept is built on may stand beside it, such as an option it takes or a class it returns, and so may a type derived from it. Callers have to name it, and so does TypeScript in the declarations of modules that infer from it. The rule follows the names the exported value reads, through other declarations of the module.
+Types that the concept builds on (options it takes, classes it returns) and types derived from it can stand beside it. Callers and TypeScript must name those types in declarations of modules that infer from the concept. Analysis follows names read by the exported value through other declarations in the module.
 
-One name can serve a value and a type. A module with a default export is read by a host, which can ask for further names beside it, as Nx does for `afterAllProjectsVersioned`. Such a module passes.
+One name can serve a value and a type. Hosts loading a default export can request additional named exports beside it (as Nx does for `afterAllProjectsVersioned`). Modules with a default export pass.
 
 ## [02]-[REFUSED]
 

@@ -27,28 +27,6 @@ public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
         """);
 
     [Fact]
-    public Task IgnoresARuntimeTypeReadOnlyAsText()
-        => VerifyAnalyzerAsync(
-            """
-        using LanguageExt.Common;
-
-        internal static class Tagged {
-            internal static string Tag(Error error) => error.GetType().ToString();
-        }
-        """);
-
-    [Fact]
-    public Task IgnoresATypedHeadWhenThePatternPinsCountToOne()
-        => VerifyAnalyzerAsync(
-            """
-        using LanguageExt.Common;
-
-        internal static class Sole {
-            internal static Expected? Single(Error error) => error is { Count: 1, Head: Expected expected } ? expected : null;
-        }
-        """);
-
-    [Fact]
     public Task ReportsTypeTestsOnEntriesOfASequenceWhichCanHoldManyErrors()
         => VerifyAnalyzerAsync(
             """
@@ -91,6 +69,28 @@ public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
                         return 2;
                 }
             }
+        }
+        """);
+
+    [Fact]
+    public Task IgnoresARuntimeTypeReadOnlyAsText()
+        => VerifyAnalyzerAsync(
+            """
+        using LanguageExt.Common;
+
+        internal static class Tagged {
+            internal static string Tag(Error error) => error.GetType().ToString();
+        }
+        """);
+
+    [Fact]
+    public Task IgnoresATypedHeadWhenThePatternPinsCountToOne()
+        => VerifyAnalyzerAsync(
+            """
+        using LanguageExt.Common;
+
+        internal static class Sole {
+            internal static Expected? Single(Error error) => error is { Count: 1, Head: Expected expected } ? expected : null;
         }
         """);
 }

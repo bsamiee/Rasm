@@ -158,6 +158,18 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
 
     [Fact]
+    public Task ProtectedImplementationsShareABodyWhileVirtualDispatchStaysDistinct()
+        => VerifyAnalyzerAsync(
+            """
+        public class Grid {
+            protected int {|#0:Page|}(int item, int width) => (item - 1) / width;
+            protected int {|#1:Row|}(int offset, int columns) => (offset - 1) / columns;
+            protected virtual int Section(int index, int count) => (index - 1) / count;
+        }
+        """,
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+
+    [Fact]
     public Task PreservesDifferentCalleeBindingsEffectsAndContracts()
         => VerifyAnalyzerAsync(
             """
@@ -202,16 +214,4 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             internal readonly string? Optional(string text) => text.Trim().ToUpperInvariant();
         }
         """);
-
-    [Fact]
-    public Task ProtectedImplementationsShareABodyWhileVirtualDispatchStaysDistinct()
-        => VerifyAnalyzerAsync(
-            """
-        public class Grid {
-            protected int {|#0:Page|}(int item, int width) => (item - 1) / width;
-            protected int {|#1:Row|}(int offset, int columns) => (offset - 1) / columns;
-            protected virtual int Section(int index, int count) => (index - 1) / count;
-        }
-        """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 }

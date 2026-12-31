@@ -12,6 +12,7 @@ import { it } from '#/test';
 const DESKTOP = { width: 1280, height: 900 } as const;
 const PHONE = { width: 390, height: 844 } as const;
 const ENGINES = { tag: '@engines' } as const;
+
 const {
     section: { asset: section },
     spare: { asset: spare },
@@ -20,12 +21,9 @@ const {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
-
 const decodeAsset = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
 const decodeSheets = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, pages: Schema.Array(Schema.Struct({ renditions: Schema.Array(Schema.Struct({ width: Schema.Finite, size: Schema.Finite, mime: Schema.String })) })) }));
 const decodeUpload = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, renditions: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Finite })) }));
-
 const decodeFiles = Schema.decodeUnknownSync(Schema.Struct({ assets: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String, mime: Schema.String })) }));
 
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
@@ -47,7 +45,6 @@ const create = async (owner: Page, title: string) => {
 const isStored = (url: URL) => url.searchParams.has('X-Amz-Signature');
 const isPart = (part: string) => (url: URL) => isStored(url) && url.searchParams.get('partNumber') === part;
 const uploading = (owner: Page, name: string) => editing(owner).getByRole('progressbar', { name: `${name} upload progress` });
-
 const waitForUpload = (owner: Page) => owner.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/assets');
 
 const openFiles = async (owner: Page) => {
@@ -73,6 +70,8 @@ const drawingSet = () => {
     const sheet = Buffer.from(drawings.bytes);
     return { name: 'site-set.pdf', mimeType: drawings.asset.mime, buffer: Buffer.concat([sheet, Buffer.alloc(11 * 2 ** 20, '\n'), sheet.subarray(sheet.lastIndexOf('startxref'))]) };
 };
+
+const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
 const contrasts = async (owner: Page, targets: readonly string[]) => {
     const texts = await owner.evaluate(

@@ -34,13 +34,11 @@ mod daemon;
 mod errors;
 mod session;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200);
 
-async fn joined<T>(requests: impl IntoIterator<Item = impl Future<Output = Result<T, TestError>>>) -> Result<Vec<T>, TestError> {
-    future::join_all(requests).await.into_iter().collect::<Validated<_, _>>().ok().map_err(TestError::from)
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "_tag")]
@@ -57,6 +55,12 @@ enum Cause {
     },
     #[serde(other)]
     Other,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn joined<T>(requests: impl IntoIterator<Item = impl Future<Output = Result<T, TestError>>>) -> Result<Vec<T>, TestError> {
+    future::join_all(requests).await.into_iter().collect::<Validated<_, _>>().ok().map_err(TestError::from)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

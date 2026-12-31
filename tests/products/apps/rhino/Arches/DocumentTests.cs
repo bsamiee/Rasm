@@ -25,7 +25,6 @@ namespace Arches.Tests;
 
 internal static class ArchDocument {
     internal static RhinoObject Live(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false);
-
     internal static uint[] Undone(RhinoDoc doc) => [.. doc.GetUndoRecords().Select(static record => record.SerialNumber)];
 
     internal static IO<Unit> Pulled(RhinoDoc doc, Guid touched, Property<ArchState, double> size, double start, double end)

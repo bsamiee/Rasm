@@ -20,6 +20,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         private readonly ThinktectureSymbols _generated = host.Table(static start => new ThinktectureSymbols(start));
         private readonly INamedTypeSymbol? _doesNotReturn = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
         private readonly INamedTypeSymbol? _referenceAssembly = host.Type(typeof(ReferenceAssemblyAttribute));
+
         private readonly ImmutableArray<ISymbol> _throwHelpers = host.Members(
             "O:System.ArgumentException.ThrowIfNullOrEmpty", "O:System.ArgumentException.ThrowIfNullOrWhiteSpace", "O:System.ArgumentNullException.ThrowIfNull",
             "O:System.ArgumentOutOfRangeException.ThrowIfZero", "O:System.ArgumentOutOfRangeException.ThrowIfNegative",
@@ -29,9 +30,11 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             "O:System.ArgumentOutOfRangeException.ThrowIfLessThanOrEqual", "O:System.ObjectDisposedException.ThrowIf",
             "O:System.Char.Parse", "O:System.Enum.Parse", "O:System.DateTime.ParseExact", "O:System.DateTimeOffset.ParseExact", "O:System.DateOnly.ParseExact",
             "O:System.TimeOnly.ParseExact", "O:System.TimeSpan.ParseExact", "O:System.Guid.ParseExact");
+
         private readonly ImmutableArray<ISymbol> _parseContracts = host.Members(
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)",
             "M:System.IUtf8SpanParsable`1.Parse(System.ReadOnlySpan{System.Byte},System.IFormatProvider)");
+
         private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _validations = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentDictionary<INamedTypeSymbol, BigInteger?> _minimums = new(SymbolEqualityComparer.Default);
         private readonly NonnegativeValues _bounds = NonnegativeValues.For(host);
@@ -177,7 +180,6 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
 public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.OneSidedBound) {
     private sealed class FloatingPoint(CompilationStart host) {
         internal INamedTypeSymbol? Contract { get; } = host.Type("T:System.Numerics.IFloatingPointIeee754`1");
-
         internal ImmutableArray<ISymbol> AbsMethods { get; } = host.Members("M:System.Numerics.INumberBase`1.Abs(`0)", "O:System.Math.Abs", "O:System.MathF.Abs");
 
         internal ImmutableArray<(ISymbol Method, Func<double, bool> Test)> Tests { get; } = [
@@ -255,7 +257,6 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
             };
 
         private bool AffectsControl(IOperation step) => step is IReturnOperation or IThrowOperation || (IsError(step) && IsWrite(step));
-
         private bool IsError(IOperation operation) => IsSame(Variable(SkipConversions(operation)), Error);
 
         // --- [CONDITIONS]

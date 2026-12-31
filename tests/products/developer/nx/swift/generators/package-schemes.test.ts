@@ -6,6 +6,10 @@ import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FLAG_KEYS = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (tree: FsTree, file: string) => tree.read(file, 'utf-8') ?? '';
@@ -19,25 +23,27 @@ const entries = (text: string) =>
         Effect.runPromise,
     );
 
+const flagsByTarget = (list: Awaited<ReturnType<typeof entries>>) => Record.fromIterableWith(list, ({ attributes, references }) => [references[0]?.['BlueprintIdentifier'] ?? '', Struct.pick(attributes, FLAG_KEYS)]);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCHEME = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
 const MIXED = 'Fixture.xcworkspace/xcshareddata/xcschemes/Viewer.xcscheme';
 const DEFAULT = 'Fixture.xctestplan';
 const BENCHMARKS = 'Benchmarks.xctestplan';
-const FLAG_KEYS = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
 const BUILDABLE = Record.fromIterableWith(FLAG_KEYS, (key) => [key, 'YES']);
 const FLAGS = { ...BUILDABLE, buildForTesting: 'NO', buildForProfiling: 'NO' };
 const TEST_ONLY = { ...Record.map(BUILDABLE, () => 'NO'), buildForTesting: 'YES' };
+const PLANNED = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:${DEFAULT}" default="YES"/>\n            <TestPlanReference reference="container:${BENCHMARKS}"/>\n        </TestPlans>\n    </TestAction>\n`;
+
 const actionEntry = (target: string, container = 'container:', flags: Readonly<Record<string, string>> = FLAGS) =>
     `            <BuildActionEntry ${FLAG_KEYS.map((key) => `${key}="${flags[key] ?? 'YES'}"`).join(' ')}>\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
-const PLANNED = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:${DEFAULT}" default="YES"/>\n            <TestPlanReference reference="container:${BENCHMARKS}"/>\n        </TestPlans>\n    </TestAction>\n`;
+
 const schemeText = (actions: readonly string[], tests = PLANNED) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${actions.join('')}        </BuildActionEntries>\n    </BuildAction>\n${tests}</Scheme>\n`;
+
 const testPlanText = (targets: readonly object[]) => `${Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: false }, testTargets: targets, version: 1 }, { space: 2 })}\n`;
 const testTarget = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
-
-const flagsByTarget = (list: Awaited<ReturnType<typeof entries>>) => Record.fromIterableWith(list, ({ attributes, references }) => [references[0]?.['BlueprintIdentifier'] ?? '', Struct.pick(attributes, FLAG_KEYS)]);
 
 const it = test.extend('tree', ({ workspace, swiftpm }) => {
     workspace.write({

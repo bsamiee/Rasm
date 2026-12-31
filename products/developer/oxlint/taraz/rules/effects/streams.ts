@@ -7,10 +7,10 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FOLDS = new Set(['at', 'join', 'reduce']);
-const READS = new Set(['0', 'length']);
 const FOLDED = { 'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)', 'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)', 'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)' };
+const FOLDS = new Set(['at', 'join', 'reduce']);
 const PRESERVES_COMPLETION = new Set<string>(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan'] satisfies readonly (keyof typeof Stream)[]);
+const READS = new Set(['0', 'length']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

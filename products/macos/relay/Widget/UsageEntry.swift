@@ -8,13 +8,13 @@ public import WidgetKit
 
 @MemberwiseInit(.public) public struct UsageEntry: Codable, Equatable, Sendable, TimelineEntry {
     @MemberwiseInit(.public) public struct Meter: Codable, Equatable, Identifiable, Sendable {
+        enum State { case previous, reset, current }
+
         public let id: String
         public let name: String
         public let fraction: Double
         public let resetsAt: Date?
         public let isCurrent: Bool
-
-        enum State { case previous, reset, current }
 
         func state(at date: Date) -> State {
             switch resetsAt {
@@ -89,6 +89,5 @@ extension Double {
 
 extension [UsageEntry] {
     func current(at now: Date) -> UsageEntry { UsageEntry(date: now, accounts: last { $0.date <= now }?.accounts ?? []) }
-
     func timeline(at now: Date) -> Self { [current(at: now)] + filter { $0.date > now } }
 }

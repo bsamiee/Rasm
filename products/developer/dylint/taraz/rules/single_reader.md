@@ -4,11 +4,11 @@ Reports a private function, inherent method, constant, or static when its single
 
 ## [01]-[REASON]
 
-Inline a calculation at its only use. Distinct sites can share a definition even inside the same function. A recursive call also counts as a use, including one inside a closure. The recursive definition must remain callable after the outer call.
+Inline a calculation at its only use. Distinct sites can share a definition even inside the same function. Recursive calls count as uses, including calls inside closures. Recursive definitions must remain callable after the outer call.
 
-Local bindings, statement sequences, loops, and explicit unsafe blocks keep their own scope and evaluation order. A decision over a workspace enum belongs with its operation. Resource release and dispatch across foreign operations also keep their definition.
+Local bindings, statement sequences, loops, and explicit unsafe blocks keep their own scope and evaluation order. Decisions over workspace enums belong with their operations. Resource release and dispatch across foreign operations keep their definitions.
 
-The rule uses the authored body inside an async function's generated future. It counts the nesting at every candidate reference, including a direct call. Keep the definition when its body and destination would exceed the limit in `NESTED_LOGIC`.
+Analysis uses the authored body inside an async function's generated future and counts nesting at every candidate reference, including a direct call. Keep the definition when its body and destination would exceed the limit in `NESTED_LOGIC`.
 
 ## [02]-[REWRITE]
 

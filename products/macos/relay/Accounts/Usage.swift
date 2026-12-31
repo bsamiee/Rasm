@@ -40,6 +40,16 @@ nonisolated struct RateLimitKind: Codable, CustomStringConvertible, Hashable, Se
         return "\(bucket).\(minutes.map(String.init) ?? "").\(isSecondary)"
     }
 
+    fileprivate var isWeeklyOrLonger: Bool? { minutes.map { minutes in minutes >= Self.weeklyMinutes } }
+
+    private var durationLabel: String? {
+        switch minutes {
+        case Self.weeklyMinutes?: "Weekly"
+        case let minutes? where minutes > 0: Duration.seconds(Double(minutes) * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow))
+        case .some, nil: nil
+        }
+    }
+
     func name(of named: String? = nil) -> String {
         let subject: String? =
             switch scope {
@@ -54,16 +64,6 @@ nonisolated struct RateLimitKind: Codable, CustomStringConvertible, Hashable, Se
             case (.model, false), (.metered, false): durationLabel
             }
         return [subject, measure].compactMap(\.self).joined(separator: " ")
-    }
-
-    fileprivate var isWeeklyOrLonger: Bool? { minutes.map { minutes in minutes >= Self.weeklyMinutes } }
-
-    private var durationLabel: String? {
-        switch minutes {
-        case Self.weeklyMinutes?: "Weekly"
-        case let minutes? where minutes > 0: Duration.seconds(Double(minutes) * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow))
-        case .some, nil: nil
-        }
     }
 }
 
@@ -93,16 +93,9 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
     var name: String { kind.name(of: bucketName) }
     var id: RateLimitKind { kind }
     var fraction: Double { percent / Self.validPercent.upperBound }
+
     func hasReset(at now: Date) -> Bool { resetsAt.map { reset in reset <= now } ?? false }
     func blocks(at now: Date) -> Bool { !hasReset(at: now) && percent >= Self.validPercent.upperBound }
-
-    fileprivate static func moreRestrictive(_ lhs: Self, _ rhs: Self, at now: Date) -> Self {
-        switch (lhs.hasReset(at: now), rhs.hasReset(at: now)) {
-        case (true, false): rhs
-        case (false, true): lhs
-        case (false, false), (true, true): (lhs.percent, lhs.resetsAt ?? .distantPast) >= (rhs.percent, rhs.resetsAt ?? .distantPast) ? lhs : rhs
-        }
-    }
 
     func resetText(at now: Date, in locale: Locale, timeZone: TimeZone) -> String? {
         resetsAt.flatMap { reset in
@@ -124,6 +117,14 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
         case nil: percentage
         case let time? where hasReset(at: time): "Reset"
         case let time?: [percent == 0 && resetsAt != nil ? nil : percentage, resetText(at: time, in: locale, timeZone: timeZone)].compactMap(\.self).joined(separator: readingSeparator)
+        }
+    }
+
+    fileprivate static func moreRestrictive(_ lhs: Self, _ rhs: Self, at now: Date) -> Self {
+        switch (lhs.hasReset(at: now), rhs.hasReset(at: now)) {
+        case (true, false): rhs
+        case (false, true): lhs
+        case (false, false), (true, true): (lhs.percent, lhs.resetsAt ?? .distantPast) >= (rhs.percent, rhs.resetsAt ?? .distantPast) ? lhs : rhs
         }
     }
 }
@@ -205,11 +206,8 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     }
 
     func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt && (windows.index(id: window.kind) ?? windows.count) < (reportedWindowCount ?? windows.count) }
-
     func isCurrent(_ window: RateLimitWindow, at now: Date) -> Bool { isCurrent(window) && !window.hasReset(at: now) }
-
     func currentWindows(at now: Date) -> [RateLimitWindow] { displayedWindows(at: now).filter { window in isCurrent(window, at: now) } }
-
     func usedFraction(at now: Date) -> Double? { currentWindows(at: now).lazy.map(\.fraction).max() }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {

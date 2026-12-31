@@ -21,9 +21,7 @@ const presentations = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Presentation = Schema.Literals(Struct.keys(presentations));
-
 const PlacementMediaProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.optionalKey(Schema.Boolean), presentation: Presentation });
-
 const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,14 +29,13 @@ const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry
 const source =
     (asset: typeof Asset.Type, sheet?: number) =>
     ({ width, mime }: Pick<Rendition, 'width' | 'mime'>) => ({ width, mime, src: Asset.href(asset, width, sheet) });
+
 const pictured = (image: typeof Asset.cases.image.Type, whole = false) => ({ image, src: Asset.href(image), sources: whole ? [] : (image.renditions ?? []).map(source(image)) });
 
 const picturedSheet = (asset: typeof Asset.cases.pdf.Type, { number, width, height }: typeof Asset.Sheet.Type, renditions: NonNullable<(typeof Asset.Sheet.Type)['renditions']>) => {
     const [widest, ...narrower] = Array.sortWith(renditions, Struct.get('width'), Order.flip(Order.Number));
     return { image: { mime: widest.mime, width: widest.width, height: Math.ceil((widest.width * height) / width) }, src: Asset.href(asset, widest.width, number), sources: narrower.map(source(asset, number)) };
 };
-
-const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
 const PauseInactive = Mount.make('PauseInactive', { args: Struct.pick(PlacementMediaProps.fields, ['active']) }, (node: HTMLVideoElement, _, changes) =>
     changes.pipe(
@@ -48,6 +45,8 @@ const PauseInactive = Mount.make('PauseInactive', { args: Struct.pick(PlacementM
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
 const PlacementMedia = Object.assign(
     Html.component({ name: 'PlacementMedia', props: PlacementMediaProps, model: Schema.Struct({ attempt: Schema.Int, failed: Schema.Boolean }), message: PlacementMediaMessage }).make({

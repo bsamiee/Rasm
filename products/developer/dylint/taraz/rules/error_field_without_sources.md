@@ -4,7 +4,7 @@ Reports tracing fields formatting an error without preserving its sources.
 
 ## [01]-[REASON]
 
-Errors recorded through `Display` or `Debug` print their own message alone, and `Report` prints each source after it. A native `dyn Error` field gives the visitor the error itself through `Visit::record_error`, including access to its sources.
+Errors recorded through `Display` or `Debug` print their own message alone, and `Report` prints each source after it. Native `dyn Error` fields give visitors the error itself through `Visit::record_error`, including access to its sources.
 
 ## [02]-[REWRITE]
 

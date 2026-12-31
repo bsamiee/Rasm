@@ -6,10 +6,10 @@ utils:
             - { kind: control_transfer_statement, regex: '^(break|return|throw)\b' }
             - { kind: try_expression, has: { kind: try_operator, regex: '^try$' } }
             - { kind: navigation_expression, regex: '^(_Concurrency(\.|::))?Task[\t-\r ]*\.[\t-\r ]*isCancelled$' }
-    sleep: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.sleep$' } }
-    swallowed-sleep: { kind: try_expression, has: { kind: try_operator, regex: '^try\?$' }, any: [{ has: { matches: sleep } }, { has: { kind: await_expression, has: { matches: sleep } } }] }
-    weak-owner: { kind: lambda_literal, has: { field: captures, has: { kind: capture_list_item, regex: '^weak[\t-\r ]+self$' } } }
     owner-call: { kind: navigation_expression, regex: '^self\?', has: { field: target, kind: self_expression } }
+    sleep: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.sleep$' } }
+    weak-owner: { kind: lambda_literal, has: { field: captures, has: { kind: capture_list_item, regex: '^weak[\t-\r ]+self$' } } }
+    swallowed-sleep: { kind: try_expression, has: { kind: try_operator, regex: '^try\?$' }, any: [{ has: { matches: sleep } }, { has: { kind: await_expression, has: { matches: sleep } } }] }
 rule:
     any:
         - kind: while_statement, repeat_while_statement

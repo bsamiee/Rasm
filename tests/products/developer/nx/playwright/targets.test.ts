@@ -11,9 +11,9 @@ import { test } from '#/playwright-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runExecutor, task);
 const contents = (workspace: Workspace, files: Iterable<string>) => [...files].toSorted(Order.String).map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')] as const);
 const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
+const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runExecutor, task);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,7 +21,9 @@ const OUTPUT = { outputPath: '.artifacts/playwright/{projectName}' };
 
 const drawing = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;
+
 const suiteOutput = (directory: string) => posix.relative('apps/e2e', posix.join(OUTPUT.outputPath.replace('{projectName}', 'e2e'), directory));
+
 const suites = (outputDir = suiteOutput('media'), config: PlaywrightTestConfig = {}) => ({
     'apps/e2e/package.json': '{ "name": "e2e" }',
     'apps/e2e/home.spec.js': drawing('home'),

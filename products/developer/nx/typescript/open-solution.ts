@@ -24,11 +24,13 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
     const library = yield* load('async');
     const api = yield* Effect.acquireDisposable(Effect.try({ try: () => new library.API({ cwd: root }), catch: (cause) => new Cause.UnknownError(cause, `${compiler} failed to start in ${root}`) }));
     const entry = new Set([resolve(root, solution)]);
+
     const parse = Effect.fnUntraced(function* (path: string) {
         const { fileNames, options, errors, projectReferences = [] } = yield* Effect.tryPromise({ try: () => api.parseConfigFile(path), catch: (cause) => new Cause.UnknownError(cause, `the compiler refused ${path}`) });
         const references = projectReferences.map((reference) => resolve(reference.path, reference.path.endsWith('.json') ? '' : 'tsconfig.json'));
         return { path, files: fileNames.filter((file) => SCRIPT.test(file)), options, errors, references };
     });
+
     const parsedConfigs = yield* Stream.runCollect(
         Stream.paginate({ paths: entry, visited: entry }, ({ paths, visited }) =>
             Effect.map(Effect.forEach(paths, parse, { concurrency: 'unbounded' }), (configs) => {
@@ -37,6 +39,7 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
             }),
         ),
     );
+
     return { api, library, parsedConfigs, loadFileSystem: load('fs') };
 });
 

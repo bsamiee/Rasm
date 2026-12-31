@@ -4,17 +4,17 @@ import { Array, Data, Number, Option, Record, Result, Schema, SchemaGetter, Stru
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations']);
-const RUNTIME_FLAGS = ['compiler', 'perf_event_paranoid', 'user_interactive_qos'] as const;
 const DISTORTIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_power_mode', ReadonlySet<string>> = { thermal_state: new Set(['fair', 'serious', 'critical']), power_source: new Set(['battery']), low_power_mode: new Set(['true']) };
 const RATES: typeof Classes.Type = { items_per_second: { unit: 'items/s', sampling: 'context' }, bytes_per_second: { unit: 'bytes/s', sampling: 'context' } };
+const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations']);
+const RUNTIME_FLAGS = ['compiler', 'perf_event_paranoid', 'user_interactive_qos'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Measured = (typeof Suite.Measurement)['Encoded'];
 
-const isFiniteNumber = Schema.is(Schema.Finite);
 const CallSite = Schema.Struct({ stack: Schema.Array(Schema.String), ...Struct.Record(['allocations', 'bytes'], Schema.Finite) });
+
 const Classes = Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -24,7 +24,9 @@ const Classes = Schema.Record(
         sampling: Schema.optionalKey(Schema.Literals(['exact', 'sampled', 'context'])),
     }),
 );
+
 const Label = Schema.fromJsonString(Schema.Struct({ sites: Schema.Array(CallSite) }));
+
 const Context = Schema.StructWithRest(
     Schema.Struct({
         ...Struct.Record([...RUNTIME_FLAGS, ...Struct.keys(DISTORTIONS), 'date'] as const, Schema.optionalKey(Schema.String)),
@@ -35,6 +37,7 @@ const Context = Schema.StructWithRest(
     }),
     [Schema.Record(Schema.TemplateLiteral(['metrics/', Schema.String]), Schema.fromJsonString(Classes))],
 );
+
 const Run = Schema.StructWithRest(
     Schema.Struct({
         name: Schema.NonEmptyString,
@@ -91,6 +94,7 @@ class GoogleBenchmark extends Data.Class<{ readonly measurement: Measured; reado
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeLabel = Schema.decodeOption(Label);
+const isFiniteNumber = Schema.is(Schema.Finite);
 
 const allocationNotes = (runs: Array.NonEmptyReadonlyArray<typeof Run.Type>): readonly string[] => {
     const sites = Array.findFirst(runs, ({ label }) => Option.flatMap(Option.fromUndefinedOr(label), decodeLabel)).pipe(Option.match({ onNone: () => [], onSome: Struct.get('sites') }));

@@ -16,10 +16,6 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
     public static Seq<DomainRule<PlugInSettings>> Domains { get; } = [DomainRule.Of(static (PlugInSettings settings) => settings.Looks,
         static _ => new FileRules(FileChoice.Folder))];
 
-    public QueueSettings Queue { get; init; } = new();
-    [Display(Name = "Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
-    [Display(Name = "Studio looks folder")] public Option<FolderPath> Looks { get; init; }
-
     public static Preference<PlugInSettings> Stored { get; } = Preference.Current(new PlugInSettings());
 
     internal static StateReading<Seq<PresetLocation>> Locations { get; } = new(
@@ -28,4 +24,8 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
         Stored.State.Changed);
 
     public static HostView.Page Page { get; } = HostedGroups.Page(Stored, nameof(Darkroom), DarkroomPlugIn.Clock);
+
+    public QueueSettings Queue { get; init; } = new();
+    [Display(Name = "Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
+    [Display(Name = "Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 }

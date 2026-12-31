@@ -38,6 +38,7 @@ from refurb_taraz.traversal import inert, iteration, walked
 
 _COLLECTIONS = ("list(items)", "tuple(items)", "set(items)", "frozenset(items)", "dict(items)", "sorted(items)")
 _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
+
 _BINDERS = (AssignmentStmt, AssignmentExpr, OperatorAssignmentStmt, ForStmt, DelStmt, GeneratorExpr, DictionaryComprehension)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

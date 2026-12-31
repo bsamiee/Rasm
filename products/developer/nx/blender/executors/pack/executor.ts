@@ -21,10 +21,10 @@ const BUNDLE = ['uv', '--color', 'never', 'run', '--no-config', '--locked', '--s
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Wheels = Schema.Struct({ url: Schema.String, sha256: Schema.String, file: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 const Request = Schema.fromJsonString(Schema.Struct({ lock: Schema.String, wheels: Schema.Array(Schema.String), environments: Schema.Record(Schema.String, Schema.String), glibc: Schema.optionalKey(Schema.String) }));
+const Wheels = Schema.Struct({ url: Schema.String, sha256: Schema.String, file: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const packExecutor = executor(
     Schema.Struct({

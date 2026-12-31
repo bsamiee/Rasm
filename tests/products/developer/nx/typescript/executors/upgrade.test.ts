@@ -10,8 +10,8 @@ import { expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const [manifest, catalog] = NxWorkspace.MANIFESTS;
-const PNPM = { [manifest]: '{"name":"root"}', 'pnpm-lock.yaml': '' };
 const PACKAGE_VERSIONS = { tags: { latest: '3.5.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '3.5.0': '2026-04-14T22:43:40.020Z', '3.5.1': '2026-05-28T17:28:41.548Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:59.668Z' } };
+const PNPM = { [manifest]: '{"name":"root"}', 'pnpm-lock.yaml': '' };
 
 const published = (name: string, { tags, time }: { readonly tags: Record.ReadonlyRecord<string, string>; readonly time: Record.ReadonlyRecord<string, string> }) => ({
     [`registry/${name}.json`]: Formatter.formatJson({ 'dist-tags': tags, time }),

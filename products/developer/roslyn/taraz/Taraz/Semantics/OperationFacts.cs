@@ -14,10 +14,6 @@ namespace Taraz;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class OperationFacts {
-    internal static Location NameLocation(IOperation operation)
-        => operation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } syntax
-            ? Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(access.Name.SpanStart, syntax.Span.End))
-            : operation.Syntax.GetLocation();
 
     // --- [ANCESTORS]
 
@@ -97,8 +93,14 @@ internal static class OperationFacts {
         };
 
     internal static IOperation? Receiver(IInvocationOperation call) => call.Instance ?? Argument(call, 0);
-
     internal static IOperation? Argument(IOperation call, int ordinal) => CallGraph.Arguments(call).FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
+
+    internal static bool HasNoArguments(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
+
+    internal static Location NameLocation(IOperation operation)
+        => operation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } syntax
+            ? Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(access.Name.SpanStart, syntax.Span.End))
+            : operation.Syntax.GetLocation();
 
     internal static ImmutableArray<IOperation> InitializedElements(IOperation collection, bool includeScalar = false)
         => collection switch {
@@ -106,8 +108,6 @@ internal static class OperationFacts {
             IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
             _ => includeScalar ? [collection] : [],
         };
-
-    internal static bool HasNoArguments(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
     internal static IAnonymousFunctionOperation? Lambda(IOperation value)
         => SkipConversions(value) switch {
@@ -181,6 +181,10 @@ internal static class OperationFacts {
     internal static bool IsPassedOn(IOperation operation, Func<IOperation, bool> subject)
         => operation is IAnonymousFunctionOperation function ? function.Body.Descendants().Any(subject) : !IsUsedLocally(operation) && subject(operation);
 
+    internal static bool IsCapturedAsSyntax(IOperation operation, CompilationStart host)
+        => (host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null)
+        || IsCallerArgumentExpression(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
+
     private static bool IsUsedLocally(IOperation value)
         => ExplicitParent(value) switch {
             IConditionalAccessOperation access when SkipConversions(access.WhenNotNull) == value => IsUsedLocally(access),
@@ -190,10 +194,6 @@ internal static class OperationFacts {
                 or IExpressionStatementOperation or IUsingOperation or IIsPatternOperation or IIsNullOperation or IBinaryOperation => true,
             _ => false,
         };
-
-    internal static bool IsCapturedAsSyntax(IOperation operation, CompilationStart host)
-        => (host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null)
-        || IsCallerArgumentExpression(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
 
     private static bool IsCallerArgumentExpression(IOperation expression, INamedTypeSymbol? caller) {
         bool Captured(IOperation? call, string? name)
@@ -225,6 +225,11 @@ internal static class OperationFacts {
             _ => [],
         };
 
+    internal static bool IsWrite(IOperation reference) => Writer(reference) is not null;
+
+    internal static bool IsWriteOnly(IOperation reference)
+        => Writer(reference) is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out };
+
     private static IEnumerable<ISymbol> Assignees(IOperation target)
         => target switch {
             ITupleOperation tuple => tuple.Elements.SelectMany(static element => Assignees(element)),
@@ -241,11 +246,6 @@ internal static class OperationFacts {
             _ => null,
         };
     }
-
-    internal static bool IsWrite(IOperation reference) => Writer(reference) is not null;
-
-    internal static bool IsWriteOnly(IOperation reference)
-        => Writer(reference) is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     // --- [EVALUATION]
 
@@ -324,6 +324,11 @@ internal static class OperationFacts {
             _ => false,
         };
 
+    internal static bool CoversInputType(ITypeSymbol? matched, IPatternOperation pattern)
+        => matched is null or { SpecialType: SpecialType.System_Object }
+        || (pattern.InputType is { } input && (BaseTypesAndSelf(input).Any(ancestor => SymbolEqualityComparer.Default.Equals(ancestor, matched))
+            || input.AllInterfaces.Any(contract => SymbolEqualityComparer.Default.Equals(contract, matched))));
+
     private static bool MatchesNonNull(IPatternOperation pattern)
         => pattern switch {
             IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => MatchesNonNull(either.LeftPattern) || MatchesNonNull(either.RightPattern),
@@ -336,11 +341,6 @@ internal static class OperationFacts {
             INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
             _ => false,
         };
-
-    internal static bool CoversInputType(ITypeSymbol? matched, IPatternOperation pattern)
-        => matched is null or { SpecialType: SpecialType.System_Object }
-        || (pattern.InputType is { } input && (BaseTypesAndSelf(input).Any(ancestor => SymbolEqualityComparer.Default.Equals(ancestor, matched))
-            || input.AllInterfaces.Any(contract => SymbolEqualityComparer.Default.Equals(contract, matched))));
 
     // --- [EQUALITY]
 

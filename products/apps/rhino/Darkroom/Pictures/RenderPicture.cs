@@ -38,12 +38,11 @@ namespace Darkroom.Pictures;
 [SupportedOSPlatform("macos")]
 internal static class RenderPicture {
     internal const int ProxySide = 480;
-    private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
-
     internal const int LoupeSide = 21;
     private const int PieceSide = 512;
-    private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
+    private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
+    private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
     private static readonly PixelContent s_shown = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
@@ -204,7 +203,9 @@ internal static class RenderPicture {
         static int Start(int at, int length) => int.Clamp(at / (PieceSide / 2) * (PieceSide / 2), 0, int.Max(0, length - PieceSide));
     }
 
-    // --- [RENDERING]
+    internal static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
+
+    // --- [PASSES]
 
     private static IO<T> Differenced<T>(Workspace workspace, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
         Func<TextureLease, PictureDifference, IO<T>> read)
@@ -253,9 +254,7 @@ internal static class RenderPicture {
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, PixelExtent extent, Option<UnitRect> crop = default)
         => frame.Proxy(ProxySide, proxy => proxy.Run(chain.Supplied(frame.Source.Roles), extent, crop: crop.Map(area => proxy.Extent.Pixels(area, least: 1)), output: Some(ColorEncoding.Srgb)));
 
-    internal static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
-
-    // --- [CROPS]
+    // --- [EXTENTS]
 
     internal static Factor Aspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 

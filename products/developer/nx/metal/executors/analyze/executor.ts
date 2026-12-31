@@ -16,11 +16,14 @@ import { Air } from '#/executors/analyze/air';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DRIVER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
+
 const PREAMBLE = /^(?:In (?:file included|module '[^\n']+' imported) from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
 const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
 const DIAGNOSTIC = /^(?=(?:[^\n\r:\u{2028}\u{2029}]+:(?:\d+:\d+:)? )*(?:fatal )?(?:error|warning): )/mv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
 
 const Group = Schema.Struct({
     units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
@@ -28,13 +31,12 @@ const Group = Schema.Struct({
     pkgConfig: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
     options: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'Metal compiler options supplied by the owning target'),
 });
-const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
-const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
 const decodeCommands = Schema.decodeEffect(Includes.Database);
+const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
+const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
 const readers = Schema.decodeUnknownOption(Schema.Struct({ groups: Schema.Array(Group), __overrides_unparsed__: Schema.Array(Schema.String) }));
 
 const diagnosed = (root: string, unit: string, ended: { readonly text: string; readonly failed: boolean }): typeof Findings.Type =>
@@ -97,7 +99,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
     });
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const analyzeExecutor = executor.batch(
     Schema.Struct({

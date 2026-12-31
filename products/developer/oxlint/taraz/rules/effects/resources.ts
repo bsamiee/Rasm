@@ -8,18 +8,20 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ACQUIRE = { Effect: ['acquireDisposable', 'acquireRelease', 'acquireUseRelease'] } satisfies Selector;
+const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebSocketStream', 'WebTransport', 'Worker'];
+
 const OPEN = new Map([
+    ['child_process', ['exec', 'execFile', 'fork', 'spawn']],
+    ['dgram', ['createSocket']],
     ['fs', ['open', 'openSync', 'opendir', 'opendirSync', 'watch']],
     ['fs/promises', ['open', 'opendir']],
-    ['child_process', ['exec', 'execFile', 'fork', 'spawn']],
     ['http2', ['connect']],
     ['net', ['connect', 'createConnection']],
     ['sqlite', ['Database', 'DatabaseSync']],
     ['tls', ['connect']],
-    ['dgram', ['createSocket']],
     ['worker_threads', ['BroadcastChannel', 'MessageChannel', 'Worker']],
 ]);
-const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebSocketStream', 'WebTransport', 'Worker'];
+
 const ROOTS = { ManagedRuntime: ['make'], Layer: ['launch'] } satisfies Selector;
 const COMPOSES = ['provide', 'provideMerge', 'merge', 'fresh', 'orDie'] as const;
 const LAYERS = { Layer: ['effect', 'effectContext', 'effectDiscard', 'empty', 'fresh', 'merge', 'mergeAll', 'mock', 'provide', 'provideMerge', 'succeed', 'succeedContext', 'suspend', 'sync', 'syncContext', 'unwrap'] } satisfies Selector;

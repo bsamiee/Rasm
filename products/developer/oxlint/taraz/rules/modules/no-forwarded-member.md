@@ -1,14 +1,14 @@
 # [NO_FORWARDED_MEMBER]
 
-`taraz/no-forwarded-member` reports an exported member or accessor that forwards a value its owner or importer already holds.
+`taraz/no-forwarded-member` reports an exported member or accessor that forwards a value its owner or importer holds.
 
 ## [01]-[REASON]
 
-Forwarding an imported name or an accessible owner's member gives one value a second path. The rule follows nested public objects and arrays, including renamed properties of an imported module namespace. Accessors that expose data from private receivers or provide a setter define their own public contracts.
+Forwarding an imported name or an accessible owner's member gives one value a second path. Analysis follows nested public objects and arrays, including renamed properties of an imported module namespace. Accessors that expose data from private receivers or provide a setter define their own public contracts.
 
-A record that gathers imported values under keys of its own is a table, and passes. A record that repeats their names is a second path to each.
+Records gathering imported values under keys of their own are tables and pass. Records repeating imported names create a second path to each value.
 
-Call `Color.parse(text).alpha` directly when `Color.alpha(text)` only passes its arguments unchanged to the public factory and reads its public result member.
+When `Color.alpha(text)` forwards its arguments unchanged to the public factory and reads a public result member, call `Color.parse(text).alpha` directly.
 
 ## [02]-[REFUSED]
 
@@ -28,13 +28,13 @@ export { X };
 ```
 
 ```ts
-import { AcrobatProduct } from 'acrobat';
-import { PhotoshopProduct } from 'photoshop';
+import { CsvCodec } from 'csv';
+import { JsonCodec } from 'json';
 
-export const products = { acrobat: AcrobatProduct, photoshop: PhotoshopProduct } as const;
+export const codecs = { csv: CsvCodec, json: JsonCodec } as const;
 ```
 
-Accessors can expose channel counts while keeping their devices private.
+Accessors can expose channel counts and keep their devices private.
 
 ```ts
 export class Transform {

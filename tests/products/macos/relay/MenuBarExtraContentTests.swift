@@ -14,13 +14,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Suite(.temporaryFolder) struct MenuBarExtraContentTests {
-    private func model(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
-        let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
-        let model = AccountModel(.init(account: try .named(email, with: provider, plan: "pro"), usage: usage, usageIsStale: signIn != nil, signIn: signIn))
-        model.isActive = isActive
-        return model
-    }
-
     @Test func metersOfEveryCardShareTheirEdges() throws {
         let epoch = Date.testEpoch
         let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { epoch }))
@@ -79,5 +72,12 @@ internal import Testing
         let size = Offscreen().host(MenuBarExtraContent(menuBar: menuBar).defaultAppStorage(settings)).bounds.size
         expectNoDifference(size.width, 384)
         #expect((1..<400).contains(size.height))
+    }
+
+    private func model(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
+        let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
+        let model = AccountModel(.init(account: try .named(email, with: provider, plan: "pro"), usage: usage, usageIsStale: signIn != nil, signIn: signIn))
+        model.isActive = isActive
+        return model
     }
 }

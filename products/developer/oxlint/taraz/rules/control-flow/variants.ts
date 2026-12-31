@@ -9,6 +9,7 @@ const VARIANTS = new Map([
     ['Result', { absent: { handler: 'onFailure', field: 'failure' }, present: { handler: 'onSuccess', field: 'success' } }],
     ['Exit', { absent: { handler: 'onFailure', field: 'cause' }, present: { handler: 'onSuccess', field: 'value' } }],
 ]);
+
 const CONSTRUCTORS = new Map([
     ['fromUndefinedOr', 'undefined'],
     ['fromNullOr', 'null'],

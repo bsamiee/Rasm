@@ -18,9 +18,9 @@ internal sealed partial class ArchSpan {
     public Point3d End { get; }
     public Vector3d Normal { get; }
 
-    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
-
     internal static ArchSpan Unit { get; } = Create(Point3d.Origin, new Point3d(1d, 0d, 0d), -Vector3d.YAxis);
+
+    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
 
     public double Length => Start.DistanceTo(End);
 
@@ -34,24 +34,17 @@ internal sealed partial class ArchSpan {
         };
 
     public Option<double> Tilt => Turning.Map(turning => double.Atan2(Frame.YAxis * turning.YAxis, Frame.YAxis * turning.XAxis));
-
     public double Heading => HeadingIn(Plan(0d));
-
     public ArchSpan Reversed => Create(End, Start, -Normal);
 
-    private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
+    public Point3d At(double share) => new Line(Start, End).PointAt(share);
+    public double DistanceTo(Point3d at) => new Line(Start, End).DistanceTo(at, limitToFiniteSegment: true);
+    public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);
+    internal double HeadingIn(Plane plane) => double.Atan2(Frame.XAxis * plane.YAxis, Frame.XAxis * plane.XAxis);
 
     public Fin<ArchSpan> Tilted(double angle)
         => Turning.ToFin(Fault.Of(ArchReason.FeetMeet, angle))
             .Bind(turning => Validated(Start, End, Vector3d.CrossProduct(Frame.XAxis, turning.XAxis * double.Cos(angle) + turning.YAxis * double.Sin(angle))));
-
-    public Point3d At(double share) => new Line(Start, End).PointAt(share);
-
-    public double DistanceTo(Point3d at) => new Line(Start, End).DistanceTo(at, limitToFiniteSegment: true);
-
-    public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);
-
-    internal double HeadingIn(Plane plane) => double.Atan2(Frame.XAxis * plane.YAxis, Frame.XAxis * plane.XAxis);
 
     public Fin<ArchSpan> Reaching(double length, double still = 0.5)
         => Fault.Unless(length > RhinoMath.ZeroTolerance && double.IsFinite(length) && double.IsFinite(still), ArchReason.FeetMeet, (length, still))
@@ -84,6 +77,8 @@ internal sealed partial class ArchSpan {
             _ => (Fault.Of(ArchReason.FeetMeet, (start, end, normal)), normal),
         };
 
+    private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
+
     private static Plane Framed(Point3d start, Point3d end, Vector3d normal) {
         Vector3d span = end - start;
         double length = span.Length;
@@ -100,10 +95,12 @@ internal sealed partial class ArchSpan {
 }
 
 internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
+    private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
+
     public Seq<Placed<double>> Courses { get; init; }
     public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }
 
-    private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
+    public static ViewFrame Coordinates => new(Guid.Empty, Plane.WorldXY) { Direction = -Vector3d.ZAxis };
 
     public static Fin<ArchGround> Of(PointPick pick, Option<ViewFrame> coordinates = default)
         => from view in (pick.View || coordinates).ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
@@ -116,10 +113,6 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 
     public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)
         => new(point, view, face.Filter(Surface).Map(static hit => (hit.At, hit.Plane.IfNone(hit.Frame))));
-
-    public static ViewFrame Coordinates => new(Guid.Empty, Plane.WorldXY) { Direction = -Vector3d.ZAxis };
-
-    private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
     public bool FromAbove => double.Abs(View.Direction.Z) > Right.Length;
     public Plane Construction => View.ConstructionPlane;
@@ -134,6 +127,14 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
         }
     }
 
+    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
+
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane) {
+        Vector3d normal = View.Direction * plane.Normal > 0d ? -plane.Normal : plane.Normal;
+        Vector3d level = Vector3d.CrossProduct(Vector3d.ZAxis, normal);
+        return (Unit(level, Unit(Right - normal * (Right * normal), plane.XAxis)), normal, Some(View.Direction));
+    }
+
     internal Fin<ArchSpan> Baseline(Line line, ArchPlane placement) {
         (Vector3d along, Vector3d normal, _) = placement.Laid(this);
         Vector3d direction = line.UnitTangent;
@@ -144,13 +145,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 
     internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
 
-    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
-
-    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane) {
-        Vector3d normal = View.Direction * plane.Normal > 0d ? -plane.Normal : plane.Normal;
-        Vector3d level = Vector3d.CrossProduct(Vector3d.ZAxis, normal);
-        return (Unit(level, Unit(Right - normal * (Right * normal), plane.XAxis)), normal, Some(View.Direction));
-    }
+    private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
     private static Vector3d Unit(Vector3d along, Vector3d fallback) => along.IsTiny() ? fallback : along / along.Length;
 }

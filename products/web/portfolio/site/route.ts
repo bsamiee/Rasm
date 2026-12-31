@@ -2,9 +2,12 @@ import { Schema } from 'effect';
 import { Route } from 'effect/ui';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const slots = ['first', 'second'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const project = Portfolio.Entry.fields.id;
 const composition = Portfolio.Composition.fields.id;
 const flag = Schema.optional(Schema.Literal('true'));

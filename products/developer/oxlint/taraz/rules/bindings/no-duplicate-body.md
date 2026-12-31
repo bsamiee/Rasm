@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Keep the computation in one implementation. The rule follows local bindings by declaration and keeps property keys, literals, parameter defaults, and captures distinct. It compares parsed structure so a line break that changes a statement also changes the match.
+Keep the computation in one implementation. Matching follows local bindings by declaration and keeps property keys, literals, parameter defaults, and captures distinct. Comparisons inspect parsed structure. Line breaks that change statement boundaries change the match.
 
 ## [02]-[REFUSED]
 

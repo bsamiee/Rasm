@@ -19,5 +19,4 @@ fn bounded(values: &[usize]) -> &[usize] {
 fn bounded(values: &[usize]) -> Result<&[usize], TooMany> { (values.len() <= LIMIT).then_some(values).ok_or(TooMany { count: values.len() }) }
 ```
 
-- Keep assertions in tests, benchmarks, `const` contexts, `const fn` constructors over `'static` data, and libraries used only as dev dependencies
 - Diagnostics state the rewrite in their help, with no automatic fix

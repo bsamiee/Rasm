@@ -60,6 +60,7 @@ internal sealed record BuildingSite {
 
 internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredProperty> Measures) {
     private const double Extremes = 0.02;
+
     private static readonly Scale s_share = Scale.Of(RatioUnit.Percent, 1d).Above(0d);
 
     internal static BuildingReading Empty { get; } = new([], []);
@@ -81,11 +82,11 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredPr
     public Option<double> Ground { get; init; }
     public Plane Compass { get; init; } = Plane.WorldXY;
 
-    internal BoundingBox Bounds => Walls.Fold(BoundingBox.Empty, static (box, wall) => BoundingBox.Union(box, wall.Mesh.GetBoundingBox(wall.Placement)));
-
     internal static BuildingReading Of(Seq<MeasuredObject> walls)
         => new(walls, Asked.Choose(measure => MeasuredSurface.Spread(walls.Map(static wall => wall.Surface), measure.Property, measure.Lane).ToOption()
             .Map(spread => measure with { Spread = Some(spread) })).Strict());
+
+    internal BoundingBox Bounds => Walls.Fold(BoundingBox.Empty, static (box, wall) => BoundingBox.Union(box, wall.Mesh.GetBoundingBox(wall.Placement)));
 
     internal Option<(MeasuredProperty Measure, ColorScale Colors)> Colored(Option<MaterialProperty> property)
         => from measure in Measures.Find(measure => Some(measure.Property) == property)
@@ -102,43 +103,7 @@ internal sealed class Building {
     private static readonly ObjectForming s_forming = new(new SurfaceMeasurement(
         UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures(BuildingReading.Asked.Map(static measure => measure.Property).Strict())));
 
-    private readonly RhinoDoc _document;
-    private readonly Atom<BuildingSite> _site = Atom(new BuildingSite());
-    private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
-    private readonly Ref<BuildingReading> _reading = Ref(BuildingReading.Empty);
-
-    private Building(RhinoDoc document) => _document = document;
-
-    private static Building Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(Building), _ => new Building(doc));
-
-    internal static IO<BuildingReading> Read(RhinoDoc doc) => Of(doc)._reading.ValueIO;
-
-    internal static IO<BuildingSite> Site(RhinoDoc doc) => Of(doc)._site.ValueIO;
-
-    internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Of(doc)._reading).Signal() + HostEvent.Of(Of(doc)._site).Signal();
-
     internal static DocumentData<BuildingSite> Stored { get; } = new(DictionaryCodec.Json<BuildingSite>(nameof(BuildingSite), version: 1), new BuildingSite(), static (doc, _) => Site(doc), Put);
-
-    private static HostEvent<Unit> SiteChanged(RhinoDoc doc)
-        => HostEvent.Of(Of(doc)._site).Signal() + DocumentEvents.PropertiesChanged.In(doc).Signal()
-            + RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.GroundPlane, unit));
-
-    private static IO<Unit> Put(RhinoDoc doc, BuildingSite site) => Of(doc)._site.SwapIO(_ => site).Map(unit);
-
-    internal static IO<Unit> Place(RhinoDoc doc, string label, BuildingSite site) => UndoRecords.Write(doc, label, Site(doc), held => Put(doc, held), site);
-
-    internal static int Side => s_forming.Side;
-
-    private static IO<Plane> Compass(RhinoDoc doc) => EarthAnchor.Read(doc, static anchor => Fin.Succ(anchor.GetModelCompass())).Map(static placed => placed.IfNone(Plane.WorldXY));
-
-    internal static IO<ObjectForming> Forming(RhinoDoc doc)
-        => from site in Site(doc)
-           from compass in Compass(doc)
-           from measurement in IO.lift(() => site.On(doc, compass, s_forming.Measurement)).OnMainThread
-           select s_forming with { Measurement = measurement, Settings = WallArches.Settings(doc) };
-
-    internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
-        => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);
 
     internal static CommandDefinition ApplyDesign { get; } = new("ApplyMaterialDesign", static run =>
         from selection in SurfaceTarget.Selected(run.Document)
@@ -159,6 +124,39 @@ internal sealed class Building {
         select applied);
 
     internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), SiteChanged(doc)))).As();
+
+    private readonly RhinoDoc _document;
+    private readonly Atom<BuildingSite> _site = Atom(new BuildingSite());
+    private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
+    private readonly Ref<BuildingReading> _reading = Ref(BuildingReading.Empty);
+
+    private Building(RhinoDoc document) => _document = document;
+
+    internal static int Side => s_forming.Side;
+
+    private static Building Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(Building), _ => new Building(doc));
+
+    internal static IO<BuildingReading> Read(RhinoDoc doc) => Of(doc)._reading.ValueIO;
+    internal static IO<BuildingSite> Site(RhinoDoc doc) => Of(doc)._site.ValueIO;
+    internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Of(doc)._reading).Signal() + HostEvent.Of(Of(doc)._site).Signal();
+
+    private static HostEvent<Unit> SiteChanged(RhinoDoc doc)
+        => HostEvent.Of(Of(doc)._site).Signal() + DocumentEvents.PropertiesChanged.In(doc).Signal()
+            + RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.GroundPlane, unit));
+
+    internal static IO<Unit> Place(RhinoDoc doc, string label, BuildingSite site) => UndoRecords.Write(doc, label, Site(doc), held => Put(doc, held), site);
+    private static IO<Unit> Put(RhinoDoc doc, BuildingSite site) => Of(doc)._site.SwapIO(_ => site).Map(unit);
+
+    private static IO<Plane> Compass(RhinoDoc doc) => EarthAnchor.Read(doc, static anchor => Fin.Succ(anchor.GetModelCompass())).Map(static placed => placed.IfNone(Plane.WorldXY));
+
+    internal static IO<ObjectForming> Forming(RhinoDoc doc)
+        => from site in Site(doc)
+           from compass in Compass(doc)
+           from measurement in IO.lift(() => site.On(doc, compass, s_forming.Measurement)).OnMainThread
+           select s_forming with { Measurement = measurement, Settings = WallArches.Settings(doc) };
+
+    internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
+        => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from building in IO.lift(() => Of(doc))
@@ -286,10 +284,6 @@ internal sealed class Building {
         Help = "Height the ground meets the walls at. Splash and damp rise from it. Drag the arrow at the corner of the walls, or type it. A line shows where it meets them. Until then Rhino's ground plane is the ground.",
     };
 
-    private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
-
-    private static MaterialTarget.Surfaces Walls(StudioState state) => new(state.Targets);
-
     internal static Group<StudioState> Guide { get; } = new(
         Row.Of(static (StudioState state) => state.Bench.Guided) with {
             Name = "Guided by this building",
@@ -349,4 +343,7 @@ internal sealed class Building {
         Name = "This building",
         Shown = static state => state.Finish.IsSome,
     };
+
+    private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
+    private static MaterialTarget.Surfaces Walls(StudioState state) => new(state.Targets);
 }

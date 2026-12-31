@@ -33,17 +33,7 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     private static readonly DictionaryCodec<ViewList> s_codec = DictionaryCodec.Json<ViewList>("RenderQueue", 1);
     private static readonly ReadModel<Seq<NamedState>> s_named = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table);
 
-    [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
-    [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
-    [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
-    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new();
-    public QueueTarget Target { get; init; } = new QueueTarget.Here();
-    public int Priority { get; init; }
-    public Option<LocalTime> Starts { get; init; }
-
     public static ViewList Empty { get; } = new([], OutputCapture.Default);
-
-    internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
 
     internal static HostEvent<uint> Marks { get; } = RenderEvents.SettingsChanged.Marks() + RenderEvents.RhinoSettingsChanged.Marks()
         + RenderEvents.PostEffectSettingsChanged.Marks() + RenderEvents.TextureMappingsChanged.Marks() + RenderEvents.Finished.Marks()
@@ -53,6 +43,15 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
             .Choose(static args => Conversions.Serial(args.View.Document));
+
+    [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
+    [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
+    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new();
+    public QueueTarget Target { get; init; } = new QueueTarget.Here();
+    public int Priority { get; init; }
+    public Option<LocalTime> Starts { get; init; }
+
+    [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
 
     // --- [DOCUMENTS]
 
@@ -68,13 +67,6 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
                     : EffectList.State<GradeEffect, EffectChain>(doc).Map(stack => Wording.Undo(held, next, Some(stack), commit.Name))
                 from committed in Commits.Commit(doc, label, RenderSettingsSource.Dictionary(doc).Save(s_codec, next), echo: true)
                 select unit);
-
-    internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
-        => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
-
-    internal static IO<Option<double>> Rate(RhinoDoc doc, Guid entry)
-        => RenderSettingsSource.Dictionary(doc).Load(s_codec)
-            .Map(held => held.Bind(queue => queue.Entries.Find(row => row.Id == entry)).Bind(static row => row.Series).Map(static series => series.Rate));
 
     public static IO<ViewList> Read(RhinoDoc doc)
         => from source in RenderSettingsSource.Read(doc, static settings =>
@@ -119,12 +111,14 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
            from current in Read(doc)
            select current.Equivalent(entry).IfNone(entry);
 
-    // --- [EDITS]
+    internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
+        => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
 
-    internal Option<QueuedRender> Equivalent(QueuedRender entry) {
-        QueuedRender requested = entry.RenderIdentity();
-        return Entries.Find(held => held.Id == requested.Id || (held.RenderIdentity() with { Id = requested.Id, Active = requested.Active }) == requested);
-    }
+    internal static IO<Option<double>> Rate(RhinoDoc doc, Guid entry)
+        => RenderSettingsSource.Dictionary(doc).Load(s_codec)
+            .Map(held => held.Bind(queue => queue.Entries.Find(row => row.Id == entry)).Bind(static row => row.Series).Map(static series => series.Rate));
+
+    // --- [ENTRIES]
 
     public ViewList Added(params Seq<QueuedRender> entries)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });
@@ -148,6 +142,13 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     public ViewList Removed(params Seq<Guid> entries) {
         HashSet<Guid> removed = toHashSet(entries);
         return this with { Entries = Entries.Filter(held => !removed.Contains(held.Id)) };
+    }
+
+    internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
+
+    internal Option<QueuedRender> Equivalent(QueuedRender entry) {
+        QueuedRender requested = entry.RenderIdentity();
+        return Entries.Find(held => held.Id == requested.Id || (held.RenderIdentity() with { Id = requested.Id, Active = requested.Active }) == requested);
     }
 }
 
@@ -189,7 +190,6 @@ internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
     internal static ViewFrames Empty { get; } = new([]);
 
     public Option<EncodedBytes> Grade { get; init; }
-
     public HashMap<int, Seq<string>> Omissions { get; init; }
 
     internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame), Omissions = Omissions.Remove(frame.Moment.To()) };

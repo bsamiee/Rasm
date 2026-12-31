@@ -11,7 +11,6 @@ mod registry {
     // --- [VALUES] ----------------------------------------------------------------------
 
     pub(crate) const ACTIVE: Kind = Kind::App;
-
     const LOCAL: Kind = Kind::App; //~ single_reader has one reader, `hidden`
 
     // --- [OPERATIONS] ------------------------------------------------------------------
@@ -25,12 +24,6 @@ mod registry {
     pub(crate) fn owned(raws: Vec<u32>) -> u32 { raws.into_iter().map(|raw| Id { raw }).map(|id: Id<{ Kind::App }>| id.raw).sum() } //~ single_reader has one reader, `summary`
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const APP: Kind = Kind::App;
-
-const TOOL: Kind = Kind::Tool; //~ single_reader has one reader, `tools`
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(PartialEq, Eq, ConstParamTy)]
@@ -43,11 +36,24 @@ struct Id<const KIND: Kind> {
     raw: u32,
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const APP: Kind = Kind::App;
+const TOOL: Kind = Kind::Tool; //~ single_reader has one reader, `tools`
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn raw(id: &Id<{ Kind::App }>) -> u32 { id.raw }
+
+fn apps(raws: Vec<u32>) -> Vec<u32> { raws.into_iter().map(|raw| Id { raw }).map(|id: Id<{ APP }>| raw(&id)).collect() }
+
+fn first(raws: &[u32]) -> Option<u32> { raws.first().map(|&raw| Id::<{ APP }> { raw }.raw) }
 
 fn forwarded(id: &Id<{ Kind::App }>) -> u32 { raw(id) } //~ forwarding_function
 
-fn raw(id: &Id<{ Kind::App }>) -> u32 { id.raw }
+fn scaled(ids: &[Id<{ Kind::App }>]) -> Vec<u32> { ids.iter().map(|id: &Id<{ Kind::App }>| offset(raw(id))).collect() }
+
+fn offset(raw: u32) -> u32 { raw.strict_add(1) } //~ single_reader has one reader, `scaled`
 
 fn selected(kind: Kind, raw: u32) -> u32 {
     match kind {
@@ -55,14 +61,6 @@ fn selected(kind: Kind, raw: u32) -> u32 {
         Kind::Tool => raw.strict_add(1),
     }
 }
-
-fn apps(raws: Vec<u32>) -> Vec<u32> { raws.into_iter().map(|raw| Id { raw }).map(|id: Id<{ APP }>| raw(&id)).collect() }
-
-fn first(raws: &[u32]) -> Option<u32> { raws.first().map(|&raw| Id::<{ APP }> { raw }.raw) }
-
-fn scaled(ids: &[Id<{ Kind::App }>]) -> Vec<u32> { ids.iter().map(|id: &Id<{ Kind::App }>| offset(raw(id))).collect() }
-
-fn offset(raw: u32) -> u32 { raw.strict_add(1) } //~ single_reader has one reader, `scaled`
 
 fn summary(raws: Vec<u32>) -> u32 { registry::owned(raws.clone()).strict_add(registry::borrowed(&raws)).strict_add(registry::nested(&[raws.clone()])).strict_add(registry::hidden(raws)) }
 

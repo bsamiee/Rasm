@@ -14,8 +14,16 @@ import { openNxSession } from '#/open-nx-session';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BATCH_EXECUTORS = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
+
+const TARGETS = `--targets=${Array.dedupe(Record.values(BATCH_EXECUTORS).map(Struct.get('target')))
+    .toSorted(Order.String)
+    .join(',')}`;
+
 const CACHE_HIT_LINE = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
+const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
+const SHOW = ['show', 'projects', '--json'];
+const SOURCES = { typescript: 'ts', dotnet: 'cs' } as const;
 
 const HK_FILES = [
     { name: 'lint', patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
@@ -25,29 +33,39 @@ const HK_FILES = [
     ...(platform === 'darwin' ? [{ name: 'swift', patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
 ] as const;
 
-const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
-const SHOW = ['show', 'projects', '--json'];
-const SOURCES = { typescript: 'ts', dotnet: 'cs' } as const;
-
-const TARGETS = `--targets=${Array.dedupe(Record.values(BATCH_EXECUTORS).map(Struct.get('target')))
-    .toSorted(Order.String)
-    .join(',')}`;
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [ALIASES]
 
 type Context = Parameters<typeof openNxSession>[0];
 type Session = Effect.Success<ReturnType<typeof openNxSession>>;
 type Measurement = Effect.Success<ReturnType<Session['measure']>>;
-
-// --- [SCHEMAS]
 
 const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['passed', 'failed']), duration_ms: Schema.Finite, steps: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, status: Schema.String, duration_ms: Schema.Finite, diagnostics: Schema.Array(Schema.Unknown) })) }));
 const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }), outputs: Schema.Array(Schema.String) })) }) }));
 const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.realPath(workspace);
+    const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
+    const files = yield* (yield* fs.exists(join(root, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root });
+    const parent = dirname(root);
+    const clonedPaths = new Set(files.values().flatMap((file) => Array.unfold(join(root, file), (path) => (path === parent ? Option.none() : Option.some([path, dirname(path)] as const)))));
+    yield* Effect.mapError(cloneFile(root, destination, { recursive: true, filter: (source) => clonedPaths.has(source) }), ({ cause }) => NxError.of({ _tag: 'Unavailable' }, workspace, cause));
+    yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(root, folder), join(destination, folder)), fs.exists(join(root, folder))), { discard: true });
+    yield* runProcess(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
+    yield* Effect.forEach(
+        [
+            ['init', '-q'],
+            ['add', '-A'],
+            ['commit', '-qm', 'base'],
+        ],
+        (args) => runProcess(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=benchmark', '-c', 'user.email=benchmark@localhost', ...args], { cwd: destination }),
+        { discard: true },
+    );
+    return destination;
+});
 
 const leafProjects = ({ nodes, dependencies, files }: Effect.Success<Session['graph']>, subject: string) => {
     const used = new Set(
@@ -91,30 +109,6 @@ const verifyFileHash = (session: Session, clone: string, project: string, file: 
             ({ expected, actual }) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: expected ?? 'native file hash', actual: Option.getOrElse(actual, () => 'absent') }, name),
         ),
     );
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.realPath(workspace);
-    const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
-    const files = yield* (yield* fs.exists(join(root, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root });
-    const parent = dirname(root);
-    const clonedPaths = new Set(files.values().flatMap((file) => Array.unfold(join(root, file), (path) => (path === parent ? Option.none() : Option.some([path, dirname(path)] as const)))));
-    yield* Effect.mapError(cloneFile(root, destination, { recursive: true, filter: (source) => clonedPaths.has(source) }), ({ cause }) => NxError.of({ _tag: 'Unavailable' }, workspace, cause));
-    yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(root, folder), join(destination, folder)), fs.exists(join(root, folder))), { discard: true });
-    yield* runProcess(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
-    yield* Effect.forEach(
-        [
-            ['init', '-q'],
-            ['add', '-A'],
-            ['commit', '-qm', 'base'],
-        ],
-        (args) => runProcess(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=benchmark', '-c', 'user.email=benchmark@localhost', ...args], { cwd: destination }),
-        { discard: true },
-    );
-    return destination;
-});
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

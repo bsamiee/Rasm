@@ -4,7 +4,7 @@ Reports clones of a captured variable inside an `FnOnce` closure or async block 
 
 ## [01]-[REASON]
 
-`FnOnce` closures and async blocks can own a captured value, so cloning one nothing reads afterwards copies it for no reader.
+`FnOnce` closures and async blocks can own a captured value. Cloning a capture nothing reads afterwards copies it for no reader.
 
 ## [02]-[REWRITE]
 

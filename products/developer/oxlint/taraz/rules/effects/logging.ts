@@ -8,9 +8,11 @@ import { defineRules } from '#/define-rules';
 
 const TRACERS = { OtelTracer: ['layer', 'layerGlobal', 'layerWithoutOtelTracer'], OtlpTracer: ['layer'] } satisfies Selector;
 const CONSOLE = { Logger: ['defaultLogger', 'consoleJson', 'consoleLogFmt', 'consolePretty', 'consolePrettyBrowser', 'consolePrettyTty', 'consoleStructured'] } satisfies Selector;
+
 const LOG = { Effect: ['log', 'logDebug', 'logError', 'logFatal', 'logInfo', 'logTrace', 'logWarning'] } satisfies Selector;
 const PRINT = ['log', 'debug', 'error', 'info', 'warn', 'trace'] as const;
 const REDUCE = { Array: ['reduce', 'reduceRight'], Effect: ['reduce'] } satisfies Selector;
+
 const INDEXED = {
     Effect: ['forEach', 'partition', 'filter', 'findFirst', 'findFirstFilter'],
     Array: ['map', 'forEach', 'flatMap', 'filter', 'filterMap', 'some', 'every', 'partition', 'findFirst', 'findLast', 'findFirstIndex', 'findLastIndex', 'findFirstWithIndex', 'takeWhile', 'takeWhileFilter', 'dropWhile', 'dropWhileFilter', 'span', 'splitWhere'],

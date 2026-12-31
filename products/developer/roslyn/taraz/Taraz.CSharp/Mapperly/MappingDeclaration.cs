@@ -22,7 +22,6 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         ];
 
         internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation, OperationKind.Throw, OperationKind.Conversion];
-
         internal override bool ReadsBlocks => true;
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<Diagnostic> facts, SymbolAnalysisContext end)

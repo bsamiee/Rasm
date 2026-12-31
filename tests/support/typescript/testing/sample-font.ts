@@ -5,6 +5,22 @@ import { type ColorLayer, Font, Glyph, type PaletteColor, Path } from 'opentype.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodedValue = Match.type<number | string | Uint8Array>().pipe(
+    Match.when(Predicate.isNumber, (word) => Buffer.of(word >> 8, word)),
+    Match.when(Predicate.isString, (text) => Buffer.from(text)),
+    Match.orElse((bytes) => bytes),
+);
+
+const encodeRow = (row: readonly (number | string | Uint8Array)[]) => Buffer.concat(row.map(encodedValue));
+
+const encodeNames = (names: Readonly<Record<number, string>>) => {
+    const strings = Record.toEntries(names).map(([id, text]) => [globalThis.Number(id), Buffer.from(text, 'utf16le').swap16()] as const);
+    const [, records] = Array.mapAccum(strings, 0, (offset, [id, text]) => [offset + text.byteLength, [3, 1, 0x04_09, id, text.byteLength, offset]] as const);
+    return [0, strings.length, 6 + strings.length * 12, ...records.flat(), ...strings.map(([, text]) => text)];
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const drawFont = ({
     family = 'Sample',
     glyphs = [
@@ -37,20 +53,6 @@ const drawFont = ({
     sfnt.tables.get('head')?.fill(0, 20, 36);
     return sfnt;
 };
-
-const encodeNames = (names: Readonly<Record<number, string>>) => {
-    const strings = Record.toEntries(names).map(([id, text]) => [globalThis.Number(id), Buffer.from(text, 'utf16le').swap16()] as const);
-    const [, records] = Array.mapAccum(strings, 0, (offset, [id, text]) => [offset + text.byteLength, [3, 1, 0x04_09, id, text.byteLength, offset]] as const);
-    return [0, strings.length, 6 + strings.length * 12, ...records.flat(), ...strings.map(([, text]) => text)];
-};
-
-const encodedValue = Match.type<number | string | Uint8Array>().pipe(
-    Match.when(Predicate.isNumber, (word) => Buffer.of(word >> 8, word)),
-    Match.when(Predicate.isString, (text) => Buffer.from(text)),
-    Match.orElse((bytes) => bytes),
-);
-
-const encodeRow = (row: readonly (number | string | Uint8Array)[]) => Buffer.concat(row.map(encodedValue));
 
 const sampleFont = ({ names, tables = {}, ...outlines }: ({ readonly source: Uint8Array } | Parameters<typeof drawFont>[0]) & { readonly names?: Parameters<typeof encodeNames>[0]; readonly tables?: Readonly<Record<string, Parameters<typeof encodeRow>[0]>> } = {}): Uint8Array => {
     const font = 'source' in outlines ? readSfntOtf(Buffer.from(outlines.source)) : drawFont(outlines);

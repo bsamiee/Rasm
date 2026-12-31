@@ -11,6 +11,7 @@ internal import OrderedCollections
 // --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated enum CodexProtocol {
+
     // --- [REQUESTS]
 
     struct InitializeParams: Encodable, Sendable {
@@ -27,13 +28,9 @@ nonisolated enum CodexProtocol {
     }
 
     struct ConfigReadParams: Encodable, Sendable { let includeLayers: Bool }
-
     struct AccountReadParams: Encodable, Sendable { let refreshToken: Bool }
-
     struct RateLimitsReadParams: Encodable, Sendable { let excludeResetCreditDetails: Bool }
-
     struct LoginStartParams: Encodable, Sendable { let type = AccountRead.ProviderAccount.Kind.chatgpt.rawValue }
-
     struct LoginCancelParams: Encodable, Sendable { let loginId: String }
 
     // --- [MESSAGES]
@@ -73,8 +70,6 @@ nonisolated enum CodexProtocol {
 
         var signIn: SignInCause? { account == nil && requiresOpenaiAuth ? .ended : nil }
 
-        private func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
-
         func requireAccount(_ expected: AccountIdentity?) throws(AccountError) {
             switch expected {
             case let identity? where !holds(identity): throw AccountError.otherAccountActive(.openAI, held: account?.email)
@@ -90,6 +85,8 @@ nonisolated enum CodexProtocol {
             default: identity
             }
         }
+
+        private func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
     }
 
     struct RateLimitWindow: Decodable, Sendable {
@@ -124,6 +121,11 @@ nonisolated enum CodexProtocol {
             let remainingPercent: AccountUsage.Reported<Int>?
             let resetsAt: AccountUsage.Reported<Int>?
 
+            var unlimitedSpend: AccountUsage.UnlimitedSpend? {
+                let amount = (isUnlimited ? used : nil).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
+                return amount.map { amount in .init(amount: amount, unit: unit.map(AccountUsage.SpendUnit.init(rawValue:)) ?? .credit) }
+            }
+
             private var isUnlimited: Bool { limit == "unlimited" }
 
             func window(in bucketID: String?, named name: String?, observedAt: Date) -> Relay.RateLimitWindow? {
@@ -131,11 +133,6 @@ nonisolated enum CodexProtocol {
                     let percent = Relay.RateLimitWindow.validPercent.upperBound - Double(remaining)
                     return try? Relay.RateLimitWindow(kind: RateLimitKind(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.date, observedAt: observedAt, bucketName: name)
                 }
-            }
-
-            var unlimitedSpend: AccountUsage.UnlimitedSpend? {
-                let amount = (isUnlimited ? used : nil).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
-                return amount.map { amount in .init(amount: amount, unit: unit.map(AccountUsage.SpendUnit.init(rawValue:)) ?? .credit) }
             }
         }
 
@@ -320,19 +317,11 @@ nonisolated extension Account {
 nonisolated extension AccountUsage.Reported<Int> { fileprivate var date: Date? { value.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) } } }
 
 nonisolated extension RemoteMethod<CodexProtocol.InitializeParams, JSONValue> { static var initialize: Self { "initialize" } }
-
 nonisolated extension RemoteMethod<Never, Never> { static var initialized: Self { "initialized" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.ConfigReadParams, CodexProtocol.EffectiveConfig> { static var configRead: Self { "config/read" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.AccountReadParams, CodexProtocol.AccountRead> { static var accountRead: Self { "account/read" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.RateLimitsReadParams, CodexProtocol.AccountRateLimits> { static var accountRateLimitsRead: Self { "account/rateLimits/read" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.LoginStartParams, CodexProtocol.LoginStarted> { static var accountLoginStart: Self { "account/login/start" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.LoginCompleted, Never> { static var accountLoginCompleted: Self { "account/login/completed" } }
-
 nonisolated extension RemoteMethod<CodexProtocol.LoginCancelParams, JSONValue> { static var accountLoginCancel: Self { "account/login/cancel" } }
-
 nonisolated extension RemoteMethod<Never, JSONValue> { static var accountLogout: Self { "account/logout" } }

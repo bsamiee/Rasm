@@ -11,6 +11,7 @@ import { test } from '#/msbuild-analyzer';
 
 const RELEASE_TEST = { project: 'Application.Tests', target: 'test', configuration: 'release' };
 const PROJECT = join('tests', 'application', `${RELEASE_TEST.project}.csproj`);
+
 const FIXTURE = {
     'Directory.Build.props': `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>${readFileSync(join(workspaceRoot, 'Directory.Build.props'), 'utf-8')
         .split(/(?=<PropertyGroup\b)|(?<=<\/PropertyGroup>)/v)

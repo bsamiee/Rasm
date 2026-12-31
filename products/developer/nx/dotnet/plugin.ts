@@ -11,12 +11,13 @@ import { MSBuild } from '#/msbuild';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
 const SDK_VERSION = { runtime: 'dotnet --version' } as const;
+const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
+
 const COMPILER_CACHE = 'ROSLYN_CACHE_PATH';
 const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT', COMPILER_CACHE]);
-const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
+const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ const Options = Schema.Struct(Struct.Record(['benchmarkPath', 'workloads'], Sche
 
 const literal = (path: string) => escapeGlob(path).replaceAll(',', '[,]');
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

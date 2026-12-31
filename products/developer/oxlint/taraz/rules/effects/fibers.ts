@@ -8,6 +8,7 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v } satisfies Selector;
+
 const FORKS = ['forkChild', 'forkDetach', 'forkScoped'] as const;
 const PROTECTED = { ...Object.fromEntries(FORKS.map((name) => [`Effect.${name}(Effect.uninterruptible($effect))`, `Effect.${name}($effect, { uninterruptible: true })`])), 'Effect.forkIn(Effect.uninterruptible($effect), $scope)': 'Effect.forkIn($effect, $scope, { uninterruptible: true })' };
 

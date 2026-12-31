@@ -13,6 +13,8 @@ mod associated_types {
         const VALUE: Self::Value;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl Meta for super::Narrow {
         type Value = u8;
         const VALUE: Self::Value = 1;
@@ -22,8 +24,6 @@ mod associated_types {
         type Value = u16;
         const VALUE: Self::Value = 1;
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> (u8, u16) { (<super::Narrow as Meta>::VALUE, <super::Wide as Meta>::VALUE) }
 }
@@ -36,6 +36,8 @@ mod generic_types {
         const VALUE: T;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl Meta<u8> for super::Narrow {
         const VALUE: u8 = 1;
     }
@@ -43,8 +45,6 @@ mod generic_types {
     impl Meta<u16> for super::Wide {
         const VALUE: u16 = 1;
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> (u8, u16) { (<super::Narrow as Meta<u8>>::VALUE, <super::Wide as Meta<u16>>::VALUE) }
 }
@@ -59,7 +59,7 @@ mod private_paths {
 
         const LIMIT: u32 = 5;
 
-        // --- [TYPES] -------------------------------------------------------------------
+        // --- [OPERATIONS] --------------------------------------------------------------
 
         impl super::Meta for super::super::Narrow {
             const VALUE: u32 = LIMIT;
@@ -72,7 +72,7 @@ mod private_paths {
 
         const LIMIT: u32 = 5;
 
-        // --- [TYPES] -------------------------------------------------------------------
+        // --- [OPERATIONS] --------------------------------------------------------------
 
         impl super::Meta for super::super::Wide {
             const VALUE: u32 = LIMIT;
@@ -102,6 +102,8 @@ mod self_dependency {
         const NAME: &'static str; //~ duplicate_trait_constant
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl Other for super::Narrow {
         const NAME: &'static str = "shared";
     }
@@ -117,8 +119,6 @@ mod self_dependency {
     impl Here for super::Wide {
         const VALUE: &'static str = <Self as Other>::NAME;
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> [&'static str; 2] { [<super::Narrow as Here>::VALUE, <super::Wide as Here>::VALUE] }
 }
@@ -146,6 +146,12 @@ mod generic_dependency {
     #[derive(Debug)]
     struct Other<T>(PhantomData<T>);
 
+    impl<T: Named> Here for Other<T> {
+        const VALUE: &'static str = T::NAME;
+    }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl Named for u8 {
         const NAME: &'static str = "byte";
     }
@@ -153,12 +159,6 @@ mod generic_dependency {
     impl Named for u16 {
         const NAME: &'static str = "word";
     }
-
-    impl<T: Named> Here for Other<T> {
-        const VALUE: &'static str = T::NAME;
-    }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> [&'static str; 2] { [<Wrapper<u8> as Here>::VALUE, <Other<u16> as Here>::VALUE] }
 }
@@ -191,6 +191,8 @@ mod declaration_references {
     trait Generic<T: Named> {
         const VALUE: &'static str; //~ duplicate_trait_constant
     }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     impl Own for super::Narrow {
         const NAME: &'static str = "narrow";
@@ -234,14 +236,6 @@ mod declaration_references {
         const VALUE: &'static str = <Self as Base<u16>>::NAME;
     }
 
-    impl Named for u8 {
-        const NAME: &'static str = "named-byte";
-    }
-
-    impl Named for u16 {
-        const NAME: &'static str = "named-word";
-    }
-
     impl<T: Named> Generic<T> for super::Narrow {
         const VALUE: &'static str = T::NAME;
     }
@@ -250,7 +244,13 @@ mod declaration_references {
         const VALUE: &'static str = T::NAME;
     }
 
-    // --- [OPERATIONS] ------------------------------------------------------------------
+    impl Named for u8 {
+        const NAME: &'static str = "named-byte";
+    }
+
+    impl Named for u16 {
+        const NAME: &'static str = "named-word";
+    }
 
     pub(super) fn values() -> [&'static str; 8] {
         [
@@ -289,6 +289,8 @@ mod lifetime_relationships {
     trait Shortened<'a>: StaticSource {
         const VALUE: &'a str; //~ duplicate_trait_constant
     }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     impl<'a> Source<'a> for super::Narrow {
         const NAME: &'a str = "narrow";
@@ -329,8 +331,6 @@ mod lifetime_relationships {
     impl<'a> Shortened<'a> for super::Wide {
         const VALUE: &'a str = <Self as StaticSource>::NAME;
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> [&'static str; 6] {
         [

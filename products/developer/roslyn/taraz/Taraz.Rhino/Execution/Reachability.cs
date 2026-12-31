@@ -23,17 +23,11 @@ internal enum ExecutionThread {
 
 internal closed record Observation {
     internal sealed record Call(CallGraph.Edge Edge, ExecutionThread Thread, ISymbol? Worker, string? Read, bool RequiresMultipleIterations, bool OnCoreThread) : Observation;
-
     internal sealed record ParameterInvocation(IParameterSymbol Parameter, ExecutionThread Thread, ISymbol? Worker) : Observation;
-
     internal sealed record Constructor(ISymbol Owner, IMethodSymbol Target) : Observation;
-
     internal sealed record Mode(ISymbol Owner, ExecutionThread Thread, ISymbol? Field = null) : Observation;
-
     internal sealed record Document(Location Site, ISymbol? Parameter, ImmutableArray<object> Identity, ImmutableArray<ISymbol> Origins) : Observation;
-
     internal sealed record Record(Location Site, ImmutableArray<object> Identity) : Observation;
-
     internal sealed record ParallelCall(Location Site, Location Name, IMethodSymbol Method) : Observation;
 
     internal sealed record Loop(ISymbol Body, SyntaxReference Syntax) : Observation {
@@ -41,11 +35,8 @@ internal closed record Observation {
     }
 
     internal sealed record TokenUse(ISymbol Source, ISymbol? Parameter, Location Site) : Observation;
-
     internal sealed record AssemblyResolver(IMethodSymbol Owner) : Observation;
-
     internal sealed record Unconditional(Location Site) : Observation;
-
     internal sealed record SdkReference(ISymbol Body, ISymbol Member, Location Site) : Observation;
 }
 
@@ -54,16 +45,14 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     private sealed record Body(bool ChangesThread, bool TestsIterations, ImmutableArray<IOperation> Records);
 
     private readonly ComponentThreading _components = new(host, grasshopper);
-
     private readonly ThreadAccess _threads = new(host, rhino, grasshopper);
-
     private readonly DocumentEdits _documents = new(host, rhino);
-
     private readonly SolutionWork? _solution = grasshopper.Processes.IsEmpty && grasshopper.BatchProcess is null ? null : new(host, rhino, grasshopper);
 
     private readonly ConditionalWeakTable<IOperation, Body> _bodies = new();
 
     private readonly ImmutableArray<ISymbol> _resolvers = host.Members("O:RhinoInside.Resolver.Initialize");
+    private readonly INamedTypeSymbol? _moduleInitializer = host.Type("T:System.Runtime.CompilerServices.ModuleInitializerAttribute");
 
     private readonly ImmutableArray<ISymbol> _resolverEvents = host.Members(
         "E:System.Runtime.Loader.AssemblyLoadContext.Resolving", $"E:{typeof(AppDomain).FullName}.{nameof(AppDomain.AssemblyResolve)}");
@@ -77,8 +66,6 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
 
     private readonly ImmutableArray<ISymbol> _requestedNames = host.Members(
         $"P:{typeof(AssemblyName).FullName}.{nameof(AssemblyName.Name)}", $"P:{typeof(ResolveEventArgs).FullName}.{nameof(ResolveEventArgs.Name)}");
-
-    private readonly INamedTypeSymbol? _moduleInitializer = host.Type("T:System.Runtime.CompilerServices.ModuleInitializerAttribute");
 
     internal override ImmutableArray<OperationKind> Kinds => field.IsDefault ? field = [
         .. CallGraph.s_kinds,
@@ -105,20 +92,6 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         ];
     }
 
-    private IEnumerable<Observation> Calls(IOperation operation, ImmutableArray<CallGraph.Edge> edges, Func<DataFlow> flow, CancellationToken token) {
-        Body body = _bodies.GetValue(ContainingBody(operation), Describe);
-        return [
-            .. _threads.Calls(operation, edges, body.ChangesThread, body.TestsIterations, flow, token),
-            .. _documents.Facts(operation, edges, body.Records, flow),
-        ];
-    }
-
-    private Body Describe(IOperation body) {
-        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(InSameFunction)];
-        return new(steps.Any(step => step is IAwaitOperation || rhino.TestsThread(step)),
-            steps.Any(step => IsOneOf(TargetSymbol(step), grasshopper.Iterations)), [.. steps.Where(step => _documents.IsUndoStart(TargetSymbol(step)))]);
-    }
-
     protected override IEnumerable<Diagnostic> Find(ImmutableArray<Observation> facts, CompilationAnalysisContext end) {
         ImmutableArray<Observation.Call> calls = [.. facts.OfType<Observation.Call>()];
         CallGraph graph = new(host, calls.Select(static call => call.Edge));
@@ -143,6 +116,20 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         => TraverseBreadthFirst(roots.Select(CallGraph.Node), body => graph.EdgesFrom(body, stops).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default);
 
     internal static string? Source(Location site, CancellationToken token) => site.SourceTree?.GetText(token).ToString(site.SourceSpan);
+
+    private IEnumerable<Observation> Calls(IOperation operation, ImmutableArray<CallGraph.Edge> edges, Func<DataFlow> flow, CancellationToken token) {
+        Body body = _bodies.GetValue(ContainingBody(operation), Describe);
+        return [
+            .. _threads.Calls(operation, edges, body.ChangesThread, body.TestsIterations, flow, token),
+            .. _documents.Facts(operation, edges, body.Records, flow),
+        ];
+    }
+
+    private Body Describe(IOperation body) {
+        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(InSameFunction)];
+        return new(steps.Any(step => step is IAwaitOperation || rhino.TestsThread(step)),
+            steps.Any(step => IsOneOf(TargetSymbol(step), grasshopper.Iterations)), [.. steps.Where(step => _documents.IsUndoStart(TargetSymbol(step)))]);
+    }
 
     private IEnumerable<Diagnostic> Scripts(CallGraph graph, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands) {
         bool IsPosted(ISymbol member) => IsOneOf(member, rhino.AsynchronousDispatchers);

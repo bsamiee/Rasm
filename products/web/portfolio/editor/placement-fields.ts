@@ -11,7 +11,6 @@ import { Placement } from '#/model/placement';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const roles = { drawing: 'Drawing (full sheet)', photograph: 'Photograph' } as const satisfies Record.ReadonlyRecord<Extract<typeof Placement.Type, { readonly kind: 'image' }>['role'], string>;
-
 const framings = { contain: { mode: 'contain' }, cover: { mode: 'cover', x: 50, y: 50 } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

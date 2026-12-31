@@ -26,16 +26,12 @@ use tokio::process::Command;
 use tokio::{task, time};
 use url::Url;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, derive_more::Display)]
-#[display(rename_all = "lowercase")]
-enum Language {
-    Javascript,
-    Python,
-    Dotnet,
-    Native(Native),
-}
+const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
+const WAIT: Duration = Duration::from_mins(1);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, derive_more::Display)]
 #[display(rename_all = "lowercase")]
@@ -44,6 +40,15 @@ enum Native {
     Rust,
     #[cfg(target_os = "macos")]
     Swift,
+}
+
+#[derive(Debug, Clone, Copy, derive_more::Display)]
+#[display(rename_all = "lowercase")]
+enum Language {
+    Javascript,
+    Python,
+    Dotnet,
+    Native(Native),
 }
 
 impl Language {
@@ -116,6 +121,17 @@ async fn ran(command: &mut Command) -> Result<Vec<u8>, TestError> {
     Ok(output.stdout)
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+struct Fixture<'run> {
+    peer: &'run Peer<RoleClient>,
+    language: Language,
+    expression: &'run str,
+    folder: &'run Path,
+    program: &'run Path,
+    location: String,
+}
+
 impl Fixture<'_> {
     #[track_caller]
     async fn call(&self, tool: &'static str, arguments: JsonObject) -> Result<Answer, TestError> {
@@ -138,20 +154,6 @@ impl Fixture<'_> {
         assert_eq!(evaluated.values("result").next(), Some(expected), "{} at {}:\n{evaluated}", self.expression, self.location);
         Ok(())
     }
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const WAIT: Duration = Duration::from_mins(1);
-const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
-
-struct Fixture<'run> {
-    peer: &'run Peer<RoleClient>,
-    language: Language,
-    expression: &'run str,
-    folder: &'run Path,
-    program: &'run Path,
-    location: String,
 }
 
 fn drained(folder: &Path, language: Language) -> Result<(), TestError> {

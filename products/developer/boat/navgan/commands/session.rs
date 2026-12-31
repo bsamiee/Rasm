@@ -80,12 +80,6 @@ impl<'context> Connection<'context> {
         sync::MirrorRequest { project: &self.pool.project, snapshot, held: &self.taken.member.sync }
     }
 
-    fn lease<'state>(&self, state: &'state mut ProjectState, ports: Option<&[u16]>) -> Result<&'state mut Lease, PoolError> {
-        let member = state.find_mut(&self.taken.target.alias).ok_or(PoolError::NoLease)?;
-        ports.map(|ports| lease::check_ports(member, ports)).transpose()?;
-        member.leases.iter_mut().find(|held| self.lease.same_holder(held)).ok_or(PoolError::NoLease)
-    }
-
     pub(super) fn change_lease(&self, change: impl FnOnce(&mut Lease)) -> Result<(), PoolError> { self.pool.store.try_update(|state| self.lease(state, None).map(change)) }
 
     pub(super) fn serve(&self, service: Service) -> Result<(), PoolError> {
@@ -123,6 +117,12 @@ impl<'context> Connection<'context> {
             false
         });
         due.then(|| supply::request(&pool.store, &pool.project));
+    }
+
+    fn lease<'state>(&self, state: &'state mut ProjectState, ports: Option<&[u16]>) -> Result<&'state mut Lease, PoolError> {
+        let member = state.find_mut(&self.taken.target.alias).ok_or(PoolError::NoLease)?;
+        ports.map(|ports| lease::check_ports(member, ports)).transpose()?;
+        member.leases.iter_mut().find(|held| self.lease.same_holder(held)).ok_or(PoolError::NoLease)
     }
 }
 

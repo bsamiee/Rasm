@@ -16,9 +16,11 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         typeof(ImmutableArray<>.Builder), typeof(ImmutableList<>.Builder), typeof(ImmutableHashSet<>.Builder),
         typeof(ImmutableSortedSet<>.Builder), typeof(ImmutableDictionary<,>.Builder), typeof(ImmutableSortedDictionary<,>.Builder),
     ];
+
     private static readonly ImmutableArray<string> s_runtimeCollections = [
         "T:System.Collections.Generic.PriorityQueue`2", "T:System.Collections.Generic.OrderedDictionary`2", "T:System.Collections.Generic.CollectionExtensions",
     ];
+
     private static readonly ImmutableArray<string> s_mutatorNames = [
         nameof(List<>.Add), nameof(List<>.AddRange), nameof(List<>.Clear), nameof(List<>.Insert), nameof(List<>.InsertRange), nameof(List<>.Remove), nameof(List<>.RemoveAll),
         nameof(List<>.RemoveAt), nameof(List<>.RemoveRange), nameof(List<>.Reverse), nameof(List<>.Sort), nameof(LinkedList<>.AddAfter), nameof(LinkedList<>.AddBefore),
@@ -27,12 +29,12 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         nameof(Queue<>.Enqueue), nameof(Stack<>.Pop), nameof(Stack<>.Push), nameof(ImmutableList<>.Builder.Replace),
         "DequeueEnqueue", "EnqueueDequeue", "EnqueueRange", "SetAt", "SetValueAtIndex", "TryAdd", "TryDequeue", "TryPop",
     ];
-    private static readonly ImmutableArray<string> s_cellWriteVerbs = ["Swap", "Commute", "Dequeue", "FindOr"];
-    private readonly ConcurrentDictionary<ISymbol, bool> _isMutator = new(SymbolEqualityComparer.Default);
 
+    private static readonly ImmutableArray<string> s_cellWriteVerbs = ["Swap", "Commute", "Dequeue", "FindOr"];
+
+    private readonly ConcurrentDictionary<ISymbol, bool> _isMutator = new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol? _ref = host.Type("T:LanguageExt.Ref`1");
     private readonly ImmutableArray<ISymbol> _refValue = host.Members("P:LanguageExt.Ref`1.Value");
-
     private readonly INamedTypeSymbol? _dictionary = host.Type(typeof(IDictionary<,>));
 
     private readonly ImmutableHashSet<ISymbol> _insertions = [
@@ -49,6 +51,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.InterlockedInitialize)}",
             $"O:{typeof(LazyInitializer).FullName}.{nameof(LazyInitializer.EnsureInitialized)}"),
     ];
+
     private readonly ImmutableHashSet<ISymbol> _updates = [
         with(SymbolEqualityComparer.Default),
         .. from map in package.AtomMaps
@@ -60,8 +63,10 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.AddOrUpdate)}",
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.Update)}"),
     ];
+
     private readonly INamedTypeSymbol? _lazy = host.Type(typeof(Lazy<>));
     private readonly INamedTypeSymbol? _mode = host.Type(typeof(LazyThreadSafetyMode));
+
     private readonly IFieldSymbol? _publication
         = host.Members($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}").OfType<IFieldSymbol>().FirstOrDefault();
 
@@ -84,8 +89,6 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
 
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _isMutable = new(SymbolEqualityComparer.Default);
 
-    internal static Mutations For(CompilationStart host) => host.Table(static start => new Mutations(start, LanguageExtSymbols.For(start)));
-
     internal ImmutableHashSet<ISymbol> CellWrites { get; } = [
         with(SymbolEqualityComparer.Default),
         .. from owner in package.Atoms
@@ -97,6 +100,8 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         .. package.Prelude is null ? [] : host.Members(
             "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
     ];
+
+    internal static Mutations For(CompilationStart host) => host.Table(static start => new Mutations(start, LanguageExtSymbols.For(start)));
 
     private ImmutableHashSet<ISymbol> CellReads
         => field ??= [
@@ -124,6 +129,8 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             }),
     ];
 
+    // --- [COLLECTIONS]
+
     internal bool IsMutator(ISymbol member)
         => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
             .Any(contract => CellWrites.Contains(contract) || Mutators.Contains(contract)));
@@ -132,15 +139,9 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         => BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => type is { TypeKind: TypeKind.Class, IsStatic: false } && IsOneOf(type, Collections)
             && (!keyed || type.AllInterfaces.Any(contract => IsSame(contract, _dictionary))));
 
-    // --- [COLLECTIONS]
-
     internal bool IsReorder(ISymbol member) => IsOneOf(member, _reorders);
-
     internal bool IsConcurrent(ITypeSymbol? type) => BaseTypesAndSelf(type).Any(owner => IsOneOf(owner, _concurrent));
-
     internal bool IsCollection(ITypeSymbol type) => IsPersistent(type) || IsMutable(type);
-
-    private bool IsPersistent(ITypeSymbol type) => IsOneOf(type, _persistent) || type.AllInterfaces.Any(contract => IsOneOf(contract, _persistent));
 
     internal bool IsMutable(ITypeSymbol? type)
         => type switch {
@@ -164,6 +165,8 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             _ => null,
         };
 
+    private bool IsPersistent(ITypeSymbol type) => IsOneOf(type, _persistent) || type.AllInterfaces.Any(contract => IsOneOf(contract, _persistent));
+
     // --- [CELLS]
 
     internal IOperation? CellRead(IOperation operation)
@@ -175,6 +178,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         };
 
     internal IOperation? CellWritten(IInvocationOperation call) => CellWrites.Contains(OriginalDeclaration(call.TargetMethod)) ? Receiver(call) : null;
+    internal IOperation? CellTransitioned(IInvocationOperation call) => TakesDelegate(call.TargetMethod) ? CellWritten(call) : null;
 
     internal bool IsTransactionalWrite(IOperation operation)
         => operation switch {
@@ -184,13 +188,12 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             _ => false,
         };
 
-    internal IOperation? CellTransitioned(IInvocationOperation call) => TakesDelegate(call.TargetMethod) ? CellWritten(call) : null;
-
     // --- [RETRIES]
 
     internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
-
     internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsSame(type, _lazy);
+
+    internal static bool TakesDelegate(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
 
     internal IEnumerable<IArgumentOperation> RetriedArguments(IOperation operation)
         => operation switch {
@@ -212,6 +215,4 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             { Parameters: [{ RefKind: RefKind.Ref, Type: var value }, ..] } => value,
             _ => null,
         };
-
-    internal static bool TakesDelegate(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
 }

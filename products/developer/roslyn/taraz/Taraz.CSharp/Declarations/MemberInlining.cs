@@ -366,7 +366,6 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         internal ImmutableArray<MemberRead> this[ISymbol member] => _reads.GetValueOrDefault(member, []);
 
         internal bool IsUnreferenced(ISymbol member) => !_reads.ContainsKey(member);
-
         internal MemberRead? OnlyRead(ISymbol member) => this[member] is [var read] ? read : null;
 
         internal bool IsCyclic(ISymbol member)

@@ -1,7 +1,8 @@
 language: swift
 severity: error
 utils:
-    through: { pattern: self.$NAME = $NAME, inside: { stopBy: end, kind: class_body, has: { kind: property_declaration, all: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { kind: computed_property } }] } } }
+    assigned: { kind: property_declaration, not: { any: [{ has: { field: value, pattern: $_ } }, { has: { kind: computed_property } }, { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }] } }
+    attributed: { has: { kind: modifiers, has: { kind: attribute } } }
     copy:
         any:
             - pattern: self.$NAME = $NAME
@@ -9,9 +10,8 @@ utils:
               all:
                   - has: { field: target, has: { kind: tuple_expression, not: { has: { pattern: $_, not: { pattern: self.$_ } } } } }
                   - has: { field: result, kind: tuple_expression, not: { has: { pattern: $_, not: { kind: simple_identifier } } } }
-    assigned: { kind: property_declaration, not: { any: [{ has: { field: value, pattern: $_ } }, { has: { kind: computed_property } }, { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }] } }
     hidden: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(private|fileprivate)\b' } } }
-    attributed: { has: { kind: modifiers, has: { kind: attribute } } }
+    through: { pattern: self.$NAME = $NAME, inside: { stopBy: end, kind: class_body, has: { kind: property_declaration, all: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { kind: computed_property } }] } } }
     wrapped: { kind: property_declaration, has: { kind: modifiers, has: { kind: attribute, not: { regex: '^@Init\b' } } } }
 rule:
     kind: init_declaration

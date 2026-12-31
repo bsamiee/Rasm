@@ -11,7 +11,7 @@ import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LibraryPicker = (h: Localized<typeof EditorMessage.Type>, assets: typeof Asset.Library.Service, picker: typeof EditorState.EntriesPage.cases.Picker.Type) => {
     const { entryId, assetId, order } = picker;

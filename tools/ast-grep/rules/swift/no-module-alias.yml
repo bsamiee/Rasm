@@ -3,8 +3,8 @@ language: swift
 severity: error
 files: ['**/Package.swift', '**/Package@swift-*.swift']
 utils:
-    nil-value: { any: [{ kind: nil_literal }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, kind: nil_literal } }] }
     empty-dictionary: { kind: dictionary_literal, not: { has: { field: key, pattern: $_ } } }
+    nil-value: { any: [{ kind: nil_literal }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, kind: nil_literal } }] }
 rule:
     any:
         - kind: value_argument

@@ -27,7 +27,6 @@ internal static class BondDrawing {
     private static LineWidth Pen { get; } = LineGroup.Group035.Width(LineWeight.Narrow);
 
     private static readonly UnitsNet.Length s_slack = UnitsNet.Length.FromMillimeters(0.2m);
-
     private static readonly WallGeometry s_lines = new("Joints", "joints-of") { Style = [Step.Set(static (Layer held) => held.PlotWeight, PlotWeight.Of(Pen).ToHost())] };
 
     internal static Group<StudioState> Rows { get; } = new(
@@ -51,8 +50,6 @@ internal static class BondDrawing {
             Help = "One repeat of the bond at true size, in the model and in every detail. Rhino’s Hatch command uses it next.",
         }) { Name = "Drawing", Shown = static state => state.Finish.IsSome };
 
-    // --- [JOINTS]
-
     private static IO<Unit> Joints(StudioState state, MaterialFinish finish, MaterialTarget target) {
         (RhinoDoc doc, DrawingScale scale, JointLines joints) = (state.Document, state.Bench.Delivery.Drawn, state.Bench.Delivery.Joints);
         return (from reached in target.Reached(doc).Map(static rows => rows.Filter(static row => row.Placed.Shows()).Strict())
@@ -74,8 +71,6 @@ internal static class BondDrawing {
                     + LaidSurface.Told(run.Left, "nothing says how the bond runs over it"))
                 select unit).Bracket();
     }
-
-    // --- [HATCH]
 
     private static IO<Unit> Pattern(StudioState state, MaterialFinish finish) {
         return from laid in MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)), State = state.Bench.Delivery.Units }).OffMainThread

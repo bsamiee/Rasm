@@ -54,9 +54,7 @@ struct Watch<'run> {
 
 impl Sink for Watch<'_> {
     fn stdout(&mut self, bytes: &[u8]) { self.stream.stdout(bytes); }
-
     fn stderr(&mut self, bytes: &[u8]) { self.stream.stderr(bytes); }
-
     fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stream.note(message); }
 
     fn event(&mut self, event: Event) {

@@ -44,18 +44,18 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     public const float End = 34f;
     public const float EndGap = 2f;
 
-    public float Available => float.Max(1f, Width - 2f * (Side + Inset));
-
-    public SKSize Levels(SolvedTheme theme, ScopeKind scope)
-        => new(float.Clamp(Available - 4f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
-            scope.IsHistogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
-
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Active.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
             not { Width: > 0f and < float.PositiveInfinity, Height: >= 330f and < float.PositiveInfinity } => None,
             ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 46f, 40f, 112f, 20f, 10f, 8f)),
             var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 64f, 58f, 168f, 36f, 70f, 14f)),
         };
+
+    public float Available => float.Max(1f, Width - 2f * (Side + Inset));
+
+    public SKSize Levels(SolvedTheme theme, ScopeKind scope)
+        => new(float.Clamp(Available - 4f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
+            scope.IsHistogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
 
     public StyleLength Margin(SolvedTheme theme) => new(float.Max(0f, Bottom - theme.Points(Gap.Float)));
 
@@ -105,15 +105,18 @@ internal static class Filmstrip {
     private static readonly StyleRole s_surface = new();
     private static readonly StyleRole s_end = new();
     private static readonly StyleRole s_selection = new();
+
     private static readonly ImageFit s_height = new(static (frame, image) => {
         float width = frame.Height * image.Width / float.Max(1f, image.Height);
         return new SKRect(frame.MidX - width / 2f, frame.Top, frame.MidX + width / 2f, frame.Bottom);
     });
+
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
         Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) }),
     };
+
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
                 Lengths = [
@@ -258,6 +261,11 @@ internal static class Filmstrip {
 
     // --- [COLLECTIONS]
 
+    internal static Option<UnitRect> StrengthCrop(Workspace workspace, StripLayout layout, Effect effect)
+        => from frame in workspace.Picture.Frame
+           from size in layout.Rendered(workspace)
+           select RenderPicture.PatchArea(frame.Extent, effect.Kind.Fine, EffectRows.Spot(workspace, effect), size, share: 0.62f);
+
     private static CollectionView<TestBand> Looks(Workspace workspace, StripLayout layout, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
         return Shelf(workspace, nameof(StripSource.Looks), TestStrip.LooksFor(workspace, workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target), workspace.Looks.Stacks, culture).Strict(), hover,
@@ -387,9 +395,4 @@ internal static class Filmstrip {
     }
 
     private static IO<Unit> Preview(Workspace workspace, Option<PicturePreview> preview) => Workspace.Write(workspace.Document, view => view with { Preview = preview });
-
-    internal static Option<UnitRect> StrengthCrop(Workspace workspace, StripLayout layout, Effect effect)
-        => from frame in workspace.Picture.Frame
-           from size in layout.Rendered(workspace)
-           select RenderPicture.PatchArea(frame.Extent, effect.Kind.Fine, EffectRows.Spot(workspace, effect), size, share: 0.62f);
 }

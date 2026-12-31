@@ -30,13 +30,16 @@ namespace Darkroom.Output.Delivery;
 
 internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) where T : PlannedFile {
     internal Seq<T> Written { get; } = files.Filter(static file => file.Receipt.IsSome).Strict();
+    internal bool Writing { get; } = files.Exists(file => delivery.Writing == Some(file.Destination));
+    private Seq<string> Lacking { get; } = toSeq(files.Bind(file => delivery.Lacking.Find(file.Destination).IfNone([])).Distinct()).Strict();
+
     internal Option<(FilePath Path, Error Error)> Failure { get; } = files.Choose(file =>
         delivery.Refused.Find(file.Destination).Map(error => (file.Destination, error))).Head;
-    private Seq<string> Lacking { get; } = toSeq(files.Bind(file => delivery.Lacking.Find(file.Destination).IfNone([])).Distinct()).Strict();
-    internal bool Writing { get; } = files.Exists(file => delivery.Writing == Some(file.Destination));
+
     internal bool Finished => !files.IsEmpty && Written.Count == files.Count;
     internal int Count => files.Count;
     internal string CountReading => Wording.Write(LocalText.Culture, "Files.Progress", ("done", Written.Count), ("total", Count));
+    internal DeliverySize Size => DeliverySize.Of(files);
 
     internal Option<string> Reading => (Writing, Finished, Written.Count) switch {
         (true, _, _) => Wording.Write(LocalText.Culture, "Files.Active"),
@@ -57,8 +60,6 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
                     ? FileViewer.Open(file.Destination) : OutputProof.Open(workspace, plan, file))).ToSeq()
             + Conversions.Present<Command<TItem>>(!Written.IsEmpty, Row.Run<TItem>(Wording.Write(LocalText.Culture, "Files.ShowInFinder"),
                 _ => FileViewer.Reveal(Written.Map(static file => file.Destination)))).ToSeq();
-
-    internal DeliverySize Size => DeliverySize.Of(files);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,12 +74,7 @@ internal static class FileRows {
 
     public static Seq<Group<Workspace>> Groups => [new(OpenFile, Export, Marked)];
 
-    private static Heading Heading(Workspace workspace, string waiting)
-        => new(Wording.Write(LocalText.Culture, "Files.Title")) {
-            Summary = workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
-                ("count", plan.Files.Count), ("size", SizeText(plan.Size)))).IfNone(waiting),
-            Actions = workspace.Delivery.Plan.Map<View>(plan => PanelLayout.Note(Wording.Write(LocalText.Culture, "Files.Free", ("size", Bytes(plan.FreeBytes))))).ToSeq(),
-        };
+    // --- [ROWS]
 
     internal static View Body(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form) {
         OutputCapture files = workspace.Delivery.Active.Bind(_ => workspace.Delivery.Plan).Map(static plan => plan.Capture).IfNone(workspace.Queue.Output);
@@ -151,6 +147,25 @@ internal static class FileRows {
             [button, OpenFile.Button(form.State), Export.Button(form.State)]);
     }
 
+    internal static string LookName(Workspace workspace)
+        => workspace.Now.LookName(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack).IfNone(static () => Wording.Write(LocalText.Culture, "Files.Lut.Default"));
+
+    internal static string Bytes(long bytes) => Wording.FormatBytes(bytes, LocalText.Culture);
+
+    internal static string SizeText(DeliverySize size)
+        => string.Join(" · ", [
+            .. Conversions.Present(size.WrittenCount > 0,
+                string.Join(" ", Wording.Write(LocalText.Culture, "Files.Written"), Bytes(size.WrittenBytes))).ToSeq(),
+            .. Conversions.Present(size.WrittenCount < size.Count, Wording.Write(LocalText.Culture, "Files.Estimated", ("size", Bytes(size.RemainingBytes)))).ToSeq(),
+        ]);
+
+    private static Heading Heading(Workspace workspace, string waiting)
+        => new(Wording.Write(LocalText.Culture, "Files.Title")) {
+            Summary = workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
+                ("count", plan.Files.Count), ("size", SizeText(plan.Size)))).IfNone(waiting),
+            Actions = workspace.Delivery.Plan.Map<View>(plan => PanelLayout.Note(Wording.Write(LocalText.Culture, "Files.Free", ("size", Bytes(plan.FreeBytes))))).ToSeq(),
+        };
+
     private static View Format(Workspace workspace, OutputTarget target, int index, bool busy, QuantityFormat format) {
         string Word(string key) => Wording.Write(format.Culture, key);
         IO<Unit> Update(string label, Func<OutputTarget, Fin<OutputTarget>> change) => UpdateTarget(workspace, label, target, held => change(held).Map(Some));
@@ -177,6 +192,10 @@ internal static class FileRows {
         }.Stretched(PhysicalAxis.Horizontal);
     }
 
+    private static string Shown(DirectoryInfo folder) => Path.Join(folder.Parent?.Name, folder.Name);
+
+    // --- [EDITS]
+
     internal static IO<Unit> UpdateTarget(Workspace workspace, string label, OutputTarget target, Func<OutputTarget, Fin<Option<OutputTarget>>> change)
         => Change(workspace, label, capture =>
             from current in capture.Targets.Find(live => live == target).ToFin(Fault.Of(FinishingReason.Missing, target))
@@ -186,27 +205,6 @@ internal static class FileRows {
                 ? changed.Map(next => next with { Recipe = current.Recipe }).ToSeq() : Seq(live)).Strict()
             });
 
-    private static IO<Unit> Change(Workspace workspace, string label, Func<OutputCapture, Fin<OutputCapture>> write)
-        => ViewList.Of(workspace.Document).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, label),
-            queue => write(queue.Output).Map(output => queue with { Output = output })));
-
-    private static Command<Workspace>.Choose<OutputTarget> AddFormat { get; } = Row.Choose<Workspace, OutputTarget>(
-        Wording.Write(LocalText.Culture, "Files.AddFormat"), static _ => OutputTarget.Offered,
-        static (workspace, format) => workspace with { Queue = workspace.Queue with { Output = workspace.Queue.Output.Added(format) } }) with {
-        Shown = static workspace => workspace.Delivery.Active.IsNone,
-        Face = static (_, target) => new Item<OutputTarget>(target.Title(LocalText.Culture)),
-    };
-
-    private static IO<Unit> Browse(Workspace workspace)
-        => StockDialog.Folder(Wording.Write(LocalText.Culture, "Files.Folder"), workspace.Document,
-                workspace.Delivery.Folder || Optional(workspace.Queue.Output.Folder as OutputFolder.Absolute).Map(static absolute => absolute.Folder))
-            .Bind(path => Change(workspace, "Files.Folder", capture => OutputFolder.Validated(path.To()).Map(next => capture with { Folder = next })));
-
-    private static string Shown(DirectoryInfo folder) => Path.Join(folder.Parent?.Name, folder.Name);
-
-    private static bool IsFolderFailure(Error failure) => failure.HasException<IOException>() || failure.HasException<UnauthorizedAccessException>()
-        || failure.Only(RhinoReason.Taken, RhinoReason.Unwritable) || StorageReason.AccessDenied.IsCauseOf(failure) || StorageReason.Taken.IsCauseOf(failure);
-
     internal static Option<Command<T>> Recovery<T>(Workspace workspace, Error failure) where T : notnull
         => (workspace.Delivery.Active.IsSome, IsFolderFailure(failure), failure.IsType<Fault<FinishingReason>>()) switch {
             (true, _, _) => None,
@@ -215,8 +213,19 @@ internal static class FileRows {
             _ => None,
         };
 
-    internal static string LookName(Workspace workspace)
-        => workspace.Now.LookName(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack).IfNone(static () => Wording.Write(LocalText.Culture, "Files.Lut.Default"));
+    private static IO<Unit> Change(Workspace workspace, string label, Func<OutputCapture, Fin<OutputCapture>> write)
+        => ViewList.Of(workspace.Document).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, label),
+            queue => write(queue.Output).Map(output => queue with { Output = output })));
+
+    private static IO<Unit> Browse(Workspace workspace)
+        => StockDialog.Folder(Wording.Write(LocalText.Culture, "Files.Folder"), workspace.Document,
+                workspace.Delivery.Folder || Optional(workspace.Queue.Output.Folder as OutputFolder.Absolute).Map(static absolute => absolute.Folder))
+            .Bind(path => Change(workspace, "Files.Folder", capture => OutputFolder.Validated(path.To()).Map(next => capture with { Folder = next })));
+
+    private static bool IsFolderFailure(Error failure) => failure.HasException<IOException>() || failure.HasException<UnauthorizedAccessException>()
+        || failure.Only(RhinoReason.Taken, RhinoReason.Unwritable) || StorageReason.AccessDenied.IsCauseOf(failure) || StorageReason.Taken.IsCauseOf(failure);
+
+    // --- [COMMANDS]
 
     public static Command<Workspace> Deliver { get; } = Row.Run<Workspace>(nameof(Deliver), static workspace =>
         workspace.Delivery.Plan.Filter(plan => workspace.Delivery.Active.IsNone && !plan.Files.IsEmpty && !workspace.Delivery.AllWritten(plan))
@@ -237,18 +246,16 @@ internal static class FileRows {
             OutputExport.Lut.Default, Group.Derived<OutputExport>()) { Accept = Some(Wording.Write(LocalText.Culture, "Files.Export")) },
             export => export.Run(workspace.Document)));
 
+    private static Command<Workspace>.Choose<OutputTarget> AddFormat { get; } = Row.Choose<Workspace, OutputTarget>(
+        Wording.Write(LocalText.Culture, "Files.AddFormat"), static _ => OutputTarget.Offered,
+        static (workspace, format) => workspace with { Queue = workspace.Queue with { Output = workspace.Queue.Output.Added(format) } }) with {
+        Shown = static workspace => workspace.Delivery.Active.IsNone,
+        Face = static (_, target) => new Item<OutputTarget>(target.Title(LocalText.Culture)),
+    };
+
     private static Command<Workspace> OpenFile { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Files.OpenFile"), static workspace =>
         StockDialog.File(Wording.Write(LocalText.Culture, "Files.OpenFile"), new FileRules(FileChoice.Open), workspace.Document)
             .Bind(path => FinishingPanel.Page(workspace, PanelInterface.Files) >> OutputProof.Open(workspace, path)));
-
-    internal static string Bytes(long bytes) => Wording.FormatBytes(bytes, LocalText.Culture);
-
-    internal static string SizeText(DeliverySize size)
-        => string.Join(" · ", [
-            .. Conversions.Present(size.WrittenCount > 0,
-                string.Join(" ", Wording.Write(LocalText.Culture, "Files.Written"), Bytes(size.WrittenBytes))).ToSeq(),
-            .. Conversions.Present(size.WrittenCount < size.Count, Wording.Write(LocalText.Culture, "Files.Estimated", ("size", Bytes(size.RemainingBytes)))).ToSeq(),
-        ]);
 }
 
 internal static class CompanionRows {

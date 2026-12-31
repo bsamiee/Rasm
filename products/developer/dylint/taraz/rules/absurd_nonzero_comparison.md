@@ -4,7 +4,7 @@ Reports comparisons of a `NonZero` value with `0` or `1` that the type decides.
 
 ## [01]-[REASON]
 
-`NonZero` holds no zero, so its comparison with `0` or `1` has one result the type decides.
+`NonZero` holds no zero. Comparisons with `0` or `1` have one result the type decides.
 
 ## [02]-[REWRITE]
 

@@ -21,6 +21,8 @@ const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio ed
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [ROUTES]
+
 it('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, app, problems }) => {
     problems.expect(/^GET .*\.js csp$/v);
     problems.expect(/^GET .*\/works\/harbour 404$/v);
@@ -145,6 +147,8 @@ it('leads from an unknown address to the work without loading the site again', a
     expect(await page.evaluate(() => 'kept' in globalThis)).toBe(true);
 });
 
+// --- [SKIP_LINK]
+
 it('moves focus past the header by the skip link', ENGINES, async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
@@ -170,6 +174,8 @@ it('moves focus past the header by the skip link pressed before the page has sta
 
     await expect(page.getByRole('main')).toBeFocused();
 });
+
+// --- [RESILIENCE]
 
 it('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
     await page.addInitScript(() => {
@@ -218,6 +224,8 @@ it('says which entry failed in its own place, keeps the others, and still leads 
     await index(page).getByRole('link', { name: 'Timber Joints' }).click();
     await expect(page.getByRole('heading', { name: 'Timber Joints' })).toBeFocused();
 });
+
+// --- [LAYERS]
 
 it('closes the editor on Back, and takes it out of the address when it closes', async ({ owner }) => {
     await owner.goto('/');

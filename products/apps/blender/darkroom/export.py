@@ -63,11 +63,6 @@ def _still(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     Button(OperatorCall(exports.still, values), icon="FILE_IMAGE").draw(layout, context, addon)
 
 
-@lru_cache(maxsize=16)
-def _layer_names(path: Path, _modified: int, /) -> Outcome[tuple[str, ...]]:
-    return Document.layer_names(path)
-
-
 def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable["str | tuple[str, rna_enums.IconItems]"]:
     """Lists the Photoshop layers of the TIFF an Image Editor shows, top layer first."""
     match context.space_data:
@@ -82,6 +77,11 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable["str | t
         return ((f"{len(names)} layers in {path.name}", "RENDERLAYERS"), *reversed(names)) if names else ()
 
     return _layer_names(path, path.stat().st_mtime_ns).map(listed).default_with(lambda faults: tuple((fault.message, "ERROR") for fault in faults))
+
+
+@lru_cache(maxsize=16)
+def _layer_names(path: Path, _modified: int, /) -> Outcome[tuple[str, ...]]:
+    return Document.layer_names(path)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

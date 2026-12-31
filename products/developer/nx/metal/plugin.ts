@@ -18,7 +18,7 @@ const Options = Schema.Struct({
     textures: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

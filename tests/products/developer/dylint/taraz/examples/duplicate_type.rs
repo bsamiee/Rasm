@@ -364,11 +364,11 @@ mod mapped_fields {
         fn mode(&self) -> bool { self.start < self.end }
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl Mode for core::ops::Range<u32> {
         fn mode(&self) -> bool { self.start > self.end }
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     const fn reordered(source: Source) -> Reordered {
         match source {

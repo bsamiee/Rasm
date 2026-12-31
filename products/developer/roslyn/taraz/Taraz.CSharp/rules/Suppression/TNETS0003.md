@@ -1,8 +1,8 @@
 # [TNETS0003]
 
-Suppresses CA1033 on a static abstract interface member implemented explicitly.
+Suppresses `CA1033` on a static abstract interface member implemented explicitly.
 
-Methods, properties and events can implement static abstract interface members explicitly. The rule considers every explicit contract on the member.
+Methods, properties and events can implement static abstract interface members explicitly. Analysis considers every explicit contract on the member.
 
 ## [01]-[SUPPRESSES]
 

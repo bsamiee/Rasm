@@ -76,6 +76,18 @@ public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTri
         """);
 
     [Fact]
+    public Task DeletesARoundTripInATopLevelStatement()
+        => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
+            OutputKind = OutputKind.ConsoleApplication,
+            TestCode = """
+            LanguageExt.ValidationExtensions.{|TNET0803:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
+            """,
+            FixedCode = """
+            LanguageExt.Fin.Succ(1);
+            """,
+        }.RunAsync(TestContext.Current.CancellationToken);
+
+    [Fact]
     public Task KeepsAValidationNotFromFinAndUserDefinedConversions()
         => VerifyAnalyzerAsync(
             """
@@ -112,16 +124,4 @@ public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTri
                 Validation.Success<Error, int>(apply(0, 0));
         }
         """);
-
-    [Fact]
-    public Task DeletesARoundTripInATopLevelStatement()
-        => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
-            OutputKind = OutputKind.ConsoleApplication,
-            TestCode = """
-            LanguageExt.ValidationExtensions.{|TNET0803:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
-            """,
-            FixedCode = """
-            LanguageExt.Fin.Succ(1);
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
 }

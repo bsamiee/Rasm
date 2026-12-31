@@ -16,6 +16,7 @@ type Site = Pick<Problem, 'node'> & ProblemLocation & { readonly fix?: Problem['
 type Finding = Site & Pick<Problem, 'message' | 'messageArgs'>;
 
 type Fields = Record.ReadonlyRecord<string, Schema.Decoder<unknown>>;
+
 type Rule<M extends RuleMessages, P extends Schema.Decoder<unknown>, F extends Fields = Record<never, never>> = {
     readonly fixable?: true;
     readonly messages: M;

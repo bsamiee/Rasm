@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- [VALUES] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 job=$1
 unit=${2:-}
@@ -10,9 +10,6 @@ cd -- "${job}"
 lower=(bash graphics/emulation/lower.sh)
 flags=(-I. -O2)
 [[ ${HOSTTYPE} != x86_64 ]] || flags+=(-march=x86-64-v3)
-
-# --- [ENTRY_POINTS] ---------------------------------------------------------------------
-
 case ${unit} in
     *.metal)
         "${lower[@]}" "${unit}.ii" "${unit}" -I.

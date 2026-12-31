@@ -24,8 +24,8 @@ struct Tool {
 }
 ```
 
-- Shape predicates such as `Value::is_array` may inspect arbitrary JSON without extracting an untyped field
-- A `serde::Deserializer` implementation can dispatch on its receiver’s JSON variant to select a visitor method. Fixed keys still describe a specific document shape
-- Reads rooted in `schemars::Schema` can inspect a generated schema by key or variant, including `Some(Value::Array(forms))` from `schema.get_mut("oneOf")`
+- Shape predicates such as `Value::is_array` can inspect arbitrary JSON without extracting an untyped field
+- `serde::Deserializer` impls can dispatch on their receiver's JSON variant to select a visitor method. Fixed keys describe a specific document shape
+- `schemars::Schema` reads can inspect generated schemas by key or variant (including `Some(Value::Array(forms))` from `schema.get_mut("oneOf")`)
 - Test targets stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

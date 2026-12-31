@@ -25,6 +25,8 @@ mod store;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PROJECT]
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ProjectState {
@@ -81,18 +83,18 @@ impl ProjectState {
 
     pub(crate) fn claim_mut(&mut self, original: &Member) -> Option<&mut Member> { self.members.iter_mut().find(|held| held.same_claim(original)) }
 
+    pub(crate) fn vacancies(&self, project: &str, count: usize) -> Vec<String> {
+        let prefix = format!("{NAME_PREFIX}{project}-");
+        let used: BTreeSet<_> = self.members.iter().map(|member| member.name.as_str()).collect();
+        (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
+    }
+
     pub(crate) fn drop_own_leases(&mut self) {
         let pid = std::process::id();
         self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid));
     }
 
     pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member { self.members.push_mut(Member { name, role, created_at: now, ..Member::default() }) }
-
-    pub(crate) fn vacancies(&self, project: &str, count: usize) -> Vec<String> {
-        let prefix = format!("{NAME_PREFIX}{project}-");
-        let used: BTreeSet<_> = self.members.iter().map(|member| member.name.as_str()).collect();
-        (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +113,23 @@ pub(crate) struct Request {
     pub(crate) workspace: Option<String>,
     pub(crate) requirements: Requirements,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Refusal {
+    pub(crate) at: u64,
+    pub(crate) message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) requirements: Option<Requirements>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Refresh {
+    Running { pid: u32, at: u64 },
+    Failed { code: String, message: String, at: u64 },
+}
+
+// --- [MEMBERS]
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -198,11 +217,6 @@ impl Member {
 
     pub(crate) fn deletion(&self) -> Option<&PendingDeletion> { self.bringing_up.as_ref().and_then(|claim| claim.deletion.as_ref()) }
 
-    pub(crate) fn begin_deletion(&mut self, now: u64) {
-        let deletion = self.bringing_up.take().and_then(|claim| claim.deletion);
-        self.bringing_up = Some(BringingUp { deletion, ..BringingUp::new(Step::Deleting, now) });
-    }
-
     pub(crate) fn busy(&self) -> bool { self.live_leases().next().is_some() || self.claimed().is_some() }
 
     pub(crate) fn is_occupied(&self, workspace: &str, shared: bool) -> bool {
@@ -239,6 +253,11 @@ impl Member {
         self.drop_dead_leases();
         self.leases.push(Lease { started_at, workspace: workspace.map(str::to_owned), ..lease.clone() });
     }
+
+    pub(crate) fn begin_deletion(&mut self, now: u64) {
+        let deletion = self.bringing_up.take().and_then(|claim| claim.deletion);
+        self.bringing_up = Some(BringingUp { deletion, ..BringingUp::new(Step::Deleting, now) });
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,25 +283,12 @@ pub(crate) enum BasePin {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Refresh {
-    Running { pid: u32, at: u64 },
-    Failed { code: String, message: String, at: u64 },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Refusal {
-    pub(crate) at: u64,
-    pub(crate) message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) requirements: Option<Requirements>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Broken {
     pub(crate) reason: String,
     pub(crate) at: u64,
 }
+
+// --- [LEASES]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
@@ -315,6 +321,8 @@ impl Lease {
 
     pub(crate) fn same_holder(&self, held: &Self) -> bool { (self.pid, self.started_at) == (held.pid, held.started_at) }
 }
+
+// --- [SERVICES]
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Service {
@@ -349,6 +357,8 @@ pub(crate) struct ServiceSpec {
     pub(crate) hash: String,
     pub(crate) checkout: String,
 }
+
+// --- [PROVISIONING]
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

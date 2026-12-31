@@ -1,8 +1,8 @@
 language: swift
 severity: error
 utils:
-    raw-value: { kind: navigation_expression, regex: '\.rawValue$', pattern: $VALUE }
     plain-string: { kind: line_string_literal, not: { has: { kind: interpolated_expression } } }
+    raw-value: { kind: navigation_expression, regex: '\.rawValue$', pattern: $VALUE }
 rule:
     pattern: $SITE
     any:

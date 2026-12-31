@@ -136,7 +136,6 @@ public sealed class NullResultSuppressor() : RuleSuppressor(Descriptors.NullResu
         };
 
     private static bool At(IOperation value, TextSpan reported) => value.Syntax.Span == reported || SkipConversions(value).Syntax.Span == reported;
-
     private static bool IsDynamic(IOperation value) => SkipConversions(value).Type?.TypeKind is TypeKind.Dynamic;
 
     private static bool NullPattern(IPatternOperation pattern, ITypeSymbol? type, Compilation compilation)

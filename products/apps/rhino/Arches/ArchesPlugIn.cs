@@ -16,7 +16,7 @@ using Rhino;
 
 namespace Arches;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     private static readonly Seq<Seq<ArchFamily>> s_families = [

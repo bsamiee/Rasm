@@ -17,9 +17,9 @@ const Options = Schema.Struct({
 
 const decodeOptions = Schema.decodeUnknownSync(Options);
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default (input: unknown) => {
+const createIcons = (input: unknown) => {
     const { documents, masters, stem, ...options } = decodeOptions(input);
     return Record.fromIterableWith(documents, (document) => [
         `{workspaceRoot}/${document}`,
@@ -38,3 +38,7 @@ export default (input: unknown) => {
         },
     ]);
 };
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default createIcons;

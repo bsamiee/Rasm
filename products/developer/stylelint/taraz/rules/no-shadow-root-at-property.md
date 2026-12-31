@@ -1,10 +1,10 @@
 # [NO_SHADOW_ROOT_AT_PROPERTY]
 
-`taraz/no-shadow-root-at-property` reports `@property` in the stylesheet of a shadow root, where browsers ignore it. Reference: [@property](https://developer.mozilla.org/en-US/docs/Web/CSS/@property).
+`taraz/no-shadow-root-at-property` reports `@property` in a shadow root stylesheet; browsers ignore it there. Reference: [@property](https://developer.mozilla.org/en-US/docs/Web/CSS/@property).
 
 ## [01]-[REPORTS]
 
-A sheet styles a shadow root when it selects `:host`, `:host-context()` or `::slotted()`. Sheets that also select `:root` serve the document and stay unreported.
+Stylesheets target a shadow root when selecting `:host`, `:host-context()`, or `::slotted()`. Stylesheets selecting `:root` alongside those selectors serve the document and stay unreported.
 
 ## [02]-[OPTIONS]
 
@@ -21,7 +21,7 @@ Rejected:
 @property --tone { syntax: '<color>'; inherits: false; initial-value: black; }
 ```
 
-Accepted in a stylesheet of the document:
+Accepted in a document stylesheet:
 
 ```css
 @property --tone { syntax: '<color>'; inherits: false; initial-value: black; }

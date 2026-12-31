@@ -17,6 +17,7 @@ const decodeReport = Schema.decodeSync(Comparison.Json);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const COUNTED = { name: 'kernel', digest: 'checked', threads: 'one', instructions: [100], cycles: [100], p_cycles: [98] };
+
 const SOURCES = {
     '.gitignore': '/target/\n/.artifacts/\n/.bin/\n/.cache/\n/node_modules/\n',
     'Cargo.toml': '[workspace]\nmembers = ["benchmarks/*"]\nresolver = "3"\n',

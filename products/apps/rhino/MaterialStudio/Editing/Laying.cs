@@ -65,13 +65,13 @@ internal sealed class LaidWall {
         => piece.Outline.Flattened(_faces[piece.Face].Slack).Map(ring => ring.Map(at => (at - Corner(piece)) / piece.Along)
             .Map(at => new Vector2d(at.Real / piece.Size.Length, at.Imaginary / piece.Size.Height)).Strict()).Strict();
 
-    private static Complex Corner(MaterialPiece piece) => piece.Middle - piece.Along * new Complex(piece.Size.Length / 2d, piece.Size.Height / 2d);
-
     internal Seq<Primitive> Outlined(HashSet<LayoutPlace> places)
         => Pieces.Filter(piece => places.Contains(piece.Place)).Bind(piece => piece.Outline.Flattened(_faces[piece.Face].Slack)
             .Map<Primitive>(ring => new Primitive.Path(ring.Map(ScalarPoint (corner) => Standing(piece, corner)).Strict()) { Closed = true })).Strict();
 
     internal Seq<LayoutPlace> Lost(MaterialOverrides held) => held.Units.Map(static row => row.Place).Filter(place => !_places.Contains(place)).Strict();
+
+    private static Complex Corner(MaterialPiece piece) => piece.Middle - piece.Along * new Complex(piece.Size.Length / 2d, piece.Size.Height / 2d);
 }
 
 internal sealed record Laying {
@@ -105,7 +105,6 @@ internal sealed record Laying {
     // --- [BRICKS]
 
     private Option<LaidWall> Wall(PlacedObject placed) => Walls.Find(wall => wall.Path == placed.Path);
-
     private Seq<MaterialPiece> On(LaidWall wall) => wall.Pieces.Filter(piece => Picked.Contains((wall.Path, piece.Place))).Strict();
 
     private static bool IsFormed(StudioState state, (PlacedObject Placed, MaterialOverrides Overrides) held) => state.Selected.Exists(row => row.IsFormed && held.Placed.Path == Seq(row.Target.Object));

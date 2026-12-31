@@ -49,9 +49,10 @@ internal sealed record ArchDraft(ArchGround Ground, ArchPlane Plane, ArchSpan Sp
     public bool Turned { get; init; }
 
     public bool AlongFace => Plane == ArchPlane.Facing && Ground.Face.IsSome;
+    public Seq<Point3d> Picks => SpanPicked ? [Ground.At(Plane), Turned ? Span.Start : Span.End] : [Ground.At(Plane)];
+
     public Option<Plane> Construction
         => Conversions.Present(Plane == ArchPlane.CPlane || (Plane == ArchPlane.Facing && Ground.Face.IsNone && Ground.FromAbove), Ground.Construction);
-    public Seq<Point3d> Picks => SpanPicked ? [Ground.At(Plane), Turned ? Span.Start : Span.End] : [Ground.At(Plane)];
 
     public bool Faces(ArchSpan span) => Plane.Laid(Ground).Eye.ForAll(eye => span.Normal * eye <= 0d);
 }
@@ -80,6 +81,7 @@ internal sealed record PlacementEdit(object Target, Func<ArchState, (ArchState S
 internal closed record PlacementSite(ArchGround Ground) {
     internal sealed record Springing(ArchGround Ground) : PlacementSite(Ground);
     internal sealed record Span(ArchDraft Draft) : PlacementSite(Draft.Ground);
+
     internal sealed record Review(ArchGround Ground, ArchState Snapshot, StateSource<ArchState> Source, Seq<PlacementRefusal> Refusals)
         : PlacementSite(Ground) {
         public Option<(double Distance, bool Outward)> FreeDepth { get; init; }
@@ -110,16 +112,22 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public HashMap<Key, PlacementEdit> Edits { get; init; }
     public Option<PlacementSite> Site { get; init; }
 
-    public ArchType Type => Shape.Type;
-
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
+
+    public ArchType Type => Shape.Type;
+    public Option<(ObjectRevision Revision, double Depth)> Cut => Wall.Filter(_ => Opening);
 
     public Option<(ObjectRevision Revision, double Depth)> Wall
         => Site.Filter(_ => Plane == ArchPlane.Facing).Bind(static site => site.Ground.Wall);
 
-    public Option<(ObjectRevision Revision, double Depth)> Cut => Wall.Filter(_ => Opening);
-
     // --- [PROPORTIONS]
+
+    public ArchState Settled
+        => s_settled.GetValue(this, static placing => new(() => placing.Dressed(new Arch(placing.Standing,
+            placing.AtSpan.Map(static site => site.Draft.Span).IfNone(() => ArchSpan.Unit.Reaching(100d / placing.Metres).IfFail(ArchSpan.Unit)))))).Value;
+
+    public Option<ArchState> Shown => AtSpan.Map(_ => Settled);
+    internal Option<PlacementSite.Span> AtSpan => Site.Bind(static site => site is PlacementSite.Span spanned ? Some(spanned) : None);
 
     public (ArchState State, Seq<PlacementRefusal> Refusals) Proportioned(Arch arch) {
         Option<ArchRing> ring = Stones ? Some(Ring.Sized(arch.Length, Metres)) : None;
@@ -134,18 +142,6 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
                 return (state, held.Refusals + refusal.ToSeq());
             });
     }
-
-    private ArchState Dressed(Arch arch) => Proportioned(arch).State;
-
-    private ArchShape Standing => Shape.Oriented(Flip ? -1d : 1d);
-
-    public ArchState Settled
-        => s_settled.GetValue(this, static placing => new(() => placing.Dressed(new Arch(placing.Standing,
-            placing.AtSpan.Map(static site => site.Draft.Span).IfNone(() => ArchSpan.Unit.Reaching(100d / placing.Metres).IfFail(ArchSpan.Unit)))))).Value;
-
-    public Option<ArchState> Shown => AtSpan.Map(_ => Settled);
-
-    internal Option<PlacementSite.Span> AtSpan => Site.Bind(static site => site is PlacementSite.Span spanned ? Some(spanned) : None);
 
     public PlacementSession Taking(ArchType type, Option<double> rise = default) {
         ArchShape shape = AtSpan.IsSome ? Shape : ArchShape.First(type).Crowned(Shape.Crown).Lobed(Type.Lobes.IsSome ? Shape.Lobes : type.Lobes.IfNone(1));
@@ -168,10 +164,16 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
                 walled: arch.Wall.IsSome, typed: Edits.ContainsKey(ArchParameters.Depth.Key))).IfNone(Ring),
         };
 
+    private ArchShape Standing => Shape.Oriented(Flip ? -1d : 1d);
+
+    private ArchState Dressed(Arch arch) => Proportioned(arch).State;
+
     // --- [STAGES]
 
-    public Option<ArchState> Repeated(ArchState begun)
-        => Reach > 0d ? begun.Spanned(BothSides ? 0.5 : 0d, (span, still) => span.Reaching(Reach / Metres, still)).ToOption() : None;
+    public Fin<PlacementSession> At(ArchGround ground) {
+        PlacementSession located = this with { Site = new PlacementSite.Springing(ground) };
+        return located.Begun.Map(_ => located);
+    }
 
     public Fin<ArchState> Begun
         => from ground in Site.Map(static site => site.Ground).ToFin(Fault.Of(RhinoReason.Missing, nameof(Site)))
@@ -180,10 +182,8 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
            from span in ArchSpan.Validated(start, start + laid.Along / Metres, laid.Normal)
            select Dressed(new Arch(Standing, span)) with { Draft = new ArchDraft(ground, Plane, span, Dressed) { Named = Named, Centered = BothSides } };
 
-    public Fin<PlacementSession> At(ArchGround ground) {
-        PlacementSession located = this with { Site = new PlacementSite.Springing(ground) };
-        return located.Begun.Map(_ => located);
-    }
+    public Option<ArchState> Repeated(ArchState begun)
+        => Reach > 0d ? begun.Spanned(BothSides ? 0.5 : 0d, (span, still) => span.Reaching(Reach / Metres, still)).ToOption() : None;
 
     public Fin<PlacementSession> Reached(ArchState state)
         => state.Draft.ToFin(Fault.Of(RhinoReason.Missing, nameof(ArchDraft)))

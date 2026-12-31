@@ -4,9 +4,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Struct } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph) => workspace.hashed({ graph, project: 'web', target: 'build' });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FILES = {
     'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*", "libs/*"] }',

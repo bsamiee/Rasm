@@ -13,10 +13,12 @@ import { runRule } from '#/run-rule';
 
 const { it } = Workspace;
 
+const externalNodes = { 'npm:@example/plugin': { type: 'npm', name: 'npm:@example/plugin', data: { version: '1.0.0', packageName: '@example/plugin' } } } as const;
 const FILES = { '.gitignore': '.artifacts/\ndist/\n', 'libs/lib/entry.ts': '' };
 
-const commandTarget = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 const codegen = (inputs: NonNullable<TargetConfiguration['inputs']>, target: TargetConfiguration = {}): TargetConfiguration => ({ executor: '@example/tool:run', cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'], ...target });
+const commandTarget = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
+
 const installTool = (workspace: Workspace) =>
     workspace
         .write({
@@ -31,7 +33,6 @@ const installTool = (workspace: Workspace) =>
             'libs/tool/helper.ts': '',
         })
         .install(pathToFileURL(join(workspace.root, 'libs/tool/package.json')).href);
-const externalNodes = { 'npm:@example/plugin': { type: 'npm', name: 'npm:@example/plugin', data: { version: '1.0.0', packageName: '@example/plugin' } } } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -277,6 +278,7 @@ describe('tasks', () => {
                 tool: { namedInputs: { scratch: [`${tmpdir()}/**`] } },
             },
         });
+
         const folders = [
             [{ file: 'nx.json' }, 'nx.json.namedInputs.compiler.0.runtime', `${homedir()}/bin/cc --version`],
             [{ sourceProject: 'lib' }, 'lib:bundle.options.home', homedir()],

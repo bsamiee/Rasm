@@ -37,23 +37,10 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
     bottom: NDArray[numpy.float64] | None = None
 
     @cached_property
-    def _vertex_indices(self) -> NDArray[numpy.int32]:
-        return numpy.arange(self.points.size // 3, dtype=numpy.int32).reshape(self.points.shape[:2])
-
-    @cached_property
     def quads(self) -> NDArray[numpy.int32]:
         """Front-face quad vertex indices in row-major order."""
         index = self._vertex_indices
         return numpy.stack((index[:-1, :-1], index[1:, :-1], index[1:, 1:], index[:-1, 1:]), -1).reshape(-1, 4)
-
-    @cached_property
-    def _side_quads(self) -> NDArray[numpy.int32]:
-        if not self.depth or self.bottom is not None:
-            return numpy.empty((0, 4), numpy.int32)
-        index = self._vertex_indices
-        around = numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
-        near = numpy.stack((around, numpy.roll(around, -1)), -1)
-        return numpy.column_stack((near, near[:, ::-1] + index.size))
 
     @cached_property
     def mesh(self) -> bpy.types.Mesh:
@@ -73,11 +60,6 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
         unwrap(write_mesh(mesh, vertices, faces))
         mesh.shade_smooth()
         return mesh
-
-    @property
-    def _inner_slices(self) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
-        rows, columns = self.points.shape[:2]
-        return slice(self.margin, rows - self.margin), slice(self.margin, columns - self.margin)
 
     @property
     def normals(self) -> Plane:
@@ -144,6 +126,24 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
 
         columns, rows = map(within, self.places, box)
         return numpy.logical_and.outer(rows, columns).ravel()
+
+    @cached_property
+    def _vertex_indices(self) -> NDArray[numpy.int32]:
+        return numpy.arange(self.points.size // 3, dtype=numpy.int32).reshape(self.points.shape[:2])
+
+    @cached_property
+    def _side_quads(self) -> NDArray[numpy.int32]:
+        if not self.depth or self.bottom is not None:
+            return numpy.empty((0, 4), numpy.int32)
+        index = self._vertex_indices
+        around = numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
+        near = numpy.stack((around, numpy.roll(around, -1)), -1)
+        return numpy.column_stack((near, near[:, ::-1] + index.size))
+
+    @property
+    def _inner_slices(self) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
+        rows, columns = self.points.shape[:2]
+        return slice(self.margin, rows - self.margin), slice(self.margin, columns - self.margin)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

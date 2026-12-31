@@ -6,13 +6,10 @@ use core::hint::black_box;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Endpoints = [u32; 2]; //~ type_alias
-
 type Reading = Option<impl Debug>;
 
 trait Comparable = Ord; //~ type_alias
-
 trait Lasting = 'static; //~ type_alias
-
 trait Snapshot = Copy + Debug;
 
 struct Word;

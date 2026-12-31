@@ -13,7 +13,6 @@ nonisolated struct AccountRecord: Equatable, Identifiable, Sendable {
 
     var id: UUID { account.id }
     var provider: Provider { account.provider }
-
     var knownSignInExpiry: Date? { (signIn == nil ? usage?.signInExpiresAt : nil).flatMap { expiry in expiry.timeIntervalSinceReferenceDate.isFinite ? expiry : nil } }
 }
 
@@ -58,6 +57,19 @@ nonisolated extension AccountRecord: Codable {
     var refresh: AccountOperation.Run? { running.flatMap { run in run.kind == .refresh ? run : nil } }
     var acceptsOperation: Bool { running == nil || refresh != nil }
 
+    var pendingUsage: (reset: Date?, retry: Date?) {
+        let reset = record.usage?.nextReset(after: usageReadAt)
+        switch (lastFailure, usageReadAt) {
+        case (let failure?, let read?) where failure.operation == .refresh:
+            let spacing = RefreshSchedule.spacing
+            let earliest = read.addingTimeInterval(spacing.active / .seconds(1))
+            let refill = reset.map { max($0, earliest) }
+            let retry = failure.isConfirmed ? read.addingTimeInterval(spacing.inactive / .seconds(1)) : earliest
+            return failure.cause.isTransient ? (nil, min(refill ?? retry, retry)) : (refill, nil)
+        default: return (reset, nil)
+        }
+    }
+
     func isConnected(at now: Date) -> Bool { signInPresentation(at: now).cause == nil }
 
     func signInPresentation(at now: Date) -> (cause: SignInCause?, expiresAt: Date?) {
@@ -75,8 +87,6 @@ nonisolated extension AccountRecord: Codable {
     }
 
     func finish(_ token: UUID) { running = running?.token == token ? nil : running }
-
-    // --- [USAGE]
 
     func recordUsage(_ reading: AccountUsage, at now: Date) {
         (record.usage, record.usageIsStale) = (reading.retainingWindows(from: record.usage), false)
@@ -103,19 +113,6 @@ nonisolated extension AccountRecord: Codable {
 
     func currentUsage(at now: Date) -> AccountUsage? { !record.usageIsStale && isConnected(at: now) ? record.usage : nil }
 
-    var pendingUsage: (reset: Date?, retry: Date?) {
-        let reset = record.usage?.nextReset(after: usageReadAt)
-        switch (lastFailure, usageReadAt) {
-        case (let failure?, let read?) where failure.operation == .refresh:
-            let spacing = RefreshSchedule.spacing
-            let earliest = read.addingTimeInterval(spacing.active / .seconds(1))
-            let refill = reset.map { max($0, earliest) }
-            let retry = failure.isConfirmed ? read.addingTimeInterval(spacing.inactive / .seconds(1)) : earliest
-            return failure.cause.isTransient ? (nil, min(refill ?? retry, retry)) : (refill, nil)
-        default: return (reset, nil)
-        }
-    }
-
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
         running == nil
             && (usageReadAt ?? record.usage?.observedAt).map { read in
@@ -141,8 +138,6 @@ struct FailureRecord {
             }
     }
 
-    private var confirming: Int { operation == .refresh && cause.isTransient ? 1 : 0 }
-
     var isConfirmed: Bool { repeats >= confirming }
 
     var level: Logger.Level {
@@ -152,4 +147,6 @@ struct FailureRecord {
         default: .debug
         }
     }
+
+    private var confirming: Int { operation == .refresh && cause.isTransient ? 1 : 0 }
 }

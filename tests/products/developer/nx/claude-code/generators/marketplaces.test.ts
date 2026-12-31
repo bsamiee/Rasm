@@ -6,11 +6,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MARKETPLACE = '.claude-plugin/marketplace.json';
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
-
-const MARKETPLACE = '.claude-plugin/marketplace.json';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

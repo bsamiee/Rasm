@@ -7,13 +7,21 @@ import { Formatter, Option, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TYPED = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }\n', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["libs"] }\n', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true, "module": "preserve" } }\n' };
 const REPOSITORY = { 'package.json': '{ "name": "repository", "private": true, "type": "module", "workspaces": ["apps/*", "libs/*"] }\n' };
+const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport PackageDescription\n\nlet package = Package(name: "Kit", targets: [.target(name: "Kit")])\n', 'libs/kit/Sources/Kit/Kit.swift': 'public let kit = 1\n' };
+const TYPED = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }\n', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["libs"] }\n', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true, "module": "preserve" } }\n' };
 
 const report = (...inputs: readonly string[]) => msbuildReport({ 'apps/App/App.csproj': { assets: '', inputs } });
 const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nfind native -name '*.h' | grep -q . && printf '%s' '${report('native/**/*.h')}' || printf '%s' '${report()}'`;
 
+const swiftTools = (...targets: readonly { readonly name: string; readonly dependencies?: readonly unknown[]; readonly pluginUsages?: readonly unknown[] }[]) => ({
+    swift: `printf '%s' '${Formatter.formatJson({ name: 'Kit', platforms: [], products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }], dependencies: [], targets: targets.map((target) => ({ type: 'regular', exclude: [], resources: [], settings: [], dependencies: [], ...target })) })}'`,
+    xcrun: 'case "$*" in *--find*) command -v swift ;; *) printf \'{ "compilerVersion": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }\' ;; esac',
+    'xcode-select': 'pwd',
+});
+
 const uvMember = (name: string, dependencies = '') => `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${dependencies}`;
+
 const uvLock = (root: string, ...members: readonly (readonly [name: string, source: string, dependency?: string])[]) =>
     [
         `version = 1\nrevision = 3\nrequires-python = ">=3.13"\n\n[manifest]\nmembers = [\n${[root, ...members.map(([name]) => name)].map((name) => `    "${name}",\n`).join('')}]\n`,
@@ -22,13 +30,6 @@ const uvLock = (root: string, ...members: readonly (readonly [name: string, sour
                 `[[package]]\nname = "${name}"\nversion = "0.1.0"\nsource = { virtual = "${source}" }\n${dependency === undefined ? '' : `dependencies = [\n    { name = "${dependency}" },\n]\n\n[package.metadata]\nrequires-dist = [{ name = "${dependency}", virtual = "libs/${dependency}" }]\n`}`,
         ),
     ].join('\n');
-
-const swiftTools = (...targets: readonly { readonly name: string; readonly dependencies?: readonly unknown[]; readonly pluginUsages?: readonly unknown[] }[]) => ({
-    swift: `printf '%s' '${Formatter.formatJson({ name: 'Kit', platforms: [], products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }], dependencies: [], targets: targets.map((target) => ({ type: 'regular', exclude: [], resources: [], settings: [], dependencies: [], ...target })) })}'`,
-    xcrun: 'case "$*" in *--find*) command -v swift ;; *) printf \'{ "compilerVersion": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }\' ;; esac',
-    'xcode-select': 'pwd',
-});
-const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport PackageDescription\n\nlet package = Package(name: "Kit", targets: [.target(name: "Kit")])\n', 'libs/kit/Sources/Kit/Kit.swift': 'public let kit = 1\n' };
 
 const fixtures: Record.ReadonlyRecord<
     string,

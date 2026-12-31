@@ -14,10 +14,13 @@ const VISIBLE = { dependentTasksOutputFiles: '**/[!.]*' };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Marker = Schema.fromJsonString(Schema.Union([ExtensionManifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
-const isManifest = Schema.is(ExtensionManifest);
 const PackageJson = Schema.Struct({ name: Schema.NonEmptyString });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isManifest = Schema.is(ExtensionManifest);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

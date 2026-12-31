@@ -8,6 +8,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const target = vi.hoisted((): { platform: 'darwin' | 'win32' } => ({ platform: 'darwin' }));
@@ -18,8 +22,6 @@ vi.mock(import('node:process'), async (actual) => ({
         return target.platform;
     },
 }));
-
-const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
 
 const it = Workspace.it.extend('installing', async ({ workspace }) => {
     target.platform = 'darwin';

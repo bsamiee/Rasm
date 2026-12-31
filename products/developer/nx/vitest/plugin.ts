@@ -9,9 +9,9 @@ import { Array, Cause, Effect, Number, Option, Record, Result, Schema, Struct, U
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeExecutor = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
-const Named = Schema.Struct({ name: Schema.NonEmptyString });
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
+const Named = Schema.Struct({ name: Schema.NonEmptyString });
+
 const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(
         Schema.Struct({
@@ -32,7 +32,11 @@ const Reply = Schema.Struct({
     ),
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeExecutor = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

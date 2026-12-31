@@ -11,6 +11,7 @@ namespace Taraz.CSharp.Thinktecture;
 internal sealed class ThinktectureSymbols(CompilationStart host) {
     internal const string ValidationHookName = "ValidateFactoryArguments";
     private const string GeneratorName = "Thinktecture.Runtime.Extensions.SourceGenerator";
+
     private readonly INamedTypeSymbol? _generatedCode = host.Type(typeof(GeneratedCodeAttribute));
     private readonly INamedTypeSymbol? _keyedEnum = host.Type("T:Thinktecture.SmartEnumAttribute`1");
     private readonly INamedTypeSymbol? _keylessEnum = host.Type("T:Thinktecture.SmartEnumAttribute");
@@ -19,37 +20,36 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     private readonly ISymbol? _factoryName = host.Members("P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault();
     private readonly ISymbol? _unionValueName = host.Members("P:Thinktecture.UnionAttributeBase.ValueMemberName").FirstOrDefault();
     private readonly ISymbol? _defaultComparer = host.Members($"P:{typeof(EqualityComparer<>).FullName}.{nameof(EqualityComparer<>.Default)}").FirstOrDefault();
+
     private readonly ImmutableArray<(ISymbol? Property, INamedTypeSymbol? Accessor, StringComparison Comparison)> _stringComparers = [
         .. from comparison in Enum.GetValues(typeof(StringComparison)).Cast<StringComparison>()
            let name = comparison.ToString()
            let accessor = comparison is StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase ? $"String{name}" : name
            select (host.Type(typeof(StringComparer))?.GetMembers(name).FirstOrDefault(), host.Type($"T:Thinktecture.ComparerAccessors.{accessor}"), comparison),
     ];
+
     private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _attributes = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _cases = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<IMethodSymbol>> _switches = new(SymbolEqualityComparer.Default);
 
     internal INamedTypeSymbol? ValueObjectAttribute { get; } = host.Type("T:Thinktecture.ValueObjectAttributeBase");
-
     internal INamedTypeSymbol? AdHoc { get; } = host.Type("T:Thinktecture.UnionAttributeBase");
-
     internal INamedTypeSymbol? ValidationError { get; } = host.Type("T:Thinktecture.IValidationError`1");
-
     internal INamedTypeSymbol? KeyComparer { get; } = host.Type("T:Thinktecture.KeyMemberEqualityComparerAttribute`2");
-
     internal INamedTypeSymbol? DefaultAccessor { get; } = host.Type("T:Thinktecture.ComparerAccessors.Default`1");
-
     internal ImmutableArray<ISymbol> Items { get; } = host.Members("P:Thinktecture.ISmartEnum`3.Items");
-
     internal ImmutableArray<ISymbol> Gets { get; } = host.Members("M:Thinktecture.ISmartEnum`3.Get(`0)");
-
     internal ImmutableArray<ISymbol> TryGets { get; } = host.Members("M:Thinktecture.ISmartEnum`3.TryGet(`0,`1@)");
-
     internal ImmutableArray<ISymbol> KeyConversions { get; } = host.Members("M:Thinktecture.IConvertible`1.ToValue");
-
     internal ImmutableArray<ISymbol> Validates { get; } = host.Members("M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)");
 
     // --- [TYPE_KINDS]
+
+    internal AttributeData? PrimaryAttribute(ITypeSymbol type)
+        => _attributes.GetOrAdd(type.OriginalDefinition, definition => definition.GetAttributes().FirstOrDefault(attribute =>
+            InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) || InheritsFrom(attribute.AttributeClass, _keyedEnum)
+            || InheritsFrom(attribute.AttributeClass, _keylessEnum) || InheritsFrom(attribute.AttributeClass, _regularUnion)
+            || InheritsFrom(attribute.AttributeClass, _union) || InheritsFrom(attribute.AttributeClass, AdHoc)));
 
     internal AttributeData? ValueObject(ITypeSymbol type)
         => PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;
@@ -78,12 +78,6 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
         => PrimaryAttribute(owner) is not { } attribute || InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? [] : _switches.GetOrAdd(owner, type => [
             .. GetMethods(type, "Switch", "SwitchPartially").Where(method => !method.IsStatic && IsGenerated(method)),
         ]);
-
-    internal AttributeData? PrimaryAttribute(ITypeSymbol type)
-        => _attributes.GetOrAdd(type.OriginalDefinition, definition => definition.GetAttributes().FirstOrDefault(attribute =>
-            InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) || InheritsFrom(attribute.AttributeClass, _keyedEnum)
-            || InheritsFrom(attribute.AttributeClass, _keylessEnum) || InheritsFrom(attribute.AttributeClass, _regularUnion)
-            || InheritsFrom(attribute.AttributeClass, _union) || InheritsFrom(attribute.AttributeClass, AdHoc)));
 
     // --- [MEMBERS]
 

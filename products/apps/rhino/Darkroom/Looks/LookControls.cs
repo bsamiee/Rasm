@@ -123,8 +123,6 @@ internal static class LookRows {
             LookControl.Section => None,
         };
 
-    // --- [ARRANGEMENT]
-
     private static IO<Unit> Arrange(Workspace workspace, LookControls controls, CultureInfo culture) {
         string title = Word("Arrange");
         return FinishingPanel.Interface.Ask(workspace.Document, new Question<Seq<LookControl>>(title, controls.Arranged, new Group<Seq<LookControl>>(

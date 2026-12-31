@@ -10,7 +10,6 @@ namespace Taraz.CSharp.State;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.MutableState) {
     private const string InitOnly = "an `init` accessor or a `readonly` field";
-
     private const string ImmutableCollection = "an `init` accessor and expose an immutable collection";
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

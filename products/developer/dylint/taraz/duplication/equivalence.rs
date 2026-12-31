@@ -191,7 +191,6 @@ impl<'tcx> Bodies<'tcx> {
             }
 
             fn visit_anon_const(&mut self, _: &'tcx AnonConst) -> Self::Result { ControlFlow::Break(()) }
-
             fn visit_nested_item(&mut self, _: ItemId) -> Self::Result { ControlFlow::Break(()) }
         }
 
@@ -225,6 +224,13 @@ impl<'tcx> Bodies<'tcx> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COMPARISON]
+
+pub(crate) fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
+where K: Eq + Hash {
+    let mut groups = FxIndexMap::<_, Vec<_>>::default();
+    rows.for_each(|(key, value)| groups.entry(key).or_default().push(value));
+    groups.into_iter()
+}
 
 fn spanless_differences<'tcx, F, S>(
     cx: &LateContext<'tcx>,
@@ -453,13 +459,23 @@ fn written(cx: &LateContext<'_>, span: Span) -> Option<String> {
     Some(tokenize_with_text(source).filter(|(kind, ..)| !matches!(kind, Whitespace)).map(|(_, token, _)| token).join(" "))
 }
 
-// --- [GROUPING]
+fn commuted<'hir>(typeck: &TypeckResults<'_>, expr: &Expr<'hir>) -> Option<(BinOpKind, [&'hir Expr<'hir>; 2])> {
+    let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
+    match expr.kind {
+        ExprKind::Binary(operator, left, right) if atomic(left) && atomic(right) => Some((swapped(operator.node)?, [left, right])),
+        _ => None,
+    }
+}
 
-pub(crate) fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
-where K: Eq + Hash {
-    let mut groups = FxIndexMap::<_, Vec<_>>::default();
-    rows.for_each(|(key, value)| groups.entry(key).or_default().push(value));
-    groups.into_iter()
+const fn swapped(operator: BinOpKind) -> Option<BinOpKind> {
+    match operator {
+        BinOpKind::Sub | BinOpKind::Rem | BinOpKind::Div | BinOpKind::Shl | BinOpKind::Shr => None,
+        BinOpKind::Lt => Some(BinOpKind::Gt),
+        BinOpKind::Le => Some(BinOpKind::Ge),
+        BinOpKind::Ge => Some(BinOpKind::Le),
+        BinOpKind::Gt => Some(BinOpKind::Lt),
+        BinOpKind::Add | BinOpKind::Mul | BinOpKind::And | BinOpKind::Or | BinOpKind::BitXor | BinOpKind::BitAnd | BinOpKind::BitOr | BinOpKind::Eq | BinOpKind::Ne => Some(operator),
+    }
 }
 
 // --- [RESOLUTION]
@@ -492,27 +508,6 @@ fn const_parameter(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, path: Res) -> Op
     }
 }
 
-// --- [OPERAND_ORDER]
-
-const fn swapped(operator: BinOpKind) -> Option<BinOpKind> {
-    match operator {
-        BinOpKind::Sub | BinOpKind::Rem | BinOpKind::Div | BinOpKind::Shl | BinOpKind::Shr => None,
-        BinOpKind::Lt => Some(BinOpKind::Gt),
-        BinOpKind::Le => Some(BinOpKind::Ge),
-        BinOpKind::Ge => Some(BinOpKind::Le),
-        BinOpKind::Gt => Some(BinOpKind::Lt),
-        BinOpKind::Add | BinOpKind::Mul | BinOpKind::And | BinOpKind::Or | BinOpKind::BitXor | BinOpKind::BitAnd | BinOpKind::BitOr | BinOpKind::Eq | BinOpKind::Ne => Some(operator),
-    }
-}
-
-fn commuted<'hir>(typeck: &TypeckResults<'_>, expr: &Expr<'hir>) -> Option<(BinOpKind, [&'hir Expr<'hir>; 2])> {
-    let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
-    match expr.kind {
-        ExprKind::Binary(operator, left, right) if atomic(left) && atomic(right) => Some((swapped(operator.node)?, [left, right])),
-        _ => None,
-    }
-}
-
 // --- [TYPE_TRANSFORMS]
 
 pub(crate) fn canonical<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
@@ -526,6 +521,7 @@ where T: TypeFoldable<TyCtxt<'tcx>> {
         tcx: TyCtxt<'tcx>,
         owner: Option<Ty<'tcx>>,
     }
+
     impl<'tcx> TypeFolder<TyCtxt<'tcx>> for Declaration<'tcx> {
         fn cx(&self) -> TyCtxt<'tcx> { self.tcx }
 
@@ -559,6 +555,7 @@ where T: TypeFoldable<TyCtxt<'tcx>> {
             self.tcx.anonymize_bound_vars(t).super_fold_with(self)
         }
     }
+
     let owner = owner.map(|owner| declaration(tcx, owner, None));
     value.fold_with(&mut Declaration { tcx, owner })
 }

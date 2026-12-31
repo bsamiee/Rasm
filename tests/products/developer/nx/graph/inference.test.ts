@@ -13,18 +13,20 @@ import { expect } from 'vitest';
 import { fixtures } from '#/fixtures';
 import { InferenceReport } from '#/inference-report';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CHECKOUT = workspaceRoot;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeReport = Schema.decodeOption(Schema.fromJsonString(InferenceReport));
+const manifestOf = (name: string) => Option.getOrThrow(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(CHECKOUT, 'package.json'))));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const CHECKOUT = workspaceRoot;
-const PLUGINS = (readNxJsonFromDisk(CHECKOUT).plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.plugin));
 const LOCK = Formatter.formatJson({ name: 'repository', lockfileVersion: 3, requires: true, packages: { '': { name: 'repository' } } });
-
-const manifestOf = (name: string) => Option.getOrThrow(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(CHECKOUT, 'package.json'))));
 const NODE = ['--disable-warning=ExperimentalWarning', `--import=${import.meta.resolve('#/trace')}`, fileURLToPath(import.meta.resolve('#/inference'))];
+const PLUGINS = (readNxJsonFromDisk(CHECKOUT).plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.plugin));
 const TRACED = { NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.ownManifest.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
 
 const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (plugin: string) => {

@@ -18,8 +18,10 @@ import which from 'which';
 
 const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', MSBUILDDISABLENODEREUSE: '1', DOTNET_EnableDiagnostics_IPC: '0', DOTNET_EnableDiagnostics_Debugger: '0' } as const;
 const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
+
 const PROJECT = fileURLToPath(import.meta.resolve('#/msbuild/MsbuildAnalyzer.csproj'));
 const PACKAGED = format({ dir: join(dirname(PROJECT), 'dist'), name: parse(PROJECT).name, ext: '.dll' });
+
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,6 +32,7 @@ const Marker = Schema.fromJsonString(Schema.Struct({ key: Schema.String, root: S
 
 const decodeMarker = Schema.decodeUnknownOption(Marker);
 const encodeMarker = Schema.encodeEffect(Marker);
+
 const sdks = Cache.make({
     lookup: Effect.fnUntraced(function* (cwd: string) {
         const options = { cwd, env: ENVIRONMENT };

@@ -81,7 +81,6 @@ describe('boundaries', () => {
 
     it('reports each project of a dependency cycle outside every layer', async ({ workspace }) => {
         const violations = await runRule(workspace, boundariesRule, { layers: LAYERS }, { projects: { first: { root: 'tests/first' }, next: { root: 'tests/next' } }, imports: { 'tests/first/suite.test.ts': ['next'], 'tests/next/suite.test.ts': ['first'] } });
-
         const cycle: unknown = expect.stringMatching(/^Circular dependency detected: /v);
 
         expect(violations).toStrictEqual([

@@ -57,8 +57,6 @@ class ViewStep(bpy.types.PropertyGroup):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [VIEWS]
-
 
 def _copies(addon: Addon, context: bpy.types.Context, /, *, unlocked: bool = False) -> Outcome[tuple[bpy.types.Scene, ...]]:
     """Return views in source order, optionally leaving out locked views."""
@@ -122,9 +120,6 @@ def step_view(call: Call[ViewStep]) -> Outcome[OperatorResult]:
     return combined(_copies(call.addon, call.context).map(_listed), context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Window)).bind(stepped)
 
 
-# --- [RENDERS]
-
-
 def rendered(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FinishedPicture, ...]]:
     """Returns the latest render of every view that has one."""
     history = HISTORY[addon]
@@ -134,9 +129,6 @@ def rendered(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[Finished
         .map(lambda scenes: tuple(history.finished(render) for scene in scenes for render in history.latest(scene).to_list()))
         .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Views", member="finished render"))
     )
-
-
-# --- [DRAWING]
 
 
 def draw_setup(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:

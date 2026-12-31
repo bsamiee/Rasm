@@ -26,6 +26,11 @@ const HARNESS = /^(?:GRAPH|NODE|NX)_/v;
 const NAME = /\b[A-Z][\dA-Z]*(?:_[\dA-Z]+)+\b/gv;
 const PROCESSES = new Set(['spawn', 'spawnSync', 'execFile', 'execFileSync']);
 
+const data = NxWorkspace.dataDirectory(workspaceRoot);
+const scratch = argv[2] ?? '';
+const { bin, baseCache, changed, trace, report } = Record.map({ bin: 'bin', baseCache: 'base', changed: 'changed', trace: 'trace.jsonl', report: 'report.json' }, (name) => join(scratch, name));
+const roots = [workspaceRoot, scratch].map((path) => ({ path, real: realpathSync(path) }));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Change {
@@ -36,16 +41,12 @@ interface Change {
 }
 
 const Group = Schema.Struct({ environment: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ ignoreCase: Schema.String })])), nodes: Schema.Array(Schema.Struct({ file: Schema.String, ...Struct.Record(['sources', 'listings', 'installed'], Schema.Array(Schema.String)) })) });
-const decodeCache = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ groups: Schema.Array(Group) })) })));
-const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
-const isExternal = Schema.is(Schema.Struct({ externalDependencies: Schema.Array(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const scratch = argv[2] ?? '';
-const data = NxWorkspace.dataDirectory(workspaceRoot);
-const { bin, baseCache, changed, trace, report } = Record.map({ bin: 'bin', baseCache: 'base', changed: 'changed', trace: 'trace.jsonl', report: 'report.json' }, (name) => join(scratch, name));
-const roots = [workspaceRoot, scratch].map((path) => ({ path, real: realpathSync(path) }));
+const decodeCache = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ groups: Schema.Array(Group) })) })));
+const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
+const isExternal = Schema.is(Schema.Struct({ externalDependencies: Schema.Array(Schema.String) }));
 
 const isUnder = (folder: string, path: string) => path === folder || path.startsWith(`${folder}${sep}`);
 const folders = new Map<string, string>();
@@ -55,6 +56,7 @@ const isOwned = (path: string) => roots.some((root) => isUnder(root.path, path))
 // --- [GRAPHS]
 
 const caches = (folder: string) => readdirSync(folder).filter((name) => name.startsWith(NxWorkspace.slug(NxWorkspace.ownManifest.name)) && name.endsWith('.hash'));
+
 const keep = (folder: string) => {
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder);
@@ -62,10 +64,12 @@ const keep = (folder: string) => {
         cpSync(join(data, name), join(folder, name));
     });
 };
+
 const messages = (error: unknown): readonly string[] => {
     const nested: readonly unknown[] = error instanceof ProjectGraphError ? error.getErrors() : [Predicate.hasProperty(error, 'errors') ? error.errors : []].flat().flat();
     return [Error.isError(error) ? error.message : Formatter.format(error), ...nested.filter(Error.isError).flatMap(messages)];
 };
+
 const inferFrom = async (folder?: string) => {
     readdirSync(data)
         .filter((name) => !/\.db|\.lock$|-(?:digest|installed)\.hash$/v.test(name))
@@ -117,6 +121,7 @@ const differences = (left: unknown, right: unknown, location = ''): readonly str
 // --- [CHANGES]
 
 const subject = (path: string) => (isUnder(workspaceRoot, path) ? relative(workspaceRoot, path) : join('<scratch>', relative(scratch, path)));
+
 const addFile = (kind: string, path: string, text: string | Uint8Array): Change => {
     const firstCreated = Array.unfold(dirname(path), (folder) => (existsSync(folder) ? Option.none() : Option.some([folder, dirname(folder)] as const))).at(-1) ?? path;
     return {
@@ -131,6 +136,7 @@ const addFile = (kind: string, path: string, text: string | Uint8Array): Change 
         },
     };
 };
+
 const replaceFile = (kind: string, path: string, ...texts: readonly string[]): Change => {
     const aside = join(baseCache, 'aside');
     return {
@@ -147,6 +153,7 @@ const replaceFile = (kind: string, path: string, ...texts: readonly string[]): C
         },
     };
 };
+
 const applyChanges = async <A>(changes: readonly Change[], run: () => Promise<A>) => {
     changes.forEach(({ apply }) => {
         apply();
@@ -161,6 +168,7 @@ const applyChanges = async <A>(changes: readonly Change[], run: () => Promise<A>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const patterns = new Set<string>();
+
 (['glob', 'multiGlob', 'hashFilesMatchingGlob', 'hashFilesMatchingGlobs'] as const).forEach((name) => {
     const native: unknown = Reflect.get(WorkspaceContext.prototype, name);
     Object.assign(WorkspaceContext.prototype, {
@@ -176,9 +184,11 @@ const patterns = new Set<string>();
         },
     });
 });
+
 [data, bin].forEach((folder) => {
     mkdirSync(folder, { recursive: true });
 });
+
 await inferFrom();
 const events = decodeEvents(readFileSync(trace, 'utf-8').trimEnd().split('\n'));
 Trace.recording = false;
@@ -187,6 +197,7 @@ const base = await inferFrom();
 keep(baseCache);
 
 const isBase = ({ comparable }: typeof base) => isDeepStrictEqual(comparable, base.comparable);
+
 const bisect = async (changes: readonly Change[]): Promise<readonly Change[]> => {
     const half = Math.ceil(changes.length / 2);
     const still = changes.length === 0 || isBase(await applyChanges(changes, () => inferFrom()));
@@ -197,10 +208,12 @@ const bisect = async (changes: readonly Change[]): Promise<readonly Change[]> =>
 
 const answered = caches(baseCache).some((name) => name.endsWith('-answers.hash'));
 const inferred = new Set((readNxJsonFromDisk(workspaceRoot).plugins ?? []).map((entry) => `${NxWorkspace.slug(Predicate.isString(entry) ? entry : entry.plugin)}.hash`));
+
 const entries = caches(baseCache)
     .filter((name) => inferred.has(name))
     .flatMap((name) => Record.values(decodeCache(readFileSync(join(baseCache, name), 'utf-8')).entries))
     .flatMap(({ groups }) => groups.flatMap(({ environment, nodes }) => nodes.map((node) => ({ ...node, environment }))));
+
 const inferredFiles = new Set(entries.map(Struct.get('file')));
 const isTracked = (matches: (entry: (typeof entries)[number]) => boolean) => entries.length > 0 && entries.every(matches);
 const isTrackedFile = ({ kind, subject: path }: Change) => isTracked(({ sources, listings, installed }) => [...sources, ...(kind === 'emptied' ? [] : listings)].some((pattern) => posix.matchesGlob(path, pattern)) || installed.includes(resolve(workspaceRoot, path)));
@@ -211,6 +224,7 @@ const opened = new Set(events.filter(({ kind }) => /^(?:open|readFile)/v.test(ki
 const tools = Array.dedupe(events.filter(({ kind }) => PROCESSES.has(kind)).map(({ resource }) => basename(resource))).map((name) => join(bin, name));
 const indexed = await getAllFileDataInContext(workspaceRoot);
 const files = Array.dedupe([...indexed.map(({ file }) => join(workspaceRoot, file)), ...paths.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile())]).filter((path) => isOwned(path) && !path.split(sep).includes('node_modules'));
+
 const missing = Array.dedupe([
     ...paths,
     ...[...patterns]
@@ -224,7 +238,9 @@ const missing = Array.dedupe([
         })
         .filter(isOwned),
 ]).filter((path) => !existsSync(path));
+
 const mentioned = [...(recorded['load'] ?? []).map(({ resource }) => new URL(resource)), ...files].flatMap((path) => readFileSync(path, 'utf-8').match(NAME) ?? []);
+
 const variables = Array.dedupe([...(recorded['variable'] ?? []).map(Struct.get('resource')), ...mentioned, ...Record.keys({ ...process.env })])
     .filter((name) => !HARNESS.test(name) && !isTracked(({ environment }) => environment.some((variable) => (Predicate.isString(variable) ? variable === name || (variable.endsWith('*') && name.startsWith(variable.slice(0, -1))) : variable.ignoreCase.toUpperCase() === name.toUpperCase()))))
     .map((name): Change => {
@@ -241,10 +257,12 @@ const variables = Array.dedupe([...(recorded['variable'] ?? []).map(Struct.get('
             },
         };
     });
+
 const compared = async (cached: typeof base, oracle: typeof base) => {
     const stale = differences(cached.comparable, oracle.comparable);
     return stale.length > 0 || cached.graph === null || oracle.graph === null || isDeepStrictEqual(cached.graph, oracle.graph) ? stale : differences(await hashes(cached.graph), await hashes(oracle.graph));
 };
+
 const rows = await Array.reduce(
     [
         ...files.map((path) => replaceFile('removed', path)).filter((change) => answered || inferredFiles.has(change.subject) || !isTrackedFile(change)),
@@ -276,6 +294,7 @@ const rows = await Array.reduce(
         return [...done, { ...Struct.pick(change, ['kind', 'subject']), changesGraph, stale, reverted: changesGraph ? await compared(await inferFrom(changed), base) : [] }];
     },
 );
+
 const stable = isBase(await inferFrom());
 Separators.windows = true;
 const windows = await inferFrom();

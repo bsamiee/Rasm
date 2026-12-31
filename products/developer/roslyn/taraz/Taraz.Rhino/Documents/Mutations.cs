@@ -115,11 +115,6 @@ internal sealed class Mutations(CompilationStart host) {
         ("StringTable", ["Delete", "SetString"]),
     ];
 
-    private static IEnumerable<IMethodSymbol> Methods(CompilationStart host, string space, ImmutableArray<(string Owner, ImmutableArray<string> Edits)> groups)
-        => groups.SelectMany(row => GetMethods(host.Type($"T:{space}.{row.Owner}"), row.Edits));
-
-    // --- [GEOMETRY]
-
     internal ImmutableHashSet<ISymbol> Components { get; } = [
         with(DeclarationComparer.s_shared), .. s_componentEdits.Select(row => host.Type($"T:Rhino.Geometry.Collections.{row.Owner}")).OfType<INamedTypeSymbol>(),
     ];
@@ -131,10 +126,7 @@ internal sealed class Mutations(CompilationStart host) {
         .. host.Members("M:Rhino.Geometry.Surface.Extend(System.Int32,Rhino.Geometry.Interval)"),
     ];
 
-    // --- [DOCUMENTS]
-
     internal ImmutableArray<ISymbol> Scripts { get; } = host.Members("O:Rhino.RhinoApp.RunScript");
-
     private ImmutableArray<ISymbol> MenuScripts { get; } = host.Members("O:Rhino.RhinoApp.RunMenuScript");
 
     internal ImmutableArray<ISymbol> Commits { get; } = host.Members(
@@ -154,4 +146,7 @@ internal sealed class Mutations(CompilationStart host) {
         => field ??= [with(DeclarationComparer.s_shared), .. Objects, .. Methods(host, "Rhino.DocObjects.Tables", s_tableEdits), .. Scripts, .. MenuScripts];
 
     internal bool IsScript(ISymbol member) => IsOneOf(member, Scripts) || IsOneOf(member, MenuScripts);
+
+    private static IEnumerable<IMethodSymbol> Methods(CompilationStart host, string space, ImmutableArray<(string Owner, ImmutableArray<string> Edits)> groups)
+        => groups.SelectMany(row => GetMethods(host.Type($"T:{space}.{row.Owner}"), row.Edits));
 }

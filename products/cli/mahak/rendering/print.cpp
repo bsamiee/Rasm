@@ -91,17 +91,23 @@ struct Prepared_sheet {
     Image_set inputs;
 };
 
+}
+
+struct surface {
+    std::vector<Prepared_sheet> given;
+};
+
+namespace {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FILES]
+// --- [SHEETS]
 
 auto transfer(const std::filesystem::path& file, const Image& image, const std::string& mode, auto operation) -> bool {
     std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> stream{std::fopen(file.string().c_str(), mode.c_str())};
     const auto transferred = [&](const auto& level) { return operation(level.first, 1UZ, level.bytes(), stream.get()) == level.bytes(); };
     return stream && std::ranges::all_of(borrowed(image.level, image.levels), transferred) && std::fclose(stream.release()) == 0;
 }
-
-// --- [SHEETS]
 
 auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> std::expected<Prepared_sheet, Failure> {
     const auto& sheet = sheets[at];
@@ -184,7 +190,7 @@ auto evaluate_sheet(std::span<const Prepared_sheet> given, std::size_t at, const
         });
 }
 
-// --- [ANSWERS]
+// --- [INTERFACE]
 
 auto handle_call(std::span<char> reason, auto work) noexcept -> std::uint32_t {
     const auto outcome = graphics::scheduling::contain(std::move(work));
@@ -199,12 +205,6 @@ auto handle_call(std::span<char> reason, auto work) noexcept -> std::uint32_t {
 }
 
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-struct surface {
-    std::vector<Prepared_sheet> given;
-};
 
 extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) noexcept -> std::uint32_t {
     return handle_call(borrowed(reason, capacity), [&] {

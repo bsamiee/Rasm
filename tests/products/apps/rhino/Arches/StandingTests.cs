@@ -19,11 +19,9 @@ namespace Arches.Tests;
 
 public sealed class StandingTests {
     private static ArchSpan Span { get; } = ArchSpan.Create(Springings.Span.Start, Springings.Span.End, -Vector3d.YAxis);
-
     private static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
 
     private static ArchState InMetres(Arch arch) => new(arch, [], 1d);
-
     private static Task<Fin<RingStability>> SolvedAsync(Arch arch) => Expect.RunSafeAsync(ThrustSolutions.Solve(arch));
 
     private static async Task<string> SaidAsync(Arch arch)

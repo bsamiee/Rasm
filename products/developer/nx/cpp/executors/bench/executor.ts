@@ -13,7 +13,7 @@ import { GoogleBenchmark } from '#/executors/bench/google-benchmark';
 const ONCE = ['--benchmark_dry_run=false', '--benchmark_repetitions=1'] as const;
 const COUNTING_FLAGS = [...ONCE, '--benchmark_min_time=16x', '--benchmark_min_warmup_time=0.001'] as const;
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchExecutor = benchmarkExecutor(
     {

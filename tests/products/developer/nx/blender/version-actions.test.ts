@@ -13,8 +13,8 @@ import { vi } from 'vitest';
 const project = { name: 'marker_tools', type: 'app', data: { root: 'apps/marker' } } as const;
 const manifestPath = join(project.data.root, 'blender_manifest.toml');
 
-const manifest = (version: string, platforms?: readonly string[]) => `# Marks points\nschema_version = "1.0.0"\nid = "${project.name}"\nversion = "${version}"  # moved by nx release\nname = "Marker Tools"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 const configure = (tree: Tree) => Workspace.versionActions(BlenderVersionActions, { tree, graph: { nodes: { [project.name]: project }, dependencies: {} }, project: project.name });
+const manifest = (version: string, platforms?: readonly string[]) => `# Marks points\nschema_version = "1.0.0"\nid = "${project.name}"\nversion = "${version}"  # moved by nx release\nname = "Marker Tools"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 
 const test = Workspace.it.extend('actions', async ({ workspace }) => {
     const tree = new FsTree(workspace.write({ [manifestPath]: manifest('1.2.3') }).root, false);

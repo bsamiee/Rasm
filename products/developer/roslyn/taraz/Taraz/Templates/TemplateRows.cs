@@ -12,15 +12,6 @@ namespace Taraz;
 internal static class TemplateRows {
     private static readonly ImmutableArray<SyntaxTree> s_trees = ParseResources();
 
-    private static ImmutableArray<SyntaxTree> ParseResources() {
-        CSharpParseOptions options = new(LanguageVersion.Preview);
-        return [
-            CSharpSyntaxTree.ParseText($"global using {typeof(Delegate).Namespace};", options, cancellationToken: CancellationToken.None),
-            .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => string.Equals(Path.GetExtension(name), ".cs", StringComparison.Ordinal))
-                .OrderBy(static name => name, StringComparer.Ordinal).Select(name => CSharpSyntaxTree.ParseText(Read(name), options, name, cancellationToken: CancellationToken.None)),
-        ];
-    }
-
     internal static CompilationStart Compile(CompilationStart host)
         => host.Table(static start => CompilationStart.For(start.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees), start.Options));
 
@@ -57,6 +48,15 @@ internal static class TemplateRows {
     private static bool Resolved(IAnonymousFunctionOperation lambda)
         => lambda.Syntax is LambdaExpressionSyntax && lambda.Symbol.Parameters.All(static parameter => parameter.Type is not IErrorTypeSymbol)
             && !lambda.Descendants().Any(static operation => operation is IInvalidOperation || operation.Type is IErrorTypeSymbol);
+
+    private static ImmutableArray<SyntaxTree> ParseResources() {
+        CSharpParseOptions options = new(LanguageVersion.Preview);
+        return [
+            CSharpSyntaxTree.ParseText($"global using {typeof(Delegate).Namespace};", options, cancellationToken: CancellationToken.None),
+            .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => string.Equals(Path.GetExtension(name), ".cs", StringComparison.Ordinal))
+                .OrderBy(static name => name, StringComparer.Ordinal).Select(name => CSharpSyntaxTree.ParseText(Read(name), options, name, cancellationToken: CancellationToken.None)),
+        ];
+    }
 
     private static SourceText Read(string name) {
         using Stream stream = typeof(TemplateRows).Assembly.GetManifestResourceStream(name);

@@ -38,44 +38,13 @@ internal static class Wording {
 
     public static Messages Catalog { get; } = Messages.Of(typeof(Wording).Assembly);
 
+    // --- [TEXT]
+
     public static string Write(CultureInfo culture, string key, params Seq<(string Name, MessageValue Value)> args) => Catalog.Write(culture, key, args);
 
     public static Option<string> OwnerName(RhinoDoc doc, Guid id)
         => Optional(doc.Objects.FindId(id)).Map(static item => Conversions.Present(item.Name).IfNone(() => item.ShortDescription(plural: false)))
             || Optional(doc.RenderMaterials.Find(id)).Map(static item => Conversions.Present(item.DisplayName).IfNone(() => item.Name));
-
-    public static string Undo(EffectEdit edit, EffectChain before, RhinoDoc doc, QuantityFormat format)
-        => edit switch {
-            EffectEdit.Insert { Effect: var effect } => Write(format.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
-            EffectEdit.Remove { Effect: var id } => Write(format.Culture, "Undo.Effect.Removed", ("name", Name(before, id, format.Culture))),
-            EffectEdit.Move { Effect: var id } => Write(format.Culture, "Undo.Effect.Moved", ("name", Name(before, id, format.Culture))),
-            EffectEdit.Replace { Effect: var effect } => before.Find(effect.Id)
-                .Map(prior => Replaced(prior, effect, doc, format))
-                .IfNone(() => Write(format.Culture, "Undo.Effect.Changed", ("name", effect.Kind.Name))),
-        };
-
-    public static string Undo(Look look, Option<Look> before, bool deleted, CultureInfo culture)
-        => Write(culture, deleted ? "Undo.Look.Deleted" : before.Map(prior => (prior, look) switch {
-            _ when !string.Equals(prior.Name, look.Name, StringComparison.Ordinal) => "Undo.Look.Renamed",
-            _ when prior.Location != look.Location => "Undo.Look.Moved",
-            (Look.Stack held, Look.Stack next) when held.Controls != next.Controls => "Undo.Look.Arranged",
-            _ => "Undo.Look.Updated",
-        }).IfNone("Undo.Look.Kept"), ("name", look.Name), ("place", Place(look.Location, culture)));
-
-    public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
-        CultureInfo culture = LocalText.Culture;
-        return before.Output != after.Output
-            ? OutputUndo(before.Output.Primary, after.Output.Primary, stack.IfNone(EffectChain.Empty), fallback, culture)
-            : before.Starts != after.Starts
-                ? Write(culture, "Undo.Queue.Start", ("start", StartText(after.Starts, culture)))
-                : (after.Entries.Find(entry => !before.Entries.Exists(kept => kept.Id == entry.Id))
-                        .Map(entry => Write(culture, "Undo.View.Added", ("view", entry.Label)))
-                    || before.Entries.Find(entry => !after.Entries.Exists(kept => kept.Id == entry.Id))
-                        .Map(entry => Write(culture, "Undo.View.Removed", ("view", entry.Label)))
-                    || after.Entries.Find(entry => before.Entries.Exists(kept => kept.Id == entry.Id && kept.Active != entry.Active))
-                        .Map(entry => Write(culture, entry.Active ? "Undo.View.On" : "Undo.View.Off", ("view", entry.Label))))
-                    .IfNone(fallback);
-    }
 
     public static string StartText(Option<LocalTime> at, CultureInfo culture)
         => at.Map(time => Write(culture, "Queue.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Queue.Start.Now"));
@@ -93,7 +62,6 @@ internal static class Wording {
             None: static () => "Place.Included"));
 
     public static Error Reason(CultureInfo culture, string key) => Error.New(Write(culture, key));
-
     public static Error Example(string example, Error reason) => Error.New(Write(LocalText.Culture, "Refusal.Written", ("example", example)), reason);
 
     public static string Refusal(Error error, QuantityFormat format, CultureInfo culture)
@@ -133,12 +101,6 @@ internal static class Wording {
 
     public static string LutOmitted(Seq<string> names, CultureInfo culture) => names.IsEmpty ? "" : Write(culture, "Files.LutOmitted", ("effects", FormatList(names, culture)));
 
-    public static string FormatClock(Instant at, DateTimeZone zone, CultureInfo culture) => LocalTimePattern.Create("HH:mm", culture).Format(at.InZone(zone).TimeOfDay);
-
-    public static string FormatSpan(NodaTime.Duration span, CultureInfo culture)
-        => span < NodaTime.Duration.FromMinutes(1) ? Write(culture, "Span.UnderMinute")
-            : span.ToTimeSpan().Humanize(precision: 2, culture: culture, maxUnit: TimeUnit.Hour, minUnit: TimeUnit.Minute);
-
     public static string PrintSize(System.Drawing.Size pixels, Option<PrintResolution> print, CultureInfo culture)
         => (from resolution in print
             from paper in resolution.Paper(pixels)
@@ -157,9 +119,48 @@ internal static class Wording {
         static double Nits(UnitsNet.Luminance level) => double.Round(level.Nits.ToDouble(), MidpointRounding.ToEven);
     }
 
+    public static string FormatClock(Instant at, DateTimeZone zone, CultureInfo culture) => LocalTimePattern.Create("HH:mm", culture).Format(at.InZone(zone).TimeOfDay);
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
-
     public static string FormatList(Seq<string> items, CultureInfo culture) => Configurator.CollectionFormatters.ResolveForCulture(culture).Humanize(items);
+
+    public static string FormatSpan(NodaTime.Duration span, CultureInfo culture)
+        => span < NodaTime.Duration.FromMinutes(1) ? Write(culture, "Span.UnderMinute")
+            : span.ToTimeSpan().Humanize(precision: 2, culture: culture, maxUnit: TimeUnit.Hour, minUnit: TimeUnit.Minute);
+
+    // --- [UNDO]
+
+    public static string Undo(EffectEdit edit, EffectChain before, RhinoDoc doc, QuantityFormat format)
+        => edit switch {
+            EffectEdit.Insert { Effect: var effect } => Write(format.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
+            EffectEdit.Remove { Effect: var id } => Write(format.Culture, "Undo.Effect.Removed", ("name", Name(before, id, format.Culture))),
+            EffectEdit.Move { Effect: var id } => Write(format.Culture, "Undo.Effect.Moved", ("name", Name(before, id, format.Culture))),
+            EffectEdit.Replace { Effect: var effect } => before.Find(effect.Id)
+                .Map(prior => Replaced(prior, effect, doc, format))
+                .IfNone(() => Write(format.Culture, "Undo.Effect.Changed", ("name", effect.Kind.Name))),
+        };
+
+    public static string Undo(Look look, Option<Look> before, bool deleted, CultureInfo culture)
+        => Write(culture, deleted ? "Undo.Look.Deleted" : before.Map(prior => (prior, look) switch {
+            _ when !string.Equals(prior.Name, look.Name, StringComparison.Ordinal) => "Undo.Look.Renamed",
+            _ when prior.Location != look.Location => "Undo.Look.Moved",
+            (Look.Stack held, Look.Stack next) when held.Controls != next.Controls => "Undo.Look.Arranged",
+            _ => "Undo.Look.Updated",
+        }).IfNone("Undo.Look.Kept"), ("name", look.Name), ("place", Place(look.Location, culture)));
+
+    public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
+        CultureInfo culture = LocalText.Culture;
+        return before.Output != after.Output
+            ? OutputUndo(before.Output.Primary, after.Output.Primary, stack.IfNone(EffectChain.Empty), fallback, culture)
+            : before.Starts != after.Starts
+                ? Write(culture, "Undo.Queue.Start", ("start", StartText(after.Starts, culture)))
+                : (after.Entries.Find(entry => !before.Entries.Exists(kept => kept.Id == entry.Id))
+                        .Map(entry => Write(culture, "Undo.View.Added", ("view", entry.Label)))
+                    || before.Entries.Find(entry => !after.Entries.Exists(kept => kept.Id == entry.Id))
+                        .Map(entry => Write(culture, "Undo.View.Removed", ("view", entry.Label)))
+                    || after.Entries.Find(entry => before.Entries.Exists(kept => kept.Id == entry.Id && kept.Active != entry.Active))
+                        .Map(entry => Write(culture, entry.Active ? "Undo.View.On" : "Undo.View.Off", ("view", entry.Label))))
+                    .IfNone(fallback);
+    }
 
     private static string OutputUndo(OutputTarget prior, OutputTarget next, EffectChain stack, string fallback, CultureInfo culture)
         => prior.Format() != next.Format()
@@ -181,6 +182,15 @@ internal static class Wording {
                 .IfNone(() => next.Read(new SettingWords(prior, format)).IfNone(() => Write(culture, "Undo.Effect.Changed", ("name", name)))),
         };
     }
+
+    private static Option<string> ChangedFile(Effect prior, Effect next) {
+        EffectNeeds last = prior.Needs;
+        EffectNeeds now = next.Needs;
+        HashSet<string> priorFiles = toHashSet(last.Luts + last.Images);
+        return (now.Luts + now.Images).Find(path => !priorFiles.Contains(path));
+    }
+
+    private static string Name(EffectChain stack, Guid id, CultureInfo culture) => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D", culture));
 
     // --- [COVERAGE]
 
@@ -262,13 +272,4 @@ internal static class Wording {
                 or [{ Inverted: false, Source: CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Regions }, ..] => "Undo.Effect.WhereOn",
             _ => "Undo.Effect.Where",
         };
-
-    private static Option<string> ChangedFile(Effect prior, Effect next) {
-        EffectNeeds last = prior.Needs;
-        EffectNeeds now = next.Needs;
-        HashSet<string> priorFiles = toHashSet(last.Luts + last.Images);
-        return (now.Luts + now.Images).Find(path => !priorFiles.Contains(path));
-    }
-
-    private static string Name(EffectChain stack, Guid id, CultureInfo culture) => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D", culture));
 }

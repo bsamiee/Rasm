@@ -15,22 +15,11 @@ const VERSION = /^(?:UE_)?(?<release>\d+\.\d+)(?:$|[+\-.])/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Launcher = UnrealDescriptor.fromJson(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
-const decodeRegistry = Schema.decodeUnknownEffect(Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) }));
-const decodeBuildVersion = Schema.decodeEffect(UnrealDescriptor.fromJson(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int })));
 
 class UnrealEngine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: (typeof UnrealEngine.hosts)[keyof typeof UnrealEngine.hosts]; readonly searched: readonly string[] }> {
-    get saved() {
-        const { root, version, host } = this;
-        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((isInstalled) => join(...(isInstalled ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
-    }
-    get scripts() {
-        return buildFile(this.root, 'BatchFiles');
-    }
-
-    // --- [HOSTS]
-
     static readonly environment = ['DEVELOPER_DIR', 'LINUX_MULTIARCH_ROOT'];
     static readonly order: Order.Order<string> = Order.mapInput(Order.Array(Order.Number), (release) => release.split('.').map(Number));
+
     static readonly hosts = {
         darwin: {
             name: 'Mac',
@@ -62,10 +51,28 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
         },
     };
 
+    get saved() {
+        const { root, version, host } = this;
+        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((isInstalled) => join(...(isInstalled ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
+    }
+
+    get scripts() {
+        return buildFile(this.root, 'BatchFiles');
+    }
+
     static readonly parseVersion = (version: string | undefined) => Option.fromNullishOr(VERSION.exec(version ?? '')?.groups?.['release']);
     static readonly platforms = (allowed: readonly string[] | undefined, denied: readonly string[] = []) => Struct.keys(UnrealEngine.hosts).filter((host) => UnrealEngine.hosts[host].platforms.some((name) => allowed?.includes(name) ?? true) && !UnrealEngine.hosts[host].platforms.some((name) => denied.includes(name)));
 
-    // --- [RESOLUTION]
+    static readonly find = Effect.fnUntraced(function* (project: string) {
+        const { EngineAssociation } = yield* NxWorkspace.decodeFile(UnrealDescriptor.Json, project);
+        return yield* UnrealEngine.#locate(project, EngineAssociation);
+    });
+
+    static readonly probe = (project: string, association: string) =>
+        UnrealEngine.#locate(project, association).pipe(
+            Effect.flatMap(({ root, version, identity, host, searched }) => Effect.map(host.compiler(root), ({ text, externalFiles }) => ({ engines: [{ version, digest: hash('sha256', [identity, text].join('\n')) }], externalFiles: [...searched, ...externalFiles] }))),
+            Effect.catchReasons('NxError', { Missing: ({ searched }) => Effect.succeed({ engines: [], externalFiles: searched ?? [] }), Unsupported: () => Effect.succeed({ engines: [], externalFiles: [] }) }),
+        );
 
     static readonly #locate = Effect.fnUntraced(function* (project: string, association: string) {
         const fs = yield* FileSystem.FileSystem;
@@ -103,23 +110,15 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
         const { MajorVersion, MinorVersion } = yield* decodeBuildVersion(text).pipe(Effect.mapError(missing));
         return new UnrealEngine({ project, root, version: `${MajorVersion}.${MinorVersion}`, identity: [association, text].join('\n'), host, searched: probes });
     });
-
-    static readonly probe = (project: string, association: string) =>
-        UnrealEngine.#locate(project, association).pipe(
-            Effect.flatMap(({ root, version, identity, host, searched }) => Effect.map(host.compiler(root), ({ text, externalFiles }) => ({ engines: [{ version, digest: hash('sha256', [identity, text].join('\n')) }], externalFiles: [...searched, ...externalFiles] }))),
-            Effect.catchReasons('NxError', { Missing: ({ searched }) => Effect.succeed({ engines: [], externalFiles: searched ?? [] }), Unsupported: () => Effect.succeed({ engines: [], externalFiles: [] }) }),
-        );
-
-    static readonly find = Effect.fnUntraced(function* (project: string) {
-        const { EngineAssociation } = yield* NxWorkspace.decodeFile(UnrealDescriptor.Json, project);
-        return yield* UnrealEngine.#locate(project, EngineAssociation);
-    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const removePrefix = String.replace(/^UE_/v, '');
+const decodeBuildVersion = Schema.decodeEffect(UnrealDescriptor.fromJson(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int })));
+const decodeRegistry = Schema.decodeUnknownEffect(Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) }));
+
 const buildFile = (engineRoot: string, file = 'Build.version') => join(engineRoot, 'Engine', 'Build', file);
+const removePrefix = String.replace(/^UE_/v, '');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

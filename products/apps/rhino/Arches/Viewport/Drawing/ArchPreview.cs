@@ -65,8 +65,15 @@ internal static class ArchPreview {
     private static readonly WidgetStyle s_ink = new WidgetStyle { Reveal = WidgetReveal.Always, HaloWidth = 0d }.Stroked(GuideDrawing.Ink, 1.15d);
     private static readonly WidgetStyle s_trace = s_ink.Faded(0.56d) with { Dash = DashPattern.Of(4d, 4d) };
     private static readonly WidgetStyle s_active = s_ink.Stroked(GuideDrawing.Active, 1.65d);
+
+    private static readonly WidgetStyleSheet s_motion = new(HashMap(
+        ((WidgetRole.Line, Option<uint>.None), WidgetStyle.Empty.Stroked(GuideDrawing.Active, 1.65d)),
+        ((WidgetRole.Sweep, Option<uint>.None), new WidgetStyle { Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })));
+
     private static readonly ICache<(ArchShape From, ArchShape To), Seq<(System.Numerics.Complex From, System.Numerics.Complex To)>> s_correspondence =
         new ConcurrentLruBuilder<(ArchShape, ArchShape), Seq<(System.Numerics.Complex, System.Numerics.Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
+    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_told = Changes();
 
     // --- [ARCHES]
 
@@ -82,11 +89,6 @@ internal static class ArchPreview {
 
     internal static Widget Seams(Arch arch, WidgetStyle style)
         => new(ArchGeometry.Shown(arch).Filter(static row => row.Bay.Ring.IsSome).Map(row => Linework(style, Joints(row.Stones))));
-
-    private static Seq<Primitive> Joints(Seq<ArchStone> stones)
-        => stones.Map<Primitive>(static stone => GuideDrawing.Path(stone.Bay.At(stone.Face), closed: true)).Strict();
-
-    private static WidgetPart Linework(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Line, Style = style };
 
     internal static Widget Drafted(Arch arch, ArchDraft draft) {
         Plane face = arch.Facing;
@@ -112,6 +114,11 @@ internal static class ArchPreview {
         => Optional(relief).Filter(_ => arch.Ring.IsSome).Map(style => Shaded(arch, style, settled)).IfNone(Widget.Empty)
             + new Widget(ArchGeometry.Shown(arch).Bind(row => OutlineStones(row.Stones, seams, rear)
                 .Add(Linework(contour, GuideDrawing.Path(row.Bay.Contour, row.Bay.Ring.IsSome)))).Strict());
+
+    private static Seq<Primitive> Joints(Seq<ArchStone> stones)
+        => stones.Map<Primitive>(static stone => GuideDrawing.Path(stone.Bay.At(stone.Face), closed: true)).Strict();
+
+    private static WidgetPart Linework(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Line, Style = style };
 
     private static Widget Shaded(Arch arch, WireframePreview style, bool settled)
         => Monoid.combine((arch.Row.SharesSpringers && arch.RingsMeet ? Seq(arch) : arch.Stood)
@@ -166,13 +173,6 @@ internal static class ArchPreview {
 
     // --- [PROFILES]
 
-    private static WidgetPart Note(Point3d point, Readout words)
-        => new(new Primitive.Label(words, point) {
-            Places = [new(new Vector2d(0d, 24d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 30,
-        }) {
-            Role = WidgetRole.Measure, Style = new WidgetStyle { Weight = Font.FontWeight.Normal, Reveal = WidgetReveal.Always },
-        };
-
     public static Widget Proposed(Arch before, Arch after, Scalar progress, bool shaded) {
         Scalar share = progress.Max(0d).Min(1d);
         bool aligned = before.Shape != after.Shape && before.Span == after.Span && before.Row == after.Row && before.Up == after.Up;
@@ -196,28 +196,6 @@ internal static class ArchPreview {
     }
 
     // --- [CHANGES]
-
-    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_told = Changes();
-
-    private static Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> Changes() {
-        static Point3d Top(ArchState state) => state.Arch.Top;
-        static Point3d Foot(ArchState state) => state.Arch.Span.End;
-        static Point3d Back(ArchState state) => state.Arch.Back(Foot(state));
-        static Point3d End(ArchState state) => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(Foot(state));
-        Func<ArchState, Point3d> crown = static state => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(() => Top(state));
-        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> first = [
-            (ArchParameters.Type, Top), (ArchParameters.Lobes, Top), (ArchParameters.Crown, Top), (ArchParameters.Span, Foot), (ArchParameters.Rise, Top),
-            (ArchParameters.Ramp, static state => state.Arch.Foot(state.Arch.Ramp < 0d)), (ArchParameters.Stilt, Foot),
-        ];
-        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> last = [
-            (ArchParameters.Bays, End), (ArchParameters.Pier, End), (ArchParameters.Depth, Back), (ArchParts.Left.Value, static state => state.Arch.Back(state.Arch.Span.Start)),
-            (ArchParts.Right.Value, Back), (ArchParameters.Slope, Foot), (ArchParameters.Heading, Foot), (ArchParameters.Tilt, Top),
-        ];
-        HashSet<Key> placed = toHashSet((first + last).Map(static row => row.Of.Key)).Add(ArchParameters.Thrust.Key);
-        return [.. first, .. ArchParts.All.Filter(handle => !placed.Contains(handle.Value.Key)).Map(handle => (handle.Value, crown)), .. last];
-    }
-
-    private static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
 
     public static Widget Echo(ArchState before, ArchState after) {
         (ArchSpan was, ArchSpan now) = (before.Arch.Span, after.Arch.Span);
@@ -253,11 +231,34 @@ internal static class ArchPreview {
             + GuideDrawing.Trace(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }).While(apart);
     }
 
-    // --- [TRANSFORMS]
+    private static WidgetPart Note(Point3d point, Readout words)
+        => new(new Primitive.Label(words, point) {
+            Places = [new(new Vector2d(0d, 24d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 30,
+        }) {
+            Role = WidgetRole.Measure, Style = new WidgetStyle { Weight = Font.FontWeight.Normal, Reveal = WidgetReveal.Always },
+        };
 
-    private static readonly WidgetStyleSheet s_motion = new(HashMap(
-        ((WidgetRole.Line, Option<uint>.None), WidgetStyle.Empty.Stroked(GuideDrawing.Active, 1.65d)),
-        ((WidgetRole.Sweep, Option<uint>.None), new WidgetStyle { Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })));
+    private static Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> Changes() {
+        static Point3d Top(ArchState state) => state.Arch.Top;
+        static Point3d Foot(ArchState state) => state.Arch.Span.End;
+        static Point3d Back(ArchState state) => state.Arch.Back(Foot(state));
+        static Point3d End(ArchState state) => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(Foot(state));
+        Func<ArchState, Point3d> crown = static state => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(() => Top(state));
+        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> first = [
+            (ArchParameters.Type, Top), (ArchParameters.Lobes, Top), (ArchParameters.Crown, Top), (ArchParameters.Span, Foot), (ArchParameters.Rise, Top),
+            (ArchParameters.Ramp, static state => state.Arch.Foot(state.Arch.Ramp < 0d)), (ArchParameters.Stilt, Foot),
+        ];
+        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> last = [
+            (ArchParameters.Bays, End), (ArchParameters.Pier, End), (ArchParameters.Depth, Back), (ArchParts.Left.Value, static state => state.Arch.Back(state.Arch.Span.Start)),
+            (ArchParts.Right.Value, Back), (ArchParameters.Slope, Foot), (ArchParameters.Heading, Foot), (ArchParameters.Tilt, Top),
+        ];
+        HashSet<Key> placed = toHashSet((first + last).Map(static row => row.Of.Key)).Add(ArchParameters.Thrust.Key);
+        return [.. first, .. ArchParts.All.Filter(handle => !placed.Contains(handle.Value.Key)).Map(handle => (handle.Value, crown)), .. last];
+    }
+
+    private static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
+
+    // --- [TRANSFORMS]
 
     public static Widget Transforming(WidgetState<ArchState> widget, Transform transform, RhinoViewport viewport) {
         (ArchState state, Arch before) = (widget.Value, widget.Value.Arch);

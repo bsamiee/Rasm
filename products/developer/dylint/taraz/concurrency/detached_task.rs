@@ -36,6 +36,33 @@ lint!(|tcx, _| {
     unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))>,
 }; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
 
+impl Pass {
+    fn detached(&self, cx: &LateContext<'_>, handle: &Expr<'_>) -> Option<(DefId, &'static str)> {
+        let typeck = cx.typeck_results();
+        let dropped = typeck.expr_ty(handle).opt_def_id()?;
+        let &work = self.handles.get(&dropped)?;
+        let origin = expr_or_init(cx, handle);
+        let producer = fn_def_id(cx, origin);
+        let lacks_owner = |call: &Expr<'_>| receiver_and_arguments(call).and_then(|(_, tracker, _)| fn_def_id(cx, tracker.peel_borrows())).is_some_and(|method| self.fresh_trackers.contains(&method));
+        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
+            || producer.is_some_and(|producer| self.spawns.contains(&producer))
+                && receiver_and_arguments(origin).is_some_and(|(_, receiver, arguments)| {
+                    iter::chain([receiver], arguments).any(|operand| {
+                        let body = expr_or_init(cx, operand);
+                        typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
+                            && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
+                    })
+                });
+        (!owned).then_some((dropped, work))
+    }
+
+    fn report(cx: &LateContext<'_>, (dropped, work): (DefId, &'static str), node: HirId, span: Span) {
+        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |diag| {
+            diag.help(format!("transfer the {work} to a scope that joins it, or join it through this handle"));
+        });
+    }
+}
+
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_stmt(&mut self, cx: &LateContext<'tcx>, statement: &'tcx Stmt<'tcx>) {
         if let StmtKind::Semi(expr) = statement.kind
@@ -83,31 +110,4 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) { mem::take(&mut self.unowned).into_iter().for_each(|(binding, (span, handle))| Self::report(cx, handle, binding, span)); }
-}
-
-impl Pass {
-    fn detached(&self, cx: &LateContext<'_>, handle: &Expr<'_>) -> Option<(DefId, &'static str)> {
-        let typeck = cx.typeck_results();
-        let dropped = typeck.expr_ty(handle).opt_def_id()?;
-        let &work = self.handles.get(&dropped)?;
-        let origin = expr_or_init(cx, handle);
-        let producer = fn_def_id(cx, origin);
-        let lacks_owner = |call: &Expr<'_>| receiver_and_arguments(call).and_then(|(_, tracker, _)| fn_def_id(cx, tracker.peel_borrows())).is_some_and(|method| self.fresh_trackers.contains(&method));
-        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
-            || producer.is_some_and(|producer| self.spawns.contains(&producer))
-                && receiver_and_arguments(origin).is_some_and(|(_, receiver, arguments)| {
-                    iter::chain([receiver], arguments).any(|operand| {
-                        let body = expr_or_init(cx, operand);
-                        typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
-                            && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
-                    })
-                });
-        (!owned).then_some((dropped, work))
-    }
-
-    fn report(cx: &LateContext<'_>, (dropped, work): (DefId, &'static str), node: HirId, span: Span) {
-        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |diag| {
-            diag.help(format!("transfer the {work} to a scope that joins it, or join it through this handle"));
-        });
-    }
 }

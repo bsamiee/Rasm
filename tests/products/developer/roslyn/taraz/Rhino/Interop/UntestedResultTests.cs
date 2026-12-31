@@ -29,6 +29,25 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
         Diagnostic().WithLocation(0).WithArguments("SpatialTree.NearestItem", "names[index]", "-1"));
 
     [Fact]
+    public Task ExcludingOneCollapseFailureStillLeavesANegativeArraySize()
+        => VerifyAsync("""
+        using Rhino.Geometry;
+
+        internal static class Edges {
+            internal static int[] Indices(Mesh mesh, double edge) {
+                int count = mesh.CollapseFacesByEdgeLength(true, edge);
+                int size = count;
+                return size == -1 ? [] : {|TRH0401:new int[size]|};
+            }
+
+            internal static int[] Allocated(Mesh mesh, double edge) {
+                int count = mesh.CollapseFacesByEdgeLength(true, edge);
+                return count < 0 ? [] : new int[count];
+            }
+        }
+        """);
+
+    [Fact]
     public Task ANullGuardMustDominateTheReadEvenForAnUnannotatedHostResult()
         => VerifyAsync("""
         using System;
@@ -70,25 +89,6 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Curve.JoinCurves", "joined[0]", "an empty array"));
-
-    [Fact]
-    public Task ExcludingOneCollapseFailureStillLeavesANegativeArraySize()
-        => VerifyAsync("""
-        using Rhino.Geometry;
-
-        internal static class Edges {
-            internal static int[] Indices(Mesh mesh, double edge) {
-                int count = mesh.CollapseFacesByEdgeLength(true, edge);
-                int size = count;
-                return size == -1 ? [] : {|TRH0401:new int[size]|};
-            }
-
-            internal static int[] Allocated(Mesh mesh, double edge) {
-                int count = mesh.CollapseFacesByEdgeLength(true, edge);
-                return count < 0 ? [] : new int[count];
-            }
-        }
-        """);
 
     [Fact]
     public Task ReassigningAValidatedJoinInvalidatesItsLengthTest()

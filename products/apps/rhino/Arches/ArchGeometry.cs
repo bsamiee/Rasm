@@ -23,43 +23,13 @@ namespace Arches;
 internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     internal const double Drawn = 3e-5;
 
-    public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
-
-    public Interval Through => Unit.Through(Bay.Depth, Bay.Length) switch { var (front, back) => new(front, back) };
-
-    public Seq<double> Measures
-        => Seq(Through.T0, Through.T1).Bind(depth => {
-            Func<Complex, Point3d> project = Bay.Projected(depth);
-            return Unit.Face.Shell.Bind(corner => project(corner.Position) switch { var at => Seq(at.X, at.Y, at.Z, corner.Bulge) });
-        }).Strict();
-
-    internal (DefinitionMetadata Definition, Rhino.Geometry.Plane Frame) Form(int layer, double tolerance) {
-        Complex along = Complex.FromPolarCoordinates(1d, Unit.Along.Phase);
-        Rhino.Geometry.Plane face = Bay.Facing;
-        Rhino.Geometry.Plane frame = new(Bay.At(Unit.Middle) + Through.T0 * Bay.Inward, along.Real * face.XAxis + along.Imaginary * face.YAxis,
-            along.Real * face.YAxis - along.Imaginary * face.XAxis);
-        Seq<double> ends = Seq(Through.T0, Through.T1).Bind(depth => {
-            ArcPolygon profile = Bay.Ring.ForAll(static ring => ring.Square) ? Unit.Face : Bay.Splayed(Unit.Face, depth);
-            return profile.Shell.Cons(profile.Holes).Bind(ring => ((double)ring.Count).Cons(ring.Bind(corner => {
-                Complex at = Bay.Length * (corner.Position - Unit.Middle) / along;
-                return Seq(Snapped(at.Real), Snapped(at.Imaginary), corner.Bulge);
-            })));
-        });
-        return (InstanceSeries.Measured("Stone", Seq(layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
-
-        double Snapped(double value) => double.Round(2d * value / tolerance, MidpointRounding.ToEven) * tolerance / 2d;
-    }
-
-    public Key Identity(int row)
-        => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),
-            .. Unit.Address.Layer is 0 ? Seq<Key>() : Seq<Key>(new Key.Ordinal(unchecked((uint)Unit.Address.Layer)))]);
-
-    // --- [READING]
-
     public static Fin<Seq<ArchStone>> Of(Arch bay, double tolerance)
         => bay.Stonework.Map(section => section.Units(tolerance / bay.Length, bay.Floor).Map(unit => new ArchStone(bay, unit)).Strict());
 
     public static Seq<ArchStone> Shown(Arch bay) => Of(bay, Drawn * bay.Length).ToOption().IfNone([]);
+
+    public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
+    public Interval Through => Unit.Through(Bay.Depth, Bay.Length) switch { var (front, back) => new(front, back) };
 
     // --- [OUTLINES]
 
@@ -77,7 +47,17 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
         }
     }
 
+    public Seq<double> Measures
+        => Seq(Through.T0, Through.T1).Bind(depth => {
+            Func<Complex, Point3d> project = Bay.Projected(depth);
+            return Unit.Face.Shell.Bind(corner => project(corner.Position) switch { var at => Seq(at.X, at.Y, at.Z, corner.Bulge) });
+        }).Strict();
+
     // --- [DATA]
+
+    public Key Identity(int row)
+        => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),
+            .. Unit.Address.Layer is 0 ? Seq<Key>() : Seq<Key>(new Key.Ordinal(unchecked((uint)Unit.Address.Layer)))]);
 
     public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
         ArchivableDictionary data = new();
@@ -89,6 +69,23 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
         bool Measured(Joint start, Joint end)
             => data.Set("IntradosLength", Unit.Lengths.Intrados * Bay.Length) && data.Set("ExtradosLength", Unit.Lengths.Extrados * Bay.Length)
                 && data.Set("StartBedAngle", start.Span.Phase) && data.Set("EndBedAngle", end.Span.Phase);
+    }
+
+    internal (DefinitionMetadata Definition, Rhino.Geometry.Plane Frame) Form(int layer, double tolerance) {
+        Complex along = Complex.FromPolarCoordinates(1d, Unit.Along.Phase);
+        Rhino.Geometry.Plane face = Bay.Facing;
+        Rhino.Geometry.Plane frame = new(Bay.At(Unit.Middle) + Through.T0 * Bay.Inward, along.Real * face.XAxis + along.Imaginary * face.YAxis,
+            along.Real * face.YAxis - along.Imaginary * face.XAxis);
+        Seq<double> ends = Seq(Through.T0, Through.T1).Bind(depth => {
+            ArcPolygon profile = Bay.Ring.ForAll(static ring => ring.Square) ? Unit.Face : Bay.Splayed(Unit.Face, depth);
+            return profile.Shell.Cons(profile.Holes).Bind(ring => ((double)ring.Count).Cons(ring.Bind(corner => {
+                Complex at = Bay.Length * (corner.Position - Unit.Middle) / along;
+                return Seq(Snapped(at.Real), Snapped(at.Imaginary), corner.Bulge);
+            })));
+        });
+        return (InstanceSeries.Measured("Stone", Seq(layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
+
+        double Snapped(double value) => double.Round(2d * value / tolerance, MidpointRounding.ToEven) * tolerance / 2d;
     }
 }
 
@@ -175,6 +172,22 @@ internal static class ArchGeometry {
         return bays.Zip(Sprung(bays.Map(ArchStone.Shown).Strict(), ArchStone.Drawn * arch.Length), static (bay, stones) => (bay, stones)).Strict();
     }
 
+    public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
+        => IO.lift(() => Laid(conditions, arch)).Bind(rows => Scopes.Transfer(rows.Map(row => Solid(conditions, row.Stone)))).Map(static solids => new Shapes<Brep>(solids));
+
+    internal static IO<Brep> Solid(Conditions conditions, ArchStone stone) => Solid(conditions, stone.Bay, stone.Unit.Face, stone.Through);
+
+    private static IO<Brep> Solid(Conditions conditions, Arch bay, ArcPolygon face, Interval through) {
+        double sense = double.Sign(bay.Inward * bay.Facing.ZAxis);
+        return IO.lift(() => Fault.Unless(through.Length > conditions.Tolerances.Absolute, ArchReason.DepthClosed, through)
+                .Bind(_ => Fault.Unless(Seq(through.T0, through.T1).ForAll(depth => bay.Widened(depth) is > 0d and < double.PositiveInfinity), ArchReason.JambsCross, through)))
+            >> new OutlineSolid(bay.Facing, new Interval(sense * through.T0, sense * through.T1)) {
+                Scale = bay.Length,
+                Drafted = bay.Ring.ForAll(static ring => ring.Square) ? None
+                    : Some<Func<ArcPolygon, double, ArcPolygon>>((outline, distance) => bay.Splayed(outline, sense * distance)),
+            }.Run(conditions, face);
+    }
+
     private static Seq<Seq<ArchStone>> Sprung(Seq<Seq<ArchStone>> bays, double tolerance) {
         return !bays.Exists(static row => row.Head.Exists(static stone => stone.Bay.Ends.Shared)) ? bays : toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
             from near in Foot(held[bay], left: false)
@@ -200,22 +213,6 @@ internal static class ArchGeometry {
             }) : None;
 
         Complex Into(Complex at) => far.Bay.At(at).ToComplex(bay.Facing) / bay.Length;
-    }
-
-    public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
-        => IO.lift(() => Laid(conditions, arch)).Bind(rows => Scopes.Transfer(rows.Map(row => Solid(conditions, row.Stone)))).Map(static solids => new Shapes<Brep>(solids));
-
-    internal static IO<Brep> Solid(Conditions conditions, ArchStone stone) => Solid(conditions, stone.Bay, stone.Unit.Face, stone.Through);
-
-    private static IO<Brep> Solid(Conditions conditions, Arch bay, ArcPolygon face, Interval through) {
-        double sense = double.Sign(bay.Inward * bay.Facing.ZAxis);
-        return IO.lift(() => Fault.Unless(through.Length > conditions.Tolerances.Absolute, ArchReason.DepthClosed, through)
-                .Bind(_ => Fault.Unless(Seq(through.T0, through.T1).ForAll(depth => bay.Widened(depth) is > 0d and < double.PositiveInfinity), ArchReason.JambsCross, through)))
-            >> new OutlineSolid(bay.Facing, new Interval(sense * through.T0, sense * through.T1)) {
-                Scale = bay.Length,
-                Drafted = bay.Ring.ForAll(static ring => ring.Square) ? None
-                    : Some<Func<ArcPolygon, double, ArcPolygon>>((outline, distance) => bay.Splayed(outline, sense * distance)),
-            }.Run(conditions, face);
     }
 
     // --- [VOIDS]
@@ -268,7 +265,6 @@ internal static class ArchObjects {
 [Guid("0328037c-264c-4563-9343-08d885e7d8ac")]
 internal sealed class ArchCurveObject : DefinedCurveObject<ArchCurveObject, Arch>, IDefined<CustomObjectDefinition<Arch>> {
     public ArchCurveObject() { }
-
     public ArchCurveObject(Curve curve) : base(curve) { }
 
     public static CustomObjectDefinition<Arch> Definition => ArchObjects.Definition;
@@ -277,7 +273,6 @@ internal sealed class ArchCurveObject : DefinedCurveObject<ArchCurveObject, Arch
 [Guid("8fd97f96-9558-4296-9895-fd0f5c6f56c2")]
 internal sealed class ArchBrepObject : DefinedBrepObject<ArchBrepObject, Arch>, IDefined<CustomObjectDefinition<Arch>> {
     public ArchBrepObject() { }
-
     public ArchBrepObject(Brep brep) : base(brep) { }
 
     public static CustomObjectDefinition<Arch> Definition => ArchObjects.Definition;

@@ -81,7 +81,13 @@ internal static class ViewportHandles {
                 _ => Widget.Empty,
             };
 
-        // --- [BOXES]
+        private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
+            Rectangle3d sheet = Frame.Camera.Sheet;
+            WidgetState<Vignette.Outline> oval = State<Vignette, Vignette.Outline>(id);
+            return outline.Boundary(Frame.Extent).ToOption()
+                    .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
+                + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
+        }
 
         private static Widget VolumeBox(WidgetState<Volume> volume) {
             double unit = Quantities.As(UnitsNet.Length.FromMeters(1d), volume.Units.Length);
@@ -128,14 +134,6 @@ internal static class ViewportHandles {
 
             ScalarPoint At((double X, double Y) corner, double rise)
                 => floor.PointAt(unit * size.Across.Meters.ToDouble() * corner.X, unit * size.Along.Meters.ToDouble() * corner.Y, unit * size.Up.Meters.ToDouble() * rise);
-        }
-
-        private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
-            Rectangle3d sheet = Frame.Camera.Sheet;
-            WidgetState<Vignette.Outline> oval = State<Vignette, Vignette.Outline>(id);
-            return outline.Boundary(Frame.Extent).ToOption()
-                    .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
-                + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
         }
     }
 

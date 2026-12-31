@@ -16,11 +16,8 @@ namespace Taraz.CSharp.State;
 public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptors.StaleInitializer) {
     private closed record MemberFact {
         internal sealed record With(ImmutableHashSet<ISymbol> Members) : MemberFact;
-
         internal sealed record Stored(ISymbol Member, ISymbol Input, bool IsCopy, bool IsInitializer, SyntaxReference Site) : MemberFact;
-
         internal sealed record Recomputed(ISymbol Member, ISymbol? State) : MemberFact;
-
         internal sealed record PassedToBase(INamedTypeSymbol Record, IParameterSymbol Parameter, ISymbol Input, SyntaxReference Site) : MemberFact;
     }
 
@@ -249,7 +246,6 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
 
     private closed record StateFact {
         internal sealed record Store(ISymbol Member, ISymbol? Value, ImmutableArray<Source> Sources, Location Site) : StateFact;
-
         internal sealed record Read(ISymbol State, ISymbol? Projection, ISymbol? Change) : StateFact;
     }
 

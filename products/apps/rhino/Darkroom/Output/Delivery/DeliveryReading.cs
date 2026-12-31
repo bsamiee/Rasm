@@ -33,12 +33,11 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     private static readonly ConditionalWeakTable<RhinoDoc, DeliverySession> s_sessions = [];
 
     public static DeliveryReading Idle { get; } = new(None, None);
+
     public Option<DeliveryPlan> Plan { get; init; }
     public Option<FilePath> Writing { get; init; }
     public HashMap<FilePath, Error> Refused { get; init; }
-
     public HashMap<FilePath, Seq<string>> Lacking { get; init; }
-
     public Seq<FolderPath> Recent { get; init; }
     private long Revision { get; init; }
 
@@ -77,9 +76,6 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
            from asked in session.Requests.Post(unit)
            select unit;
 
-    public bool AllWritten(DeliveryPlan plan)
-        => !plan.Files.IsEmpty && Plan.Exists(current => current.Key == plan.Key && current.Files.ForAll(static file => file.Receipt.IsSome));
-
     internal static IO<Workspace> Displayed(Workspace workspace) {
         DeliverySession live = s_sessions.GetOrCreateValue(workspace.Document);
         return live.Preview.ValueIO.Bind(Shown);
@@ -102,6 +98,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                from sent in when(held.Quote != shown.Quote, live.Requests.Post(unit)).As()
                select held;
     }
+
+    public bool AllWritten(DeliveryPlan plan)
+        => !plan.Files.IsEmpty && Plan.Exists(current => current.Key == plan.Key && current.Files.ForAll(static file => file.Receipt.IsSome));
 
     private static IO<Unit> Answered(DeliverySession live) {
         return from asked in live.Preview.ValueIO
@@ -225,16 +224,6 @@ internal static class DeliveryJournals {
     private static readonly FileExtension s_json = FileExtension.Create(".json");
     private static readonly NamePart s_deliveries = NamePart.Create("Deliveries");
 
-    private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location(s_deliveries));
-
-    private static IO<Seq<FilePath>> Files => Folder.Bind(static folder => folder.Files([s_json]));
-
-    internal static IO<FilePath> Of(Guid key) => Folder.Bind(folder => IO.lift(NamePart.From(key.ToString("N")).Map(name => folder[name, s_json])));
-
-    internal static IO<Seq<FileReceipt>> Standing(FolderPath folder, Seq<FileReceipt> receipts)
-        => receipts.IsEmpty ? IO.pure(receipts) : new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now),
-            store => FileReceipt.Standing(store, receipts));
-
     internal static IO<Seq<FolderPath>> Folders
         => from files in Files
            from journals in toSeq(files.OrderByDescending(static file => File.GetLastWriteTimeUtc(file.To()))).MapM(Opened)
@@ -246,6 +235,15 @@ internal static class DeliveryJournals {
     internal static IO<Unit> Clear
         => Files.Bind(static files => files.IterM(static file => Opened(file).Bind(journal =>
             unless(journal.Exists(static held => held.Pending.IsSome), IO.lift(() => File.Delete(file.To()))).As())));
+
+    internal static IO<FilePath> Of(Guid key) => Folder.Bind(folder => IO.lift(NamePart.From(key.ToString("N")).Map(name => folder[name, s_json])));
+
+    internal static IO<Seq<FileReceipt>> Standing(FolderPath folder, Seq<FileReceipt> receipts)
+        => receipts.IsEmpty ? IO.pure(receipts) : new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now),
+            store => FileReceipt.Standing(store, receipts));
+
+    private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location(s_deliveries));
+    private static IO<Seq<FilePath>> Files => Folder.Bind(static folder => folder.Files([s_json]));
 
     private static IO<Option<PublicationJournal>> Opened(FilePath file)
         => FilePublication.Read(file, PublicationJournal.Codec)

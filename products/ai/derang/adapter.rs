@@ -33,6 +33,8 @@ pub(crate) mod target;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [LANGUAGES]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[display(rename_all = "lowercase")]
@@ -86,6 +88,8 @@ pub(crate) struct Profile {
     pub(crate) pauses_on_attach: bool = false,
     entry: &'static str = "stopOnEntry",
 }
+
+// --- [ENVIRONMENT]
 
 #[derive(Debug)]
 pub(crate) struct Environment {
@@ -196,6 +200,8 @@ impl Invocation {
         decoded(text.as_bytes()).map_err(|source| Fault::Decoded { invocation: Box::new(self.clone()), folder: folder.to_owned(), source }.into())
     }
 }
+
+// --- [STARTUP]
 
 #[derive(Debug, derive_more::Display)]
 pub(crate) enum Transport {

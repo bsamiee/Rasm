@@ -50,6 +50,7 @@ const PageModel = Schema.Struct({
 });
 
 const position = { current: project, visibleId: project };
+
 const PageMessage = UiSchema.TaggedEnum({
     Arrived: { route: SiteRoute, landing: Schema.Boolean },
     Navigated: { route: SiteRoute },
@@ -69,8 +70,9 @@ const PageMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const activeDocument = (model: typeof PageModel.Type, props: typeof PageProps.Type) => model.preview ?? model.revised ?? props.published;
+// --- [STATE]
 
+const activeDocument = (model: typeof PageModel.Type, props: typeof PageProps.Type) => model.preview ?? model.revised ?? props.published;
 const searched = SiteRoute.match({ Work: ({ search }) => search, NotFound: (): (typeof work)['search'] => ({}) });
 
 const select = (selections: (typeof PageModel.Type)['selections'], route: typeof SiteRoute.Type) => {
@@ -92,11 +94,13 @@ const showLayer = (model: typeof PageModel.Type, route: typeof SiteRoute.Type) =
     return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, picture: viewed, pushed: model.pushed && (open || !layerOf(model.route).open) };
 };
 
-const closeLayer = ({ pushed }: typeof PageModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined, picture: undefined })).pipe(Command.asNoop);
+const linkedProject = (hash: string) => Option.filter(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined);
 
+// --- [EFFECTS]
+
+const closeLayer = ({ pushed }: typeof PageModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined, picture: undefined })).pipe(Command.asNoop);
 const openLayer = (search: Router.SearchPatch<typeof work>) => Router.patchSearch(SiteRoute, work, search, { history: 'push' }).pipe(Command.asNoop);
 const replaceRoute = (route: typeof SiteRoute.Type) => Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop);
-const linkedProject = (hash: string) => Option.filter(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined);
 
 const committed = <A>(read: () => A) => Renderer.Refs.use(({ lookup }) => Effect.map(lookup(RootRef), read));
 
@@ -106,6 +110,7 @@ const followedSection = Filter.fromPredicateOption(({ url, hash }: Router.Locati
         Option.map((route) => PageMessage.FollowedSection({ route, section: hash.slice(1) })),
     ),
 );
+
 const followedSections = Subscription.make('followedSections', Stream.unwrap(Router.Router.useSync(({ changes }) => Stream.filterMap(changes, followedSection))));
 
 const Arrive = Command.make('SitePage.Arrive', { args: { route: SiteRoute } }, ({ route }) =>
@@ -131,6 +136,8 @@ const Rest = Command.make('SitePage.Rest', { args: position }, ({ current, visib
         return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : PageMessage.LeftEntry({ current, visibleId });
     }),
 );
+
+// --- [METADATA]
 
 const card = (placement: typeof Placement.Type) => {
     const poster = placement.kind === 'video' ? placement.poster : undefined;
@@ -173,11 +180,10 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
     });
 };
 
-const LazyEditor = Component.lazy('EditorPanel', () => import('#/editor/panel').then((module) => module.EditorPanel));
-
-const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/site/appearance-choice').then((module) => module.AppearanceChoice));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LazyEditor = Component.lazy('EditorPanel', () => import('#/editor/panel').then((module) => module.EditorPanel));
+const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/site/appearance-choice').then((module) => module.AppearanceChoice));
 
 const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: Localized.reads }).make({
     init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, picture: undefined, pushed: false }).run(Arrive.make({ route: $.props.route })),

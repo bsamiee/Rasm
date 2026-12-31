@@ -12,7 +12,6 @@ namespace Taraz;
 internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = null) {
     internal closed record Continuation {
         internal sealed record Resume(Step Target) : Continuation;
-
         internal sealed record Filter(ControlFlowRegion Handler, ITypeSymbol? Exception, bool Implicit, ImmutableStack<ControlFlowRegion> Pending) : Continuation;
 
         internal Continuation? Parent { get; init; }
@@ -23,22 +22,13 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
     private sealed record Routes(ILookup<BasicBlock, Step> Blocks, ILookup<Step, Branch> Incoming);
 
     private readonly ConcurrentDictionary<IMethodSymbol, ControlFlow> _nested = new(SymbolEqualityComparer.Default);
-
     private readonly ConcurrentDictionary<Step, ImmutableArray<Branch>> _successors = new();
-
     private readonly ConcurrentDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> _definitions = new();
-
     private readonly ConcurrentDictionary<ISymbol, ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)>> _effects = new(SymbolEqualityComparer.Default);
-
     private readonly ConcurrentDictionary<IInvocationOperation, ImmutableArray<IMethodSymbol?>> _targets = new();
 
     private ImmutableArray<IOperation> _callSites;
-
     private Routes? _routes;
-
-    private ControlFlow Root => outer?.Root ?? this;
-
-    private INamedTypeSymbol? ExceptionType => field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName);
 
     internal SourceOperations Source => outer?.Source ?? (field ??= new([.. graph.OriginalOperation.DescendantsAndSelf(static operation => operation is not INameOfOperation)]));
 
@@ -47,6 +37,11 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
         IAnonymousFunctionOperation lambda => lambda.Symbol,
         _ => null,
     };
+
+    private ControlFlow Root => outer?.Root ?? this;
+    private INamedTypeSymbol? ExceptionType => field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName);
+
+    // --- [SCOPES]
 
     internal ImmutableArray<IOperation> CallSites(CancellationToken token) {
         if (_callSites.IsDefault)
@@ -57,6 +52,19 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
             });
         return _callSites;
     }
+
+    internal ControlFlow Containing(IOperation operation, CancellationToken token)
+        => operation.SemanticModel is null || (outer is null && operation == graph.OriginalOperation) ? this
+            : Iterate(operation.Parent, static ancestor => ancestor.Parent)
+                .Where(static ancestor => ancestor is ILocalFunctionOperation or IAnonymousFunctionOperation).Reverse()
+                .Aggregate(Root, (scope, function) => scope.Nested(function, token));
+
+    internal ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> Effects(ISymbol variable, CancellationToken token)
+        => Source.HasNestedFunctions ? Root._effects.GetOrAdd(variable, target => Root.Summarize(target, token)) : [];
+
+    private ILookup<ISymbol, IFlowAnonymousFunctionOperation> Lambdas
+        => field ??= graph.Blocks.SelectMany(static block => block.Operations.Append(block.BranchValue)).SelectMany(static root => root.DescendantsAndSelf())
+            .OfType<IFlowAnonymousFunctionOperation>().ToLookup(static ISymbol (lambda) => lambda.Symbol, SymbolEqualityComparer.Default);
 
     private IEnumerable<IOperation> Invocations(IOperation function, CancellationToken token) {
         IEnumerable<IOperation> CopiesOf(IOperation write)
@@ -78,16 +86,6 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
               };
     }
 
-    internal ControlFlow Containing(IOperation operation, CancellationToken token)
-        => operation.SemanticModel is null || (outer is null && operation == graph.OriginalOperation) ? this
-            : Iterate(operation.Parent, static ancestor => ancestor.Parent)
-                .Where(static ancestor => ancestor is ILocalFunctionOperation or IAnonymousFunctionOperation).Reverse()
-                .Aggregate(Root, (scope, function) => scope.Nested(function, token));
-
-    private ILookup<ISymbol, IFlowAnonymousFunctionOperation> Lambdas
-        => field ??= graph.Blocks.SelectMany(static block => block.Operations.Append(block.BranchValue)).SelectMany(static root => root.DescendantsAndSelf())
-            .OfType<IFlowAnonymousFunctionOperation>().ToLookup(static ISymbol (lambda) => lambda.Symbol, SymbolEqualityComparer.Default);
-
     private ControlFlow Nested(IOperation operation, CancellationToken token)
         => operation switch {
             ILocalFunctionOperation { Symbol: var symbol } when graph.LocalFunctions.Contains(symbol, SymbolEqualityComparer.Default)
@@ -96,9 +94,6 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
                 => _nested.GetOrAdd(symbol, _ => new(graph.GetAnonymousFunctionControlFlowGraph(lambda, token), this)),
             _ => this,
         };
-
-    internal ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> Effects(ISymbol variable, CancellationToken token)
-        => Source.HasNestedFunctions ? Root._effects.GetOrAdd(variable, target => Root.Summarize(target, token)) : [];
 
     private ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> Summarize(ISymbol variable, CancellationToken token) {
         bool Writes(IOperation operation) => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default);
@@ -141,6 +136,26 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
             .. graph.Blocks.Select(block => block.Operations.Append(block.BranchValue).OfType<IOperation>().SelectMany(InEvaluationOrder).Select(Source.Original).ToImmutableArray()),
         ] : field;
 
+    internal static ImmutableArray<IOperation> Alternatives(IOperation value)
+        => value switch {
+            IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool test }, WhenTrue: var yes, WhenFalse: { } no } => [test ? yes : no],
+            IConditionalOperation { WhenTrue: var yes, WhenFalse: { } no } => [yes, no],
+            ISwitchExpressionOperation choice => [.. choice.Arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)],
+            ICoalesceOperation { Value: { ConstantValue.HasValue: true } first, WhenNull: var fallback } => [IsNullConstant(first) ? fallback : first],
+            ICoalesceOperation { Value: var first, WhenNull: var fallback } => [first, fallback],
+            ICoalesceAssignmentOperation { Target: var target, Value: var fallback } => [target, fallback],
+            _ => default,
+        };
+
+    internal IEnumerable<(Step Step, int Index, int Next)> Points(IOperation operation, CancellationToken token, bool normalExit = false)
+        => from point in Locate(operation)
+           from step in Paths(token).Blocks[point.Block]
+           where !step.IsImplicitExit && (!normalExit || !step.IsExplicitThrow)
+           select (step, point.Index, point.Next);
+
+    internal bool IsReachable(IOperation operation, CancellationToken token)
+        => Locate(operation).ToImmutableArray() is var points && (points.IsEmpty || points.Any(point => Paths(token).Blocks.Contains(point.Block)));
+
     private ILookup<IOperation, (BasicBlock Block, int Index, int Next)> Locations
         => field ??= graph.Blocks.SelectMany(block => Operations[block.Ordinal].Select((operation, index) => (operation, block, index)))
             .ToLookup(static item => item.operation, static item => (item.block, item.index, item.index + 1));
@@ -159,17 +174,6 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
                     ? [] : CallGraph.Arguments(operation).Where(WritesOnReturn).Cast<IOperation>().Prepend(operation));
 
     private static bool WritesOnReturn(IArgumentOperation argument) => argument.Parameter?.RefKind is RefKind.Out or RefKind.Ref;
-
-    internal static ImmutableArray<IOperation> Alternatives(IOperation value)
-        => value switch {
-            IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool test }, WhenTrue: var yes, WhenFalse: { } no } => [test ? yes : no],
-            IConditionalOperation { WhenTrue: var yes, WhenFalse: { } no } => [yes, no],
-            ISwitchExpressionOperation choice => [.. choice.Arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)],
-            ICoalesceOperation { Value: { ConstantValue.HasValue: true } first, WhenNull: var fallback } => [IsNullConstant(first) ? fallback : first],
-            ICoalesceOperation { Value: var first, WhenNull: var fallback } => [first, fallback],
-            ICoalesceAssignmentOperation { Target: var target, Value: var fallback } => [target, fallback],
-            _ => default,
-        };
 
     private IEnumerable<(BasicBlock Block, int Index, int Next)> Locate(IOperation operation) {
         if (Locations.Contains(operation)) return Locations[operation];
@@ -198,15 +202,6 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
         Routes completed = new(blocks, blocks.SelectMany(static group => group).SelectMany(step => Successors(step)).ToLookup(static edge => edge.To));
         return Interlocked.CompareExchange(ref _routes, completed, comparand: null) ?? completed;
     }
-
-    internal IEnumerable<(Step Step, int Index, int Next)> Points(IOperation operation, CancellationToken token, bool normalExit = false)
-        => from point in Locate(operation)
-           from step in Paths(token).Blocks[point.Block]
-           where !step.IsImplicitExit && (!normalExit || !step.IsExplicitThrow)
-           select (step, point.Index, point.Next);
-
-    internal bool IsReachable(IOperation operation, CancellationToken token)
-        => Locate(operation).ToImmutableArray() is var points && (points.IsEmpty || points.Any(point => Paths(token).Blocks.Contains(point.Block)));
 
     // --- [PREDECESSORS]
 

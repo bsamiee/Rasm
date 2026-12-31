@@ -5,6 +5,7 @@ import { ToastPage } from '#/toast-page';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ARTICLE_URL = 'https://page.test/articles/ledger?sort=desc#totals';
+
 const it = ToastPage.test.extend<{ readonly shareable: ToastPage }>({
     shareable: async ({ toast }, use) => {
         await toast.open();

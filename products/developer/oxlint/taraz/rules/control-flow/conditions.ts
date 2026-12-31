@@ -15,26 +15,26 @@ type Group = ESTree.LogicalExpression & { readonly operator: '&&' | '||' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [BRANCHES]
+
 const operands = (node: ESTree.Node): readonly ESTree.Node[] => {
     const operand = Node.unwrap(node);
     return operand.type === 'LogicalExpression' && operand.operator === '??' ? [operand.left, operand.right].flatMap(operands) : [operand];
 };
 
 const isAbsent = (program: Program, node: ESTree.Node): boolean => program.isGlobal(node, 'undefined') || (node.type === 'Literal' && node.raw === 'null');
-
 const isBranch = (program: Program, node: ESTree.Node): boolean => node.type === 'ConditionalExpression' && [node.consequent, node.alternate].some((arm) => isAbsent(program, arm)) && (node.test.type !== 'BinaryExpression' || [node.test.left, node.test.right].every((side) => !isAbsent(program, side)));
+
+// --- [NEGATIONS]
+
+const isNot = (node: ESTree.Node | null): node is ESTree.UnaryExpression => node?.type === 'UnaryExpression' && node.operator === '!';
+const isGroup = (node: ESTree.Node | null): node is Group => node?.type === 'LogicalExpression' && node.operator !== '??';
 
 const opposite = (program: Program, test: ESTree.Expression) => {
     const text = test.type === 'BinaryExpression' ? OPPOSITE[test.operator] : undefined;
     const operator = test.type === 'BinaryExpression' ? program.source.getFirstTokenBetween(test.left, test.right, ({ value }) => value === test.operator) : null;
     return operator === null || text === undefined ? undefined : Edits.apply(program, test, [{ range: operator.range, text }]);
 };
-
-// --- [NEGATIONS]
-
-const isNot = (node: ESTree.Node | null): node is ESTree.UnaryExpression => node?.type === 'UnaryExpression' && node.operator === '!';
-
-const isGroup = (node: ESTree.Node | null): node is Group => node?.type === 'LogicalExpression' && node.operator !== '??';
 
 const testsTruth = (node: ESTree.Node): boolean => {
     const { parent } = node;

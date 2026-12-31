@@ -37,18 +37,13 @@ impl Failure {
     fn new(message: &str) -> Self { Self { message: message.trim().to_owned() } }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{message} after {attempts} attempts")]
-struct RefusedError {
-    message: String,
-    attempts: u8,
+#[derive(Debug, Clone, Copy)]
+enum Mode {
+    Fast,
 }
 
-#[derive(Debug)]
-struct Wrapped(String);
-
-impl From<String> for Wrapped {
-    fn from(value: String) -> Self { Self(value) }
+impl fmt::Display for Mode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("fast") }
 }
 
 struct Observed(PhantomData<String>);
@@ -68,20 +63,27 @@ impl Observer {
     fn observe(&mut self, message: String) { log(&message); }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{message} after {attempts} attempts")]
+struct RefusedError {
+    message: String,
+    attempts: u8,
+}
+
 struct Renderer {
     format: fn(&ParseIntError) -> String,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Mode {
-    Fast,
-}
+#[derive(Debug)]
+struct Wrapped(String);
 
-impl fmt::Display for Mode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("fast") }
+impl From<String> for Wrapped {
+    fn from(value: String) -> Self { Self(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fn log(text: &str) -> usize { text.len() }
 
 // --- [CONVERSIONS]
 
@@ -93,6 +95,8 @@ fn assigned(text: &str, attempt: &mut Attempt) -> u16 {
         0
     })
 }
+
+fn closure(text: &str) -> Option<String> { parsed(text).map_err(|error| error.to_string()).err() }
 
 fn converted(text: &str) -> Result<u16, Wrapped> { parsed(text).map_err(|error| Wrapped(String::from(error.to_string().as_str()))) } //~ stringified_error
 
@@ -111,8 +115,6 @@ fn relayed_store(text: &str) -> Result<u16, Failure> {
 }
 
 fn wrapped(text: &str) -> Result<u16, Wrapped> { parsed(text).map_err(|error| Wrapped(format!("port: {error}"))) } //~ stringified_error
-
-fn closure(text: &str) -> Option<String> { parsed(text).map_err(|error| error.to_string()).err() }
 
 fn errored(error: &ParseIntError) -> Result<u16, String> { Err(error.to_string()) }
 
@@ -237,8 +239,6 @@ fn replaced(message: String) -> String {
     log(&message);
     String::from("unrelated")
 }
-
-const fn log(text: &str) -> usize { text.len() }
 
 // --- [DEFERRED_CONVERSION]
 

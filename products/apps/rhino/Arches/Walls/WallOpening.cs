@@ -23,7 +23,7 @@ using Rhino.Input.Custom;
 
 namespace Arches.Walls;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class WallOpening {
     private const ObjectType Walls = ObjectType.Brep | ObjectType.Extrusion;
@@ -66,12 +66,7 @@ internal static class WallOpening {
             }).As().Map(static rows => rows.Flatten().Strict());
         });
 
-    // --- [READS]
-
-    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
-
-    private static IO<RhinoObject> Owner(RhinoDoc doc, Guid id)
-        => Found(doc, id).Bind(found => IO.lift(() => ArchObjects.Definition.OwnerOf(found).ToFin(Fault.Of(RhinoReason.Unsupported, id))));
+    // --- [DOCUMENTS]
 
     public static Arch Current(RhinoDoc doc, Guid owner, Arch arch) {
         Option<ArchWall> wall = ArchWall.Along(Cuts.CutBy(doc, owner, arch).Choose(found => ArchWall.Around(found, arch)).Strict());
@@ -98,13 +93,11 @@ internal static class WallOpening {
            select fun((Arch arch) => GuideDrawing.Opening(arch) + Widget.Deferred(arch with { Wall = None, Walls = [] }, cut(arch), Drawn,
                waiting: () => Drawn(shown.Value), requiredForPresentation: false));
 
-    private static Widget Drawn(Option<Brep> wall)
-        => wall.Map(static piece => (ArchPreview.Relief with { Edges = WireframeEdges.All }).Of(piece)).IfNone(Widget.Empty);
-
-    // --- [EDITS]
-
     public static IO<Unit> Open(RhinoDoc doc, Guid wall, Seq<Guid> arches)
         => Cuts.Open(doc, wall, arches).Bind(opened => IO.lift(() => Fault.Unless(opened > 0, ArchReason.WallMissed, wall)));
+
+    private static Widget Drawn(Option<Brep> wall)
+        => wall.Map(static piece => (ArchPreview.Relief with { Edges = WireframeEdges.All }).Of(piece)).IfNone(Widget.Empty);
 
     // --- [COMMAND]
 
@@ -137,8 +130,16 @@ internal static class WallOpening {
         => SelectionSet.Empty.Select(document, SelectionChange.Replace)
             >> (Macro.Of(Definition, MacroStep.Word(restore ? RestoreWall : nameof(Arch)), MacroStep.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
 
-    private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
+    public static IO<ObjectRevision> AskWall(RhinoDoc doc)
+        => Pick("Wall to place the arch in", Walls, IsWall, id => Found(doc, id).Bind(wall =>
+            IO.lift(() => Fault.Unless(IsWall(wall), RhinoReason.Unsupported, id).Map(_ => new ObjectRevision(wall.Id, wall.RuntimeSerialNumber))))).Ask(doc).Flatten();
 
+    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
+
+    private static IO<RhinoObject> Owner(RhinoDoc doc, Guid id)
+        => Found(doc, id).Bind(found => IO.lift(() => ArchObjects.Definition.OwnerOf(found).ToFin(Fault.Of(RhinoReason.Unsupported, id))));
+
+    private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
     private static bool IsWall(RhinoObject found) => !found.IsReference && ArchWall.Material(found).IsSucc;
 
     private static Prompt<IO<T>> Pick<T>(string prompt, ObjectType types, Func<RhinoObject, bool> offered, Func<Guid, IO<T>> then)
@@ -146,10 +147,6 @@ internal static class WallOpening {
             picks => IO.pure(then(picks[0].ObjectId)))
             .OnTyped(new Domain<string>.Any(), entered => IO.lift(() => Conversions.Present(Guid.TryParse(entered, out Guid id), id)
                 .ToFin(Fault.Of(RhinoReason.Unreadable, entered))).Map(then));
-
-    public static IO<ObjectRevision> AskWall(RhinoDoc doc)
-        => Pick("Wall to place the arch in", Walls, IsWall, id => Found(doc, id).Bind(wall =>
-            IO.lift(() => Fault.Unless(IsWall(wall), RhinoReason.Unsupported, id).Map(_ => new ObjectRevision(wall.Id, wall.RuntimeSerialNumber))))).Ask(doc).Flatten();
 
     private static IO<Unit> Opened(CommandRun run, Guid wall, IO<Seq<Guid>> arches)
         => arches.Bind(ids => run.Commit("Opening", Open(run.Document, wall, ids))).OnMainThread;

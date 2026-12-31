@@ -16,18 +16,23 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         private readonly INamedTypeSymbol? _guid = host.Type(typeof(Guid));
         private readonly INamedTypeSymbol? _scanFailure = host.Type(typeof(InvalidOperationException));
         private readonly INamedTypeSymbol? _lookupFailure = host.Type("T:Thinktecture.UnknownSmartEnumIdentifierException");
+
         private readonly ImmutableArray<IMethodSymbol> _filters = [
             .. GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.Where)),
             .. GetMethods(host.Type(typeof(ImmutableArrayExtensions)), nameof(ImmutableArrayExtensions.Where)),
             .. GetMethods(package.Seq, "Filter", "Where"),
             .. GetMethods(host.Type("T:LanguageExt.MonoidKExtensions"), "Filter", "Where"),
         ];
+
         private readonly ImmutableArray<IMethodSymbol> _sequences = GetMethods(package.Prelude, "toSeq");
+
         private readonly ImmutableArray<ISymbol> _stringEquals = host.Members(
             "M:System.String.Equals(System.String,System.StringComparison)", "M:System.String.Equals(System.String,System.String,System.StringComparison)");
+
         private readonly ImmutableArray<ISymbol> _defaultEquals = host.Members(
             "M:System.Object.Equals(System.Object)", "M:System.Object.Equals(System.Object,System.Object)", "M:System.IEquatable`1.Equals(`0)",
             "M:System.String.Equals(System.String,System.String)");
+
         private readonly ImmutableArray<ISymbol> _comparerEquals = host.Members(
             "M:System.StringComparer.Equals(System.String,System.String)", "M:System.Collections.Generic.IEqualityComparer`1.Equals(`0,`0)");
 

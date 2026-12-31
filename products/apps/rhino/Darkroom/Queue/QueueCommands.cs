@@ -26,8 +26,8 @@ namespace Darkroom.Queue;
 internal static class QueueCommands {
     private sealed record Menu(QueuedRender Draft, ViewList Queue, RunReading Run) {
         public Option<Func<RhinoDoc, IO<Unit>>> Act { get; init; }
-
         public Option<CameraView> Camera { get; init; }
+
         public Option<System.Drawing.Size> Pixels => ViewSettings.PixelsOf(Draft.Size, Camera);
     }
 
@@ -93,6 +93,10 @@ internal static class QueueCommands {
         => from menu in Reload(doc, Some(draft))
            from shown in Shown(menu.Queue)
            select Next.Loop<Menu, Func<RhinoDoc, IO<Unit>>>(menu);
+
+    private static IO<Unit> Shown(ViewList queue)
+        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Views.Listed",
+            ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
 
     // --- [COMMANDS]
 
@@ -179,8 +183,4 @@ internal static class QueueCommands {
         => Row.Choose<Menu, QueuedRender>(name, static menu => menu.Queue.Entries, (menu, entry) => edit(menu, entry)) with { Face = static (_, entry) => new(EntryTitle(entry)) };
 
     private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : Wording.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label));
-
-    private static IO<Unit> Shown(ViewList queue)
-        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Views.Listed",
-            ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
 }

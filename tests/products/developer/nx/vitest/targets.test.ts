@@ -15,6 +15,7 @@ import { test } from '#/vitest-workspace';
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*", "packages/*"] }' };
 const A = { 'libs/a/package.json': '{ "name": "a", "type": "module" }' };
+
 const browserProject = (configuration: string) => `import { playwright } from '@vitest/browser-playwright';\n\nconst browser = () => ({ enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }] });\n\nexport default { test: ${configuration} };\n`;
 
 // --- [TESTS] ---------------------------------------------------------------------------

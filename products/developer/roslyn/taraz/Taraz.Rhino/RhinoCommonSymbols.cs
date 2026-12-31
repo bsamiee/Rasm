@@ -12,25 +12,18 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         = host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var container } ? host.Compilation.GetCompilationNamespace(container) : null;
 
     private INamedTypeSymbol? Variant { get; } = host.Type("T:Rhino.Render.Variant");
-
     internal INamedTypeSymbol? Document { get; } = host.Type("T:Rhino.RhinoDoc");
-
     internal INamedTypeSymbol? App { get; } = host.Type("T:Rhino.RhinoApp");
-
     internal INamedTypeSymbol? CommandStyle { get; } = host.Type("T:Rhino.Commands.CommandStyleAttribute");
-
     internal INamedTypeSymbol? RhinoObject { get; } = host.Type("T:Rhino.DocObjects.RhinoObject");
-
     internal INamedTypeSymbol? Geometry { get; } = host.Type("T:Rhino.Geometry.GeometryBase");
-
     internal INamedTypeSymbol? Conduit { get; } = host.Type("T:Rhino.Display.DisplayConduit");
-
     internal INamedTypeSymbol? Control { get; } = host.Type("T:Eto.Forms.Control");
-
-    internal Mutations Edits => field ??= host.Table(static start => new Mutations(start));
 
     internal ImmutableArray<ISymbol> MacTests { get; } = host.Members(
         "M:System.OperatingSystem.IsMacOS", "P:Rhino.Runtime.HostUtils.RunningOnOSX", "P:Eto.Platform.IsMac", "P:Eto.OperatingSystemPlatform.IsMac");
+
+    internal Mutations Edits => field ??= host.Table(static start => new Mutations(start));
 
     // --- [DOCUMENTS]
 
@@ -41,14 +34,14 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
 
     internal ImmutableArray<ISymbol> MainWindow { get; } = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow");
-
     internal ImmutableArray<ISymbol> DocumentWindow { get; } = host.Members("O:Rhino.UI.RhinoEtoApp.MainWindowForDocument");
-
     internal ImmutableArray<ISymbol> Serials { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
-
     internal ImmutableArray<ISymbol> Headless { get; } = host.Members("O:Rhino.RhinoDoc.CreateHeadless", "O:Rhino.RhinoDoc.OpenHeadless");
-
     internal ImmutableArray<ISymbol> Objects { get; } = host.Members("P:Rhino.RhinoDoc.Objects");
+    internal ImmutableArray<ISymbol> RuntimeData { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeData");
+    internal ImmutableArray<ISymbol> ObjectStates { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry");
+
+    private INamespaceSymbol? TableNamespace => field ??= Objects.OfType<IPropertySymbol>().FirstOrDefault()?.Type.ContainingNamespace;
 
     internal ImmutableHashSet<ISymbol> Tables
         => field ??= [
@@ -62,20 +55,12 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             .. Tables.OfType<IPropertySymbol>().SelectMany(static table => BaseTypesAndSelf(table.Type)).Where(type => IsSame(type.ContainingNamespace, TableNamespace)),
         ];
 
-    private INamespaceSymbol? TableNamespace => field ??= Objects.OfType<IPropertySymbol>().FirstOrDefault()?.Type.ContainingNamespace;
-
     internal bool IsTableMember(ISymbol member) => member.ContainingType is { } owner && TableTypes.Contains(owner);
-
-    internal ImmutableArray<ISymbol> RuntimeData { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeData");
-
-    internal ImmutableArray<ISymbol> ObjectStates { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry");
 
     // --- [COMMANDS]
 
     internal ImmutableArray<ISymbol> RunCommand { get; } = host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)");
-
     internal IFieldSymbol? ScriptRunner { get; } = host.Members("F:Rhino.Commands.Style.ScriptRunner").OfType<IFieldSymbol>().FirstOrDefault();
-
     internal ImmutableArray<ISymbol> Deletions { get; } = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
 
     internal ImmutableArray<ISymbol> Inputs { get; } = host.Members(
@@ -91,21 +76,18 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "E:Rhino.UI.UserInterfaceTextBox.TextCommitted");
 
     internal ImmutableArray<ISymbol> RecordedInputs { get; } = host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand");
-
     internal ImmutableArray<ISymbol> UndoRecords { get; } = host.Members("O:Rhino.RhinoDoc.BeginUndoRecord");
 
     // --- [THREADS]
 
     internal ImmutableArray<ISymbol> BlockingDispatchers { get; } = host.Members("O:Rhino.RhinoApp.InvokeAndWait", "O:Eto.Forms.Application.Invoke");
-
     internal ImmutableArray<ISymbol> AwaitableDispatchers { get; } = host.Members("O:Eto.Forms.Application.InvokeAsync");
+    internal ImmutableArray<ISymbol> FrameDispatchers { get; } = host.Members("O:Rhino.RhinoApp.InvokeOnUiThread", "O:Rhino.RhinoApp.InvokeAndWait");
 
     internal ImmutableArray<ISymbol> AsynchronousDispatchers => field.IsDefault ? field = [
         .. AwaitableDispatchers,
         .. host.Members("O:Eto.Forms.Application.AsyncInvoke", "O:Grasshopper2.Extensions.EtoFormsMenuExtensionMethods.DelayedInvoke"),
     ] : field;
-
-    internal ImmutableArray<ISymbol> FrameDispatchers { get; } = host.Members("O:Rhino.RhinoApp.InvokeOnUiThread", "O:Rhino.RhinoApp.InvokeAndWait");
 
     internal ImmutableHashSet<ISymbol> Dispatchers
         => field ??= [with(DeclarationComparer.s_shared), .. BlockingDispatchers, .. AsynchronousDispatchers, .. FrameDispatchers];
@@ -156,9 +138,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     ];
 
     internal ImmutableArray<ISymbol> Watchers { get; } = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
-
     internal ImmutableArray<ISymbol> InvokeRequired { get; } = host.Members("P:Rhino.RhinoApp.InvokeRequired");
-
     internal ImmutableArray<ISymbol> IsOnMainThread { get; } = host.Members("P:Rhino.RhinoApp.IsOnMainThread", "P:Eto.Forms.Application.IsUIThread");
 
     internal bool TestsThread(IOperation operation) => TargetSymbol(operation) is var member && (IsOneOf(member, InvokeRequired) || IsOneOf(member, IsOnMainThread));

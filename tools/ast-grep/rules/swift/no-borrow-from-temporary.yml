@@ -1,9 +1,9 @@
 language: swift
 severity: error
 utils:
+    element: { kind: call_expression, has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\[' } } }
     lends: { nthChild: 1, kind: simple_identifier, regex: 'Get[A-Z]' }
     unretained: { kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^takeUnretainedValue$' } } }
-    element: { kind: call_expression, has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\[' } } }
     temporary:
         any:
             - kind: macro_invocation

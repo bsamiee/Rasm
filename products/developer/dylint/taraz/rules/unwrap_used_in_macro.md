@@ -4,7 +4,7 @@ Reports runtime `unwrap` and `unwrap_err` on `Option` and `Result` inside local 
 
 ## [01]-[REASON]
 
-Clippy's restriction lints skip macro output, so local `macro_rules!` expansions escape them. `unwrap` panics on the `None` or `Err` a caller could handle.
+Clippy's restriction lints skip macro output. Local `macro_rules!` expansions escape them. `unwrap` panics on `None` or `Err` values a caller could handle.
 
 ## [02]-[REWRITE]
 
@@ -25,5 +25,5 @@ macro_rules! port {
 ```
 
 - `None` converts into an error through `ok_or_else` before `?`
-- Put compile-time construction inside `const { .. }` so rustc evaluates the unwrap
+- Place compile-time construction inside `const { .. }` for rustc to evaluate the unwrap
 - Diagnostics state the rewrite in their help, with no automatic fix

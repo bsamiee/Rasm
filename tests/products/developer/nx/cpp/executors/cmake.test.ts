@@ -7,8 +7,8 @@ import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TREE = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(core)\n', 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\nadd_library(extra STATIC core.cpp)\n', 'core/core.cpp': 'int *none() { return 0; }\n' };
 const LAUNCHER = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*';
+const TREE = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(core)\n', 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\nadd_library(extra STATIC core.cpp)\n', 'core/core.cpp': 'int *none() { return 0; }\n' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,12 +18,14 @@ describe('cmake executor', () => {
             [`${name}/CMakeLists.txt`]: `project(${name} LANGUAGES CXX)\nfile(GLOB sources CONFIGURE_DEPENDS *.cpp)\nadd_library(${name} SHARED \${sources})\ntarget_link_libraries(${name} PRIVATE ${links.join(' ')})\nadd_custom_command(TARGET ${name} POST_BUILD COMMAND \${CMAKE_COMMAND} -E true COMMENT "Stamping")\n`,
             [`${name}/${name}.cpp`]: source,
         });
+
         const files = {
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(base)\nadd_subdirectory(user)\nadd_subdirectory(apart)\n',
             ...member('base', 'int *none() { return 0; }\n'),
             ...member('user', 'int one() { return 1; }\n', 'base'),
             ...member('apart', 'int two() { return 2; }\n'),
         };
+
         const projects = ['base', 'user', 'apart'] as const;
 
         const outcomes = (results: Readonly<Record<string, { readonly success: boolean; readonly status?: string; readonly terminalOutput: string }>>, finding: string) => Record.map(results, ({ success, status, terminalOutput }) => [status ?? success, terminalOutput.includes(finding)]);
@@ -49,10 +51,12 @@ describe('cmake executor', () => {
 
     test('shows each step of one project as it ends, and returns what the steps reported', async ({ workspace, graphed }) => {
         const step = (output: string, ...commands: readonly string[]) => `add_custom_command(OUTPUT ${output} COMMENT ${output} VERBATIM ${commands.map((command) => `COMMAND ${command}`).join(' ')} COMMAND \${CMAKE_COMMAND} -E touch ${output}`;
+
         const graph = await graphed({
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES NONE)\nadd_subdirectory(core)\n',
             'core/CMakeLists.txt': `project(core LANGUAGES NONE)\n${step('first', '${CMAKE_COMMAND} -E echo reported')})\n${step('second', 'sh -c "for turn in $(seq 200); do [ -e shown ] && exit; sleep 0.05; done; exit 1"')} DEPENDS first)\nadd_custom_target(core ALL DEPENDS second)\n`,
         });
+
         const logged = vi.spyOn(console, 'log').mockImplementation((line: string) => {
             workspace.write(/\] first$/mv.test(line) ? { 'build/default/core/shown': '' } : {});
         });

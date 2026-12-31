@@ -43,9 +43,7 @@ pub(crate) struct Config {
 
 impl Config {
     pub(crate) const fn has_preparation(&self) -> bool { !self.setup.is_empty() || !self.ensure.is_empty() }
-
     pub(crate) fn uses_base(&self) -> bool { self.base != Base::default() || !self.setup.is_empty() || self.shared_ensure().next().is_some() }
-
     pub(crate) fn shared_ensure(&self) -> impl Iterator<Item = &Step> { self.ensure.iter().filter(|step| !step.key_checkout) }
 }
 

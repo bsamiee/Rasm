@@ -54,6 +54,8 @@ pub(crate) enum Target {
     Attach(AttachTarget),
 }
 
+// --- [LAUNCH]
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -138,6 +140,8 @@ impl Launch {
         configuration::adapter(start, environment, roots, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
     }
 }
+
+// --- [ATTACH]
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]

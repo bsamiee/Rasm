@@ -28,11 +28,13 @@ const readAsset = SqlSchema.findOne({
     Result: Schema.Struct({ body: assets.schema.fields.body, published: Schema.BooleanFromBit }),
     execute: (id) => SqlClient.SqlClient.use((sql) => sql`SELECT body, EXISTS (SELECT 1 FROM (${references(sql)}) WHERE state = 'published' AND asset_id = assets.id) AS published FROM assets WHERE id = ${id} AND available`),
 });
+
 const markRemoving = SqlSchema.findOneOption({
     Request: Asset.Id,
     Result: Schema.Struct({ id: Asset.Id }),
     execute: (id) => SqlClient.SqlClient.use((sql) => sql`UPDATE assets SET body = json_set(body, '$.removing', json('true')), revision = revision + 1 WHERE id = ${id} AND NOT EXISTS (SELECT 1 FROM (${references(sql)}) WHERE asset_id = assets.id) RETURNING id`),
 });
+
 const modify = Effect.fnUntraced(
     function* <A, E, R>(id: typeof Asset.Id.Type, decide: (body: Body) => Effect.Effect<readonly [answer: A, next: Option.Option<Body>], E, R>) {
         const { body, revision } = yield* Effect.flatMap(assets.get({ id }), Effect.fromOption);
@@ -47,6 +49,7 @@ const modify = Effect.fnUntraced(
 // --- [UPLOADS]
 
 const withoutPreview = (file: Readonly<Record<string, unknown>>) => Struct.omit(file, ['dynamicRange', 'placeholder']);
+
 const createUpload = (body: Body, attempt: string, file: typeof Asset.Type) => {
     const variants = (items: (typeof Asset.Sheet.Type)['renditions'], sheet?: number) => (items ?? []).map(({ width }) => ({ key: [attempt, sheet, width].filter(Predicate.isNotUndefined).join('/'), width, ...(sheet !== undefined && { sheet }) }));
     const previews = Asset.match(file, { image: ({ renditions }) => variants(renditions), pdf: ({ pages }) => pages.flatMap((page, index) => variants(page.renditions, index + 1)), video: () => [] });
@@ -54,15 +57,18 @@ const createUpload = (body: Body, attempt: string, file: typeof Asset.Type) => {
     const uploads = [...body.uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }];
     return [{ attempt, objects }, Option.some({ ...body, uploads })] as const;
 };
+
 const fileAt = (body: Body, { sheet, width }: typeof Asset.StoredObject.Type): Option.Option<Pick<Body, 'size' | 'mime'>> => {
     const page = body.kind === 'pdf' && sheet !== undefined ? body.pages[sheet - 1] : undefined;
     const image = body.kind === 'image' && sheet === undefined ? body : page;
     return sheet === undefined && width === undefined ? Option.some(body) : Array.findFirst(image?.renditions ?? [], (rendition) => rendition.width === width);
 };
+
 const partBytes = (size: Body['size'], partNumber: number) => {
     const partSize = PresignedUrl.partSize(ByteSize.toNumberUnsafe(size));
     return ByteSize.subtract(size, ByteSize.bytes((partNumber - 1) * partSize)).pipe(Option.filter(Predicate.not(ByteSize.isZero)), Option.map(ByteSize.min(ByteSize.bytes(partSize))));
 };
+
 const inspect = Effect.fnUntraced(function* (body: Body, objects: Body['uploads'][number]['objects']) {
     const storage = yield* ObjectStorage;
     const results = yield* Effect.forEach(
@@ -81,6 +87,7 @@ const inspect = Effect.fnUntraced(function* (body: Body, objects: Body['uploads'
     );
     return Array.groupBy(results, ({ state }) => state);
 });
+
 const release = Effect.fn('Assets.release')(
     function* (id: typeof Asset.Id.Type) {
         const storage = yield* ObjectStorage;

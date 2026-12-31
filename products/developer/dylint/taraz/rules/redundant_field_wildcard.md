@@ -4,7 +4,7 @@ Reports struct patterns naming a field as `_` beside the `..` that already skips
 
 ## [01]-[REASON]
 
-`..` skips every field a pattern leaves unnamed, so `field: _` beside it restates that skip and reads as a field the arm tests.
+`..` skips every field a pattern leaves unnamed. Writing `field: _` beside `..` restates that skip and reads as a field the arm tests.
 
 ## [02]-[REWRITE]
 

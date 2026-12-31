@@ -5,11 +5,11 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Schema } from 'effect';
 import { ClaudeCodeManifest } from '#/manifest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeArchive = Schema.decodeUnknownOption(Schema.Struct({ source: Schema.Literal('archive'), url: Schema.URLFromString }));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ClaudeCodeVersionActions = versionActions({ options: Schema.Struct({ marketplace: ClaudeCodeManifest.MarketplaceFile }), manifests: [ClaudeCodeManifest.file], manifest: ClaudeCodeManifest.Json, stable: true })({
     readVersion: ({ manifest, file }) => Effect.fromNullishOr(manifest.version).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'version' }, file))),

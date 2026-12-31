@@ -2,10 +2,11 @@ import type { RuleTester } from 'oxlint/plugins-dev';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PACKAGES = /(?<=\bfrom (?<quote>["']))(?:@?effect(?=["'\/])|node:)/gv;
-const IMPORTS = /\bimport (?:type )?(?:\* as )?\{? ?(?<names>[^"'\}]*?) ?\}? from\b/gv;
 const DECLARED = /\b(?:class|const|function\*?|interface|let|type|var) (?<name>[\w$]+)/gv;
+const IMPORTS = /\bimport (?:type )?(?:\* as )?\{? ?(?<names>[^"'\}]*?) ?\}? from\b/gv;
 const NAMES = /(?<![\w"'.])[A-Za-z]\w*(?![\w"':])/gv;
+const PACKAGES = /(?<=\bfrom (?<quote>["']))(?:@?effect(?=["'\/])|node:)/gv;
+
 const GLOBALS = new Set([
     ...Object.getOwnPropertyNames(globalThis).filter((name) => /^(?!Promise$)[A-Z]/v.test(name)),
     'Readonly',

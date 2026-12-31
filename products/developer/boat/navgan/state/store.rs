@@ -52,12 +52,6 @@ impl Store {
 
     pub(crate) fn load(&self) -> Result<ProjectState, StateError> { self.read().map(|(state, _)| state) }
 
-    fn read(&self) -> Result<(ProjectState, Option<Vec<u8>>), StateError> {
-        let bytes = optional(fs_err::read(&self.document)).map_err(StateError::at(&self.document))?;
-        let state = bytes.as_deref().map(crate::output::decode).transpose().map_err(|source| StateError::Decode { path: self.document.clone(), source })?;
-        Ok((state.unwrap_or_default(), bytes))
-    }
-
     pub(crate) fn update<R>(&self, change: impl FnOnce(&mut ProjectState) -> R) -> Result<R, StateError> { self.try_update(|state| Ok(change(state))) }
 
     pub(crate) fn try_update<R, E>(&self, change: impl FnOnce(&mut ProjectState) -> Result<R, E>) -> Result<R, E>
@@ -77,5 +71,11 @@ impl Store {
     pub(crate) fn try_lock(&self, name: &str) -> Result<Option<File>, StateError> {
         let path = self.document.with_file_name(name).with_added_extension("lock");
         try_lock(&path).map_err(StateError::at(&path))
+    }
+
+    fn read(&self) -> Result<(ProjectState, Option<Vec<u8>>), StateError> {
+        let bytes = optional(fs_err::read(&self.document)).map_err(StateError::at(&self.document))?;
+        let state = bytes.as_deref().map(crate::output::decode).transpose().map_err(|source| StateError::Decode { path: self.document.clone(), source })?;
+        Ok((state.unwrap_or_default(), bytes))
     }
 }

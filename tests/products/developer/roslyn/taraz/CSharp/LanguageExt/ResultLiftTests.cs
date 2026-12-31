@@ -84,41 +84,6 @@ public sealed class ResultLiftTests : CSharpRuleTest<ResultLiftRule> {
         """);
 
     [Fact]
-    public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType()
-        => VerifyAnalyzerAsync(
-            """
-        using System;
-        using System.Linq.Expressions;
-        using System.Runtime.CompilerServices;
-        using LanguageExt;
-        using LanguageExt.Common;
-        using static LanguageExt.Prelude;
-
-        internal static class InferredTargets {
-            internal static Fin<int> Unset(int count) => count switch { > 0 => (Fin<int>)count, _ => default! };
-            internal static Validation<Error, int> Typed(bool held, int value) => (held ? Fin.Succ(value) : Error.New("refused")).ToValidation();
-            internal static Validation<Error, int> Defaulted(int count) => (count switch { > 0 => default!, _ => Fin.Succ(count) }).ToValidation();
-            internal static IO<Unit> Lifted(bool held) => IO.lift(() => held ? Fin.Succ(unit) : Error.New("refused"));
-            internal static Func<int, Fin<int>> Wrapped() => fun(static (int held) => Fin.Succ(held));
-            internal static Fin<int> Held(int value) {
-                var held = Fin.Succ(value);
-                return held;
-            }
-            private static bool Chosen(int value) => false;
-            private static bool Chosen(Fin<int> value) => true;
-            internal static bool Overloaded(int input) => Chosen(Fin.Succ(input));
-            internal static bool OverloadedArm(int input, bool known) =>
-                Chosen(known ? Fin.Succ(input) : default!);
-            internal static Fin<int> Inferred(Fin<int> start) => start.Bind(value => Fin.Succ(value + 1));
-            internal static string Spelling(int value) => Capture(Fin.Succ(value));
-            internal static Expression<Func<Fin<int>>> Quoted(int value) => () => Fin.Succ(value);
-
-            private static string Capture(Fin<int> value, [CallerArgumentExpression(nameof(value))] string expression = "") =>
-                value.IsSucc ? expression : "";
-        }
-        """);
-
-    [Fact]
     public Task ImplicitConversionsMustSelectTheSameSuccessOrFailureCase()
         => VerifyCodeFixAsync(
             """
@@ -165,6 +130,41 @@ public sealed class ResultLiftTests : CSharpRuleTest<ResultLiftRule> {
             internal static Fin<Expected> Narrowed() => new Expected("held", 1, None);
             internal static Fin<Error> Ambiguous() => Fin.Succ(Error.New("held"));
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
+        }
+        """);
+
+    [Fact]
+    public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+        using System.Linq.Expressions;
+        using System.Runtime.CompilerServices;
+        using LanguageExt;
+        using LanguageExt.Common;
+        using static LanguageExt.Prelude;
+
+        internal static class InferredTargets {
+            internal static Fin<int> Unset(int count) => count switch { > 0 => (Fin<int>)count, _ => default! };
+            internal static Validation<Error, int> Typed(bool held, int value) => (held ? Fin.Succ(value) : Error.New("refused")).ToValidation();
+            internal static Validation<Error, int> Defaulted(int count) => (count switch { > 0 => default!, _ => Fin.Succ(count) }).ToValidation();
+            internal static IO<Unit> Lifted(bool held) => IO.lift(() => held ? Fin.Succ(unit) : Error.New("refused"));
+            internal static Func<int, Fin<int>> Wrapped() => fun(static (int held) => Fin.Succ(held));
+            internal static Fin<int> Held(int value) {
+                var held = Fin.Succ(value);
+                return held;
+            }
+            private static bool Chosen(int value) => false;
+            private static bool Chosen(Fin<int> value) => true;
+            internal static bool Overloaded(int input) => Chosen(Fin.Succ(input));
+            internal static bool OverloadedArm(int input, bool known) =>
+                Chosen(known ? Fin.Succ(input) : default!);
+            internal static Fin<int> Inferred(Fin<int> start) => start.Bind(value => Fin.Succ(value + 1));
+            internal static string Spelling(int value) => Capture(Fin.Succ(value));
+            internal static Expression<Func<Fin<int>>> Quoted(int value) => () => Fin.Succ(value);
+
+            private static string Capture(Fin<int> value, [CallerArgumentExpression(nameof(value))] string expression = "") =>
+                value.IsSucc ? expression : "";
         }
         """);
 }

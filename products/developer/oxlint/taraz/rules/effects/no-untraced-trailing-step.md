@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.fn(name)(body, ...steps)` runs each step inside its span, so a trailing step returning a `Stream` or another value that is no effect (`Stream.unwrap`) leaves nothing to trace and drops the span. `flow(Effect.fn(name)(body), step)` applies the step after the traced effect.
+`Effect.fn(name)(body, ...steps)` runs each step inside its span. Trailing steps returning a `Stream` or another non-effect value (`Stream.unwrap`) leave nothing to trace and drop the span. `flow(Effect.fn(name)(body), step)` applies the step after the traced effect.
 
 ## [02]-[REFUSED]
 

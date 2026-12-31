@@ -78,52 +78,6 @@ public sealed class CatchPredicateTests : CSharpRuleTest<CatchPredicateRule> {
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixACatchReadByAMemberAccess()
-        => VerifyUnfixedAsync(
-            """
-        using LanguageExt;
-        using LanguageExt.Common;
-
-        internal static class FailureChecks {
-            internal static IO<int> Chained(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
-        }
-        """);
-
-    [Fact]
-    public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches()
-        => VerifyAnalyzerAsync(
-            """
-        using System;
-        using LanguageExt;
-        using LanguageExt.Common;
-
-        internal static class DeferredChecks {
-            internal static System.Linq.Expressions.Expression<Func<IO<int>>> Quoted(Error error) =>
-                () => IO.fail<int>(error).Catch(_ => false, _ => IO.pure(0));
-
-            internal static IO<int> Pure() => IO.pure(1).Catch(static _ => false, static _ => IO.pure(0));
-            internal static IO<int> Lifted() => IO.lift(static () => 1).Catch(static _ => false, static _ => IO.pure(0));
-            internal static IO<int> Mapped() => IO.lift(static () => 1).Map(static value => value + 1).Catch(static _ => false, static _ => IO.pure(0));
-            internal static IO<int> Always(Error failure) => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0));
-            internal static IO<int> Local() {
-                IO<int> supplied = IO.lift(static () => 1);
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-        }
-
-        internal static class DeferredWrappers {
-            internal static IO<int> Uninterruptible(Error failure) => IO.fail<int>(failure).Uninterruptible().Catch(static _ => false, static _ => IO.pure(0));
-            internal static IO<int> Timed(Error failure) => IO.fail<int>(failure).Timeout(TimeSpan.FromSeconds(1)).Catch(static _ => false, static _ => IO.pure(0));
-            internal static IO<int> Converted(Error failure) {
-                IO<int> supplied = failure;
-                return supplied.Catch(static _ => false, static _ => IO.pure(0));
-            }
-            internal static IO<int> Recovered(Error failure)
-                => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0)).Catch(static _ => false, static _ => IO.pure(1));
-        }
-        """);
-
-    [Fact]
     public Task RewritesCatchOnlyWhereFailureAssignmentReachesIt() {
         static string Source(string recovery)
             => $$"""
@@ -169,8 +123,55 @@ public sealed class CatchPredicateTests : CSharpRuleTest<CatchPredicateRule> {
                 }
             }
             """;
+
         return VerifyCodeFixAsync(
             Source("{|TNET0809:supplied.Catch(static _ => false, static _ => IO.pure(0))|}"),
             Source("supplied | @catch(static _ => false, static _ => IO.pure(0))"));
     }
+
+    [Fact]
+    public Task ReportsWithoutAFixACatchReadByAMemberAccess()
+        => VerifyUnfixedAsync(
+            """
+        using LanguageExt;
+        using LanguageExt.Common;
+
+        internal static class FailureChecks {
+            internal static IO<int> Chained(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
+        }
+        """);
+
+    [Fact]
+    public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+        using LanguageExt;
+        using LanguageExt.Common;
+
+        internal static class DeferredChecks {
+            internal static System.Linq.Expressions.Expression<Func<IO<int>>> Quoted(Error error) =>
+                () => IO.fail<int>(error).Catch(_ => false, _ => IO.pure(0));
+
+            internal static IO<int> Pure() => IO.pure(1).Catch(static _ => false, static _ => IO.pure(0));
+            internal static IO<int> Lifted() => IO.lift(static () => 1).Catch(static _ => false, static _ => IO.pure(0));
+            internal static IO<int> Mapped() => IO.lift(static () => 1).Map(static value => value + 1).Catch(static _ => false, static _ => IO.pure(0));
+            internal static IO<int> Always(Error failure) => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0));
+            internal static IO<int> Local() {
+                IO<int> supplied = IO.lift(static () => 1);
+                return supplied.Catch(static _ => false, static _ => IO.pure(0));
+            }
+        }
+
+        internal static class DeferredWrappers {
+            internal static IO<int> Uninterruptible(Error failure) => IO.fail<int>(failure).Uninterruptible().Catch(static _ => false, static _ => IO.pure(0));
+            internal static IO<int> Timed(Error failure) => IO.fail<int>(failure).Timeout(TimeSpan.FromSeconds(1)).Catch(static _ => false, static _ => IO.pure(0));
+            internal static IO<int> Converted(Error failure) {
+                IO<int> supplied = failure;
+                return supplied.Catch(static _ => false, static _ => IO.pure(0));
+            }
+            internal static IO<int> Recovered(Error failure)
+                => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0)).Catch(static _ => false, static _ => IO.pure(1));
+        }
+        """);
 }

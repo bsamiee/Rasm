@@ -40,6 +40,8 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Guid Id { get; init; } = Guid.NewGuid();
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
+    private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
+
     public bool Equals([NotNullWhen(true)] MaterialTile? other)
         => ReferenceEquals(this, other) || (other is not null && Key == other.Key && Entry == other.Entry && Equals(Content, other.Content)
             && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Source, other.Source, StringComparison.Ordinal));
@@ -79,7 +81,6 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     // --- [READS]
 
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
-
     internal bool Keeps => Read.IsSome || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
 
     internal Fin<Subject> Offered
@@ -99,8 +100,6 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     internal bool IsAmong(Option<HashSet<Guid>> worn) => worn.ForAll(ids => Entry.ForAll(entry => ids.Contains(entry.Id)));
 
     // --- [LOOKS]
-
-    private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
     internal IO<PictureAppearance> Look(RhinoDoc doc)
         => (Read.IsSome ? Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width))) : Appearance(doc)

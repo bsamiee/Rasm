@@ -8,7 +8,7 @@ import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Function, Opti
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cmakeExecutor = executor.batch(
     Schema.Struct({
@@ -34,7 +34,9 @@ const cmakeExecutor = executor.batch(
             const groupIndex = grouped.findIndex((group, index) => index >= first && Equal.equals(shared(Array.headNonEmpty(group)), shared(unit)));
             return Option.getOrElse(Array.modify(grouped, groupIndex, Array.append(unit)), () => [...grouped, Array.of(unit)]);
         });
+
         const settle = ({ exit }: (typeof steps)[number], ended: Exit.Exit<string, Error | readonly Error[]>) => Deferred.succeed(exit, ended);
+
         const perform = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof steps)[number]>, { configure, build }: (typeof steps)[number]['step'], { tree, __unparsed__: words }: (typeof tasks)[number]['options']) {
             const fs = yield* FileSystem.FileSystem;
             const configured = yield* new CMakeTree({ workspaceRoot: root, tree }).open(configure, build);
@@ -70,6 +72,7 @@ const cmakeExecutor = executor.batch(
                 { discard: true },
             );
         }, Effect.scoped);
+
         const performed = Effect.reduce(
             groups,
             () => new Set<(typeof tasks)[number]>(),
@@ -95,6 +98,7 @@ const cmakeExecutor = executor.batch(
                 return failed.union(new Set(rejected.map(Struct.get('task'))));
             }),
         );
+
         return Stream.fromIterable(tasks).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (task) {

@@ -24,10 +24,6 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
         public Option<LookBasis> Basis { get; init; }
         public Seq<LookControl> Controls { get; init; }
 
-        internal bool Matches(EffectChain stack)
-            => Effects == stack || (Effects.Effects.Map(static effect => effect.Id) == stack.Effects.Map(static effect => effect.Id)
-                && On(stack).ToOption().Exists(applied => applied == stack || JsonElement.DeepEquals(Encoded(applied), Encoded(stack))));
-
         internal static Stack Drafted(Workspace workspace) {
             CultureInfo culture = LocalText.Culture;
             (double Weight, string Change) Difference(Effect effect, Effect previous)
@@ -48,6 +44,10 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
                 Basis = Some(new LookBasis(look.Id, look.Effects)),
             });
         }
+
+        internal bool Matches(EffectChain stack)
+            => Effects == stack || (Effects.Effects.Map(static effect => effect.Id) == stack.Effects.Map(static effect => effect.Id)
+                && On(stack).ToOption().Exists(applied => applied == stack || JsonElement.DeepEquals(Encoded(applied), Encoded(stack))));
 
         private static JsonElement Encoded(EffectChain effects)
             => s_encoded.GetValue(effects, static stack => new(JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info))).Value;
@@ -72,11 +72,10 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
 
     // --- [WORDS]
 
-    private Option<string> Included => Conversions.Present(this is Stack && Location.IsNone, $"Look.Stock.{Name}");
-
     public string DisplayName(CultureInfo culture) => Included.Map(key => Wording.Write(culture, key)).IfNone(Name);
-
     public Option<string> Description(CultureInfo culture) => Included.Map(key => Wording.Write(culture, $"{key}.Description"));
+
+    private Option<string> Included => Conversions.Present(this is Stack && Location.IsNone, $"Look.Stock.{Name}");
 
     // --- [APPLYING]
 

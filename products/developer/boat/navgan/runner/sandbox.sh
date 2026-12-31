@@ -27,6 +27,7 @@ announced=0 failed='' ran='' token='' passed=()
 declare -A identity=() probed=()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
 say() { printf 'navgan: %s\n' "$*" >&2; }
 event() { printf '\n%s!%s\n' "${nonce}" "$*" >&2; }
 trailer() { printf '\n%s %s\n' "${nonce}" "$*" >&2; }
@@ -123,7 +124,6 @@ own_files() {
 # --- [CHECKOUT]
 
 staged() { GIT_INDEX_FILE=${index} git "$@"; }
-
 as_owner() { "$@" 2>/dev/null || { repair_ownership sudo -n find "${repo}" && "$@"; }; }
 
 stage() {
@@ -184,7 +184,6 @@ bound_history() {
 }
 
 remove_unmirrored_ref() { [[ -n ${mirrored[$2]+x}${symbols[$2]+x} || $2 == "refs/heads/${branch}" ]] || printf 'delete %s\n' "$2"; }
-
 set_symbolic_ref() { git symbolic-ref "$1" "${symbols[$1]}"; }
 
 configure_remote() {
@@ -323,6 +322,7 @@ Mode.settle() {
     cd "${repo}" && rm -rf "${state:?}"/{in,out}/* &&
         locked maintain git repack -a -d -q && sync && echo settled
 }
+
 # --- [CREDENTIALS]
 
 read_credentials() {
@@ -368,6 +368,7 @@ release_token() {
     rm -rf -- "${NAVGAN_CREDENTIAL_SOCKET%/socket}"
     unset NAVGAN_CREDENTIAL_SOCKET
 }
+
 # --- [DESKTOP]
 
 desktop_variable() {
@@ -680,6 +681,7 @@ Mode.service() {
     jq -nc '$ARGS.positional as $rows | [range(0; $rows | length; 3) as $i |
     {name: $rows[$i], ready: ($rows[$i + 1] == "true"), running: ($rows[$i + 2] == "true")}]' --args -- "${observations[@]}"
 }
+
 # --- [MEASURES]
 
 cpu_ticks() {

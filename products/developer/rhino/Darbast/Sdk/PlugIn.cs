@@ -24,7 +24,7 @@ using Rasm.RhinoCommon.Render;
 
 namespace RhinoEntry;
 
-// --- [ENTRY] ---------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #if RHINO_SHELL
 public sealed class Extension :
@@ -43,15 +43,18 @@ public sealed class Extension :
     private readonly Body<PlugIn> _body = new();
 
     protected override string LocalPlugInName => _body.Get(this, Entry.Attach).Name() ?? base.LocalPlugInName;
-    public override object GetPlugInObject() => _body.Get(this, Entry.Attach).Published() ?? base.GetPlugInObject();
     public override PlugInLoadTime LoadTime => _body.Get(this, Entry.Attach).LoadTime();
-    public override bool IsTextureSupported(RenderTexture texture) => _body.Get(this, Entry.Attach).Supported(texture);
     public override bool AddToHelpMenu => _body.Get(this, Entry.Attach).HasHelp();
+
+    public override object GetPlugInObject() => _body.Get(this, Entry.Attach).Published() ?? base.GetPlugInObject();
+    public override bool IsTextureSupported(RenderTexture texture) => _body.Get(this, Entry.Attach).Supported(texture);
     public override bool DisplayHelp(nint windowHandle) => _body.Get(this, Entry.Attach).Help(windowHandle);
     protected override void ResetMessageBoxes() => _body.Get(this, Entry.Attach).Reset();
+
     protected override void OptionsDialogPages(List<OptionsDialogPage> pages) => _body.Get(this, Entry.Attach).Options(pages);
     protected override void DocumentPropertiesDialogPages(RhinoDoc doc, List<OptionsDialogPage> pages) => _body.Get(this, Entry.Attach).Properties(doc, pages);
     protected override void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => _body.Get(this, Entry.Attach).Objects(collection);
+
     protected override bool ShouldCallWriteDocument(FileWriteOptions options) => _body.Get(this, Entry.Attach).ShouldWrite(options);
     protected override void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options) => _body.Get(this, Entry.Attach).Write(doc, archive, options);
     protected override void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options) => _body.Get(this, Entry.Attach).Read(doc, archive, options);
@@ -69,46 +72,58 @@ public sealed class Extension :
     protected override FileTypeList AddFileTypes(FileReadOptions options) => _body.Get(this, Entry.Attach).Types(options);
     protected override bool ReadFile(string filename, int index, RhinoDoc doc, FileReadOptions options) => _body.Get(this, Entry.Attach).ReadFile(filename, index, doc, options);
 #elif RHINO_EXPORT
-    protected override FileTypeList AddFileTypes(FileWriteOptions options) => _body.Get(this, Entry.Attach).Types(options);
     protected override bool ShouldDisplayOptionsDialog => _body.Get(this, Entry.Attach).HasDialog;
+
+    protected override FileTypeList AddFileTypes(FileWriteOptions options) => _body.Get(this, Entry.Attach).Types(options);
+
     protected override WriteFileResult WriteFile(string filename, int index, RhinoDoc doc, FileWriteOptions options)
         => _body.Get(this, Entry.Attach).WriteFile(filename, index, doc, options);
 #elif RHINO_DIGITIZER
     protected override UnitSystem DigitizerUnitSystem => _body.Get(this, Entry.Attach).Units;
     protected override double PointTolerance => _body.Get(this, Entry.Attach).Tolerance;
+
     protected override bool EnableDigitizer(bool enable) => _body.Get(this, Entry.Attach).Enable(enable);
 #elif RHINO_RENDER
+    protected override Guid[] SupportedChannels => _body.Get(this, Entry.Attach).Channels();
+    protected override Guid InitialChannelToDisplay => _body.Get(this, Entry.Attach).Initial() ?? base.InitialChannelToDisplay;
+    protected override bool SupportsEditProperties => _body.Get(this, Entry.Attach).CanEdit();
+
     protected override Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => _body.Get(this, Entry.Attach).Render(doc, mode, fastPreview);
+
     protected override Result RenderWindow(RhinoDoc doc, RunMode mode, bool fastPreview, RhinoView view, Rectangle rect, bool inWindow, bool blowup)
         => _body.Get(this, Entry.Attach).Window(doc, mode, fastPreview, view, rect, inWindow, blowup);
+
     protected override OptionsDialogPage RenderOptionsDialogPage(RhinoDoc doc) => _body.Get(this, Entry.Attach).Page(doc) ?? base.RenderOptionsDialogPage(doc);
     protected override bool SupportsFeature(RenderFeature feature) => _body.Get(this, Entry.Attach).Feature(feature);
     protected override void OnSetCurrent(bool current) => _body.Get(this, Entry.Attach).Current(current);
     protected override List<Rhino.FileIO.FileType> SupportedOutputTypes() => _body.Get(this, Entry.Attach).Output(base.SupportedOutputTypes());
-    protected override Guid[] SupportedChannels => _body.Get(this, Entry.Attach).Channels();
-    protected override Guid InitialChannelToDisplay => _body.Get(this, Entry.Attach).Initial() ?? base.InitialChannelToDisplay;
     protected override string CustomChannelName(Guid id) => _body.Get(this, Entry.Attach).ChannelName(id);
     protected override IEnumerable<RenderContentSerializer> RenderContentSerializers() => _body.Get(this, Entry.Attach).Serializers();
     protected override bool AllowChooseContent(RenderContent content) => _body.Get(this, Entry.Attach).Choose(content);
     protected override List<Guid> UiContentTypes() => _body.Get(this, Entry.Attach).Content(base.UiContentTypes());
     protected override List<Guid> RenderSettingsSections() => _body.Get(this, Entry.Attach).Sections(base.RenderSettingsSections());
-    protected override bool SupportsEditProperties => _body.Get(this, Entry.Attach).CanEdit();
+
     protected override bool ShowDecalProperties(ref List<NamedValue> properties) {
         (bool shown, properties) = _body.Get(this, Entry.Attach).Decal(properties);
         return shown;
     }
+
     protected override void InitializeDecalProperties(ref List<NamedValue> properties) => _body.Get(this, Entry.Attach).Initialize(properties);
+
     public override bool EnableAssignMaterialButton() => _body.Get(this, Entry.Attach).CanAssign();
     public override bool EnableEditMaterialButton(RhinoDoc doc, Material material) => _body.Get(this, Entry.Attach).CanChange(doc, material);
     public override bool EnableCreateMaterialButton() => _body.Get(this, Entry.Attach).CanCreate();
     public override bool OnAssignMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Assign(doc, material), ref material);
     public override bool OnEditMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Edit(doc, material), ref material);
     public override bool OnCreateMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Create(doc, material), ref material);
+
     public override void SunCustomSections(List<ICollapsibleSection> sections) => _body.Get(this, Entry.Attach).Sun(sections);
     public override void RenderSettingsCustomSections(List<ICollapsibleSection> sections) => _body.Get(this, Entry.Attach).Settings(sections);
+
     protected override void RegisterRenderPanels(RenderPanels panels) => _body.Get(this, Entry.Attach).Panels(panels);
     protected override void RegisterRenderTabs(RenderTabs tabs) => _body.Get(this, Entry.Attach).Tabs(tabs);
     protected override void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types) => _body.Get(this, Entry.Attach).Save(types);
+
     protected override PreviewRenderTypes PreviewRenderType() => _body.Get(this, Entry.Attach).PreviewType() ?? base.PreviewRenderType();
     protected override void CreatePreview(CreatePreviewEventArgs args) => _body.Get(this, Entry.Attach).Preview(args);
     protected override void CreateTexture2dPreview(CreateTexture2dPreviewEventArgs args) => _body.Get(this, Entry.Attach).TexturePreview(args);
@@ -118,6 +133,7 @@ public sealed class Extension :
         return change.Pressed;
     }
 #endif
+
 #if RHINO_IMPORT || RHINO_EXPORT
     protected override void DisplayOptionsDialog(nint parent, string description, string extension) => _body.Get(this, Entry.Attach).OptionsDialog(parent, description, extension);
 #endif
@@ -175,12 +191,12 @@ public static class Entry {
 #if RHINO_IMPORT
         var (body, types, dialog, read) = OpenBody(host);
         return (types, dialog, read,
-#elif RHINO_DIGITIZER
-        var (body, units, tolerance, enable) = OpenBody(host);
-        return (units, tolerance, enable,
 #elif RHINO_EXPORT
         var (body, types, dialog, available, write) = OpenBody(host);
         return (types, dialog, available, write,
+#elif RHINO_DIGITIZER
+        var (body, units, tolerance, enable) = OpenBody(host);
+        return (units, tolerance, enable,
 #elif RHINO_RENDER
         var (body, renderer) = OpenBody(host);
         return (renderer.Render, renderer.RenderWindow, renderer.RenderOptionsDialogPage, renderer.SupportsFeature, renderer.OnSetCurrent,

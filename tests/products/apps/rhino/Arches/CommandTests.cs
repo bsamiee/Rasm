@@ -24,7 +24,6 @@ public sealed class CommandSession : IAsyncLifetime {
     internal XDocument File { get; } = XDocument.Load(Path.ChangeExtension(RhinoPlatform.PlugInFile.To(), ".rui"));
 
     public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<ArchesPlugIn>());
-
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
@@ -34,21 +33,16 @@ public sealed class CommandSession : IAsyncLifetime {
 public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IClassFixture<CommandSession> {
     private static Arch Stones => Springings.Semicircle with { Ring = new ArchRing(1d, 0.5) { Count = 5 } };
 
-    // --- [READINGS]
-
     private static Seq<Guid> Present(RhinoDoc doc)
         => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }).Select(static found => found.Id).Order()).Strict();
 
     private static Seq<Guid> Parts(RhinoDoc doc, Guid arch) => ArchObjects.Definition.ObjectIds(ArchDocument.Live(doc, arch));
-
     private static Fin<Arch> State(RhinoDoc doc, Guid arch) => ArchObjects.Definition.State(ArchDocument.Live(doc, arch));
 
     private static bool Filled(RhinoDoc doc, Guid wall, Point3d at) {
         using Brep solid = Assert.IsType<Brep>(Brep.TryConvertBrep(ArchDocument.Live(doc, wall).Geometry));
         return solid.IsPointInside(at, doc.ModelAbsoluteTolerance, strictlyIn: true);
     }
-
-    // --- [SETUPS]
 
     private static IO<double> Metre(RhinoDoc doc)
         => from level in Viewports.With(doc, ViewportTarget.Active, static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
@@ -72,7 +66,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         }).OnMainThread);
     }
 
-    // --- [PLACING]
+    // --- [PLACEMENT]
 
     [Theory]
     [InlineData(false, false)]
@@ -190,7 +184,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             select placed));
     }
 
-    // --- [EDITING]
+    // --- [EDITS]
 
     [Fact]
     public async Task OppositeJambAnglesTypedIntoTheEditOptionSkewTheBackWithoutChangingItsWidth() {

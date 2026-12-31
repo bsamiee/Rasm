@@ -48,8 +48,6 @@ const storedPlacement = Subscription.make(
     ),
 );
 
-// --- [COMPONENT]
-
 const Options = Html.component({ name: 'Options', props: Navigation.options.schema, model: Schema.Struct({ shortcuts: Shortcuts, placement: Placement, isRefused: Schema.Boolean }), message: Msg, reads: Localized.reads }).make({
     init: ($) => $.set({ shortcuts: [], placement: $.props.placement, isRefused: false }).run(List.make({})),
     head: () => (browser.extension.inIncognitoContext ? [HtmlHead.htmlData('data-scheme', 'dark')] : []),
@@ -85,6 +83,8 @@ const Options = Html.component({ name: 'Options', props: Navigation.options.sche
                 InputChoice(h, { label: getMessage('placement'), value: placement, options: Placement.to.literals.map((value) => ({ value, label: getMessage(`placement_${value}`) })), errors: isRefused ? [getMessage('unsaved')] : [], onCommit: (picked) => Msg.Picked({ placement: picked }) }),
             ),
 });
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Navigation.options.get.pipe(
     Effect.flatMap((options) => Layer.launch(BrowserHost.mount(Options, options, document.body))),

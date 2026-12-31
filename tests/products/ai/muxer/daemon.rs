@@ -29,7 +29,7 @@ use validated::Validated;
 use super::errors::TestError;
 use super::session::Session;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct Event {
@@ -64,6 +64,8 @@ pub(super) struct Server {
     pub(super) failures: usize,
     pub(super) calls: usize,
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) struct Daemon {
     client: reqwest::Client,

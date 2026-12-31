@@ -12,13 +12,13 @@ import { Array, Cause, Config, Duration, Effect, Filter, Record, Result, Schema,
 
 const PROJECT_EXTENSIONS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const SOLUTION_EXTENSIONS = ['.sln', '.slnx'];
-const globFor = (extensions: readonly string[]) => `**/*{${extensions.join(',')}}`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Platforms = Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() }));
 const Lookups = Schema.Struct(Struct.Record(['missing', 'present', 'variables'], Schema.Array(Schema.String)));
 const BuildConfiguration = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)), platforms: Platforms });
+
 const Project = Schema.Struct({
     ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'assets', 'artifacts', 'artifactsName'], Schema.String),
     ...Struct.Record(['test', 'packable', 'publishable', 'portable'], Schema.Boolean),
@@ -37,6 +37,7 @@ const Project = Schema.Struct({
     releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
     lookups: Lookups,
 });
+
 const Solution = Schema.Struct({ ...Struct.Record(['members', 'inputs', 'upgrade', 'configurations'], Schema.Array(Schema.String)), lookups: Lookups });
 const Answer = Schema.Union([Project, Solution]);
 const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Project), solutions: Schema.Record(Schema.String, Solution), failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })) }));
@@ -44,6 +45,7 @@ const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Project
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const childrenNamed = (parent: XmlElement | null, name: string) => (parent?.children ?? []).filter((child) => child instanceof XmlElement).filter((child) => child.name === name);
+const globFor = (extensions: readonly string[]) => `**/*{${extensions.join(',')}}`;
 
 const decodeVersion = Effect.fnUntraced(function* ({ text, file }: { readonly text: string; readonly file: string }) {
     const { root } = yield* Effect.try({ try: () => parseXml(text, { includeOffsets: true }), catch: NxError.undecodable(file) });

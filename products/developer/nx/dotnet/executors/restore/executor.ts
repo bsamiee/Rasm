@@ -27,30 +27,6 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSubject = Schema.decodeUnknownOption(Options);
-const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
-
-const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly { readonly path: string; readonly requires?: readonly string[]; readonly buildConfiguration?: { readonly configuration: string; readonly platform?: string } | undefined; readonly isBuilt?: boolean }[]) {
-    const file = join(directory, 'batch.slnx');
-    const element = (name: string, attributes: Record.ReadonlyRecord<string, string>, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
-    const rule = (name: string, Project: string) => element(name, { Solution: '*|*', Project });
-    const configurations = Array.dedupe(Array.flatMapNullishOr(projects, ({ buildConfiguration }) => buildConfiguration?.configuration)).map((Name) => element('BuildType', { Name }));
-    const text = yield* MsbuildAnalyzer.encodeXml(
-        element('Solution', {}, [
-            ...(configurations.length > 0 ? [element('Configurations', {}, configurations)] : []),
-            ...projects.map(({ path, requires = [], buildConfiguration, isBuilt = true }) =>
-                element('Project', { Path: path }, [
-                    ...requires.map((Project) => element('BuildDependency', { Project })),
-                    ...Array.fromNullishOr(buildConfiguration).flatMap(({ configuration, platform }) => [rule('BuildType', configuration), ...Array.fromNullishOr(platform).map((name) => rule('Platform', name))]),
-                    ...(isBuilt ? [] : [rule('Build', 'false')]),
-                ]),
-            ),
-        ]),
-    );
-    yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
-    return file;
-});
-
 const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, configurationName, taskGraph }: ExecutorContext, words?: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
@@ -121,7 +97,31 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...Record.map(rows, read()), ...(installs && { [installed]: pinned }) }));
 }, NxRuntime.provide);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly { readonly path: string; readonly requires?: readonly string[]; readonly buildConfiguration?: { readonly configuration: string; readonly platform?: string } | undefined; readonly isBuilt?: boolean }[]) {
+    const file = join(directory, 'batch.slnx');
+    const element = (name: string, attributes: Record.ReadonlyRecord<string, string>, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
+    const rule = (name: string, Project: string) => element(name, { Solution: '*|*', Project });
+    const configurations = Array.dedupe(Array.flatMapNullishOr(projects, ({ buildConfiguration }) => buildConfiguration?.configuration)).map((Name) => element('BuildType', { Name }));
+    const text = yield* MsbuildAnalyzer.encodeXml(
+        element('Solution', {}, [
+            ...(configurations.length > 0 ? [element('Configurations', {}, configurations)] : []),
+            ...projects.map(({ path, requires = [], buildConfiguration, isBuilt = true }) =>
+                element('Project', { Path: path }, [
+                    ...requires.map((Project) => element('BuildDependency', { Project })),
+                    ...Array.fromNullishOr(buildConfiguration).flatMap(({ configuration, platform }) => [rule('BuildType', configuration), ...Array.fromNullishOr(platform).map((name) => rule('Platform', name))]),
+                    ...(isBuilt ? [] : [rule('Build', 'false')]),
+                ]),
+            ),
+        ]),
+    );
+    yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
+    return file;
+});
+
+const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
+const decodeSubject = Schema.decodeUnknownOption(Options);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const restoreExecutor = Object.assign(
     executor.batch(Options, (tasks, context) => Stream.fromIterable(tasks.map(({ id }) => ({ task: id, result: { success: true, terminalOutput: '' } }))).pipe(Stream.onStart(prepare(context, tasks[0]?.options.__unparsed__ ?? [])))),

@@ -4,9 +4,9 @@
 
 ## [01]-[REASON]
 
-A reader of `!(!ready || blocked)` undoes one negation inside another. Its parts say `ready && !blocked`. The rule counts each `!`, `!=` and `!==`, and reports a group only where the other form has fewer, so `!(a && b)` passes.
+Readers of `!(!ready || blocked)` undo one negation inside another. Its parts say `ready && !blocked`. Counting `!`, `!=`, and `!==` reports a group only where the other form has fewer negations. `!(a && b)` passes.
 
-Comparisons by order keep their `!`, as `!(a < b)` differs from `a >= b` for `NaN`. Where a value is read as it is, `!ready` turns into `!!ready`, so the result stays a boolean.
+Comparisons by order keep their `!`; `!(a < b)` differs from `a >= b` for `NaN`. Where a value is read directly, `!ready` turns into `!!ready` to keep the result boolean.
 
 ## [02]-[REFUSED]
 
@@ -22,4 +22,4 @@ const next = ready && !blocked ? start : wait;
 
 ## [04]-[FIX]
 
-`oxlint --fix` negates each part and swaps `&&` with `||`. A nested group keeps its `!` where that takes fewer.
+`oxlint --fix` negates each part and swaps `&&` with `||`. Nested groups keep their `!` when distributing it does not reduce negations.

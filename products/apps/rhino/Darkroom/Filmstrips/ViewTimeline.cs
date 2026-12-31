@@ -34,6 +34,18 @@ internal static class ViewTimeline {
                 .IfNone(() => Estimates(workspace, timeline, timed, key, snapshot.Format.Culture, snapshot.Hovered || active));
     }
 
+    internal static View Clock(RunTimeline timeline, DateTimeZone zone, CultureInfo culture, Option<Func<float, float>> projection = default)
+        => timeline.Opens.Map<View>(start => new ClockAxis(start, zone, at => Wording.FormatClock(at, zone, culture)) {
+            Measured = timeline.Started.Map(_ => timeline.CompletedAt.IfNone(timeline.Now)),
+            Expected = timeline.Finish,
+            Project = projection.IfNone(static value => value),
+            Width = Sizing.Fill,
+            Height = PanelInterface.Fixed(Height - Needle),
+        }).IfNone(static () => new View.Layers());
+
+    internal static bool Excluded(Workspace workspace, QueuedRender entry)
+        => !entry.Active || workspace.Run.Skipped(entry.Id).IsSome || workspace.Run.Missing(entry.Id).IsSome;
+
     private static View.Flex Progress(Workspace workspace, RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans, CultureInfo culture) {
         float width = spans[^1].End;
         Seq<Positioned> bars = spans.Bind(span => {
@@ -63,15 +75,6 @@ internal static class ViewTimeline {
             .IfNone(share);
     }
 
-    internal static View Clock(RunTimeline timeline, DateTimeZone zone, CultureInfo culture, Option<Func<float, float>> projection = default)
-        => timeline.Opens.Map<View>(start => new ClockAxis(start, zone, at => Wording.FormatClock(at, zone, culture)) {
-            Measured = timeline.Started.Map(_ => timeline.CompletedAt.IfNone(timeline.Now)),
-            Expected = timeline.Finish,
-            Project = projection.IfNone(static value => value),
-            Width = Sizing.Fill,
-            Height = PanelInterface.Fixed(Height - Needle),
-        }).IfNone(static () => new View.Layers());
-
     private static View.Adaptive FrameTrack(AnimationSeries series, Bound<int> moment, Key frames, CultureInfo culture) {
         SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(series.Count, centered: true).ThrowIfFail();
         SequenceCoordinates<int> taken = domain.Indices<int>();
@@ -94,9 +97,6 @@ internal static class ViewTimeline {
             };
         });
     }
-
-    internal static bool Excluded(Workspace workspace, QueuedRender entry)
-        => !entry.Active || workspace.Run.Skipped(entry.Id).IsSome || workspace.Run.Missing(entry.Id).IsSome;
 
     private static View Estimates(Workspace workspace, RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
         bool overview = spans.Count > 12;

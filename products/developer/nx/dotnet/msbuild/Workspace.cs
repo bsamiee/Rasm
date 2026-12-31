@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -9,29 +12,20 @@ using Microsoft.Build.Globbing;
 using Microsoft.Build.Graph;
 using NuGet.Configuration;
 using NuGet.ProjectModel;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Text.RegularExpressions;
 
 namespace MsbuildAnalyzer;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Reference(string Root, string Declared, bool Linked, bool Copied, bool NamedOutput);
-
-internal sealed record Implicit(string Name, string Configuration, bool Linked, bool Copied);
-
-internal sealed record NativeAsset(string Project, string File, string Archive);
-
-internal sealed record Tracking(string Shipped, string Unshipped);
-
-internal sealed record Lookups(ImmutableArray<string> Missing, ImmutableArray<string> Present, ImmutableArray<string> Variables);
-
-internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> Platforms);
-internal sealed record Check(string Target, ImmutableArray<string> Platforms);
-internal sealed record Workload(string Id, ImmutableArray<string> Sources);
-
 internal sealed record Benchmark(string Configuration, string Framework, string Platform, bool Host, ImmutableArray<string> Arguments, string Suite);
+internal sealed record Check(string Target, ImmutableArray<string> Platforms);
+internal sealed record Implicit(string Name, string Configuration, bool Linked, bool Copied);
+internal sealed record Lookups(ImmutableArray<string> Missing, ImmutableArray<string> Present, ImmutableArray<string> Variables);
+internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> Platforms);
+internal sealed record NativeAsset(string Project, string File, string Archive);
+internal sealed record Reference(string Root, string Declared, bool Linked, bool Copied, bool NamedOutput);
+internal sealed record Tracking(string Shipped, string Unshipped);
+internal sealed record Workload(string Id, ImmutableArray<string> Sources);
 
 internal sealed record Node(
     string File,
@@ -79,38 +73,32 @@ internal sealed record Node(
     Lookups Lookups);
 
 internal sealed record Evaluation(Node Node, Seq<string> References);
-
 internal sealed record Failure(string File, string Message);
+internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade, ImmutableArray<string> Configurations, Lookups Lookups);
+internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures);
 
 internal sealed record Location(Seq<string> Build, Seq<string> NuGet) {
     public Seq<string> Loaded => Build + NuGet;
 }
 
-internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade, ImmutableArray<string> Configurations, Lookups Lookups);
-
-internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures);
-
 internal sealed class Reads(FrozenSet<string> registered) : MSBuildFileSystemBase, ILogger {
     private readonly AsyncLocal<(ConcurrentDictionary<string, bool> Paths, ConcurrentDictionary<string, bool> Variables)> _evaluated = new();
 
     LoggerVerbosity ILogger.Verbosity { get => LoggerVerbosity.Diagnostic; set { } }
-
     string? ILogger.Parameters { get => null; set { } }
 
+    public Seq<string> Set => toSeq(_evaluated.Value.Variables).Filter(static variable => variable.Value).Map(static variable => variable.Key);
     public Seq<string> Variables => toSeq(_evaluated.Value.Variables).Map(static variable => variable.Key).Filter(name => !registered.Contains(name));
 
-    public Seq<string> Set => toSeq(_evaluated.Value.Variables).Filter(static variable => variable.Value).Map(static variable => variable.Key);
+    public override bool FileExists(string path) => Probe(path, base.FileExists(path));
+    public override bool FileOrDirectoryExists(string path) => Probe(path, base.FileOrDirectoryExists(path));
+
+    public Seq<string> Probed(bool exists) => toSeq(_evaluated.Value.Paths).Filter(probe => probe.Value == exists).Map(static probe => probe.Key);
 
     public Fin<T> Within<T>(Func<Fin<T>> evaluate) {
         _evaluated.Value = (new(StringComparer.Ordinal), new(StringComparer.OrdinalIgnoreCase));
         return Try.lift(evaluate).Run();
     }
-
-    public Seq<string> Probed(bool exists) => toSeq(_evaluated.Value.Paths).Filter(probe => probe.Value == exists).Map(static probe => probe.Key);
-
-    public override bool FileExists(string path) => Probe(path, base.FileExists(path));
-
-    public override bool FileOrDirectoryExists(string path) => Probe(path, base.FileOrDirectoryExists(path));
 
     public void Initialize(IEventSource eventSource) => eventSource.AnyEventRaised += (_, raised) => _ = raised switch {
         EnvironmentVariableReadEventArgs environment => _evaluated.Value.Variables?.AddOrUpdate(environment.EnvironmentVariableName, addValue: true, static (_, _) => true),
@@ -140,14 +128,14 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
     [GeneratedRegex("""--file-name[=:\s]\s*"?(?<name>[^\s"]+)"?""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex FileName { get; }
 
+    [GeneratedRegex(@"[*?[\]{}()!]", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex GlobCharacter { get; }
+
     [GeneratedRegex("""\bIsOS\w+\(|\$\(OS\)|\$\(NETCoreSdk\w*RuntimeIdentifier\)|\bRuntimeInformation\b""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex HostTest { get; }
 
     [GeneratedRegex("""\$\(\s*MSBuildThisFile\w*\s*\)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ThisFile { get; }
-
-    [GeneratedRegex(@"[*?[\]{}()!]", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex GlobCharacter { get; }
 
     // --- [ANALYSIS]
 
@@ -526,6 +514,5 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
         => Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private static string Escaped(string path) => GlobCharacter.Replace(path, static character => $@"\{character.Value}");
-
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/').TrimEnd('/');
 }

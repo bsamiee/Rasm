@@ -21,16 +21,18 @@ const Options = Schema.Struct({
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
     benchmark: Schema.Boolean.annotate({ description: 'Runs matching benchmark files instead of test files', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 }).annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' });
+
 const Request = Schema.Struct({ ...Options.fields, root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.Int.check(Schema.isGreaterThan(0)) });
 const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Suite.Case.pipe(Schema.Array, Schema.optionalKey), host: Suite.Measurement.fields.host });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const encodeRequest = Schema.encodeEffect(Request);
 const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeOutcome = Schema.decodeUnknownEffect(Outcome);
 const decodeHostMeta = Schema.decodeUnknownOption(Outcome.mapFields(Struct.pick(['host'])));
 const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Suite.Case.mapFields(Struct.pick(['metrics', 'digest'])))) }));
 const decodeEntry = Schema.decodeUnknownResult(Suite.Case);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const causes = (error: SerializedError): readonly SerializedError[] => [error, ...Array.fromNullishOr(error.cause).flatMap(causes)];
 const failure = (cause: Cause.Cause<unknown>) => Effect.succeed({ success: false, terminalOutput: Cause.pretty(cause) });
@@ -189,7 +191,7 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
     return outcome.success && exitMessage !== undefined ? { ...outcome, success: false, terminalOutput: [outcome.terminalOutput, exitMessage].filter(String.isNonEmpty).join('\n') } : outcome;
 }, Effect.scoped);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runExecutor = Object.assign(
     (...call: ReturnType<typeof executor.batch<typeof Options>> extends (...call: infer Call extends readonly unknown[]) => unknown ? Call : never) => {
@@ -225,6 +227,8 @@ const runExecutor = Object.assign(
     },
     { options: Options, fork },
 );
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 if (import.meta.main) {
     Effect.tryPromise({ try: (): Promise<unknown> => bytes(process.stdin).then(deserialize), catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest input on stdin') }).pipe(

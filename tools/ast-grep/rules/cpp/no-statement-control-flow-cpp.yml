@@ -2,9 +2,38 @@ language: cpp
 severity: error
 ignores: ['**/*.{c,m}']
 utils:
+    answer: { kind: return_statement, has: { nthChild: 1 } }
     availability-test:
         kind: if_statement
         has: { field: condition, regex: '@available\(|(?-u:\b)__builtin_available\(' }
+    recovered-keyword:
+        not:
+            any:
+                - inside: { stopBy: end, kind: field_declaration }
+                - { kind: template_instantiation > function_declarator > identifier, regex: '^for$' }
+                - precedes: { regex: '^:' }
+                - all:
+                      - follows: &quote { stopBy: { not: { any: [{ kind: identifier }, { regex: '^,$' }] } }, regex: '^"$' }
+                      - precedes: *quote
+        any:
+            - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|for|while|do)$' }
+            - { any: [{ pattern: if }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
+    tail-return:
+        kind: attributed_statement
+        all:
+            - has:
+                  kind: attribute_declaration
+                  has:
+                      kind: attribute
+                      all:
+                          - has: { field: prefix, kind: identifier, regex: '^clang$' }
+                          - has: { field: name, kind: identifier, regex: '^musttail$' }
+            - has: { kind: return_statement, has: { kind: call_expression } }
+    open-case:
+        kind: case_statement
+        all:
+            - has: { nthChild: { position: 2, ofRule: &code { not: { kind: comment } } } }
+            - not: { has: { nthChild: { position: 1, reverse: true, ofRule: *code }, any: [{ matches: answer }, { kind: compound_statement, has: { nthChild: { position: 1, reverse: true, ofRule: *code }, matches: answer } }] } }
     type-choice:
         kind: if_statement
         regex: '^if\s+constexpr\b'
@@ -35,23 +64,6 @@ utils:
                               kind: preproc_call
                               regex: '^#undef\s+'
                               nthChild: { position: 1, reverse: true }
-    open-case:
-        kind: case_statement
-        all:
-            - has: { nthChild: { position: 2, ofRule: &code { not: { kind: comment } } } }
-            - not: { has: { nthChild: { position: 1, reverse: true, ofRule: *code }, any: [{ matches: answer }, { kind: compound_statement, has: { nthChild: { position: 1, reverse: true, ofRule: *code }, matches: answer } }] } }
-    answer: { kind: return_statement, has: { nthChild: 1 } }
-    tail-return:
-        kind: attributed_statement
-        all:
-            - has:
-                  kind: attribute_declaration
-                  has:
-                      kind: attribute
-                      all:
-                          - has: { field: prefix, kind: identifier, regex: '^clang$' }
-                          - has: { field: name, kind: identifier, regex: '^musttail$' }
-            - has: { kind: return_statement, has: { kind: call_expression } }
     returning-guard:
         kind: if_statement
         all:
@@ -66,18 +78,6 @@ utils:
             - any:
                   - precedes: { stopBy: { not: { kind: comment } }, matches: tail-return }
                   - inside: { kind: compound_statement, inside: { matches: cpp-worklist } }
-    recovered-keyword:
-        not:
-            any:
-                - inside: { stopBy: end, kind: field_declaration }
-                - { kind: template_instantiation > function_declarator > identifier, regex: '^for$' }
-                - precedes: { regex: '^:' }
-                - all:
-                      - follows: &quote { stopBy: { not: { any: [{ kind: identifier }, { regex: '^,$' }] } }, regex: '^"$' }
-                      - precedes: *quote
-        any:
-            - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|for|while|do)$' }
-            - { any: [{ pattern: if }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
 rule:
     pattern: $$STATEMENT
     any:

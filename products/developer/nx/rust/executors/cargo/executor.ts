@@ -8,10 +8,6 @@ import { Traversal } from '@rasm/nx/traversal';
 import { Array, Cause, Clock, Console, Effect, Equal, Match, Number, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const classifyEvent = Match.type<unknown>().pipe(
@@ -29,7 +25,9 @@ const classifyEvent = Match.type<unknown>().pipe(
     Match.orElse(() => ({})),
 );
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cargoExecutor = executor.batch(
     Schema.Struct({

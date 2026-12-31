@@ -9,17 +9,18 @@ import { Toml } from 'effect/encoding';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_ENVIRONMENT = ['CARGO_BUILD_*', 'CARGO_ENCODED_*', 'CARGO_HOME', 'CARGO_INCREMENTAL', 'CARGO_PROFILE_*', 'CARGO_RESOLVER_*', 'CARGO_TARGET_*', 'CARGO_UNSTABLE_*', 'CLIPPY_CONF_DIR', 'RUSTC', 'RUSTC_BOOTSTRAP', 'RUSTC_W*', 'RUSTDOC*', 'RUSTFLAGS'] as const;
+const ORIGIN = /^[^#].* # (?<file>.+)$/v;
 const OVERRIDES = /^(?:CARGO_(?:BUILD|ENCODED|PROFILE|RESOLVER|UNSTABLE)_\w+|CARGO_INCREMENTAL|CARGO_TARGET_.+_(?:LINKER|RUNNER|RUSTDOCFLAGS|RUSTFLAGS)|RUSTC|RUSTC_BOOTSTRAP|RUSTDOC|RUSTDOCFLAGS|RUSTFLAGS)$/v;
 const PLACEMENT = /^(?:CARGO_BUILD_)?RUSTC_(?:WORKSPACE_)?WRAPPER$|^CARGO_BUILD_PIPELINING$|_(?:DIR|JOBS|PATH)$/v;
-const TOOL_ENV = /^(?:CLIPPY|DYLINT|INSTA|NEXTEST|PROPTEST)_/v;
 const READERS = { rustdoc: /RUSTDOC/v, run: /_RUNNER$/v } as const;
+const TOOL_ENV = /^(?:CLIPPY|DYLINT|INSTA|NEXTEST|PROPTEST)_/v;
 const WRAPPERS = ['rustc-wrapper', 'rustc-workspace-wrapper'] as const;
-const ORIGIN = /^[^#].* # (?<file>.+)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Text = Schema.optionalKey(Schema.String);
 const Flag = Schema.optionalKey(Schema.Boolean);
+const Text = Schema.optionalKey(Schema.String);
+
 const Merged = Schema.Struct({
     build: Schema.optionalKey(Schema.Struct({ ...Struct.Record(WRAPPERS, Text), target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])) })),
     resolver: Schema.optionalKey(Schema.Struct(Struct.Record(['feature-unification', 'lockfile-path'], Text))),
@@ -30,8 +31,6 @@ const Merged = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isTransparentLauncher = (value: string) => value === '' || parse(value).name.toLowerCase() === 'sccache';
 
 const CargoConfig = {
     read: Effect.fnUntraced(function* (workspaceRoot: string, cwd: string) {
@@ -95,6 +94,8 @@ const CargoConfig = {
         };
     }),
 };
+
+const isTransparentLauncher = (value: string) => value === '' || parse(value).name.toLowerCase() === 'sccache';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

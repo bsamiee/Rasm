@@ -63,6 +63,21 @@ class Styled(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@Operator.of(icon="CAMERA_DATA")
+def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
+    """Set the active viewport camera as the scene's default camera."""
+    match call.context.scene, call.context.space_data:
+        case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
+            return (
+                viewport_camera(scene, space)
+                .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
+                .bind(lambda camera: write(scene, {"camera": camera}))
+                .map(lambda prior: Finished() if prior else Cancelled(reason="The viewport already uses the scene camera"))
+            )
+        case _:
+            return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
+
+
 @Operator.of(Styled, icon="SHADING_SOLID", options=frozenset())
 def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
     """Draw this viewport as clay or a blueprint, or as it was before."""
@@ -87,21 +102,6 @@ def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
         return change.applied(at).bind(lambda held: present(at.area, "3D View", held)).map(shown)
 
     return EditorArea.current(call.context).bind(lambda at: present(at.area, "viewport", at.ref).bind(partial(applied, at)))
-
-
-@Operator.of(icon="CAMERA_DATA")
-def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
-    """Set the active viewport camera as the scene's default camera."""
-    match call.context.scene, call.context.space_data:
-        case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
-            return (
-                viewport_camera(scene, space)
-                .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
-                .bind(lambda camera: write(scene, {"camera": camera}))
-                .map(lambda prior: Finished() if prior else Cancelled(reason="The viewport already uses the scene camera"))
-            )
-        case _:
-            return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

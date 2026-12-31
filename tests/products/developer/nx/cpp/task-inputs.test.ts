@@ -6,9 +6,9 @@ import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const CHECKS = 'Checks: "-*,modernize-use-nullptr"\n';
 const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n';
 const CORE = { 'CMakeLists.txt': `${ROOT}add_subdirectory(libs/core)\n`, 'libs/core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n', 'libs/core/core.cpp': 'int one() { return 1; }\n' };
-const CHECKS = 'Checks: "-*,modernize-use-nullptr"\n';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -56,6 +56,7 @@ describe('build', () => {
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         vi.stubEnv('VCPKG_OVERLAY_PORTS', undefined);
         const triplet = (linkage: string) => `set(VCPKG_TARGET_ARCHITECTURE ${arch()})\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE ${linkage})\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "\${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n`;
+
         workspace.write(
             cmake(
                 {
@@ -81,6 +82,7 @@ describe('build', () => {
                 },
             ),
         );
+
         const [before, ignored, edited] = await workspace.hashes(cpp, { project: 'one-port', target: 'build' }, { 'triplets/other.cmake': triplet('dynamic') }, { 'triplets/selected.cmake': triplet('dynamic') });
 
         expect([ignored === before, edited === before]).toStrictEqual([true, false]);

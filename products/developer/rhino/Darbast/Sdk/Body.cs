@@ -11,7 +11,7 @@ using System.Threading;
 
 namespace RhinoEntry;
 
-// --- [LOADING] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Body<THost> {
     private object? _callbacks;
@@ -22,12 +22,12 @@ internal sealed class Body<THost> {
 }
 
 internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string> shared) : AssemblyLoadContext(Path.GetFileNameWithoutExtension(path)) {
+    private static readonly Lazy<Assembly> s_body = new(Open);
+
     private readonly AssemblyDependencyResolver _resolver = new(path);
     private readonly string _directory = Path.GetDirectoryName(path)!;
     private readonly HashSet<string> _objectiveC = new(StringComparer.OrdinalIgnoreCase);
     private AssemblyLoadContext? _owner;
-
-    private static readonly Lazy<Assembly> s_body = new(Open);
 
     internal static TResult Invoke<THost, TResult>(THost instance, Func<THost, TResult> entry) {
         Type type = s_body.Value.GetType(entry.Method.DeclaringType!.FullName!, throwOnError: true)!;
@@ -78,8 +78,6 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
                     select Path.Join(directory, name);
         return files.FirstOrDefault(File.Exists) is { } file ? LoadUnmanagedDllFromPath(file) : 0;
     }
-
-    // --- [OBJECTIVE_C]
 
     private void ShareRegistrations() {
         Dictionary<string, (Guid Id, string[] References)> graph = new(StringComparer.OrdinalIgnoreCase);

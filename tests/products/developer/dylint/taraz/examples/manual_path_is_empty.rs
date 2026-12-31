@@ -18,6 +18,7 @@ impl Projected {
 
 impl Deref for Projected {
     type Target = Path;
+
     fn deref(&self) -> &Self::Target {
         self.reads.update(|reads| reads + 1);
         &self.path

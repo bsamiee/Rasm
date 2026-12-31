@@ -21,6 +21,7 @@ const testRule = (name: string, cases: RuleTester.TestCases, { everywhere = fals
 RuleTester.describe = (name, cases) => {
     describe(name, cases);
 };
+
 RuleTester.it = it;
 
 const tester = new RuleTester({ languageOptions: { sourceType: 'module', env: { builtin: true }, parserOptions: { lang: 'ts' } } });

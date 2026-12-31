@@ -16,10 +16,9 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
         ];
 
         internal SyntaxTree Source { get; } = source;
+        internal CancellationToken Token { get; } = token;
 
         internal SyntaxTree Edited => field ??= Source.WithChangedText(Source.GetText(Token).WithChanges(_changes.Select(static item => item.Change)));
-
-        internal CancellationToken Token { get; } = token;
 
         internal ImmutableArray<(Edit Item, TextSpan Span)> Placements
             => field.IsDefault ? field = [.. TextChanges.Place(_changes.Select(static item => (item.Edit, item.Change.Span, item.Change.NewText!.Length)))] : field;
@@ -46,7 +45,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
         internal bool HasWholeOperands(Edit edit)
             => Copies.Where(copy => ReferenceEquals(copy.Edit, edit)).All(copy => Site.NodeAt(copy.Source.SourceTree!, copy.Source.SourceSpan, Token) is null
                 || Site.NodeAt(Edited, copy.Span, Token) is not null);
-
     }
 
     private readonly record struct SyntaxCost(int Lines, int Casts, int Parentheses, int TypeArguments, int Declarations, int Types, int Nesting) {
@@ -77,10 +75,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
     }
 
     private sealed class Site(EditBinding binding, EditedTree tree, Edit edit, ImmutableArray<(SyntaxNode Before, SyntaxNode After)> path) {
-        private SemanticModel Model => binding.ModelOf(tree.Source);
-
-        private SemanticModel Edited => binding.ModelOf(tree.Edited);
-
         internal SyntaxNode Scope => path[0].After.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? path[^1].After;
 
         internal bool LosesNullState
@@ -111,6 +105,9 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                     && path.Skip(1).All(pair => KeepsBinding(pair.Before, pair.After)),
             };
 
+        private SemanticModel Model => binding.ModelOf(tree.Source);
+        private SemanticModel Edited => binding.ModelOf(tree.Edited);
+
         // --- [PLACEMENT]
 
         internal static Site? Of(EditBinding binding, EditedTree tree, Edit edit, TextSpan span) {
@@ -122,6 +119,9 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
             };
             return path.IsEmpty ? null : new(binding, tree, edit, path);
         }
+
+        internal static SyntaxNode? NodeAt(SyntaxTree tree, TextSpan span, CancellationToken token)
+            => tree.GetRoot(token).FindNode(span, getInnermostNodeForTie: true).AncestorsAndSelf().TakeWhile(node => node.Span == span).LastOrDefault();
 
         private static ImmutableArray<(SyntaxNode Before, SyntaxNode After)> RemovalPath(EditedTree tree, TextSpan target) {
             SyntaxNode root = tree.Source.GetRoot(tree.Token);
@@ -137,9 +137,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                 ? [.. before.AncestorsAndSelf().Zip(after.AncestorsAndSelf(), static (left, right) => (left, right))]
                 : [];
 
-        internal static SyntaxNode? NodeAt(SyntaxTree tree, TextSpan span, CancellationToken token)
-            => tree.GetRoot(token).FindNode(span, getInnermostNodeForTie: true).AncestorsAndSelf().TakeWhile(node => node.Span == span).LastOrDefault();
-
         // --- [BINDING]
 
         private bool KeepsConversion(IMethodSymbol? expected)
@@ -150,6 +147,9 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                 && Edited.GetConversion(after, tree.Token) is var conversion
                 && (Edited.GetTypeInfo(after, tree.Token).ConvertedType is null || conversion.IsImplicit)
                 && IsSameSymbol(expected ?? UserConversion(Model.GetConversion(before, tree.Token)), UserConversion(conversion)));
+
+        private static ExpressionSyntax? FirstExpression(SyntaxNode node)
+            => node.DescendantNodesAndSelf().TakeWhile(descendant => descendant.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
 
         private static IMethodSymbol? UserConversion(Conversion conversion) => conversion.IsUserDefined ? conversion.MethodSymbol : null;
 
@@ -220,14 +220,24 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
         private bool HasSameType(SyntaxNode before, SyntaxNode after)
             => IsSameSymbol(Model.GetTypeInfo(before, tree.Token).ConvertedType, Edited.GetTypeInfo(after, tree.Token).ConvertedType);
-
-        private static ExpressionSyntax? FirstExpression(SyntaxNode node)
-            => node.DescendantNodesAndSelf().TakeWhile(descendant => descendant.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
     }
 
     private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };
-
     private readonly Dictionary<SyntaxNode, int> _depths = [];
+
+    internal bool PreservesMeaning {
+        get {
+            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia)) return false;
+
+            ImmutableArray<Site> sites = [
+                .. Trees.SelectMany(tree => tree.Placements.Select(placement => Site.Of(this, tree, placement.Item, placement.Span))).OfType<Site>(),
+            ];
+            return sites.Length == edits.Length && sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostAfter)
+                .IsWithin(sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostBefore))
+                && sites.All(static site => site.KeepsMeaning)
+                && sites.GroupBy(static site => site.Scope.SyntaxTree).All(group => KeepsDiagnostics(group.Key, group));
+        }
+    }
 
     private ImmutableArray<EditedTree> Trees
         => field.IsDefault ? field = [.. edits.GroupBy(static edit => edit.Target.SourceTree!, (source, group) => new EditedTree(source, group, token))] : field;
@@ -244,20 +254,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
     private Location? Origin(Location site)
         => Trees.FirstOrDefault(tree => tree.Edited == site.SourceTree) is { } tree ? tree.Origin(site.SourceSpan.Start) : site;
-
-    internal bool PreservesMeaning {
-        get {
-            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia)) return false;
-
-            ImmutableArray<Site> sites = [
-                .. Trees.SelectMany(tree => tree.Placements.Select(placement => Site.Of(this, tree, placement.Item, placement.Span))).OfType<Site>(),
-            ];
-            return sites.Length == edits.Length && sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostAfter)
-                .IsWithin(sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostBefore))
-                && sites.All(static site => site.KeepsMeaning)
-                && sites.GroupBy(static site => site.Scope.SyntaxTree).All(group => KeepsDiagnostics(group.Key, group));
-        }
-    }
 
     private bool KeepsDiagnostics(SyntaxTree edited, IEnumerable<Site> sites) {
         SemanticModel after = ModelOf(edited);

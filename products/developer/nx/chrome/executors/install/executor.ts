@@ -6,7 +6,7 @@ import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { Array, Cause, Console, Effect, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools' }), function* (_options, { host, project, root, sources, targetName = 'install' }) {
     const manifests = (yield* sources).filter((file) => posix.basename(file) === ExtensionManifest.file);

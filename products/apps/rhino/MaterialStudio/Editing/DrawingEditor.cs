@@ -27,6 +27,51 @@ namespace MaterialStudio.Editing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DrawingEditor {
+    internal static Group<StudioState> Drawing { get; } = new(
+        Row.Of<StudioState, Option<string>>("What follows it", static state => Some(Follower(state).Map(static path => path.Place)),
+            static (state, place) => state.With(bench => bench with { Drawn = place }),
+            static state => new Domain<Option<string>>.Offered((state.Laid.IsEmpty ? [] : Seq(Option<string>.None)) + Paths(state).Map(static path => Some(path.Place)))) with {
+            Shown = static state => !Paths(state).IsEmpty,
+            Face = static (state, place) => new Item<Option<string>>(place.Bind(name => Paths(state).Find(path => string.Equals(path.Place, name, StringComparison.Ordinal))).Map(static path => path.Title).IfNone("Pieces of these walls")),
+            Help = "Pieces are laid as in a marquetry, each named, or its layer, after its wood: satinwood, or satinwood, shaded. In an SVG the names are those of its layers and objects. A tool, a cut or a coat goes along the lines.",
+        },
+        Row.Of(static (StudioState state) => state.Bench.Clears) with {
+            Name = "Clear inside closed lines",
+            Shown = static state => Follower(state).IsSome,
+            Help = "Takes out all that a closed line or a fill encloses, as the ground around letters. Off, the tool goes along the line.",
+        },
+        Row.Run<StudioState>("Pick in the Model", static state => StudioPanel.Interface.Prompted(state.Document,
+            from picked in Prompt.Of("Pick the curves and hatches of the drawing", new ObjectRequest(ObjectType.Curve | ObjectType.Hatch) {
+                Maximum = None, Scope = Some(SelectionScope.Groups),
+            }).Ask(state.Document)
+            let drawn = new ObjectTarget.Ids(picked.Map(static row => row.ObjectId).Distinct().Strict())
+            from laid in Follower(state).Match(
+                Some: path => PieceDrawing.Lines(state.Document, drawn).Bind(lines => Led(state, path.Place, lines, None)),
+                None: () => PieceDrawing.Read(state.Document, drawn).Bind(pieces => Written(state, pieces)))
+            select laid)) with {
+            Help = "Closed curves, open curves and hatches in one plane, at their size. Pick them again after you change them.",
+        },
+        Row.Run<StudioState>("Choose a File…", static state => StockDialog.File("Choose a Drawing", new FileRules(FileChoice.Open) { Kinds = [("SVG", ["svg"])] }, state.Document)
+            .Bind(file => Follower(state).Match(
+                Some: path => Read(state, path.Place, file, Drawn(state).Filter(_ => Followed(state) == Some(file))),
+                None: () => Inlaid(state, file, Inlay(state).Filter(held => held.Value.File == Some(file.To())))))) with {
+            Help = "An SVG stays sharp at any size, and you set how wide it is. Pieces go where you click on the wall. A line larger than a repeat of the material makes the repeat larger, so nothing of it is cut off.",
+        },
+        StudioTools.Note("Followed", static state => Followed(state).Map(static file => LocalText.Write("Follows {file}", ("file", LocalText.Isolated(Path.GetFileName(file.To())))))
+            || Conversions.Present(Laid(state) > 0 && Follower(state).IsNone, state).Map(static held => LocalText.Write("{count, plural, one {{count, number} drawn piece} other {{count, number} drawn pieces}}", ("count", Laid(held))))),
+        Row.Run<StudioState>("Read the File Again", static state => Followed(state).Map(file => Again(state, file)).ToFin(Fault.Of(RhinoReason.Missing, nameof(SvgFile)))) with {
+            Shown = static state => Followed(state).IsSome,
+            Help = "Takes what you changed in the file since. A file that is not where it was is looked for beside the model.",
+        },
+        Row.Run<StudioState>("Take the Drawing Off", static state => Follower(state).Match(
+            Some: path => StudioState.Source(state.Document).Write(new Commit<StudioState>("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset())))),
+            None: () => Laid(state, "Take the Drawing Off", []))) with {
+            Shown = static state => Follower(state).IsSome ? Drawn(state).IsSome : Laid(state) > 0,
+            Help = "The design goes back to its own.",
+        }) {
+        Name = "Drawing",
+        Shown = static state => state.Finish.IsSome && (!state.Laid.IsEmpty || !Paths(state).IsEmpty),
+    };
 
     // --- [PATHS]
 
@@ -48,6 +93,7 @@ internal static class DrawingEditor {
             .Bind(static source => FilePath.From(source).ToOption());
 
     private static Option<Placed<PieceDrawing>> Inlay(StudioState state) => state.Laid.Bind(static row => row.Overrides.Drawings).Find(static held => held.Value.File.IsSome);
+    private static int Laid(StudioState state) => state.Laid.Bind(static row => row.Overrides.Drawings).Sum(static drawing => drawing.Value.Pieces.Count);
 
     private static Option<UnitsNet.Length> Across(Seq<field_waypoint> places)
         => places.Map(static at => (double)at.position.X).Strict() switch {
@@ -134,54 +180,4 @@ internal static class DrawingEditor {
 
     private static IO<Unit> Laid(StudioState state, string label, Seq<Placed<PieceDrawing>> pieces)
         => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })) { Selection = Some(HashSet(state.Identity)) });
-
-    // --- [CONTROLS]
-
-    internal static Group<StudioState> Drawing { get; } = new(
-        Row.Of<StudioState, Option<string>>("What follows it", static state => Some(Follower(state).Map(static path => path.Place)),
-            static (state, place) => state.With(bench => bench with { Drawn = place }),
-            static state => new Domain<Option<string>>.Offered((state.Laid.IsEmpty ? [] : Seq(Option<string>.None)) + Paths(state).Map(static path => Some(path.Place)))) with {
-            Shown = static state => !Paths(state).IsEmpty,
-            Face = static (state, place) => new Item<Option<string>>(place.Bind(name => Paths(state).Find(path => string.Equals(path.Place, name, StringComparison.Ordinal))).Map(static path => path.Title).IfNone("Pieces of these walls")),
-            Help = "Pieces are laid as in a marquetry, each named, or its layer, after its wood: satinwood, or satinwood, shaded. In an SVG the names are those of its layers and objects. A tool, a cut or a coat goes along the lines.",
-        },
-        Row.Of(static (StudioState state) => state.Bench.Clears) with {
-            Name = "Clear inside closed lines",
-            Shown = static state => Follower(state).IsSome,
-            Help = "Takes out all that a closed line or a fill encloses, as the ground around letters. Off, the tool goes along the line.",
-        },
-        Row.Run<StudioState>("Pick in the Model", static state => StudioPanel.Interface.Prompted(state.Document,
-            from picked in Prompt.Of("Pick the curves and hatches of the drawing", new ObjectRequest(ObjectType.Curve | ObjectType.Hatch) {
-                Maximum = None, Scope = Some(SelectionScope.Groups),
-            }).Ask(state.Document)
-            let drawn = new ObjectTarget.Ids(picked.Map(static row => row.ObjectId).Distinct().Strict())
-            from laid in Follower(state).Match(
-                Some: path => PieceDrawing.Lines(state.Document, drawn).Bind(lines => Led(state, path.Place, lines, None)),
-                None: () => PieceDrawing.Read(state.Document, drawn).Bind(pieces => Written(state, pieces)))
-            select laid)) with {
-            Help = "Closed curves, open curves and hatches in one plane, at their size. Pick them again after you change them.",
-        },
-        Row.Run<StudioState>("Choose a File…", static state => StockDialog.File("Choose a Drawing", new FileRules(FileChoice.Open) { Kinds = [("SVG", ["svg"])] }, state.Document)
-            .Bind(file => Follower(state).Match(
-                Some: path => Read(state, path.Place, file, Drawn(state).Filter(_ => Followed(state) == Some(file))),
-                None: () => Inlaid(state, file, Inlay(state).Filter(held => held.Value.File == Some(file.To())))))) with {
-            Help = "An SVG stays sharp at any size, and you set how wide it is. Pieces go where you click on the wall. A line larger than a repeat of the material makes the repeat larger, so nothing of it is cut off.",
-        },
-        StudioTools.Note("Followed", static state => Followed(state).Map(static file => LocalText.Write("Follows {file}", ("file", LocalText.Isolated(Path.GetFileName(file.To())))))
-            || Conversions.Present(Laid(state) > 0 && Follower(state).IsNone, state).Map(static held => LocalText.Write("{count, plural, one {{count, number} drawn piece} other {{count, number} drawn pieces}}", ("count", Laid(held))))),
-        Row.Run<StudioState>("Read the File Again", static state => Followed(state).Map(file => Again(state, file)).ToFin(Fault.Of(RhinoReason.Missing, nameof(SvgFile)))) with {
-            Shown = static state => Followed(state).IsSome,
-            Help = "Takes what you changed in the file since. A file that is not where it was is looked for beside the model.",
-        },
-        Row.Run<StudioState>("Take the Drawing Off", static state => Follower(state).Match(
-            Some: path => StudioState.Source(state.Document).Write(new Commit<StudioState>("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset())))),
-            None: () => Laid(state, "Take the Drawing Off", []))) with {
-            Shown = static state => Follower(state).IsSome ? Drawn(state).IsSome : Laid(state) > 0,
-            Help = "The design goes back to its own.",
-        }) {
-        Name = "Drawing",
-        Shown = static state => state.Finish.IsSome && (!state.Laid.IsEmpty || !Paths(state).IsEmpty),
-    };
-
-    private static int Laid(StudioState state) => state.Laid.Bind(static row => row.Overrides.Drawings).Sum(static drawing => drawing.Value.Pieces.Count);
 }

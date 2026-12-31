@@ -6,6 +6,7 @@ import { Formatter, Record } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const BUILT = { targets: { build: { command: 'true' } } };
+
 const MANIFESTS: Record.ReadonlyRecord<string, { readonly main?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
     shared: {},
     source: { exports: { '.': './index.ts', './*': './*.ts' } },
@@ -20,6 +21,7 @@ const MANIFESTS: Record.ReadonlyRecord<string, { readonly main?: string; readonl
     compiled: { main: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' } },
     app: { dependencies: { react: '*' } },
 };
+
 const STACKS = {
     'package.json': '{ "name": "root", "workspaces": ["packages/*"] }',
     'node_modules/@pulumi/cloudflare/package.json': '{ "name": "@pulumi/cloudflare", "main": "index.js" }',

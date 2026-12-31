@@ -8,12 +8,14 @@ import { test } from '#/vitest-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
-const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
-const A = { ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}' };
 const suite = (body: string) => `import { expect, test } from 'vitest';\n\n${body}\n`;
-const PASSING = suite("test('holds', () => expect(1 + 1).toBe(2));");
+
+const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
+const A = { ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}' };
 const MATH = { 'libs/a/math.ts': 'export const double = (value: number) => value * 2;\n', 'libs/a/math.test.ts': `import { double } from './math.ts';\n${suite("test('doubles', () => expect(double(2)).toBe(4));")}` };
+const PASSING = suite("test('holds', () => expect(1 + 1).toBe(2));");
+const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
+
 const RECORDED = {
     ...ROOT,
     'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
@@ -178,7 +180,6 @@ test('reports the measured span of a test and the lifetime of a child with no te
     const before = vi.getRealSystemTime();
 
     const results = await workspace.batch(runExecutor, { graph, projects: ['a', 'b'], target: 'test' });
-
     const after = vi.getRealSystemTime();
 
     expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((time, index, times) => time < (times[index - 1] ?? time)))).toStrictEqual({ 'a:test': [], 'b:test': [] });

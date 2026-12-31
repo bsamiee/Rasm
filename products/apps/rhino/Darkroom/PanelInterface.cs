@@ -45,8 +45,11 @@ namespace Darkroom;
 
 internal static class PanelInterface {
     private const string Materials = "MaterialStudio";
+
     private static readonly StyleRole s_render = new(StyleRole.Button);
+
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
+
     private static readonly StyleSheet s_sliders = StyleSheet.Empty.With(new SliderStyle {
         Caption = CaptionPlace.Above, MarksDefault = true, ShowsArrows = false,
         Band = AxisRange.Validated(4f / 15f, 11f / 15f).ThrowIfFail(),
@@ -67,11 +70,14 @@ internal static class PanelInterface {
             Rules = new([(StyleRole.Grid, Ruled(Inked(Fraction.Create(0.16f)))), (StyleRole.Needle, Ruled(Inked(Fraction.Create(0.80f)))), (StyleRole.Span, Filled(0.15f))]),
         },
     });
+
     private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(HueRole.Accent)).Combine(s_sliders);
+
     private static readonly PanelArrangement s_panel = new(new Place.Panel()) {
         Lines = [[PanelPart.Switcher], [PanelPart.Divider], [PanelPart.Search], [PanelPart.Content]],
         Gap = Gap.Inner,
     };
+
     private static readonly ToolSearch<Workspace> s_unsearched = new() { Shown = static (_, _) => false };
 
     internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
@@ -80,21 +86,6 @@ internal static class PanelInterface {
     internal static Key Render { get; } = new Key.Named(nameof(Render));
     internal static Key Views { get; } = new Key.Named(nameof(Views));
     internal static Key Files { get; } = new Key.Named(nameof(Files));
-
-    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
-
-    private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => InstalledPlugIns.Find(Materials).Bind(plugIn => plugIn.Match(
-            Some: info => InstalledPlugIns.Load(info.Id)
-                .Bind(_ => new Macro(Materials, []).Completed(document)),
-            None: () => Contents.ShowMaterials(document)
-                >> Notice.Toast(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
-
-    internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
-        => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
-            [] => Notice.Toast(document, Wording.Write(culture, "Part.MissingMaterials")),
-            _ => Contents.ShowMaterials(document, found),
-        });
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
@@ -176,16 +167,23 @@ internal static class PanelInterface {
         },
     };
 
-    // --- [PANEL]
+    // --- [CONTENT]
 
-    private static ElementStyle Tinted(Snapshot<Workspace> state) {
-        Option<Angle> accent = state.Targets.Head.Bind(static workspace => workspace.Picture.Accent)
-            .Filter(_ => !state.Held.Exists(static key => key.Within(BaseAdjustments.Warmth.Key)));
-        return new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : s_sliders };
-    }
+    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
-    private static bool Layered(Workspace workspace)
-        => !workspace.RenderingPreview && !workspace.Walking && workspace.Picture.Frame.IsSome && workspace.View.Held<PictureTool.Layers>().IsSome;
+    internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
+        => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
+            [] => Notice.Toast(document, Wording.Write(culture, "Part.MissingMaterials")),
+            _ => Contents.ShowMaterials(document, found),
+        });
+
+    internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
+
+    internal static View Rule(PhysicalAxis axis) => new View.Layers {
+        Accessibility = new() { Role = AccessibilityRole.Separator },
+        Width = axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })), Height = axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill),
+        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(Inked(Fraction.Create(0.15f))) })]) },
+    };
 
     private static Func<Form<Workspace>, View> Page(Key page) => form => new View.Adaptive(context => {
         CultureInfo culture = form.State.Format.Culture;
@@ -207,6 +205,9 @@ internal static class PanelInterface {
             _ => GradePanel.Of(workspace, form, axis),
         })).IfNone(static () => new View.Layers()).Grown();
     }).Grown();
+
+    private static bool Layered(Workspace workspace)
+        => !workspace.RenderingPreview && !workspace.Walking && workspace.Picture.Frame.IsSome && workspace.View.Held<PictureTool.Layers>().IsSome;
 
     private static View.Flex EmptyPicture(Workspace workspace, Snapshot<Workspace> state, bool look) {
         CultureInfo culture = state.Format.Culture;
@@ -236,17 +237,22 @@ internal static class PanelInterface {
         ]) { Gap = Gap.Group }.Grown();
     }
 
-    internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
-
-    internal static View Rule(PhysicalAxis axis) => new View.Layers {
-        Accessibility = new() { Role = AccessibilityRole.Separator },
-        Width = axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })), Height = axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill),
-        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(Inked(Fraction.Create(0.15f))) })]) },
-    };
+    private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
+        => InstalledPlugIns.Find(Materials).Bind(plugIn => plugIn.Match(
+            Some: info => InstalledPlugIns.Load(info.Id)
+                .Bind(_ => new Macro(Materials, []).Completed(document)),
+            None: () => Contents.ShowMaterials(document)
+                >> Notice.Toast(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
 
     // --- [THEME]
 
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
+
+    private static ElementStyle Tinted(Snapshot<Workspace> state) {
+        Option<Angle> accent = state.Targets.Head.Bind(static workspace => workspace.Picture.Accent)
+            .Filter(_ => !state.Held.Exists(static key => key.Within(BaseAdjustments.Warmth.Key)));
+        return new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : s_sliders };
+    }
 
     private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(Inked(Fraction.Clamped(opacity))) };
 

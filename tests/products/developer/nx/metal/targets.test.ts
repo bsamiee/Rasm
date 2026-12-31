@@ -7,8 +7,9 @@ import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TARGET = 'check--metal';
 const SHADER = '#include <metal_stdlib>\n';
+const TARGET = 'check--metal';
+
 const PACKAGE = {
     'package.json': Formatter.formatJson({ name: 'workspace-root' }),
     '.config/metal.cfg': '-ffp-contract=off\n',
@@ -149,6 +150,7 @@ it('tracks the first matching extensionless include beside a declared shader out
 
 it('analyzes the shaders of each package under the metal.cfg that package holds, and under the one beside the plugin where it holds none', async ({ workspace }) => {
     const client = (configuration: string) => `clients/${configuration}`;
+
     const sources = (name: string) => ({
         [`${client(name)}/Package.swift`]: `// swift-tools-version: 6.4
 import PackageDescription
@@ -202,6 +204,7 @@ let package = Package(name: "MetalSuite", targets: [
 ])
 `,
     });
+
     const options = async (name: string) => {
         workspace.write({ 'libs/swift/graphics/ShaderLayout/include/module.modulemap': `module ${name} { header "layout.h" export * }\n` });
         const { groups } = await workspace.targetOptions(analyzeExecutor.options, { graph: await swift(workspace), project: 'Effects', target: TARGET });

@@ -39,23 +39,7 @@ internal static class GuideDrawing {
 
     // --- [PAINT]
 
-    private static Unicolour Rgb(double red, double green, double blue) => new(ColourSpace.Rgb255, red, green, blue);
-
-    internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(ratio));
-
-    internal static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust { Alpha = alpha });
-
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark) => Some<WidgetPaint>(new ColorBinding.Pair(Faded(color, light), Faded(color, dark)));
-
-    internal static Option<WidgetPaint> Between(Scalar at, params Seq<ColorBinding> inks)
-        => Some(WidgetPaint.Between(at, inks.Map(static (ink, index) => new GradientStop(index, ink)).Strict()));
-
-    internal static HashMap<WidgetStyleState, WidgetStyle> Hot(WidgetStyle style) => HashMap((WidgetStyleState.Hover, style), (WidgetStyleState.Focused, style));
-
-    internal static Primitive.Path Path(Seq<Point3d> points, bool closed = false) => new(points.Map(static at => (ScalarPoint)at).Strict()) { Closed = closed };
-
-    internal static WidgetPart Trace(Primitive primitive, WidgetStyle style) => Traces(style, primitive);
-    private static WidgetPart Traces(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Trace, Style = style };
 
     public static Func<Complex, ColorBinding> CompassPaints(Seq<CircularArc> arcs) {
         HashMap<Complex, ColorBinding> paints = toHashMap(toSeq(arcs.Map(static arc => arc.Center).Distinct())
@@ -63,18 +47,24 @@ internal static class GuideDrawing {
         return center => paints.Find(center).IfNone(Ink);
     }
 
+    internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(ratio));
+    internal static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust { Alpha = alpha });
+
+    internal static Option<WidgetPaint> Between(Scalar at, params Seq<ColorBinding> inks)
+        => Some(WidgetPaint.Between(at, inks.Map(static (ink, index) => new GradientStop(index, ink)).Strict()));
+
+    internal static HashMap<WidgetStyleState, WidgetStyle> Hot(WidgetStyle style) => HashMap((WidgetStyleState.Hover, style), (WidgetStyleState.Focused, style));
+    internal static Primitive.Path Path(Seq<Point3d> points, bool closed = false) => new(points.Map(static at => (ScalarPoint)at).Strict()) { Closed = closed };
+    internal static WidgetPart Trace(Primitive primitive, WidgetStyle style) => Traces(style, primitive);
+
+    private static Unicolour Rgb(double red, double green, double blue) => new(ColourSpace.Rgb255, red, green, blue);
+    private static WidgetPart Traces(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Trace, Style = style };
+    private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
+
     private static WidgetPart Label(Readout readout, ScalarPoint at, Option<WidgetPaint> ink = default)
         => new(new Primitive.Label(readout, at) { Places = LabelPlace.Beside, Priority = 40, Most = 40d }) {
             Role = WidgetRole.Measure, Style = new WidgetStyle { Ink = ink, Reveal = WidgetReveal.Always },
         };
-
-    private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
-
-    internal static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
-
-    internal static Complex Reflect(Complex at, double side) => new(side * at.Real, at.Imaginary);
-
-    private static WidgetStyle Mirrored(WidgetStyle style, double side, double share = 1d) => style.Faded((side > 0d ? 1d : 0.5d) * share * style.Opacity.IfNone(1d));
 
     // --- [SETTING_OUT]
 
@@ -91,6 +81,33 @@ internal static class GuideDrawing {
             ? Widget.Empty
             : TracedProfile(arch, s_struck.Faded(0.7d) with { Width = Some<Scalar>(2d) });
 
+    internal static string Said(MarkSubject subject)
+        => subject switch {
+            MarkSubject.CenterDepth => "Center below the feet",
+            MarkSubject.CenterInside => "Inside",
+            MarkSubject.CenterOutside => "Outside",
+            MarkSubject.Chain => "Chain",
+            MarkSubject.CommonCircle => "Centers on one circle",
+            MarkSubject.Difference => "Difference",
+            MarkSubject.EquilateralTriangle => "Equilateral",
+            MarkSubject.Focus => "Focus",
+            MarkSubject.HalfDiagonal => "Half the diagonal of the span",
+            MarkSubject.JointAim => "Every joint aims here",
+            MarkSubject.MiddleOfSide => "Halfway up the triangle",
+            MarkSubject.Pin => "Pin",
+            MarkSubject.Return => "Returns",
+            MarkSubject.ReturnMidway => "Turns halfway",
+            MarkSubject.Reversal => "Turns over",
+            MarkSubject.RightTriangle => "Sides of 3, 4 and 5",
+            MarkSubject.Seat => "Crown seats here",
+            MarkSubject.String => "String",
+            MarkSubject.TwiceRise => "Twice the rise",
+        };
+
+    internal static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
+    internal static Complex Reflect(Complex at, double side) => new(side * at.Real, at.Imaginary);
+
+    private static WidgetStyle Mirrored(WidgetStyle style, double side, double share = 1d) => style.Faded((side > 0d ? 1d : 0.5d) * share * style.Opacity.IfNone(1d));
     private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(Path(arch.At(arch.Shape.Profile.Line.Sampled())), style);
 
     private static (PartFrame Frame, Func<Complex, Point3d> At) Half(Arch arch, double side)
@@ -147,29 +164,6 @@ internal static class GuideDrawing {
                 + Noted(Readout.Angle(double.Abs(angle.To - angle.From)), ScalarPoint.Polar(corner, 1.75d * radius, (angle.From + angle.To) / 2d));
         }
     }
-
-    internal static string Said(MarkSubject subject)
-        => subject switch {
-            MarkSubject.CenterDepth => "Center below the feet",
-            MarkSubject.CenterInside => "Inside",
-            MarkSubject.CenterOutside => "Outside",
-            MarkSubject.Chain => "Chain",
-            MarkSubject.CommonCircle => "Centers on one circle",
-            MarkSubject.Difference => "Difference",
-            MarkSubject.EquilateralTriangle => "Equilateral",
-            MarkSubject.Focus => "Focus",
-            MarkSubject.HalfDiagonal => "Half the diagonal of the span",
-            MarkSubject.JointAim => "Every joint aims here",
-            MarkSubject.MiddleOfSide => "Halfway up the triangle",
-            MarkSubject.Pin => "Pin",
-            MarkSubject.Return => "Returns",
-            MarkSubject.ReturnMidway => "Turns halfway",
-            MarkSubject.Reversal => "Turns over",
-            MarkSubject.RightTriangle => "Sides of 3, 4 and 5",
-            MarkSubject.Seat => "Crown seats here",
-            MarkSubject.String => "String",
-            MarkSubject.TwiceRise => "Twice the rise",
-        };
 
     private static Widget Struck(Arch arch, CompassStroke stroke, ColorBinding paint) {
         CircularArc arc = stroke.Arc;

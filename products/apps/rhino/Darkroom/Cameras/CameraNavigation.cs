@@ -29,7 +29,6 @@ namespace Darkroom.Cameras;
 
 internal sealed record CameraPlayback(Guid Entry, CameraSequence Motion) {
     internal Atom<int> Presented { get; } = Atom(-1);
-
     internal Atom<Option<MotionHandle>> Moving { get; } = Atom(Option<MotionHandle>.None);
 
     internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Motion.Frame(frame).ToOption() : None;
@@ -147,22 +146,6 @@ internal static class CameraNavigation {
     internal static Seq<ScheduledCue> Schedule(Option<AnimationSeries> series)
         => series.Bind(static value => value.Sequence.Kind is AnimationKind.Keyframes keys ? keys.Schedule(value.Count).ToOption() : None).IfNone([]);
 
-    private static IO<QueuedRender> ReadEntry(RhinoDoc doc, Guid entry)
-        => ViewList.Of(doc).Read.Bind(queue => IO.lift(queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry))
-            .ToFin(Fault.Of(RhinoReason.Missing, entry))));
-
-    private static IO<Unit> Sought(RhinoDoc doc, QueuedRender entry, int frame)
-        => from current in ReadEntry(doc, entry.Id)
-           from same in IO.lift(Fault.Unless(current.Series == entry.Series, RhinoReason.Mismatched, entry.Id))
-           from presented in Presented(doc, current, frame, showViewport: true)
-           select presented;
-
-    private static IO<Unit> Presented(RhinoDoc doc, QueuedRender entry, int frame, bool showViewport, bool record = true)
-        => from shown in when(showViewport, entry.Camera(doc, frame).Bind(camera =>
-               camera.Write(doc, ViewportTarget.Active, record: record).Map(unit))).As()
-           from selected in Workspace.Write(doc, view => view.At(entry.Id, frame, atFrame: true) with { ShowViewport = showViewport })
-           select unit;
-
     internal static IO<Unit> Retimed(RhinoDoc doc, QueuedRender before, AnimationSeries after)
         => when(before.Series.ForAll(prior => prior.Sequence != after.Sequence || prior.Opening != after.Opening),
             Navigate(doc, Workspace.ViewOf(doc).Read.Bind(current => current.Head.Bind(view => view.CameraFrame.Filter(frame => frame.Entry == before.Id)
@@ -182,6 +165,22 @@ internal static class CameraNavigation {
                              .ToFin(Fault.Of(RhinoReason.Missing, occurrence)))
                          from shown in Presented(doc, current, frame.Frame, showViewport: true)
                          select shown);
+
+    private static IO<QueuedRender> ReadEntry(RhinoDoc doc, Guid entry)
+        => ViewList.Of(doc).Read.Bind(queue => IO.lift(queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry))
+            .ToFin(Fault.Of(RhinoReason.Missing, entry))));
+
+    private static IO<Unit> Sought(RhinoDoc doc, QueuedRender entry, int frame)
+        => from current in ReadEntry(doc, entry.Id)
+           from same in IO.lift(Fault.Unless(current.Series == entry.Series, RhinoReason.Mismatched, entry.Id))
+           from presented in Presented(doc, current, frame, showViewport: true)
+           select presented;
+
+    private static IO<Unit> Presented(RhinoDoc doc, QueuedRender entry, int frame, bool showViewport, bool record = true)
+        => from shown in when(showViewport, entry.Camera(doc, frame).Bind(camera =>
+               camera.Write(doc, ViewportTarget.Active, record: record).Map(unit))).As()
+           from selected in Workspace.Write(doc, view => view.At(entry.Id, frame, atFrame: true) with { ShowViewport = showViewport })
+           select unit;
 
     // --- [MOVING]
 

@@ -44,15 +44,11 @@ file sealed record SampleLayout(SheetBounds Field, Seq<double> Years) {
     private static readonly UnitsNet.Length s_heading = UnitsNet.Length.FromMillimeters(16);
 
     internal static UnitsNet.Length Lettering { get; } = UnitsNet.Length.FromMillimeters(2.5m);
-
     internal static UnitsNet.Length Leading { get; } = Lettering * 1.6m;
 
     private UnitsNet.Length Side => Years.IsEmpty ? UnitsNet.Length.Zero : UnitsNet.UnitMath.Min((Field.Width - s_gap * (Years.Count - 1)) / Years.Count, Field.Height * 0.22m);
-
     private SheetBounds Foot => Field with { Top = Field.Bottom + Field.Height * 0.2m };
-
     internal SheetBounds Section => Foot with { Left = Field.Right - Field.Width * 0.38m, Bottom = Foot.Bottom + Leading * 2 };
-
     internal SheetBounds Notes => Foot with { Right = Section.Left - s_gap };
 
     internal Seq<(double Year, SheetBounds Bounds)> Ages {
@@ -72,7 +68,6 @@ file sealed record SampleLayout(SheetBounds Field, Seq<double> Years) {
 
 internal sealed class AgedDesign(MaterialDesign design, Seq<(string Place, Seq<double> Years)> controls) {
     internal double Now { get; } = controls.Bind(static control => control.Years).Max(0d);
-    internal bool Changes => !controls.IsEmpty;
 
     internal static AgedDesign Of(MaterialDesign design) {
         return new(design, (design.Step(RepairPlan.Years).Bind(static step => Read(step, nameof(field_value.value))).ToSeq() + design.Steps.Bind(step => {
@@ -83,19 +78,14 @@ internal sealed class AgedDesign(MaterialDesign design, Seq<(string Place, Seq<d
         static Option<(string Place, Seq<double> Years)> Read(MaterialStep step, string path) => step.Lanes(path).Map(lanes => ($"{step.Key}.{path}", lanes));
     }
 
+    internal bool Changes => !controls.IsEmpty;
+
     internal Fin<MaterialDesign> After(double years)
         => design.Edit([.. controls.Map(control => MaterialEdit.Set(control.Place, control.Years.Map(held => double.Max(0d, held + years - Now)).Strict()))]);
 }
 
 internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, double Height)> Points) {
     private static readonly UnitsNet.Length s_detail = UnitsNet.Length.FromMillimeters(0.5m);
-
-    internal double Top => Points.Map(static point => point.Height).Max(double.NegativeInfinity);
-
-    internal double Depth => Top - Points[Points.Count / 2].Height;
-
-    internal DrawingScale Magnified(SheetBounds at)
-        => ScaleSeries.Iso5455.Fit(at.Width, UnitsNet.Length.FromMeters(Quantities.Exact(Points[^1].Across - Points[0].Across))).IfNone(DrawingScale.Full);
 
     internal static IO<Option<JointSection>> Read(RhinoDoc doc, MaterialFinish finish, Option<DesignMaterial> last, Seq<LayoutJoint> joints) {
         int texels = (int)BitOperations.RoundUpToPowerOf2((uint)double.Clamp(double.Ceiling((finish.Width / s_detail).ToDouble()), 512d, 4_096d));
@@ -120,6 +110,12 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 
         static int Wrapped(double share, int side) => int.Clamp((int)((share - double.Floor(share)) * side), 0, side - 1);
     }
+
+    internal double Top => Points.Map(static point => point.Height).Max(double.NegativeInfinity);
+    internal double Depth => Top - Points[Points.Count / 2].Height;
+
+    internal DrawingScale Magnified(SheetBounds at)
+        => ScaleSeries.Iso5455.Fit(at.Width, UnitsNet.Length.FromMeters(Quantities.Exact(Points[^1].Across - Points[0].Across))).IfNone(DrawingScale.Full);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -136,6 +132,12 @@ internal static class SampleSheet {
             => UserText.Read(doc, Some(section)).Map(static words => new Agreement(words.Find(nameof(By)), words.Find(nameof(Distance)),
                 words.Find(nameof(Light)), words.Find(nameof(Tolerance))));
 
+        internal Seq<string> Notes => Seq(
+            By.Map(name => LocalText.Write("Agreed by {name}", ("name", name))),
+            Distance.Map(distance => LocalText.Write("Viewed from {distance}", ("distance", distance))),
+            Light.Map(light => LocalText.Write("Light: {light}", ("light", light))),
+            Tolerance.Map(tolerance => LocalText.Write("Accepted variation: {variation}", ("variation", tolerance)))).Choose(identity).Strict();
+
         internal IO<Unit> Ask(RhinoDoc doc, KeyName section)
             => StudioPanel.Interface.Ask(doc, new Question<Agreement>("Reference Panel", this, new Group<Agreement>(
                 Row.Of(static (Agreement held) => held.By) with { Name = "Agreed by" },
@@ -145,19 +147,12 @@ internal static class SampleSheet {
                 held => UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(
                     (nameof(By), held.By.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Distance), held.Distance.Bind(static word => Conversions.Present(word.Trim()))),
                     (nameof(Light), held.Light.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Tolerance), held.Tolerance.Bind(static word => Conversions.Present(word.Trim())))), Some(section)));
-
-        internal Seq<string> Notes => Seq(
-            By.Map(name => LocalText.Write("Agreed by {name}", ("name", name))),
-            Distance.Map(distance => LocalText.Write("Viewed from {distance}", ("distance", distance))),
-            Light.Map(light => LocalText.Write("Light: {light}", ("light", light))),
-            Tolerance.Map(tolerance => LocalText.Write("Accepted variation: {variation}", ("variation", tolerance)))).Choose(identity).Strict();
     }
 
     private const int Widest = 4_096;
     private const uint Samples = 256u;
 
     private static UnitsNet.Length Thin { get; } = LineGroup.Group035.Width(LineWeight.Narrow).Width;
-
     private static UnitsNet.Length Thick { get; } = LineGroup.Group035.Width(LineWeight.Wide).Width;
 
     internal static Group<StudioState> Rows { get; } = new(
@@ -202,35 +197,12 @@ internal static class SampleSheet {
             Help = "The same sheet on the smallest paper of a printer that holds it, at actual size.",
         }) { Name = "Print", Shown = static state => state.Finish.IsSome };
 
-    // --- [SHEET]
+    // --- [PAGE]
 
     private static IO<PageCapture> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
         => from design in DesignMaterial.Resolve(finish.Design, state.Document)
            from marks in Marks(state, finish with { Design = design })
            select new PageCapture(print, marks);
-
-    // --- [PRINTER]
-
-    private static IO<Unit> Chosen(StudioState state, MaterialFinish finish)
-        => from printers in Printer.Installed
-           from first in IO.lift(printers.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printer))))
-           from sent in StudioPanel.Interface.Ask(state.Document, new Question<Printer>("Print Sample Sheet", first, new Group<Printer>(
-               Row.Of(Property.Of(static (Printer printer) => printer.Name) with { Domain = _ => new Domain<string>.Offered(printers.Map(static printer => printer.Name).Strict()) }) with { Name = "Printer" },
-               Row.Of(Property.Of(static (Printer printer) => printer.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
-               Accept = "Print",
-           }, printer => Sent(state, finish, printer))
-           select sent;
-
-    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, Printer printer) {
-        Sheet sheet = state.Bench.Delivery.Sheet;
-        return (from papers in printer.Papers
-                from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
-                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, papers, actual, state.Bench.Delivery.Density)
-                    .ToFin(Fault.Of(RhinoReason.Missing, $"{printer.Name}, {sheet.Size.Name}")))
-                from page in Drawn(state, finish, print)
-                from printed in printer.Print(state.Document, page)
-                select printed).Bracket();
-    }
 
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish)
         => Marks(state, finish, None) | @catch(RhinoResults.NotCancelled, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
@@ -280,6 +252,29 @@ internal static class SampleSheet {
         _ => LocalText.Write("After {years, plural, one {{years, number} year} other {{years, number} years}}", ("years", double.Round(years, MidpointRounding.ToEven))),
     };
 
+    // --- [PRINTER]
+
+    private static IO<Unit> Chosen(StudioState state, MaterialFinish finish)
+        => from printers in Printer.Installed
+           from first in IO.lift(printers.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printer))))
+           from sent in StudioPanel.Interface.Ask(state.Document, new Question<Printer>("Print Sample Sheet", first, new Group<Printer>(
+               Row.Of(Property.Of(static (Printer printer) => printer.Name) with { Domain = _ => new Domain<string>.Offered(printers.Map(static printer => printer.Name).Strict()) }) with { Name = "Printer" },
+               Row.Of(Property.Of(static (Printer printer) => printer.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
+               Accept = "Print",
+           }, printer => Sent(state, finish, printer))
+           select sent;
+
+    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, Printer printer) {
+        Sheet sheet = state.Bench.Delivery.Sheet;
+        return (from papers in printer.Papers
+                from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
+                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, papers, actual, state.Bench.Delivery.Density)
+                    .ToFin(Fault.Of(RhinoReason.Missing, $"{printer.Name}, {sheet.Size.Name}")))
+                from page in Drawn(state, finish, print)
+                from printed in printer.Print(state.Document, page)
+                select printed).Bracket();
+    }
+
     // --- [PICTURES]
 
     private static IO<PageMark> Picture(RhinoDoc doc, MaterialFinish finish, DeliverySettings asked, SheetBounds at, Option<DesignMaterial> last = default) {
@@ -327,7 +322,7 @@ internal static class SampleSheet {
         static int Turned(int place, int side) => (place % side + side) % side;
     }
 
-    // --- [RULER]
+    // --- [DRAWING]
 
     private static (Seq<PageMark> Marks, Seq<(UnitsNet.Length At, string Name)> Labels) Ruler(StudioState state, DrawingScale scale, SheetBounds over) {
         UnitsNet.Length line = over.Bottom - UnitsNet.Length.FromMillimeters(1);
@@ -345,8 +340,6 @@ internal static class SampleSheet {
         Seq<PageMark> Marked(Seq<(UnitsNet.Length At, UnitsNet.Length Length)> ticks, decimal millimeters)
             => ticks.Map<PageMark>(tick => new PageMark.Line((tick.At, line), (tick.At, line - UnitsNet.Length.FromMillimeters(millimeters)), Color.Black, Thin));
     }
-
-    // --- [JOINT]
 
     private static PageMark.Line Profile(JointSection section, SheetBounds at) {
         DrawingScale scale = section.Magnified(at);

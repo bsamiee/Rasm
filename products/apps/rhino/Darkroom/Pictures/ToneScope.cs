@@ -35,6 +35,15 @@ namespace Darkroom.Pictures;
 internal sealed partial class ScopeKind {
     private static readonly PixelExtent s_plot = PixelExtent.Validated(256, 256).ThrowIfFail();
 
+    public static readonly ScopeKind Histogram = new("Levels.Histogram", None, None, None);
+    public static readonly ScopeKind RgbHistogram = new("Levels.RgbHistogram", None, None, None);
+    public static readonly ScopeKind Waveform = Of("Levels.Signal", plane: 3, None);
+    public static readonly ScopeKind RedWaveform = Of("Levels.Red", plane: 0, Channel("#EF8E83", "#A32D21"));
+    public static readonly ScopeKind GreenWaveform = Of("Levels.Green", plane: 1, Channel("#A4D092", "#39652C"));
+    public static readonly ScopeKind BlueWaveform = Of("Levels.Blue", plane: 2, Channel("#89B8EF", "#24588E"));
+    public static readonly ScopeKind Vectorscope = new("Levels.Vectorscope", None, None, VideoScope.Vectorscope.Validated(s_plot, YbrConfiguration.Rec709, magnification: 1f).ThrowIfFail());
+    public static readonly ScopeKind Chromaticity = new("Levels.Chromaticity", None, None, new VideoScope.Chromaticity(s_plot, ColorEncoding.LinearSrgb));
+
     internal const int ContourInterval = 2;
     internal const float BurnStops = 3.4f;
     internal static Fraction HighlightQuantile { get; } = Fraction.Clamped(0.995f);
@@ -46,19 +55,11 @@ internal sealed partial class ScopeKind {
     internal static int VisibleBins { get; } = Count(Stops);
     internal static HistogramScale Bins { get; } = HistogramScale.Exposure(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High)).ThrowIfFail();
 
-    public static readonly ScopeKind Histogram = new("Levels.Histogram", None, None, None);
-    public static readonly ScopeKind RgbHistogram = new("Levels.RgbHistogram", None, None, None);
-    public static readonly ScopeKind Waveform = Of("Levels.Signal", plane: 3, None);
-    public static readonly ScopeKind RedWaveform = Of("Levels.Red", plane: 0, Channel("#EF8E83", "#A32D21"));
-    public static readonly ScopeKind GreenWaveform = Of("Levels.Green", plane: 1, Channel("#A4D092", "#39652C"));
-    public static readonly ScopeKind BlueWaveform = Of("Levels.Blue", plane: 2, Channel("#89B8EF", "#24588E"));
-    public static readonly ScopeKind Vectorscope = new("Levels.Vectorscope", None, None, VideoScope.Vectorscope.Validated(s_plot, YbrConfiguration.Rec709, magnification: 1f).ThrowIfFail());
-    public static readonly ScopeKind Chromaticity = new("Levels.Chromaticity", None, None, new VideoScope.Chromaticity(s_plot, ColorEncoding.LinearSrgb));
-
     internal string Caption { get; }
     internal Option<int> Plane { get; }
     internal Option<ColorValue> Color { get; }
     internal Option<VideoScope> Plot { get; }
+
     internal bool IsHistogram => Plot.IsNone;
 
     internal string Title(CultureInfo culture)
@@ -102,11 +103,18 @@ internal static class ToneScope {
     private static readonly Key s_picture = new Key.Named(nameof(LevelsReading.Histograms));
     private static readonly Key s_source = new Key.Named(nameof(LevelsReading.Formed));
     private static readonly Key s_field = new Key.Named(nameof(LevelsReading.Scope));
+    private static readonly Seq<Key> s_bins = toSeq(Range(0, ScopeKind.VisibleBins)).Map<Key>(static bin => new Key.Ordinal((uint)bin)).Strict();
+
     private static readonly Notation s_stops = new Notation.Number(0) { Signed = true };
     private static readonly Notation s_probeStops = new Notation.Number(3) { Signed = true };
     private static readonly Notation s_count = new Notation.Number(0);
     private static readonly Notation s_signalPercent = new Notation.Physical(UnitsNet.Units.RatioUnit.Percent) { Places = 2 };
-    private static readonly Seq<Key> s_bins = toSeq(Range(0, ScopeKind.VisibleBins)).Map<Key>(static bin => new Key.Ordinal((uint)bin)).Strict();
+
+    private static readonly Seq<ScopeKind> s_channels = toSeq(ScopeKind.Items.Where(static scope => scope.Color.IsSome)).Strict();
+
+    private static readonly Func<Observer, Seq<Figure>> s_locus = memo(static (Observer observer) => observer.Locus
+        .Map(static points => Seq<Figure>(new Figure.Path(toSeq(points).Strict()) { Closed = true })).IfFail([]));
+
     private static readonly StyleRole s_plot = new();
     private static readonly StyleRole s_density = new(StyleRole.Series);
     private static readonly StyleRole s_channel = new(StyleRole.Series);
@@ -117,9 +125,7 @@ internal static class ToneScope {
     private static readonly StyleRole s_probe = new(StyleRole.Crosshair);
     private static readonly StyleRole s_target = new();
     private static readonly StyleRole s_targetGamut = new();
-    private static readonly Seq<ScopeKind> s_channels = toSeq(ScopeKind.Items.Where(static scope => scope.Color.IsSome)).Strict();
-    private static readonly Func<Observer, Seq<Figure>> s_locus = memo(static (Observer observer) => observer.Locus
-        .Map(static points => Seq<Figure>(new Figure.Path(toSeq(points).Strict()) { Closed = true })).IfFail([]));
+
     private static readonly StyleSheet s_styles = new([
         (s_plot, ViewStyle.Unpainted with {
             Clips = true,
@@ -364,6 +370,9 @@ internal static class ToneScope {
         }
     }
 
+    private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
+    private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
+
     // --- [WAVEFORMS]
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, ScopeKind kind, Func<ScopeCells, int, int> at)
@@ -435,8 +444,4 @@ internal static class ToneScope {
     }
 
     private static Positioned Reference(Figure shape) => new View.Mark(shape) { Style = s_reference, Inspect = false };
-
-    private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
-
-    private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
 }

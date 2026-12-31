@@ -15,15 +15,6 @@ type End = (typeof FIRST)[number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const select = (order: readonly End[], ends: readonly End[]): End => order.find((end) => ends.includes(end)) ?? 'unknown';
-
-const limitEnd = (program: Program, limit: Node): End => {
-    const constant = limit === null ? { value: undefined } : program.value(limit);
-    const literalEnd = typeof constant?.value === 'number' || typeof constant?.value === 'string' ? 'finite' : 'unknown';
-    const end = constant !== undefined && constant.value === undefined ? 'open' : literalEnd;
-    return program.isIndefinite(limit) ? 'ineffective' : end;
-};
-
 const recurrence = (program: Program, policy: Node): End => {
     const schedule = (node: Node): End =>
         program.fold<End>(node, 'Schedule', 'unknown', ({ name, subject, rest: [other] }, previous, again) => {
@@ -57,6 +48,15 @@ const recurrence = (program: Program, policy: Node): End => {
     const isTested = option('while') !== null || option('until') !== null;
     return options === undefined ? schedule(policy) : select(FIRST, [option('schedule') === null ? 'open' : schedule(option('schedule')), limitEnd(program, option('times')), isTested ? 'unknown' : 'open']);
 };
+
+const limitEnd = (program: Program, limit: Node): End => {
+    const constant = limit === null ? { value: undefined } : program.value(limit);
+    const literalEnd = typeof constant?.value === 'number' || typeof constant?.value === 'string' ? 'finite' : 'unknown';
+    const end = constant !== undefined && constant.value === undefined ? 'open' : literalEnd;
+    return program.isIndefinite(limit) ? 'ineffective' : end;
+};
+
+const select = (order: readonly End[], ends: readonly End[]): End => order.find((end) => ends.includes(end)) ?? 'unknown';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

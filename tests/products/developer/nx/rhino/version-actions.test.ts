@@ -9,11 +9,11 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { it } = Workspace;
 const MANIFEST = 'Arches.csproj';
 const PROJECT = { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: [MANIFEST] } } } } } satisfies ProjectGraph['nodes'][string];
 const LISTED = Formatter.formatJson(['0.9.0', '0.10.0', '0.10.1-rc.1'].map((version) => ({ version, distributions: [{ filename: `arches-${version}-rh9_0-mac.yak` }] })));
 
+const { it } = Workspace;
 const actionsOf = Workspace.manifest(RhinoVersionActions, PROJECT, MANIFEST);
 
 // --- [TESTS] ---------------------------------------------------------------------------

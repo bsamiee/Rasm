@@ -35,6 +35,7 @@ internal sealed record SavedDesign(string Text) {
 
 internal static class SavedDesigns {
     private const int PicturePixels = 256;
+
     private static readonly Atom<Option<FolderPath>> s_studio = Atom(Option<FolderPath>.None);
 
     internal static PresetLocation Mine { get; } = new PresetLocation.User();
@@ -77,8 +78,6 @@ internal static class SavedDesigns {
            from design in MaterialDesign.From(saved.Text)
            select (Shared(preset).Map(static folder => folder.To()) || saved.Folder).Map(design.At).IfNone(design);
 
-    private static Option<FolderPath> Shared(PresetEntry<SavedDesign> preset) => preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder) : None);
-
     internal static IO<(PhysicalMaterial Surface, uint Hash)> Opened(RhinoDoc doc, PresetEntry<SavedDesign> preset, SavedDesign saved)
         => (from text in IO.lift(() => Shared(preset).Map(folder => Placed(saved, folder)).IfNone(saved.Text))
             from content in Contents.Pending(Contents.Create(doc, new ContentSource.Xml(text)))
@@ -105,6 +104,8 @@ internal static class SavedDesigns {
         }
            from added in Library.Add(Some(doc), name, to, saved with { Look = seen.Look, Picture = seen.Picture }, Some($"Keep {name}"))
            select unit;
+
+    private static Option<FolderPath> Shared(PresetEntry<SavedDesign> preset) => preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder) : None);
 
     private static IO<SavedDesign> Stated(RhinoDoc doc, PhysicalMaterial surface)
         => Contents.Pending(surface.Create(doc)).Map(static content => new SavedDesign(content.Xml) { IsPhysical = true }).Bracket().OnMainThread;

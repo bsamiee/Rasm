@@ -47,24 +47,7 @@ struct Run<'context> {
     record: Record,
 }
 
-struct Ran {
-    external: BTreeMap<PathBuf, outcome::CopyBack>,
-    mirrored: sync::Outcome<Option<Finished>>,
-    outcome: Outcome,
-    interrupted: Option<u8>,
-}
-
 impl Run<'_> {
-    fn lap(&mut self) -> Duration {
-        let now = Instant::now();
-        now.duration_since(mem::replace(&mut self.lapped, now))
-    }
-
-    fn lapped(&mut self, phase: fn(&mut Phases) -> &mut Seconds) {
-        let lap = self.lap();
-        *phase(&mut self.record.execution.phases) += lap;
-    }
-
     fn perform(&mut self, kind: LeaseKind, invocation: &Invocation, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
         let ctx = self.ctx;
         let (workspace, stated) = initial?;
@@ -197,6 +180,23 @@ impl Run<'_> {
         self.record.end = Some(End { outcome, pack_bytes, pack_route, copy_back: result.status() });
         (exit, status.map(|_| sync).filter(|sync| *sync != connection.taken.member.sync))
     }
+
+    fn lap(&mut self) -> Duration {
+        let now = Instant::now();
+        now.duration_since(mem::replace(&mut self.lapped, now))
+    }
+
+    fn lapped(&mut self, phase: fn(&mut Phases) -> &mut Seconds) {
+        let lap = self.lap();
+        *phase(&mut self.record.execution.phases) += lap;
+    }
+}
+
+struct Ran {
+    external: BTreeMap<PathBuf, outcome::CopyBack>,
+    mirrored: sync::Outcome<Option<Finished>>,
+    outcome: Outcome,
+    interrupted: Option<u8>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

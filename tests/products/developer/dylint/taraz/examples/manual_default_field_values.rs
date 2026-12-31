@@ -22,7 +22,7 @@ mod producer {
 
     const PRIVATE_LIMIT: u8 = 6;
 
-    // --- [TYPES] -----------------------------------------------------------------------
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     impl Default for super::model::Config {
         fn default() -> Self { Self { attempts: PRIVATE_LIMIT } }
@@ -40,14 +40,6 @@ mod converted {
         fn from(value: &str) -> Self;
     }
 
-    impl From for String {
-        fn from(_: &str) -> Self {
-            let mut text = String::new();
-            text.push('x');
-            text
-        }
-    }
-
     #[derive(::core::fmt::Debug)]
     pub(crate) struct Config {
         pub text: String,
@@ -57,25 +49,22 @@ mod converted {
     impl ::core::default::Default for Config {
         fn default() -> Self { Self { text: String::from(""), attempts: 3 } }
     }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
+    impl From for String {
+        fn from(_: &str) -> Self {
+            let mut text = String::new();
+            text.push('x');
+            text
+        }
+    }
 }
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const BASE: Based = Based { attempts: 0, label: String::new() };
-static SEQUENCE: AtomicU8 = AtomicU8::new(0);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait New {
     fn new() -> Self;
-}
-
-impl New for Vec<u8, std::alloc::System> {
-    fn new() -> Self {
-        let mut bytes = Self::new_in(std::alloc::System);
-        bytes.push(1);
-        bytes
-    }
 }
 
 #[derive(Debug)]
@@ -435,6 +424,22 @@ struct Tuple(u8);
 
 impl Default for Tuple {
     fn default() -> Self { Self { 0: 3 } } //~ manual_default_field_values
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BASE: Based = Based { attempts: 0, label: String::new() };
+
+static SEQUENCE: AtomicU8 = AtomicU8::new(0);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl New for Vec<u8, std::alloc::System> {
+    fn new() -> Self {
+        let mut bytes = Self::new_in(std::alloc::System);
+        bytes.push(1);
+        bytes
+    }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

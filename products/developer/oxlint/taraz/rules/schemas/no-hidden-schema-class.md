@@ -24,7 +24,7 @@ export { Store };
 
 ## [03]-[ACCEPTED]
 
-Export a class with members, a brand or a type callers name.
+Export a class with members, a brand, or a type callers name.
 
 ```ts
 import { Schema } from 'effect';
@@ -36,7 +36,7 @@ class Store extends Schema.Class<Store>('Store')({ id: Schema.String }) {}
 export { Names, Store };
 ```
 
-Declare any other shape as a value, its type read as `typeof Store.Names.Type`.
+Declare any other shape as a value; read its type as `typeof Store.Names.Type`.
 
 ```ts
 import { Schema } from 'effect';

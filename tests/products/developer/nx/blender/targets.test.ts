@@ -15,6 +15,9 @@ import { hostPlatform } from '#/host-platform';
 
 const it = makeMethods(Workspace.it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)));
 
+const { host, other } = hostPlatform;
+
+const archived = (platform: string, version = '1.2.3') => `marker_tools-${version}-${platform.replace('-', '_')}.zip`;
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\nname = "Marker Tools"\ntagline = "Marks points"\nmaintainer = "Studio"\ntype = "add-on"\nblender_version_min = "5.0.0"\nlicense = ["SPDX:GPL-3.0-or-later"]\n${extra}`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -29,9 +32,6 @@ it('check accepts a manifest the Blender extension builder takes and fails on on
 
     await expect(workspace.execute(runExecutor, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
 });
-
-const archived = (platform: string, version = '1.2.3') => `marker_tools-${version}-${platform.replace('-', '_')}.zip`;
-const { host, other } = hostPlatform;
 
 it.for([
     { pack: 'a host pack', configuration: undefined, attached: [archived(host)] },

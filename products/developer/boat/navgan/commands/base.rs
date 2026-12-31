@@ -49,8 +49,6 @@ struct RemovalReport<'pool> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn lock_name(project: &str) -> String { format!("base-{project}") }
-
 pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let project = pool.project.name.as_str();
@@ -91,3 +89,5 @@ pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &Projec
         }
     })
 }
+
+fn lock_name(project: &str) -> String { format!("base-{project}") }

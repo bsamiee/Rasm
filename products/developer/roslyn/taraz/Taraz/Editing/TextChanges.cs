@@ -15,9 +15,7 @@ internal closed record Edit(Location Target) {
 
     internal sealed record Replacement(Location Target, string Text, ImmutableArray<Location> Operands) : Edit(Target) {
         internal ImmutableArray<ISymbol> Members { get; init; } = [];
-
         internal ImmutableArray<ITypeSymbol> Types { get; init; } = [];
-
         internal IMethodSymbol? Conversion { get; init; }
 
         public bool Equals([NotNullWhen(true)] Replacement? other)
@@ -29,7 +27,6 @@ internal closed record Edit(Location Target) {
     }
 
     internal const char Operand = '\uFFFC';
-
     internal const char Type = '\uFFFB';
 }
 
@@ -45,8 +42,6 @@ internal static class TextChanges {
     internal static (ImmutableArray<Location> Locations, ImmutableDictionary<string, string?> Properties) Encode(ImmutableArray<Edit> edits)
         => ([.. edits.SelectMany(static edit => (edit as Edit.Replacement)?.Operands.Prepend(edit.Target) ?? [edit.Target])],
             edits.Select(static (edit, index) => new KeyValuePair<string, string?>(Key(index), (edit as Edit.Replacement)?.Text)).ToImmutableDictionary(StringComparer.Ordinal));
-
-    private static string Key(int index) => nameof(Edit) + index.ToString(CultureInfo.InvariantCulture);
 
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
         IReadOnlyList<Location> locations = diagnostic.AdditionalLocations;
@@ -67,6 +62,8 @@ internal static class TextChanges {
             ];
     }
 
+    private static string Key(int index) => nameof(Edit) + index.ToString(CultureInfo.InvariantCulture);
+
     // --- [RENDERING]
 
     internal static ImmutableQueue<(T Item, TextSpan Span)> Place<T>(IEnumerable<(T Item, TextSpan Span, int Length)> items)
@@ -83,25 +80,9 @@ internal static class TextChanges {
             where text[index] is Edit.Operand or Edit.Type or Escape
             select new TextChange(new TextSpan(index, 0), Escape.ToString()))).ToString();
 
-    private static IEnumerable<TextSpan> Gaps(TextSpan bounds, ImmutableArray<TextSpan> spans)
-        => Enumerable.Range(0, spans.Length + 1).Select(index => {
-            int start = index is 0 ? bounds.Start : spans[index - 1].End;
-            int end = index < spans.Length ? spans[index].Start : bounds.End;
-            return TextSpan.FromBounds(start, Math.Max(start, end));
-        });
-
-    private static IEnumerable<int> Slots(string text, char marker) {
-        for (int index = 0; index < text.Length; index += text[index] == Escape ? 2 : 1)
-            if (text[index] == marker) yield return index;
-    }
-
     internal static string Expand(string text, char marker, IEnumerable<string> values)
         => text.IndexOf(marker) < 0 ? text
             : SourceText.From(text).WithChanges(Slots(text, marker).Zip(values, static (index, value) => new TextChange(new TextSpan(index, 1), value))).ToString();
-
-    private static IEnumerable<(Location Source, TextSpan Span)> Holes(Edit.Replacement replacement)
-        => Slots(replacement.Text, Edit.Operand).Zip(replacement.Operands, static (index, operand) => (operand, new TextSpan(index, 1)))
-            .Concat(Slots(replacement.Text, Escape).Select(static index => (Location.None, new TextSpan(index, 1))));
 
     internal static IEnumerable<(Location Source, TextSpan Span)> Copies(Edit.Replacement replacement, int start)
         => Place(Holes(replacement).OrderBy(static part => part.Span).Select(part => (part.Source, new TextSpan(start + part.Span.Start, 1), part.Source.SourceSpan.Length)))
@@ -114,6 +95,22 @@ internal static class TextChanges {
                 : SourceText.From(replacement.Text).WithChanges(Holes(replacement).Select(part => new TextChange(part.Span,
                     part.Source.SourceTree?.GetText(token).ToString(part.Source.SourceSpan) ?? ""))).ToString(),
         });
+
+    private static IEnumerable<TextSpan> Gaps(TextSpan bounds, ImmutableArray<TextSpan> spans)
+        => Enumerable.Range(0, spans.Length + 1).Select(index => {
+            int start = index is 0 ? bounds.Start : spans[index - 1].End;
+            int end = index < spans.Length ? spans[index].Start : bounds.End;
+            return TextSpan.FromBounds(start, Math.Max(start, end));
+        });
+
+    private static IEnumerable<int> Slots(string text, char marker) {
+        for (int index = 0; index < text.Length; index += text[index] == Escape ? 2 : 1)
+            if (text[index] == marker) yield return index;
+    }
+
+    private static IEnumerable<(Location Source, TextSpan Span)> Holes(Edit.Replacement replacement)
+        => Slots(replacement.Text, Edit.Operand).Zip(replacement.Operands, static (index, operand) => (operand, new TextSpan(index, 1)))
+            .Concat(Slots(replacement.Text, Escape).Select(static index => (Location.None, new TextSpan(index, 1))));
 
     // --- [MERGING]
 
@@ -180,6 +177,20 @@ internal static class TextChanges {
     private static bool IsCopied(Edit inner, ImmutableArray<Edit> group)
         => group.OfType<Edit.Replacement>().Any(outer => !ReferenceEquals(outer, inner) && outer.Operands.Any(operand => Contains(operand, inner.Target)));
 
+    private static ImmutableArray<Edit> CombineRemovals(ImmutableArray<Edit> edits, CancellationToken token)
+        => [
+            .. edits.OfType<Edit.Replacement>().Distinct(),
+            .. edits.OfType<Edit.Removal>().GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
+        ];
+
+    private static IEnumerable<Edit.Removal> CombineAdjacent(IGrouping<SyntaxTree, Edit.Removal> tree, CancellationToken token)
+        => tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span)
+            .Aggregate(ImmutableStack<(TextSpan First, TextSpan Run)>.Empty, static (runs, span)
+                => !runs.IsEmpty && runs.Peek() is var last && span.Start <= last.Run.End
+                    ? runs.Pop().Push((last.First, TextSpan.FromBounds(last.Run.Start, Math.Max(last.Run.End, span.End))))
+                    : runs.Push((span, span)))
+            .Select(row => new Edit.Removal(Location.Create(tree.Key, row.First == row.Run ? row.Run : RemovalSpan(tree.Key, row.Run, token))));
+
     // --- [OVERLAPS]
 
     internal static bool Contains(Location outer, Location inner)
@@ -206,20 +217,6 @@ internal static class TextChanges {
 
     private static bool IsPrimaryExpression(string text)
         => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var span } && span == new TextSpan(0, text.Length);
-
-    private static ImmutableArray<Edit> CombineRemovals(ImmutableArray<Edit> edits, CancellationToken token)
-        => [
-            .. edits.OfType<Edit.Replacement>().Distinct(),
-            .. edits.OfType<Edit.Removal>().GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
-        ];
-
-    private static IEnumerable<Edit.Removal> CombineAdjacent(IGrouping<SyntaxTree, Edit.Removal> tree, CancellationToken token)
-        => tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span)
-            .Aggregate(ImmutableStack<(TextSpan First, TextSpan Run)>.Empty, static (runs, span)
-                => !runs.IsEmpty && runs.Peek() is var last && span.Start <= last.Run.End
-                    ? runs.Pop().Push((last.First, TextSpan.FromBounds(last.Run.Start, Math.Max(last.Run.End, span.End))))
-                    : runs.Push((span, span)))
-            .Select(row => new Edit.Removal(Location.Create(tree.Key, row.First == row.Run ? row.Run : RemovalSpan(tree.Key, row.Run, token))));
 
     // --- [REMOVALS]
 

@@ -2,8 +2,8 @@ language: swift
 severity: error
 utils:
     static: { any: [{ has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }, { has: { regex: '^class$' } }] }
-    unavailable: { kind: init_declaration, has: { kind: modifiers, has: { kind: attribute, regex: '^@available\s*\(\s*\*\s*,\s*unavailable(?:\s*,|\s*\))' } } }
     static-access: { inside: { kind: navigation_expression, field: target, has: { field: suffix, has: { field: suffix, kind: simple_identifier, not: { regex: '^(init|self)$' } } } } }
+    unavailable: { kind: init_declaration, has: { kind: modifiers, has: { kind: attribute, regex: '^@available\s*\(\s*\*\s*,\s*unavailable(?:\s*,|\s*\))' } } }
 rule:
     kind: class_declaration
     pattern: $DECLARATION

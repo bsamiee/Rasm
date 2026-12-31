@@ -1,7 +1,3 @@
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod trailer;
-
 use core::time::Duration;
 use std::borrow::Cow;
 use std::error::Report;
@@ -22,14 +18,18 @@ use crate::errors::AppError;
 use crate::provider::upload_timeout;
 use crate::transport::{self, TransferError, shell_quote};
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
-const SCRIPT: &str = include_str!("runner/sandbox.sh");
+mod trailer;
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const EXIT_MISSING: i32 = 96;
 pub(crate) const MEMBER_ENV: &str = "NAVGAN_MEMBER";
 pub(crate) const REMOTE_HOME: &str = "/home/user";
 pub(crate) const REMOTE_STATE_DIR: &str = "/home/user/.navgan";
+
+const SCRIPT: &str = include_str!("runner/sandbox.sh");
 
 static SCRIPT_PATH: LazyLock<String> = LazyLock::new(|| format!("{REMOTE_STATE_DIR}/bin/runner-{}.sh", content_hash(SCRIPT.as_bytes())));
 
@@ -126,6 +126,13 @@ impl Host<'_> {
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
 
+pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -> String {
+    let checkout = shell_quote(checkout);
+    let member = shell_quote(member);
+    let arguments = args.iter().map(|arg| shell_quote(arg)).format(" ");
+    format!("[ -f {path} ] || exit {EXIT_MISSING}; {MEMBER_ENV}={member} exec bash {path} {checkout} {arguments}", path = *SCRIPT_PATH)
+}
+
 pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String + use<> {
     let environment = content_hash(json!([config.run.env, config.run.github_token]).to_string().as_bytes());
     move |step| content_hash(json!([environment, step]).to_string().as_bytes())
@@ -138,13 +145,6 @@ fn signed(bytes: u64) -> bool {
         .and_then(|value| value.trim().parse().inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid signed URL threshold")).ok())
         .unwrap_or(512 * bytesize::KIB);
     bytes > threshold
-}
-
-pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -> String {
-    let checkout = shell_quote(checkout);
-    let member = shell_quote(member);
-    let arguments = args.iter().map(|arg| shell_quote(arg)).format(" ");
-    format!("[ -f {path} ] || exit {EXIT_MISSING}; {MEMBER_ENV}={member} exec bash {path} {checkout} {arguments}", path = *SCRIPT_PATH)
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

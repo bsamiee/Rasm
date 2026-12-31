@@ -32,7 +32,7 @@ namespace MaterialStudio.Surfaces;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Placement {
-    // --- [SETTING_OUT]
+    private const int Fine = 256;
 
     private static readonly Field<StudioState, double> s_along = Start("First brick along", static held => held.Along, static (_, held, at) => held.Begun(at),
         static (state, held) => Within(held, new Interval(0d, held.Reach), held.Uprights(Numbers(state, held))));
@@ -99,7 +99,6 @@ internal static class Placement {
                                                   select Within(row.Held, stated.Reach, stated.Stops)).IfNone(Scale.Length)));
 
     private static StudioState Set(StudioState state, Func<SettingOut, SettingOut> change) => state.With(bench => bench with { SettingOut = bench.SettingOut.Map(change) });
-
     private static IO<Unit> Bring(StudioState state, Func<SettingOut, SettingOut> change) => state.Bring(bench => bench with { SettingOut = bench.SettingOut.Map(change) });
 
     private static double Meters(SettingOut held, double value) => Quantities.From(value, held.Units).Meters.ToDouble();
@@ -152,34 +151,6 @@ internal static class Placement {
 
     // --- [BRICKS]
 
-    private const int Fine = 256;
-
-    private static Option<LaidBond> Numbers(StudioState state, SettingOut held) => state.Shown.Finish.Bind(held.Nearest);
-
-    private static Option<(SettingOut Held, LaidBond Bond)> Bonded(StudioState state)
-        => from held in state.Bench.SettingOut from bond in Numbers(state, held) select (held, bond);
-
-    private static Option<(SettingOut Held, LaidBond Bond, MaterialFinish Finish, Property<MaterialDesign, double> Joint, Scale Scale)> Beds(StudioState state)
-        => from held in state.Bench.SettingOut
-           from finish in state.Finish
-           from bond in held.Nearest(finish)
-           from layout in UnitLayout.Of(finish.Design).Last
-           let joint = layout.Above.Member
-           let measured = joint.Measure(finish.Design).IfNone(Scale.Length)
-           select (held, bond, finish, joint, layout.Give.Above.Map(give => measured.Within(give.Low, give.High)).IfNone(measured));
-
-    private static IO<(MaterialFinish Finish, Fin<LaidBond> Bond)> Numbers(StudioState state, MaterialFinish finish)
-        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(bond => (Finish: finish, Bond: Fin.Succ(bond)))
-            | @catch(RhinoResults.NotCancelled, error => IO.pure((Finish: finish, Bond: Fin.Fail<LaidBond>(error))));
-
-    private static Option<MaterialFinish> Worn(StudioState state)
-        => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
-            .Filter(static finish => finish.IsMapped);
-
-    private static IO<Option<SettingOut>> Read(StudioState state)
-        => Worn(state).Traverse(finish => Numbers(state, finish)).As()
-        .Bind(worn => SettingOut.Read(state.Document, state.Units, state.Targets, worn));
-
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
     internal static IO<LaidSurface> Surface(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default) {
@@ -205,6 +176,32 @@ internal static class Placement {
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
         => Surface(state, finish, reached, Some(detail.IfNone(() => finish.Width / Fine))).Bind(surface => LaidRun.Read(finish, surface));
 
+    private static Option<MaterialFinish> Worn(StudioState state)
+        => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
+            .Filter(static finish => finish.IsMapped);
+
+    private static IO<Option<SettingOut>> Read(StudioState state)
+        => Worn(state).Traverse(finish => Numbers(state, finish)).As()
+        .Bind(worn => SettingOut.Read(state.Document, state.Units, state.Targets, worn));
+
+    private static Option<LaidBond> Numbers(StudioState state, SettingOut held) => state.Shown.Finish.Bind(held.Nearest);
+
+    private static IO<(MaterialFinish Finish, Fin<LaidBond> Bond)> Numbers(StudioState state, MaterialFinish finish)
+        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(bond => (Finish: finish, Bond: Fin.Succ(bond)))
+            | @catch(RhinoResults.NotCancelled, error => IO.pure((Finish: finish, Bond: Fin.Fail<LaidBond>(error))));
+
+    private static Option<(SettingOut Held, LaidBond Bond)> Bonded(StudioState state)
+        => from held in state.Bench.SettingOut from bond in Numbers(state, held) select (held, bond);
+
+    private static Option<(SettingOut Held, LaidBond Bond, MaterialFinish Finish, Property<MaterialDesign, double> Joint, Scale Scale)> Beds(StudioState state)
+        => from held in state.Bench.SettingOut
+           from finish in state.Finish
+           from bond in held.Nearest(finish)
+           from layout in UnitLayout.Of(finish.Design).Last
+           let joint = layout.Above.Member
+           let measured = joint.Measure(finish.Design).IfNone(Scale.Length)
+           select (held, bond, finish, joint, layout.Give.Above.Map(give => measured.Within(give.Low, give.High)).IfNone(measured));
+
     private static Seq<(WallEdge Edge, Option<CutPiece> Cut)> Edges(SettingOut held) => held.Counted.Map(static count => count.Edges).IfNone(() => held.Edges.Map(static edge => (edge, Option<CutPiece>.None)));
 
     private static string Told(StudioState state, LaidStart start)
@@ -227,6 +224,8 @@ internal static class Placement {
                     ("whole", run.Whole), ("cut", run.Cuts.Count), ("short", run.Cuts.Count(run.IsShort)), ("least", state.Units.Format(run.Narrowest)), ("bought", run.Bought)))
             + (run.Mitered is 0 ? "" : LocalText.Write(" {count, number} mitered at the corners.", ("count", run.Mitered)))
             + LaidSurface.Told(run.Left, "a bond is set out on flat faces alone");
+
+    // --- [CONTROLS]
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>(
@@ -432,7 +431,6 @@ internal static class Placement {
         }).IfNone(Widget.Empty);
 
         ScalarPoint On(double away, double aside) => edge.IsLevel ? new(aside, edge.Ends ? -away : away, 0d) : new(edge.Ends ? -away : away, aside, 0d);
-
         Primitive Across(double way) => new Primitive.Path(On(Arm, -way * Arm), On(3d * Arm, way * Arm));
     }
 
@@ -528,20 +526,6 @@ internal static class Placement {
             select reach.Gripped(grip => grip with { Readout = Readout.Of($"{width}  ·  {turn}"), Tooltip = DesignMaterial.RepeatWidth.Help })
                 + tile).IfNone(Widget.Empty);
 
-    extension(MaterialPlacement placement) {
-        private Widget Outline(DocumentUnits units)
-            => placement.Width.Filter(_ => placement.IsMeasured).Map(length => (Length: length, Width: Quantities.As(length, units.Length), placement.Frame)).Map(row => new Widget(
-                new WidgetPart(new Primitive.Path(row.Frame.Origin, row.Frame.PointAt(row.Width, 0d), row.Frame.PointAt(row.Width, row.Width), row.Frame.PointAt(0d, row.Width)) {
-                    Closed = true,
-                }) { Role = WidgetRole.Guide },
-                new WidgetPart(new Primitive.Path(row.Frame.Origin, row.Frame.PointAt(row.Width, 0d)) {
-                    End = DimensionStyle.ArrowType.OpenArrow,
-                }) { Role = WidgetRole.Axis },
-                new WidgetPart(new Primitive.Label(units.Format(row.Length), row.Frame.PointAt(row.Width / 2d, 0d)) {
-                    Places = LabelPlace.Beside,
-                }) { Role = WidgetRole.Readout })).IfNone(Widget.Empty);
-    }
-
     // --- [ACCEPTING]
 
     internal static Fin<IO<Unit>> Accepted(StudioState state)
@@ -622,5 +606,19 @@ internal static class Placement {
             }.OnMouseMove((PointPick pick) => To(pick.Point).Map(show).IfNone(unitIO)).Previewed(pick => To(pick.Point).Map(placement => placement.Outline(state.Units)).IfNone(Widget.Empty)), pick => IO.lift(() => To(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(state.Document),
             false => IO.pure(start),
         };
+    }
+
+    extension(MaterialPlacement placement) {
+        private Widget Outline(DocumentUnits units)
+            => placement.Width.Filter(_ => placement.IsMeasured).Map(length => (Length: length, Width: Quantities.As(length, units.Length), placement.Frame)).Map(row => new Widget(
+                new WidgetPart(new Primitive.Path(row.Frame.Origin, row.Frame.PointAt(row.Width, 0d), row.Frame.PointAt(row.Width, row.Width), row.Frame.PointAt(0d, row.Width)) {
+                    Closed = true,
+                }) { Role = WidgetRole.Guide },
+                new WidgetPart(new Primitive.Path(row.Frame.Origin, row.Frame.PointAt(row.Width, 0d)) {
+                    End = DimensionStyle.ArrowType.OpenArrow,
+                }) { Role = WidgetRole.Axis },
+                new WidgetPart(new Primitive.Label(units.Format(row.Length), row.Frame.PointAt(row.Width / 2d, 0d)) {
+                    Places = LabelPlace.Beside,
+                }) { Role = WidgetRole.Readout })).IfNone(Widget.Empty);
     }
 }

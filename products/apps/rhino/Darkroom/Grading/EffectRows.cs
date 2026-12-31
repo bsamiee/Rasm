@@ -45,14 +45,38 @@ internal static class EffectRows {
                 : Fault.Of(EditingReason.Unfit, Property.Key).Throw<Field<Effect>>();
     }
 
-    internal static SKSizeI PatchSize { get; } = new(66, 36);
     private const int ProofSteps = 9;
+
     private static readonly StyleRole s_open = new();
+
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
         Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.10f))),
         Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
+
+    internal static SKSizeI PatchSize { get; } = new(66, 36);
+
+    public static Func<RhinoDoc, StateSource<EffectChain>, HostView.Section> Section { get; } = static (_, source) => new HostView.Section {
+        Identity = typeof(GradeEffect),
+        Presentation = new CommandPresentation(nameof(Darkroom)),
+        Children = [Seq(new Group<EffectChain>(
+            new Items<EffectChain, Effect>(Property.Of(static (EffectChain stack) => stack.Effects) with {
+                Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => stack.Edited(static _ => true, effects)),
+            }) {
+                Added = Some<Command<EffectChain>>(Row.Choose<EffectChain, EffectKind>(Wording.Write(LocalText.Culture, "Picture.AddEffect"), EffectGallery.Available,
+                    static (stack, kind) => stack.TryInsert(kind.First).Map(static trial => trial.Stack)) with {
+                    Face = static (_, kind) => new Item<EffectKind>(kind.Name) { Section = Some(kind.Family.Caption) },
+                }),
+                Face = static (_, effect) => new Item<Effect>(effect.Kind.Name) {
+                    Section = Some(Wording.Stage(effect.Kind.Stage, LocalText.Culture)),
+                    On = Some(Row.Of(static (Effect held) => held.On)),
+                    Body = effect.Read(new EffectParameters(None)),
+                },
+            })).In(DarkroomPlugIn.Clock, _ => source)],
+    };
+
+    // --- [GUIDES]
 
     internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Seq<PlaneRole> required)
         => workspace.Picture.Frame.Map(frame => toSeq(required.AsEnumerable().Except(frame.Source.Roles)).Strict()).IfNone([]);
@@ -67,6 +91,8 @@ internal static class EffectRows {
     internal static string GuideName(PlaneRole role, CultureInfo culture)
         => RenderGuide.For(role).Map(guide => Wording.Write(culture, guide.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
             objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"))).IfNone(role.ToString);
+
+    // --- [SAMPLES]
 
     internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, bool fine, UnitPoint spot)
         => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, fine, spot),
@@ -86,10 +112,6 @@ internal static class EffectRows {
         => Row.Of(setting).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(workspace.Picture.Frame.IsSome, (ProofSteps, static stepped =>
             Patch(stepped, stepped.Stack, fine: false, stepped.View.Spot))));
 
-    private static bool Listed(Workspace workspace, Effect effect) => !workspace.Stack.IsBase(effect) || workspace.View.Open.Exists(id => id == effect.Id);
-
-    internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
-
     internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(Item.KeyOf(effect.Id));
 
     internal static ItemPicture.Live Proof(Workspace workspace, Effect effect)
@@ -98,11 +120,8 @@ internal static class EffectRows {
             return RenderPicture.Proof(workspace, workspace.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
         });
 
-    private static WorkspaceView Disclosed(WorkspaceView view, Guid effect, bool open)
-        => view with {
-            Open = open ? view.Open.Add(effect) : view.Open.Filter(id => id != effect),
-            Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
-        };
+    internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
+        => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
 
     internal static (Property<Effect> Value, bool Varied) DisplayedStrength(Effect effect, Property<Effect> main) {
         Property<Effect, (double First, double Second)> endpoints = EffectVariation.EndsOf(main);
@@ -112,6 +131,10 @@ internal static class EffectRows {
     internal static Command<Effect>.Run Variation(Workspace workspace, Key setting)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting))
             .Styled(icon: Overlays.IconFor("Two"));
+
+    // --- [LIST]
+
+    internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
 
     internal static Items<Workspace, Effect> List(Snapshot<Workspace> snapshot, Func<Effect, View>? detail = null) {
         CultureInfo culture = snapshot.Format.Culture;
@@ -205,31 +228,17 @@ internal static class EffectRows {
         });
     }
 
-    internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
-        => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
-
     internal static Command<Effect>.Run Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
             >> Workspace.Write(workspace.Document, view => Disclosed(view, held.Id, open: false))).Styled(icon: Overlays.IconFor("Remove")) with {
             Emphasis = Emphasis.Destructive,
         };
 
-    public static Func<RhinoDoc, StateSource<EffectChain>, HostView.Section> Section { get; } = static (_, source) => new HostView.Section {
-        Identity = typeof(GradeEffect),
-        Presentation = new CommandPresentation(nameof(Darkroom)),
-        Children = [Seq(new Group<EffectChain>(
-            new Items<EffectChain, Effect>(Property.Of(static (EffectChain stack) => stack.Effects) with {
-                Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => stack.Edited(static _ => true, effects)),
-            }) {
-                Added = Some<Command<EffectChain>>(Row.Choose<EffectChain, EffectKind>(Wording.Write(LocalText.Culture, "Picture.AddEffect"), EffectGallery.Available,
-                    static (stack, kind) => stack.TryInsert(kind.First).Map(static trial => trial.Stack)) with {
-                    Face = static (_, kind) => new Item<EffectKind>(kind.Name) { Section = Some(kind.Family.Caption) },
-                }),
-                Face = static (_, effect) => new Item<Effect>(effect.Kind.Name) {
-                    Section = Some(Wording.Stage(effect.Kind.Stage, LocalText.Culture)),
-                    On = Some(Row.Of(static (Effect held) => held.On)),
-                    Body = effect.Read(new EffectParameters(None)),
-                },
-            })).In(DarkroomPlugIn.Clock, _ => source)],
-    };
+    private static bool Listed(Workspace workspace, Effect effect) => !workspace.Stack.IsBase(effect) || workspace.View.Open.Exists(id => id == effect.Id);
+
+    private static WorkspaceView Disclosed(WorkspaceView view, Guid effect, bool open)
+        => view with {
+            Open = open ? view.Open.Add(effect) : view.Open.Filter(id => id != effect),
+            Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
+        };
 }

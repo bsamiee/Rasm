@@ -19,15 +19,15 @@ import { DFA, JS, NFA } from 'refa';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CLEAN_EXECUTOR = `${NxWorkspace.ownManifest.name}:clean`;
-const GLOB_TOKEN = /\\.|\*\*\/|\*\*|\[!|./gsv;
 const GLOB_SOURCES: Record.ReadonlyRecord<string, string> = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '{': '(?:', ',': '|', '}': ')', '[!': '[^', '[': '[', ']': ']', '-': '-' };
 const GLOB_SYNTAX = /(?<!\\)[!\(\)*?\[\]\{\}]/v;
+const GLOB_TOKEN = /\\.|\*\*\/|\*\*|\[!|./gsv;
 const SCRIPT = /\.[cm]?[jt]sx?$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
 const decodeCwd = Schema.decodeUnknownOption(Schema.Struct({ cwd: Schema.String }));
+const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
 
 const collectStrings = (value: unknown, path: string): readonly (readonly [path: string, text: string])[] =>
     Match.value(value).pipe(
@@ -36,13 +36,8 @@ const collectStrings = (value: unknown, path: string): readonly (readonly [path:
         Match.orElse(Array.empty<readonly [path: string, text: string]>),
     );
 
+const isExclusion = (pattern: string) => pattern.startsWith('!');
 const unescapeGlob = (pattern: string) => pattern.replaceAll(/\\(?<kept>.)/gsv, '$<kept>');
-
-const literalFolder = (pattern: string) => {
-    const normalized = posix.normalize(pattern);
-    const segments = Array.takeWhile(normalized.split('/'), (segment) => !GLOB_SYNTAX.test(segment));
-    return posix.normalize(unescapeGlob(segments.join('/')) || posix.parse(normalized).root).replace(/(?<=.)\/$/v, '');
-};
 
 const globAutomaton = (pattern: string) => {
     const [, sources] = Array.mapAccum(pattern.match(GLOB_TOKEN) ?? [], 0, (depth, token) => [depth + Number(token === '{') - Number(token === '}'), depth === 0 && token === ',' ? token : (GLOB_SOURCES[token] ?? RegExp.escape(unescapeGlob(token)))]);
@@ -50,7 +45,11 @@ const globAutomaton = (pattern: string) => {
     return NFA.fromRegex(expression, { maxCharacter });
 };
 
-const isExclusion = (pattern: string) => pattern.startsWith('!');
+const literalFolder = (pattern: string) => {
+    const normalized = posix.normalize(pattern);
+    const segments = Array.takeWhile(normalized.split('/'), (segment) => !GLOB_SYNTAX.test(segment));
+    return posix.normalize(unescapeGlob(segments.join('/')) || posix.parse(normalized).root).replace(/(?<=.)\/$/v, '');
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

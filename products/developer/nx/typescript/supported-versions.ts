@@ -8,9 +8,10 @@ import { Array, Cause, Effect, Predicate, Record, Schema } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) });
-const decodeComponents = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeComponents = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)));
 
 const installedManifests = (name: string, base: string): readonly string[] =>
     Array.fromNullishOr(NxWorkspace.findManifest(name, base))
@@ -24,6 +25,7 @@ const read = ({ package: name, file, path }: typeof Source.Type, base: string) =
                 installedManifests(name, base).filter((manifest) => existsSync(join(dirname(manifest), file))),
                 0,
             );
+
             return { version: readJsonFile<PackageJson>(holder).version, folder: dirname(holder), components: path.reduce<unknown>((node, key) => (Predicate.hasProperty(node, key) ? node[key] : undefined), readJsonFile<object>(join(dirname(holder), file))) };
         },
         catch: (cause) => new Cause.UnknownError(cause, `${name} and its installed optional dependencies hold no ${file}`),

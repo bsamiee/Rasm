@@ -14,14 +14,14 @@ import { UvEnvironment } from '#/uv-environment';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MYPY_NOTE = /^[^\n:]+: note: /v;
 const CHECKERS: Record.ReadonlyRecord<string, { readonly jsonArgs?: readonly string[]; readonly locksCache?: boolean; readonly syntaxError?: RegExp }> = { mypy: { jsonArgs: ['-O', 'json'], locksCache: true }, refurb: { syntaxError: /:\d+: error: /v } };
+const MYPY_NOTE = /^[^\n:]+: note: /v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMypyDiagnostic = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.String, line: Schema.Finite, column: Schema.Finite, message: Schema.String, hint: Schema.NullOr(Schema.String), code: Schema.NullOr(Schema.String), severity: Schema.String }).pipe(Schema.fromJsonString));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runExecutor = executor.batch(
     Schema.Struct({

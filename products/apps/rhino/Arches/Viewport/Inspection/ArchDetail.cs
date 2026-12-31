@@ -28,11 +28,22 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     private static readonly ColorBinding s_paper = GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.065d));
     private static readonly (double Pitch, double Width, ColorBinding Ink) s_hatch = (8d, 0.72d, GuideDrawing.Faded(GuideDrawing.Active, 0.42d));
 
+    internal CalloutSiting Siting => new() {
+        KeepClearLines = Leaders,
+        Outlines = (State.Beside.Map(static row => row.Bay) + State.Arch.Stood).Bind(static bay =>
+            bay.Ring.Map(_ => Seq(bay.Contour, bay.Contour.Map(bay.Back))).IfNone([bay.Contour])),
+        Avoid = [State.Arch.Span.Start, State.Arch.Top, State.Arch.Span.End],
+    };
+
     private double Short => int.Min(Screen.Port.Width, Screen.Port.Height) / Screen.Dpi;
-    private Point2d Client(Point3d point) => Screen.Project(point).IfNone(Point2d.Unset);
     private double Radius => double.Clamp(0.16d * Short, 49d, 114d);
 
     // --- [DRAWING]
+
+    internal ArchDetail Avoiding(CalloutPlacement pose) => this with {
+        Occupied = Occupied + (pose.Occupied + pose.Destination).Distinct(),
+        Leaders = Leaders + pose.Leader,
+    };
 
     private static CalloutMark.Grid Grid(DocumentUnits units, double scale, Point2d origin)
         => new(Graduation.Linear(units, 18d / scale).Step * scale, GuideDrawing.Faded(GuideDrawing.Ink, 0.11d), 0.8d) { Origin = origin };
@@ -45,14 +56,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     private static CalloutMark.Dimension Noted(Point2d from, Point2d to, double offset, Readout text)
         => Measured(from, to, offset, text, active: false) with { Caption = Some((text, 10.5d)), Width = 1d };
 
-    private static CalloutMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, GuideDrawing.Ink, size);
-
     private static CalloutMark.Path Area(Seq<Point2d> outline, ColorBinding ink, double shade, double width = 0d)
         => new(outline, ink, width) { Closed = true, Fill = GuideDrawing.Faded(ink, shade) };
 
+    private static CalloutMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, GuideDrawing.Ink, size);
     private static CalloutMark.Path Dashed(Seq<Point2d> through, ColorBinding ink, double width = 1d) => new(through, ink, width) { Dash = DashPattern.Of(4d, 3d) };
-
     private static Seq<Point2d> Quad((Line Front, Line Back) plan, Func<Point3d, Point2d> at) => Seq(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From).Map(at).Strict();
+    private Point2d Client(Point3d point) => Screen.Project(point).IfNone(Point2d.Unset);
 
     private Option<CalloutPlacement> Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<CalloutMark> marks,
         Option<Primitive.Inset.Model> model = default, Option<Key> occurrence = default, [System.Runtime.CompilerServices.CallerMemberName] string role = "") {
@@ -78,17 +88,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         return Callout.Arrange([callout], widget, Viewport, Screen, Occupied).ToOption().Bind(static rows => rows.Head).Bind(static row => row.ToOption().Flatten());
     }
 
-    internal ArchDetail Avoiding(CalloutPlacement pose) => this with {
-        Occupied = Occupied + (pose.Occupied + pose.Destination).Distinct(),
-        Leaders = Leaders + pose.Leader,
-    };
-
-    internal CalloutSiting Siting => new() {
-        KeepClearLines = Leaders,
-        Outlines = (State.Beside.Map(static row => row.Bay) + State.Arch.Stood).Bind(static bay =>
-            bay.Ring.Map(_ => Seq(bay.Contour, bay.Contour.Map(bay.Back))).IfNone([bay.Contour])),
-        Avoid = [State.Arch.Span.Start, State.Arch.Top, State.Arch.Span.End],
-    };
+    private Option<CalloutPlacement> Fitted(WidgetState<ArchState> widget, Point3d source, string title, double reach, Seq<Point2d> extent,
+        Func<Func<Point2d, Point2d>, double, Seq<CalloutMark>> geometry, [System.Runtime.CompilerServices.CallerMemberName] string role = "")
+        => CalloutProjection.Fit(extent, reach).Bind(fit => Drawn(widget, source, Radius, title, fit.Scale,
+            Grid(widget.Units, fit.Scale, fit.Project(Point2d.Origin)).Cons(geometry(fit.Project, fit.Scale)), role: role));
 
     private bool Foreshortened(Arch bay) {
         double span = Viewport.GetWorldToScreenScale(bay.Span.Frame.Origin, out double pixels) ? bay.Length * pixels / Screen.Dpi : 0d;
@@ -160,11 +163,6 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             _ => None,
         };
     }
-
-    private Option<CalloutPlacement> Fitted(WidgetState<ArchState> widget, Point3d source, string title, double reach, Seq<Point2d> extent,
-        Func<Func<Point2d, Point2d>, double, Seq<CalloutMark>> geometry, [System.Runtime.CompilerServices.CallerMemberName] string role = "")
-        => CalloutProjection.Fit(extent, reach).Bind(fit => Drawn(widget, source, Radius, title, fit.Scale,
-            Grid(widget.Units, fit.Scale, fit.Project(Point2d.Origin)).Cons(geometry(fit.Project, fit.Scale)), role: role));
 
     // --- [ORTHOGRAPHIC]
 
@@ -436,6 +434,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         ];
     }
 
+    // --- [THRUST]
+
     private Option<CalloutPlacement> ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, RingStability standing, BedThrust selected) {
         Joint joint = selected.Governing.Joint;
         int index = selected.Ordinal;
@@ -451,8 +451,6 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             ], occurrence: ThrustDrawing.BedKey(State.Owner, bayIndex, index));
         });
     }
-
-    // --- [THRUST]
 
     private static Seq<CalloutMark> Bed(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
         Option<(RingStability Solution, BedThrust Bed)> selected = default) {

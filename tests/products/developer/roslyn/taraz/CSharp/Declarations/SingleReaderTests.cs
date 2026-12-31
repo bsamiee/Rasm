@@ -90,34 +90,6 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         """);
 
     [Fact]
-    public Task KeepsConstantsNamingTheirLiteralsReadOnce()
-        => VerifyAnalyzerAsync(
-            """
-        internal static class NamedConstants {
-            internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth) + Attempt(Flags) + (int)Scale;
-
-            internal static string Tagged(string name) {
-                string prefix = Prefix;
-                return prefix + name + Marker;
-            }
-
-            internal static int Attempt(int retries) => retries;
-
-            private const int Retries = 3;
-
-            private const int DefaultWidth = -18;
-
-            private const int Flags = 0x0001 | 0x00000008 | 0x01000000;
-
-            private static readonly float Scale = 1e3f;
-
-            private const string Prefix = "tag:";
-
-            private static readonly char Marker = '\u2319';
-        }
-        """);
-
-    [Fact]
     public Task FoldsTwoAdjacentFieldsAfterTheOpeningBraceAloneOrTogether()
         => VerifyCodeFixAsync(
             """
@@ -136,6 +108,46 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
 
         internal static class Joined {
             internal static string Read() => typeof(string).Name + typeof(int).Name;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsAnInstanceMemberReadThroughAnotherInstanceOntoThatInstance()
+        => VerifyCodeFixAsync(
+            """
+        internal sealed class Scaled(int width) {
+            private readonly int _width = width;
+
+            internal int Width => _width;
+
+            internal int Compare(Scaled other) => other.Doubled();
+
+            private int {|TNET0101:Doubled|}() => _width * 2;
+        }
+        """,
+            """
+        internal sealed class Scaled(int width) {
+            private readonly int _width = width;
+
+            internal int Width => _width;
+
+            internal int Compare(Scaled other) => other._width * 2;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsAGenericMemberWithTheTypeArgumentsOfItsRead()
+        => VerifyCodeFixAsync(
+            """
+        internal static class Budgets {
+            internal static string Typed() => Described<int>();
+
+            private static string {|TNET0101:Described|}<T>() => typeof(T).Name;
+        }
+        """,
+            """
+        internal static class Budgets {
+            internal static string Typed() => typeof(int).Name;
         }
         """);
 
@@ -190,194 +202,6 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         """,
             Diagnostic("TNET0101").WithLocation(0).WithArguments("First", "Copied"),
             Diagnostic("TNET0101").WithLocation(1).WithArguments("Outer", "Read"));
-
-    [Fact]
-    public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture()
-        => VerifyAnalyzerAsync(
-            """
-        using System;
-
-        internal static unsafe class Addresses {
-            internal static Func<int, int> Offsets(int source) => offset => Read(source, offset);
-
-            private static int Read(int source, int offset) => *&source + offset;
-        }
-        """);
-
-    [Fact]
-    public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments()
-        => VerifyAnalyzerAsync(
-            """
-        using System.Linq;
-
-        internal static class Budgets {
-            internal static object[] Mutable(string value) => Box(value);
-
-            private static object[] Box(object value) => Enumerable.Repeat(value, 1).ToArray();
-
-            internal static int Deep(int[] values) {
-                int total = 0;
-                foreach (int value in values)
-                    foreach (int other in values)
-                        total += Pick(value, other);
-
-                return total;
-            }
-
-            internal static long Cast(int size) => Wide(size) * 2;
-
-            internal static int Grouped(int left, int right) => Sum(left, right) * 2;
-
-            private static int Pick(int value, int other) => value > other ? value > 0 ? 1 : 2 : 3;
-
-            private static long Wide(int size) => size;
-
-            private static int Sum(int left, int right) => left + right;
-        }
-        """);
-
-    [Fact]
-    public Task FoldsAnInstanceMemberReadThroughAnotherInstanceOntoThatInstance()
-        => VerifyCodeFixAsync(
-            """
-        internal sealed class Scaled(int width) {
-            private readonly int _width = width;
-
-            internal int Width => _width;
-
-            internal int Compare(Scaled other) => other.Doubled();
-
-            private int {|TNET0101:Doubled|}() => _width * 2;
-        }
-        """,
-            """
-        internal sealed class Scaled(int width) {
-            private readonly int _width = width;
-
-            internal int Width => _width;
-
-            internal int Compare(Scaled other) => other._width * 2;
-        }
-        """);
-
-    [Fact]
-    public Task FoldsAGenericMemberWithTheTypeArgumentsOfItsRead()
-        => VerifyCodeFixAsync(
-            """
-        internal static class Budgets {
-            internal static string Typed() => Described<int>();
-
-            private static string {|TNET0101:Described|}<T>() => typeof(T).Name;
-        }
-        """,
-            """
-        internal static class Budgets {
-            internal static string Typed() => typeof(int).Name;
-        }
-        """);
-
-    [Fact]
-    public Task KeepsMembersWhoseBodyWouldReadDifferentlyAtTheReader()
-        => VerifyAnalyzerAsync(
-            """
-        using System;
-
-        internal static class Substituted {
-            private static int count;
-            private static readonly int factor = Environment.ProcessorCount;
-
-            internal static int Squared(int value) {
-                int square = Square(value + 1);
-                return square;
-            }
-
-            internal static long Widened(int value) {
-                long wide = Wide(value);
-                return wide;
-            }
-
-            internal static int Divided(int divisor) {
-                int logged = Logged(10 / divisor);
-                return logged;
-            }
-
-            internal static int Shadowed(int factor) {
-                int scaled = Scaled(2);
-                return scaled + factor;
-            }
-
-            internal static int Ordered(Func<int> next) => Difference(right: next(), left: next());
-
-            private static int Difference(int left, int right) => left - right;
-
-            private static int Square(int value) => value * value;
-
-            private static long Wide(long value) => value * 4;
-
-            private static int Logged(int value) => ++count + value;
-
-            private static int Scaled(int value) => value * factor;
-        }
-        """);
-
-    [Fact]
-    public Task KeepsCallerInformationOverflowContextAndValueCopies()
-        => VerifyAnalyzerAsync(
-            """
-        using System.Runtime.CompilerServices;
-
-        internal struct Cell {
-            internal int Value;
-        }
-
-        internal static class Readings {
-            private const int Limit = 5;
-
-            internal static string DescribeLimit() => Describe(Limit);
-
-            internal static string GetName() {
-                string readCaller = ReadCaller();
-                return readCaller;
-            }
-
-            internal static int Add(int value) {
-                checked {
-                    int twice = Twice(value);
-                    return twice;
-                }
-            }
-
-            internal static int UpdateCopy(Cell held) {
-                int updated = Updated(held);
-                return held.Value + updated;
-            }
-
-            private static string ReadCaller() => Caller();
-
-            private static int Twice(int value) => value + value;
-
-            private static int Updated(Cell held) => ++held.Value;
-
-            internal static string Caller([CallerMemberName] string name = "") => name;
-
-            internal static string Describe(int limit, [CallerArgumentExpression(nameof(limit))] string expression = "") => expression;
-        }
-        """);
-
-    [Fact]
-    public Task KeepsMembershipCallsRepresentableInAnExpressionTree()
-        => VerifyAnalyzerAsync(
-            """
-        using System;
-        using System.Linq;
-        using System.Linq.Expressions;
-
-        internal static class Filter {
-            private static readonly int[] Selected = [8, 13];
-
-            internal static Expression<Func<int, bool>> Create() => value => Selected.Contains(value);
-        }
-        """);
 
     [Fact]
     public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement()
@@ -599,16 +423,30 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsAMethodWhoseLambdaWouldNestInsideTheLambdaOfAnOverloadedGenericCall()
+    public Task KeepsConstantsNamingTheirLiteralsReadOnce()
         => VerifyAnalyzerAsync(
             """
-        using System.Collections.Generic;
-        using System.Linq;
+        internal static class NamedConstants {
+            internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth) + Attempt(Flags) + (int)Scale;
 
-        internal static class Totals {
-            internal static IEnumerable<int> Each(IEnumerable<int[]> rows) => rows.Select(row => Total(row));
+            internal static string Tagged(string name) {
+                string prefix = Prefix;
+                return prefix + name + Marker;
+            }
 
-            private static int Total(int[] values) => values.Sum(cell => cell * 2);
+            internal static int Attempt(int retries) => retries;
+
+            private const int Retries = 3;
+
+            private const int DefaultWidth = -18;
+
+            private const int Flags = 0x0001 | 0x00000008 | 0x01000000;
+
+            private static readonly float Scale = 1e3f;
+
+            private const string Prefix = "tag:";
+
+            private static readonly char Marker = '\u2319';
         }
         """);
 
@@ -626,6 +464,168 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
             private static readonly Ticket First = 1;
 
             internal static Ticket Peek() => First;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+
+        internal static unsafe class Addresses {
+            internal static Func<int, int> Offsets(int source) => offset => Read(source, offset);
+
+            private static int Read(int source, int offset) => *&source + offset;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Linq;
+
+        internal static class Budgets {
+            internal static object[] Mutable(string value) => Box(value);
+
+            private static object[] Box(object value) => Enumerable.Repeat(value, 1).ToArray();
+
+            internal static int Deep(int[] values) {
+                int total = 0;
+                foreach (int value in values)
+                    foreach (int other in values)
+                        total += Pick(value, other);
+
+                return total;
+            }
+
+            internal static long Cast(int size) => Wide(size) * 2;
+
+            internal static int Grouped(int left, int right) => Sum(left, right) * 2;
+
+            private static int Pick(int value, int other) => value > other ? value > 0 ? 1 : 2 : 3;
+
+            private static long Wide(int size) => size;
+
+            private static int Sum(int left, int right) => left + right;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsMembersWhoseBodyWouldReadDifferentlyAtTheReader()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+
+        internal static class Substituted {
+            private static int count;
+            private static readonly int factor = Environment.ProcessorCount;
+
+            internal static int Squared(int value) {
+                int square = Square(value + 1);
+                return square;
+            }
+
+            internal static long Widened(int value) {
+                long wide = Wide(value);
+                return wide;
+            }
+
+            internal static int Divided(int divisor) {
+                int logged = Logged(10 / divisor);
+                return logged;
+            }
+
+            internal static int Shadowed(int factor) {
+                int scaled = Scaled(2);
+                return scaled + factor;
+            }
+
+            internal static int Ordered(Func<int> next) => Difference(right: next(), left: next());
+
+            private static int Difference(int left, int right) => left - right;
+
+            private static int Square(int value) => value * value;
+
+            private static long Wide(long value) => value * 4;
+
+            private static int Logged(int value) => ++count + value;
+
+            private static int Scaled(int value) => value * factor;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsCallerInformationOverflowContextAndValueCopies()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Runtime.CompilerServices;
+
+        internal struct Cell {
+            internal int Value;
+        }
+
+        internal static class Readings {
+            private const int Limit = 5;
+
+            internal static string DescribeLimit() => Describe(Limit);
+
+            internal static string GetName() {
+                string readCaller = ReadCaller();
+                return readCaller;
+            }
+
+            internal static int Add(int value) {
+                checked {
+                    int twice = Twice(value);
+                    return twice;
+                }
+            }
+
+            internal static int UpdateCopy(Cell held) {
+                int updated = Updated(held);
+                return held.Value + updated;
+            }
+
+            private static string ReadCaller() => Caller();
+
+            private static int Twice(int value) => value + value;
+
+            private static int Updated(Cell held) => ++held.Value;
+
+            internal static string Caller([CallerMemberName] string name = "") => name;
+
+            internal static string Describe(int limit, [CallerArgumentExpression(nameof(limit))] string expression = "") => expression;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsMembershipCallsRepresentableInAnExpressionTree()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+        using System.Linq;
+        using System.Linq.Expressions;
+
+        internal static class Filter {
+            private static readonly int[] Selected = [8, 13];
+
+            internal static Expression<Func<int, bool>> Create() => value => Selected.Contains(value);
+        }
+        """);
+
+    [Fact]
+    public Task KeepsAMethodWhoseLambdaWouldNestInsideTheLambdaOfAnOverloadedGenericCall()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Collections.Generic;
+        using System.Linq;
+
+        internal static class Totals {
+            internal static IEnumerable<int> Each(IEnumerable<int[]> rows) => rows.Select(row => Total(row));
+
+            private static int Total(int[] values) => values.Sum(cell => cell * 2);
         }
         """);
 }

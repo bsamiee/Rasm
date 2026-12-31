@@ -14,22 +14,18 @@ import { SiteRoute } from '#/site/route';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const EntrySectionProps = Schema.Struct({ entry: Schema.revealCodec(Schema.toType(Portfolio.Entry)), selected: Schema.optional(Portfolio.Composition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']), slot: Schema.optional(Schema.Int) });
-
 const EntrySectionModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, attempt: Schema.Int });
-
 const EntrySectionMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { id: Schema.String }, PressedOverview: {}, RequestedClose: {}, PressedPicture: { slot: Schema.Int }, ClickedRetry: {} });
-
 const EntrySectionEvents = UiSchema.TaggedEnum(SiteRoute.navigation);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LazyContactSheet = Component.lazy('ContactSheet', () => import('#/site/contact-sheet').then((module) => module.ContactSheet));
-
 const findSlide = ({ entry, selected }: typeof EntrySectionProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
-
 const selection = (props: typeof EntrySectionProps.Type) => ({ project: props.entry.id, composition: props.entry.compositions[findSlide(props)]?.id });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LazyContactSheet = Component.lazy('ContactSheet', () => import('#/site/contact-sheet').then((module) => module.ContactSheet));
 
 const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionProps, model: EntrySectionModel, message: EntrySectionMessage, events: EntrySectionEvents }).make({
     init: () => ({ near: false, visible: false, attempt: 0 }),

@@ -6,12 +6,9 @@ import { retryOnRequireEsmRace } from '@nx/devkit/internal';
 import { Array, Cause, Effect, Function, MutableRef, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodePluginApis = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) })), { onExcessProperty: 'error' });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePluginApis = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) })), { onExcessProperty: 'error' });
 const errorFor = (label: string) => (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? `${label}: ${cause.message}` : label);
 
 const replaceEnv = (environment: NodeJS.ProcessEnv) =>

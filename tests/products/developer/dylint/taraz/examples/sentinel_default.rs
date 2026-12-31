@@ -22,10 +22,6 @@ impl Default for CopyDefault {
     }
 }
 
-impl PartialEq<CopyDefault> for u32 {
-    fn eq(&self, _: &CopyDefault) -> bool { self.is_multiple_of(2) }
-}
-
 struct HashBuilder;
 
 impl Default for HashBuilder {
@@ -53,6 +49,10 @@ impl Drop for Tracked<'_> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl PartialEq<CopyDefault> for u32 {
+    fn eq(&self, _: &CopyDefault) -> bool { self.is_multiple_of(2) }
+}
 
 // --- [SCALARS]
 

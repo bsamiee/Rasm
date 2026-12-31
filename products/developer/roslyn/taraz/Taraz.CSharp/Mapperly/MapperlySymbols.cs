@@ -17,11 +17,14 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     private readonly INamedTypeSymbol? _mappingTarget = host.Type("T:Riok.Mapperly.Abstractions.MappingTargetAttribute");
     private readonly INamedTypeSymbol? _mappingTargetOriginalValue = host.Type("T:Riok.Mapperly.Abstractions.MappingTargetOriginalValueAttribute");
     private readonly AttributeData? _defaults = FindAttribute(host.Compilation.Assembly, host.Type("T:Riok.Mapperly.Abstractions.MapperDefaultsAttribute"));
+
     private readonly ImmutableArray<ISymbol> _usedMappers = host.Members(
         "T:Riok.Mapperly.Abstractions.UseMapperAttribute", "T:Riok.Mapperly.Abstractions.UseStaticMapperAttribute", "T:Riok.Mapperly.Abstractions.UseStaticMapperAttribute`1");
+
     private readonly ImmutableArray<ISymbol> _useOptions = host.Members(
         "P:Riok.Mapperly.Abstractions.MapPropertyAttribute.Use", "P:Riok.Mapperly.Abstractions.MapPropertyFromSourceAttribute.Use",
         "P:Riok.Mapperly.Abstractions.MapValueAttribute.Use");
+
     private readonly ISymbol? _ignore = host.Members("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Ignore").FirstOrDefault();
     private readonly ISymbol? _default = host.Members("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Default").FirstOrDefault();
     private readonly ISymbol? _autoUserMappings = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.AutoUserMappings").FirstOrDefault();
@@ -29,25 +32,21 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     private readonly ISymbol? _includedMembers = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.IncludedMembers").FirstOrDefault();
     private readonly ISymbol? _preferParameterlessConstructors = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.PreferParameterlessConstructors").FirstOrDefault();
     private readonly ISymbol? _namingStrategy = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.PropertyNameMappingStrategy").FirstOrDefault();
+
     private readonly ImmutableArray<IFieldSymbol> _strategies = [
         .. host.Type("T:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy")?.GetMembers().OfType<IFieldSymbol>().Where(static item => item.HasConstantValue) ?? [],
     ];
+
     private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
     private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
     private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
     internal INamedTypeSymbol? MapperAttribute { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperAttribute");
-
     internal INamedTypeSymbol? MapProperty { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapPropertyAttribute");
-
     internal INamedTypeSymbol? Ignore { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperIgnoreAttribute");
-
     internal INamedTypeSymbol? IgnoreSource { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperIgnoreSourceAttribute");
-
     internal INamedTypeSymbol? IgnoreTarget { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperIgnoreTargetAttribute");
-
     internal INamedTypeSymbol? IncludeConfiguration { get; } = host.Type("T:Riok.Mapperly.Abstractions.IncludeMappingConfigurationAttribute");
-
     internal INamedTypeSymbol? MapperConstructor { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperConstructorAttribute");
 
     // --- [SETTINGS]
@@ -62,7 +61,6 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     }
 
     internal bool HasIncludedMembers(AttributeData mapper) => Setting(mapper, _includedMembers).Value is not null || BuildProperty(_includedMembers) is not null;
-
     internal bool PreferParameterlessConstructors(AttributeData mapper) => IsEnabled(mapper, _preferParameterlessConstructors, isDefault: true);
 
     private bool IsEnabled(AttributeData mapper, ISymbol? option, bool isDefault)
@@ -81,20 +79,6 @@ internal sealed class MapperlySymbols(CompilationStart host) {
         && ((method.IsPartialDefinition && !method.IsAsync) || (FindAttribute(method, _userMapping) is var user && user.Option(_ignore).Value is not true
             && (user is not null || Uses(method).Any() || (IsEnabled(mapper, _autoUserMappings, isDefault: true) && HasMappingParameters(method)))));
 
-    private bool HasMappingParameters(IMethodSymbol method) {
-        if (method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None)
-            || OverriddenMembersAndSelf(method).Any(static member => member.ContainingType.SpecialType is SpecialType.System_Object)) return false;
-
-        ImmutableArray<INamedTypeSymbol?> roles = [.. method.Parameters.Select(parameter => parameter.GetAttributes()
-            .Select(static attribute => attribute.AttributeClass)
-            .FirstOrDefault(role => IsSame(role, _referenceHandler) || IsSame(role, _mappingTarget) || IsSame(role, _mappingTargetOriginalValue)))];
-        int sources = roles.Count(static role => role is null);
-        int targets = roles.Count(role => IsSame(role, _mappingTarget));
-        return !roles.Where(role => IsSame(role, _referenceHandler)).Skip(1).Any() && (method.ReturnsVoid
-            ? sources == (targets is 1 ? 1 : 2) && targets <= 1 && !roles.Any(role => IsSame(role, _mappingTargetOriginalValue))
-            : sources is 1 && targets is 0 && !roles.Where(role => IsSame(role, _mappingTargetOriginalValue)).Skip(1).Any());
-    }
-
     internal ImmutableArray<(IMethodSymbol Mapping, AttributeData Attribute)> Projections(IMethodSymbol method, AttributeData mapper)
         => !method.IsPartialDefinition && method is { ContainingType: var owner, ReturnType: var output, Parameters: [{ Type: var input }] }
         && !IsDefaultMapping(method, mapper) && !IsEnabled(mapper, _useDeepCloning, isDefault: false)
@@ -111,6 +95,24 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             && BaseTypesAndSelf(target).SelectMany(type => type.GetMembers(name))
                 .Any(member => MemberType(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, output))) ? uses : [];
 
+    internal static bool IsIgnored(IMethodSymbol mapping, INamedTypeSymbol? attribute, string name, StringComparer comparer)
+        => mapping.GetAttributes().Any(ignored => IsSame(ignored.AttributeClass, attribute)
+            && ignored.ConstructorArguments is [{ Value: string member }, ..] && comparer.Equals(member, name));
+
+    private bool HasMappingParameters(IMethodSymbol method) {
+        if (method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None)
+            || OverriddenMembersAndSelf(method).Any(static member => member.ContainingType.SpecialType is SpecialType.System_Object)) return false;
+
+        ImmutableArray<INamedTypeSymbol?> roles = [.. method.Parameters.Select(parameter => parameter.GetAttributes()
+            .Select(static attribute => attribute.AttributeClass)
+            .FirstOrDefault(role => IsSame(role, _referenceHandler) || IsSame(role, _mappingTarget) || IsSame(role, _mappingTargetOriginalValue)))];
+        int sources = roles.Count(static role => role is null);
+        int targets = roles.Count(role => IsSame(role, _mappingTarget));
+        return !roles.Where(role => IsSame(role, _referenceHandler)).Skip(1).Any() && (method.ReturnsVoid
+            ? sources == (targets is 1 ? 1 : 2) && targets <= 1 && !roles.Any(role => IsSame(role, _mappingTargetOriginalValue))
+            : sources is 1 && targets is 0 && !roles.Where(role => IsSame(role, _mappingTargetOriginalValue)).Skip(1).Any());
+    }
+
     private bool IsDefaultMapping(IMethodSymbol method, AttributeData mapper)
         => FindAttribute(method, _userMapping) is var user && user.Option(_ignore).Value is not true && user.Option(_default).Value is not false
         && (user is not null || method.IsPartialDefinition || IsEnabled(mapper, _autoUserMappings, isDefault: true));
@@ -123,8 +125,4 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             from name in _useOptions.Where(option => IsSame(attribute.AttributeClass, option.ContainingType)).Select(option => attribute.Option(option).Value).OfType<string>()
             select (Name: name, Mapping: mapping, Attribute: attribute)).ToLookup(static row => row.Name, static row => (row.Mapping, row.Attribute), StringComparer.Ordinal))[
                 FindAttribute(method, _namedMapping)?.ConstructorArguments is [{ Value: string mappingName }] ? mappingName : method.Name];
-
-    internal static bool IsIgnored(IMethodSymbol mapping, INamedTypeSymbol? attribute, string name, StringComparer comparer)
-        => mapping.GetAttributes().Any(ignored => IsSame(ignored.AttributeClass, attribute)
-            && ignored.ConstructorArguments is [{ Value: string member }, ..] && comparer.Equals(member, name));
 }

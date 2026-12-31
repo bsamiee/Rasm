@@ -23,6 +23,10 @@ internal static class PanelLayout {
     private static readonly ColorValue s_failure = new ColorValue.Hue(HueRole.Failed);
     private static readonly StyleRole s_band = new();
 
+    // --- [STRUCTURE]
+
+    internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
+
     internal static View Stage((PhysicalAxis Axis, float Height) layout, View heading, Seq<View> sections, Seq<View> controls, Option<string> hint = default) {
         (PhysicalAxis axis, float height) = layout;
         bool wide = axis == PhysicalAxis.Horizontal;
@@ -99,7 +103,12 @@ internal static class PanelLayout {
             => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { Width = width, Height = Sizing.Fill };
     }
 
-    internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
+    internal static Arrangement.List Thumbnails(float width, float height)
+        => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };
+
+    internal static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
+
+    // --- [CONTROLS]
 
     internal static View Button(string name, Fin<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default)
         => (Row.Run<Unit>(name, _ => run) with { Help = help }).Styled(icon: icon).Button(icon.Map(static _ => LabelPresentation.IconOnly));
@@ -133,11 +142,6 @@ internal static class PanelLayout {
             return Line(field.Property.Name, Form.Control(field, state));
         }).Strict();
     }
-
-    internal static Arrangement.List Thumbnails(float width, float height)
-        => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };
-
-    internal static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
 
     internal static Question<T> Choices<T>(string key, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
         => new(Wording.Write(LocalText.Culture, key), initial,

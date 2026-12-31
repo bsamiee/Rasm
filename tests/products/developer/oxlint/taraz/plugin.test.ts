@@ -21,9 +21,10 @@ const OXLINT = fileURLToPath(new URL(manifest.bin.oxlint, import.meta.resolve('o
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const commented = (node: Node): string => (isToken(node) ? node.getFullText() + (node.kind === SyntaxKind.EndOfFile ? '' : ` /*${node.end}*/`) : node.getChildren().map(commented).join(''));
 const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ diagnostics: Schema.Array(Schema.Struct({ code: Schema.optionalKey(Schema.String), filename: Schema.String })) })));
 const filename = (test: Sample['test']) => basename(test.filename ?? 'sample.ts');
-const commented = (node: Node): string => (isToken(node) ? node.getFullText() + (node.kind === SyntaxKind.EndOfFile ? '' : ` /*${node.end}*/`) : node.getChildren().map(commented).join(''));
+
 const lint = async <A>(batch: readonly Sample[], signal: AbortSignal, collect: (sample: Sample, file: string, codes: readonly (string | undefined)[]) => A, ...flags: readonly string[]) => {
     await using folder = await mkdtempDisposable(join(tmpdir(), 'oxlint-samples-'));
     const files = batch.map((sample, position) => ({ sample, file: join(sample.rule, `${position}-${filename(sample.test)}`) }));

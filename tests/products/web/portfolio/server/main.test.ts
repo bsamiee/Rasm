@@ -18,13 +18,15 @@ import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, type HttpMeth
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const app = builtApp(import.meta.resolve('@rasm/portfolio/package.json'));
+const PIXEL = Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 
 // --- [HOSTS]
 
+const app = builtApp(import.meta.resolve('@rasm/portfolio/package.json'));
 const provider = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 const owner = { 'x-forwarded-user': 'owner', 'x-forwarded-email': 'owner@portfolio.test', 'sec-fetch-site': 'same-origin' } as const;
 const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
+
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) =>
         startApp({ outDir: app.outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: join(state, 'portfolio.sqlite'), BUCKET: 'portfolio', AWS_ENDPOINT_URL_S3: 'https://storage.example', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'portfolio', AWS_SECRET_ACCESS_KEY: 'portfolio', ...identity } }),
@@ -61,6 +63,7 @@ const start = Effect.fnUntraced(function* (state: string) {
         }),
     };
 });
+
 class Site extends Context.Service<Site>()('@rasm/test-portfolio/server/main.test/Site', { make: Effect.flatMap(folder, start) }) {
     static readonly layer = Layer.effect(Site, Site.make).pipe(Layer.provideMerge([layerNodeHttp, layer]));
 }
@@ -73,9 +76,9 @@ const decodeLibrary = Schema.decodeUnknownEffect(Schema.Struct({ assets: Schema.
 
 // --- [LIBRARY]
 
-const PIXEL = Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 const files = { section: { kind: 'image', name: 'section.png', mime: 'image/png', size: PIXEL.length, width: 1600, height: 1000, renditions: [{ width: 320, size: PIXEL.length, mime: 'image/png' }] }, room: { kind: 'image', name: 'room.png', mime: 'image/png', size: PIXEL.length, width: 1200, height: 1800 } } as const;
 const placeholder = { hash: '1QcSHQRnh493V4dIh4eXh1h4kJUI' } as const;
+
 const drawings = {
     kind: 'pdf',
     name: 'set.pdf',
@@ -86,6 +89,7 @@ const drawings = {
         { width: 842, height: 595, renditions: [{ width: 320, size: PIXEL.length, mime: 'image/png' }] },
     ],
 } as const;
+
 const File = Schema.Literals(Struct.keys(files));
 const Command = Schema.TaggedUnion({ Begin: { file: File }, Put: { file: File, attempt: Schema.Natural, whole: Schema.Boolean }, Complete: { file: File, attempt: Schema.Natural }, Discard: { file: File }, Delete: { file: File }, Publish: { files: Schema.Array(File).check(Schema.isUnique()) } });
 
@@ -200,6 +204,7 @@ const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Typ
 });
 
 const previousFiles = { published: '0b0f7a52-6a0e-4b0e-9d59-6f0f3c1f7a11', open: '5d0c1a7e-2f3b-4c11-8a77-3f1f5f9b2c22', removing: '9e1d2b8f-4a5c-4d22-9b88-4a2a6a0c3d33' } as const;
+
 const restore = (file: string) =>
     Effect.sync(() => {
         using database = new DatabaseSync(file);

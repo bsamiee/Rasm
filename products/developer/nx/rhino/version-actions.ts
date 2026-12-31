@@ -8,10 +8,9 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
-
 const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) }));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const RhinoVersionActions = versionActions({ options: Options, manifests: ({ manifests }) => manifests, manifest: MSBuild.version.decode })({
     readVersion: MSBuild.version.read,

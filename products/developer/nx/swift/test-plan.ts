@@ -5,17 +5,19 @@ import { Xcconfig } from '#/xcconfig';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Coverage = Schema.optionalKey(Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) }));
 const Extra = Schema.Record(Schema.String, Schema.Unknown);
+
 const TestTarget = Schema.declare(
     Schema.is(
         Schema.StructWithRest(Schema.Struct({ target: Schema.StructWithRest(Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), [Extra]), enabled: Schema.optionalKey(Schema.Boolean), selectedTests: Schema.optionalKey(Schema.Unknown), skippedTests: Schema.optionalKey(Schema.Unknown) }), [Extra]),
     ),
 );
-const Coverage = Schema.optionalKey(Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locate = (base: string, reference: string) => Xcconfig.locate(base, reference.replace(/^container:/v, ''));
+
 const XcodeTestPlan = {
     Artifact: Schema.Struct(Struct.Record(['output', 'variable'], Schema.NonEmptyString)),
     decode: Schema.decodeUnknownEffect(Schema.Struct({ defaultOptions: Coverage, configurations: NxWorkspace.listOf(Schema.Struct({ options: Coverage })), testTargets: NxWorkspace.listOf(TestTarget) })),

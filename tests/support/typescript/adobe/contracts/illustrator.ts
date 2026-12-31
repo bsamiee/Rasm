@@ -1,38 +1,7 @@
 import { Schema } from 'effect';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Rect = readonly number[];
-
-interface CaptureFile {
-    readonly read: (options: { readonly format: unknown }) => Promise<ArrayBuffer>;
-    readonly delete: () => Promise<unknown>;
-}
-
-interface Document {
-    readonly artboards: ArrayLike<{ readonly artboardRect: Rect }>;
-    readonly fullName: { readonly toString: () => string };
-    readonly pathItems: { readonly rectangle: (top: number, left: number, width: number, height: number) => PageItem };
-    readonly visibleBounds: Rect;
-    readonly imageCapture: (file: CaptureFile, bounds: Rect, options: object) => void;
-    readonly close: (saving: unknown) => void;
-}
-
-interface PageItem {
-    readonly parentDocument: Document;
-    readonly uuid: string;
-    readonly visibleBounds: Rect;
-}
-
-declare const ImageCaptureOptions: new (options: object) => { readonly resolution?: number; readonly transparency?: boolean; readonly antiAliasing?: boolean };
-declare const RGBColor: new () => object;
-declare const SaveOptions: { readonly DONOTSAVECHANGES: unknown };
-declare const UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown };
-declare const require: (id: 'uxp') => { readonly storage: { readonly formats: { readonly binary: unknown }; readonly localFileSystem: { readonly getTemporaryFolder: () => Promise<{ readonly createFile: (name: string, options: { readonly overwrite: boolean }) => Promise<CaptureFile> }> } } };
-declare const resolve: { (specifier: `/document[${string}]/pageItem[${string}]`): PageItem; (specifier: `/document[${string}]`): Document };
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const illustratorContract = new HostContract({
     application: 'ILST',
@@ -125,6 +94,40 @@ const illustratorContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Rect = readonly number[];
+
+interface CaptureFile {
+    readonly read: (options: { readonly format: unknown }) => Promise<ArrayBuffer>;
+    readonly delete: () => Promise<unknown>;
+}
+
+interface Document {
+    readonly fullName: { readonly toString: () => string };
+    readonly visibleBounds: Rect;
+    readonly artboards: ArrayLike<{ readonly artboardRect: Rect }>;
+    readonly pathItems: { readonly rectangle: (top: number, left: number, width: number, height: number) => PageItem };
+
+    readonly imageCapture: (file: CaptureFile, bounds: Rect, options: object) => void;
+    readonly close: (saving: unknown) => void;
+}
+
+interface PageItem {
+    readonly uuid: string;
+    readonly visibleBounds: Rect;
+    readonly parentDocument: Document;
+}
+
+declare const require: (id: 'uxp') => { readonly storage: { readonly formats: { readonly binary: unknown }; readonly localFileSystem: { readonly getTemporaryFolder: () => Promise<{ readonly createFile: (name: string, options: { readonly overwrite: boolean }) => Promise<CaptureFile> }> } } };
+declare const resolve: { (specifier: `/document[${string}]/pageItem[${string}]`): PageItem; (specifier: `/document[${string}]`): Document };
+
+declare const SaveOptions: { readonly DONOTSAVECHANGES: unknown };
+declare const UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown };
+
+declare const ImageCaptureOptions: new (options: object) => { readonly resolution?: number; readonly transparency?: boolean; readonly antiAliasing?: boolean };
+declare const RGBColor: new () => object;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

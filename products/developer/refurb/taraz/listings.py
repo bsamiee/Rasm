@@ -20,6 +20,7 @@ from refurb_taraz.symbols import fullname, resolved
 _PATH_GLOB = f"{pathlib.__name__}.{Path.glob.__qualname__}"
 _PATTERNS = frozenset((_PATH_GLOB, fullname(glob), fullname(iglob)))
 _LISTINGS = _PATTERNS | frozenset((f"{pathlib.__name__}.{Path.rglob.__qualname__}", f"{pathlib.__name__}.{Path.iterdir.__qualname__}", "os.listdir", "os.scandir"))
+
 _WILDCARDS = frozenset("*?[")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

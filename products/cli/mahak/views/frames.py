@@ -22,6 +22,10 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
 from rasm.records.structs import layered
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_UNNAMED_SHOT: Final = Shot(width=math.inf, elevation=None, form=None, lights=tuple(Light), rate=1.0)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -176,14 +180,6 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         begun = msgspec.convert({**usual, **known, **settled}, cls)
         return begun if stated.rig is not None else begun.with_rig(held.lighting)
 
-    def with_rig(self, rig: Rig, /) -> "Frame":
-        """Applies `rig`, mirroring the primary lamp into the camera when the view requests it."""
-        return copy.replace(self, rig=rig.mirrored(Angle(elevation=math.radians(self.elevation))) if self.shot.mirrored else rig)
-
-    def masked_by(self, other: "Frame", /) -> "Frame":
-        """Restricts caption certainty to factors known on both sides of a pair."""
-        return copy.replace(self, unknown=self.unknown | other.unknown, estimated=self.estimated | other.estimated)
-
     @property
     def size(self) -> tuple[int, int]:
         """Dimensions `(columns, rows)` in pixels."""
@@ -257,40 +253,10 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         lost = (Attribute.MOTION, shot.rate > 0.0 and not self.is_clip), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)
 
-    def differences(self, other: "Frame", /) -> tuple[str, ...]:
-        """Factor names where both frames state conflicting values."""
-
-        def near(share: float, /, *numbers: tuple[float | None, float | None]) -> bool:
-            return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in numbers)
-
-        slower, faster = sorted((self.rate, other.rate))
-        agreed = {
-            Factor.WIDTH: (self.pitch, other.pitch) != (None, None) or near(0.02, *zip(self.extent, other.extent, strict=True)),
-            Factor.FORM: self.form is other.form,
-            Factor.EXPOSURE: near(0.07, *zip(self.white, other.white, strict=True)),
-            Factor.LAMPS: self.rig.same_angles(other.rig) and math.isclose(self.slope or 0.0, other.slope or 0.0, abs_tol=5.0),
-            Factor.ELEVATION: math.isclose(self.elevation, other.elevation, abs_tol=2.0),
-            Factor.DISTANCE: near(0.25, (self.distance, other.distance)),
-            Factor.THICKNESS: near(0.05, (self.thickness, other.thickness)),
-            Factor.BACKDROP: near(0.05, (self.backdrop, other.backdrop)),
-            Factor.CADENCE: not slower or abs(math.remainder(faster, slower)) <= 0.02 * faster,
-            Factor.SPEED: near(0.05, (self.slowdown, other.slowdown)),
-        }
-        unstated = (self.unknown | other.unknown) - {Factor.BACKDROP}
-        return tuple(factor.name.lower() for factor, agrees in agreed.items() if not agrees and factor not in unstated)
-
     @property
     def extent(self) -> tuple[float, float]:
         """Physical width and height in meters."""
         return self.width, self.width * self.rows / self.columns
-
-    @property
-    def _is_oblique(self) -> bool:
-        return self.form is Form.PANEL and self.elevation < 90.0
-
-    @property
-    def _horizon_offset(self) -> float:
-        return math.inf if self.distance is None or not self._is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / 4.0)
 
     @property
     def footprint(self) -> tuple[float, float, float, float]:
@@ -320,11 +286,6 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         """Uniform pixel pitch in meters per pixel, or None for oblique, object, or unscaled views."""
         return None if self._is_oblique or self.form is Form.OBJECT or Factor.WIDTH in self.unknown else self.width / self.columns
 
-    def position(self, x: float, y: float, /) -> tuple[float, float] | None:
-        """Material coordinates in meters for a pixel point `(x, y)` from the top-left corner."""
-        pitch, origin = self.pitch, self.origin
-        return None if pitch is None or origin is None else (origin[0] + x * pitch, origin[1] + y * pitch)
-
     @property
     def resolution(self) -> int:
         """Effective source pixels along the shorter side."""
@@ -339,6 +300,54 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
     def reduction(self) -> float:
         """Source pixels per displayed pixel."""
         return self.source_bounds[2] / self.columns
+
+    @property
+    def fitted(self) -> "Frame":
+        """Downsamples the frame to fit within `WHOLE_SIZE` pixels on its longest edge."""
+        return self.reduced(WHOLE_SIZE / max(self.size))
+
+    @property
+    def _is_oblique(self) -> bool:
+        return self.form is Form.PANEL and self.elevation < 90.0
+
+    @property
+    def _horizon_offset(self) -> float:
+        return math.inf if self.distance is None or not self._is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / 4.0)
+
+    def with_rig(self, rig: Rig, /) -> "Frame":
+        """Applies `rig`, mirroring the primary lamp into the camera when the view requests it."""
+        return copy.replace(self, rig=rig.mirrored(Angle(elevation=math.radians(self.elevation))) if self.shot.mirrored else rig)
+
+    def masked_by(self, other: "Frame", /) -> "Frame":
+        """Restricts caption certainty to factors known on both sides of a pair."""
+        return copy.replace(self, unknown=self.unknown | other.unknown, estimated=self.estimated | other.estimated)
+
+    def differences(self, other: "Frame", /) -> tuple[str, ...]:
+        """Factor names where both frames state conflicting values."""
+
+        def near(share: float, /, *numbers: tuple[float | None, float | None]) -> bool:
+            return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in numbers)
+
+        slower, faster = sorted((self.rate, other.rate))
+        agreed = {
+            Factor.WIDTH: (self.pitch, other.pitch) != (None, None) or near(0.02, *zip(self.extent, other.extent, strict=True)),
+            Factor.FORM: self.form is other.form,
+            Factor.EXPOSURE: near(0.07, *zip(self.white, other.white, strict=True)),
+            Factor.LAMPS: self.rig.same_angles(other.rig) and math.isclose(self.slope or 0.0, other.slope or 0.0, abs_tol=5.0),
+            Factor.ELEVATION: math.isclose(self.elevation, other.elevation, abs_tol=2.0),
+            Factor.DISTANCE: near(0.25, (self.distance, other.distance)),
+            Factor.THICKNESS: near(0.05, (self.thickness, other.thickness)),
+            Factor.BACKDROP: near(0.05, (self.backdrop, other.backdrop)),
+            Factor.CADENCE: not slower or abs(math.remainder(faster, slower)) <= 0.02 * faster,
+            Factor.SPEED: near(0.05, (self.slowdown, other.slowdown)),
+        }
+        unstated = (self.unknown | other.unknown) - {Factor.BACKDROP}
+        return tuple(factor.name.lower() for factor, agrees in agreed.items() if not agrees and factor not in unstated)
+
+    def position(self, x: float, y: float, /) -> tuple[float, float] | None:
+        """Material coordinates in meters for a pixel point `(x, y)` from the top-left corner."""
+        pitch, origin = self.pitch, self.origin
+        return None if pitch is None or origin is None else (origin[0] + x * pitch, origin[1] + y * pitch)
 
     def source_pixel(self, x: int, y: int, /) -> tuple[float, float]:
         """Pixel-center coordinates in the upright source image."""
@@ -363,11 +372,6 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         columns, rows = (max(1, round(count * min(1.0, share))) for count in self.size)
         return self.cropped((0.0, 0.0, *self.size), (columns, rows))
 
-    @property
-    def fitted(self) -> "Frame":
-        """Downsamples the frame to fit within `WHOLE_SIZE` pixels on its longest edge."""
-        return self.reduced(WHOLE_SIZE / max(self.size))
-
     def crop_around(self, x: int, y: int, size: int = CROP_SIZE, /) -> "Frame":
         """Square crop of `size` pixels centered on `(x, y)`, fitted within `WHOLE_SIZE`."""
         side = min(size, *self.size)
@@ -375,12 +379,9 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         return self.cropped((left, top, side, side), (side, side)).fitted
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_UNNAMED_SHOT: Final = Shot(width=math.inf, elevation=None, form=None, lights=tuple(Light), rate=1.0)
-STANDARD_LIGHTS: Final = tuple(Conditions(light=light) for light in Light)
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+STANDARD_LIGHTS: Final = tuple(Conditions(light=light) for light in Light)
 
 
 def width_range_text(frames: Iterable[Frame], /) -> str:

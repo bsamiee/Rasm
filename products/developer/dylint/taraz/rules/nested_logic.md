@@ -9,7 +9,7 @@ Nested decisions can obscure which items an operation visits and when it stops. 
 Levels are constructs an author writes: each closure or `async` block, `if` branch, `match` arm, `let`-`else` branch, and loop body. Forms adding no branch, loop, or closure count none:
 - Compiler-generated scopes for `_ = value`, `?` and `.await`. Each `for` or `while` loop counts once
 - Closures and `async` blocks a macro writes around authored code (`#[tokio::main]`, `#[stacksafe]`)
-- Bare and `unsafe` blocks, and the extra level a nested `else if` would imply
+- Plain and `unsafe` blocks, and the extra level a nested `else if` would imply
 
 Each async closure counts once.
 

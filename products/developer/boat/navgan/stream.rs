@@ -90,17 +90,18 @@ impl Stream {
         self.roots = (remote.as_bytes() != local).then(|| (BytePattern::new(remote.as_bytes()), local.into()));
     }
 
+    pub(crate) fn stdout(&mut self, bytes: &[u8]) { self.stdout.write(self.roots.as_ref(), io::stdout(), bytes, false); }
+
+    pub(crate) fn stderr(&mut self, bytes: &[u8]) { self.stderr.write(self.roots.as_ref(), io::stderr(), bytes, false); }
+
     pub(crate) fn note(&mut self, message: impl Display) {
         mem::take(&mut self.stderr.line_open).then(|| write(io::stderr(), b"\n"));
         output::note(message);
     }
 
-    pub(crate) fn ready(&self, urls: &[String]) { self.json.then(|| frame(FrameKind::Event, Notification { event: "ready", urls: Some(urls) })); }
+    pub(crate) fn event(&self, event: impl Display) { self.json.then(|| frame(FrameKind::Event, Notification { event: &event.to_string(), urls: None })); }
 
-    pub(crate) fn close(&mut self) {
-        self.stdout.write(self.roots.as_ref(), io::stdout(), &[], true);
-        self.stderr.write(self.roots.as_ref(), io::stderr(), &[], true);
-    }
+    pub(crate) fn ready(&self, urls: &[String]) { self.json.then(|| frame(FrameKind::Event, Notification { event: "ready", urls: Some(urls) })); }
 
     pub(crate) fn error(&mut self, error: &AppError) {
         self.close();
@@ -108,24 +109,15 @@ impl Stream {
         self.json.then(|| frame(FrameKind::Result, Document::<()>::of(Err(error))));
     }
 
-    pub(crate) fn stdout(&mut self, bytes: &[u8]) { self.stdout.write(self.roots.as_ref(), io::stdout(), bytes, false); }
-
-    pub(crate) fn stderr(&mut self, bytes: &[u8]) { self.stderr.write(self.roots.as_ref(), io::stderr(), bytes, false); }
-
-    pub(crate) fn event(&self, event: impl Display) { self.json.then(|| frame(FrameKind::Event, Notification { event: &event.to_string(), urls: None })); }
+    pub(crate) fn close(&mut self) {
+        self.stdout.write(self.roots.as_ref(), io::stdout(), &[], true);
+        self.stderr.write(self.roots.as_ref(), io::stderr(), &[], true);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn result(document: impl Serialize) { frame(FrameKind::Result, Document::of(Ok(document))); }
-
-fn chunk(kind: FrameKind, bytes: &[u8]) {
-    match str::from_utf8(bytes) {
-        Ok("") => {}
-        Ok(text) => frame(kind, Chunk::Data(text)),
-        Err(_) => frame(kind, Chunk::Base64(BASE64.encode(bytes))),
-    }
-}
 
 pub(crate) fn frame(kind: FrameKind, body: impl Serialize) {
     let shard = runs::shard().unwrap_or_else(|error| {
@@ -142,6 +134,14 @@ pub(crate) fn frame(kind: FrameKind, body: impl Serialize) {
             write(io::stdout().lock(), &line);
         }
         Err(error) => output::note(error),
+    }
+}
+
+fn chunk(kind: FrameKind, bytes: &[u8]) {
+    match str::from_utf8(bytes) {
+        Ok("") => {}
+        Ok(text) => frame(kind, Chunk::Data(text)),
+        Err(_) => frame(kind, Chunk::Base64(BASE64.encode(bytes))),
     }
 }
 

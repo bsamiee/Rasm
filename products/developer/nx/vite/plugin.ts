@@ -12,6 +12,7 @@ import { matchGlobPaths } from 'nx/src/native';
 
 const Exports = Schema.Struct({ exports: Schema.Unknown });
 const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
+
 const Reply = Schema.Struct({
     ...Struct.Record(['indexHtml', 'root', 'previewRoot'], Schema.String),
     ...Struct.Record(['cacheDirs', 'outputs', 'folders', 'tsconfigs'], Schema.Array(Schema.String)),
@@ -25,7 +26,7 @@ const Reply = Schema.Struct({
 
 const entriesOf = (exports: unknown): readonly string[] => (Predicate.isObjectOrArray(exports) ? Object.entries(exports).flatMap(([condition, target]) => (/^types(?:@|$)/v.test(condition) ? [] : entriesOf(target))) : [exports].filter(Predicate.isString));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

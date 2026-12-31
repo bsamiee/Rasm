@@ -4,9 +4,9 @@ import { Ini } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Strings = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const PackageFolder = NxWorkspace.Root.check(Schema.makeFilter((folder) => folder !== '.' && NxWorkspace.isContained(folder), { expected: 'a folder inside the plug-in' }));
 const PackageRoot = NxWorkspace.Root.check(Schema.makeFilter(NxWorkspace.isWorkspacePath, { expected: 'a workspace folder' }));
+const Strings = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 
 class UnrealDescriptor extends Schema.Opaque<UnrealDescriptor>()(
     Schema.Struct({

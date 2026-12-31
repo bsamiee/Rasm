@@ -4,7 +4,7 @@ Reports errors rendered to text that is stored, returned, or compared, and value
 
 ## [01]-[REASON]
 
-Error text loses its type and source chain, so readers can no longer match the failure or reach its cause.
+Error text loses its type and source chain. Readers can no longer match the failure or reach its cause.
 
 ## [02]-[REWRITE]
 

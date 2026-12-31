@@ -14,33 +14,23 @@ import { UvWorkspace } from '#/uv-workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
+
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
 const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Strings = Schema.Array(Schema.String);
-const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.NonEmptyArray(Schema.Struct({ version: Schema.String })) }));
+const Table = Schema.Record(Schema.String, Schema.Unknown);
 const ProjectFields = Schema.Struct({ name: Schema.String, version: Schema.String, dependencies: Schema.optionalKey(Strings), 'optional-dependencies': Schema.optionalKey(Schema.Record(Schema.String, Strings)) });
 const Manifest = Schema.StructWithRest(Schema.Struct({ project: Schema.StructWithRest(ProjectFields, [Table]), 'dependency-groups': Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.Union([Schema.String, Table])))) }), [Table]);
-const decodeManifest = Schema.decodeUnknownEffect(Manifest);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toSemver = (version: string) =>
-    Option.fromNullishOr(explain(version)).pipe(
-        Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
-        Option.map(SemVer.format),
-        Option.filter((form) => eq(form, version)),
-        Effect.fromOption(() => NxError.of({ _tag: 'Unsupported', expected: 'SemVer', actual: version }, version)),
-    );
-const toPep440 = (version: string) =>
-    Effect.fromOption(
-        Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
-        () => NxError.of({ _tag: 'Unsupported', expected: 'PEP 440', actual: version }, version),
-    );
+const decodeManifest = Schema.decodeUnknownEffect(Manifest);
+const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.NonEmptyArray(Schema.Struct({ version: Schema.String })) }));
+
 const parseRequirement = (row: string) => {
     const parsed = REQUIREMENT.exec(row);
     const head = parsed?.[0] ?? '';
@@ -48,6 +38,7 @@ const parseRequirement = (row: string) => {
     const [specifier = ''] = rest.split(';', 1);
     return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker: rest.slice(specifier.length), bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
 };
+
 const raiseLowerBounds = (specifier: string, version: string) => {
     const { release, is_prerelease: prerelease } = explain(version) ?? { release: [], is_prerelease: false };
     return specifier
@@ -61,88 +52,105 @@ const raiseLowerBounds = (specifier: string, version: string) => {
         .join(',');
 };
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+const toPep440 = (version: string) =>
+    Effect.fromOption(
+        Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
+        () => NxError.of({ _tag: 'Unsupported', expected: 'PEP 440', actual: version }, version),
+    );
 
-const PythonVersionActions = versionActions({
-    manifests: [UvWorkspace.manifest],
-    options: Schema.Struct({ lock: Schema.optionalKey(Schema.NonEmptyString) }),
-    manifest: ({ text }) =>
-        Toml.parse(text).pipe(
-            Effect.fromResult,
-            Effect.flatMap(decodeManifest),
-            Effect.map((document) => {
-                const groups = { dependencies: document.project.dependencies ?? [], ...Record.mapKeys(document.project['optional-dependencies'] ?? {}, (e) => `optional-dependencies.${e}`), ...Record.mapKeys(document['dependency-groups'] ?? {}, (g) => `dependency-groups.${g}`) };
-                const requirements = Record.toEntries<string, readonly unknown[]>(groups).flatMap(([collection, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) })));
-                return { document, name: UvWorkspace.normalize(document.project.name), version: document.project.version, requirements };
-            }),
-        ),
-})({
-    readVersion: ({ manifest }) => toSemver(manifest.version),
-    readRegistry: ({ tree, options, root, read }, { file }) =>
-        file === undefined
-            ? Effect.flatMap(read(), ({ manifest }) => {
-                  const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--universal', '--quiet', '--format', 'pylock.toml'] as const;
-                  return runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(manifest.name)) }).pipe(
-                      Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
-                      Effect.flatMap(decodePylock),
-                      Effect.flatMap(({ packages }) => Effect.forEach(packages, ({ version }) => toSemver(version))),
-                      Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed([]))),
-                      Effect.map((versions) => ({ versions, logText: compile.join(' ') })),
-                  );
-              })
-            : null,
-    readDependency: Effect.fnUntraced(function* ({ read }, graph, name) {
-        const { requirements } = (yield* read()).manifest;
-        const dependency = yield* Effect.fromNullishOr(graph.nodes[name]).pipe(
-            Effect.flatMap(({ data }) => read(joinPathFragments(data.root, UvWorkspace.manifest))),
-            Effect.option,
-        );
-        const rows = requirements.filter((row) => Option.exists(dependency, ({ manifest }) => manifest.name === row.name));
-        const boundedRow = rows.find(Struct.get('bounded'));
-        const currentVersion = yield* boundedRow === undefined ? Effect.succeed(null) : Effect.flatMap(Effect.fromOption(dependency), ({ manifest }) => toSemver(manifest.version));
-        return Option.as(Array.head(rows), { currentVersion, dependencyCollection: boundedRow?.collection ?? null });
-    }),
-    writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
-    updateDependencies: Effect.fnUntraced(function* ({ file, text, manifest: { document }, preserved, read, outsideRange }, { graph, versions }) {
-        const released = new Map(
-            yield* Effect.forEach(
-                Record.toEntries(versions),
-                Effect.fnUntraced(function* ([name, next]) {
-                    const { data } = yield* Effect.fromNullishOr(graph.nodes[name]);
-                    const { manifest } = yield* read(joinPathFragments(data.root, UvWorkspace.manifest));
-                    return [manifest.name, yield* toPep440(next)] as const;
+const toSemver = (version: string) =>
+    Option.fromNullishOr(explain(version)).pipe(
+        Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
+        Option.map(SemVer.format),
+        Option.filter((form) => eq(form, version)),
+        Effect.fromOption(() => NxError.of({ _tag: 'Unsupported', expected: 'SemVer', actual: version }, version)),
+    );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const PythonVersionActions = Object.assign(
+    versionActions({
+        manifests: [UvWorkspace.manifest],
+        options: Schema.Struct({ lock: Schema.optionalKey(Schema.NonEmptyString) }),
+        manifest: ({ text }) =>
+            Toml.parse(text).pipe(
+                Effect.fromResult,
+                Effect.flatMap(decodeManifest),
+                Effect.map((document) => {
+                    const groups = { dependencies: document.project.dependencies ?? [], ...Record.mapKeys(document.project['optional-dependencies'] ?? {}, (e) => `optional-dependencies.${e}`), ...Record.mapKeys(document['dependency-groups'] ?? {}, (g) => `dependency-groups.${g}`) };
+                    const requirements = Record.toEntries<string, readonly unknown[]>(groups).flatMap(([collection, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) })));
+                    return { document, name: UvWorkspace.normalize(document.project.name), version: document.project.version, requirements };
                 }),
-                { concurrency: 'unbounded' },
             ),
-        );
-        const raiseBounds = <A>(rows: readonly (A | string)[], collection: PackageJsonDependencySection) =>
-            Result.all(
-                rows.map((row): Result.Result<A | string, NxError> => {
-                    const requirement = Predicate.isString(row) ? row : '';
-                    const { head, name, specifier, marker, bounded, pinned } = parseRequirement(requirement);
-                    return Option.match(bounded ? Option.fromUndefinedOr(released.get(name)) : Option.none(), {
-                        onNone: () => Result.succeed(row),
-                        onSome: (version) => {
-                            const raisedSpecifier = raiseLowerBounds(specifier, version);
-                            const [next, range, refusal] =
-                                !pinned && preserved.has(collection)
-                                    ? [row, specifier, outsideRange({ collection, current: requirement, version }, file)]
-                                    : [`${head}${raisedSpecifier}${marker}`, raisedSpecifier, NxError.of({ _tag: 'Refused', detail: `${requirement}: excludes the released ${version} once each lower bound moves to it` }, file)];
-                            return satisfies(version, range) ? Result.succeed(next) : Result.fail(refusal);
-                        },
-                    });
-                }),
+    })({
+        readVersion: ({ manifest }) => toSemver(manifest.version),
+        readRegistry: ({ tree, options, root, read }, { file }) =>
+            file === undefined
+                ? Effect.flatMap(read(), ({ manifest }) => {
+                      const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--universal', '--quiet', '--format', 'pylock.toml'] as const;
+                      return runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(manifest.name)) }).pipe(
+                          Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
+                          Effect.flatMap(decodePylock),
+                          Effect.flatMap(({ packages }) => Effect.forEach(packages, ({ version }) => toSemver(version))),
+                          Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed([]))),
+                          Effect.map((versions) => ({ versions, logText: compile.join(' ') })),
+                      );
+                  })
+                : null,
+        readDependency: Effect.fnUntraced(function* ({ read }, graph, name) {
+            const { requirements } = (yield* read()).manifest;
+            const dependency = yield* Effect.fromNullishOr(graph.nodes[name]).pipe(
+                Effect.flatMap(({ data }) => read(joinPathFragments(data.root, UvWorkspace.manifest))),
+                Effect.option,
             );
-        const { dependencies, 'optional-dependencies': optional } = document.project;
-        const { 'dependency-groups': groups } = document;
-        const raisedTables = yield* Effect.fromResult(
-            Result.all({ dependencies: raiseBounds(dependencies ?? [], 'dependencies'), optional: Result.all(Record.map(optional ?? {}, (rows) => raiseBounds(rows, 'optionalDependencies'))), groups: Result.all(Record.map(groups ?? {}, (rows) => raiseBounds(rows, 'devDependencies'))) }),
-        );
-        const project = { ...document.project, ...(dependencies !== undefined && { dependencies: raisedTables.dependencies }), ...(optional !== undefined && { 'optional-dependencies': raisedTables.optional }) };
-        return [{ file, text: patch(text, { ...document, project, ...(groups !== undefined && { 'dependency-groups': raisedTables.groups }) }) }];
+            const rows = requirements.filter((row) => Option.exists(dependency, ({ manifest }) => manifest.name === row.name));
+            const boundedRow = rows.find(Struct.get('bounded'));
+            const currentVersion = yield* boundedRow === undefined ? Effect.succeed(null) : Effect.flatMap(Effect.fromOption(dependency), ({ manifest }) => toSemver(manifest.version));
+            return Option.as(Array.head(rows), { currentVersion, dependencyCollection: boundedRow?.collection ?? null });
+        }),
+        writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
+        updateDependencies: Effect.fnUntraced(function* ({ file, text, manifest: { document }, preserved, read, outsideRange }, { graph, versions }) {
+            const released = new Map(
+                yield* Effect.forEach(
+                    Record.toEntries(versions),
+                    Effect.fnUntraced(function* ([name, next]) {
+                        const { data } = yield* Effect.fromNullishOr(graph.nodes[name]);
+                        const { manifest } = yield* read(joinPathFragments(data.root, UvWorkspace.manifest));
+                        return [manifest.name, yield* toPep440(next)] as const;
+                    }),
+                    { concurrency: 'unbounded' },
+                ),
+            );
+            const raiseBounds = <A>(rows: readonly (A | string)[], collection: PackageJsonDependencySection) =>
+                Result.all(
+                    rows.map((row): Result.Result<A | string, NxError> => {
+                        const requirement = Predicate.isString(row) ? row : '';
+                        const { head, name, specifier, marker, bounded, pinned } = parseRequirement(requirement);
+                        return Option.match(bounded ? Option.fromUndefinedOr(released.get(name)) : Option.none(), {
+                            onNone: () => Result.succeed(row),
+                            onSome: (version) => {
+                                const raisedSpecifier = raiseLowerBounds(specifier, version);
+                                const [next, range, refusal] =
+                                    !pinned && preserved.has(collection)
+                                        ? [row, specifier, outsideRange({ collection, current: requirement, version }, file)]
+                                        : [`${head}${raisedSpecifier}${marker}`, raisedSpecifier, NxError.of({ _tag: 'Refused', detail: `${requirement}: excludes the released ${version} once each lower bound moves to it` }, file)];
+                                return satisfies(version, range) ? Result.succeed(next) : Result.fail(refusal);
+                            },
+                        });
+                    }),
+                );
+            const { dependencies, 'optional-dependencies': optional } = document.project;
+            const { 'dependency-groups': groups } = document;
+            const raisedTables = yield* Effect.fromResult(
+                Result.all({ dependencies: raiseBounds(dependencies ?? [], 'dependencies'), optional: Result.all(Record.map(optional ?? {}, (rows) => raiseBounds(rows, 'optionalDependencies'))), groups: Result.all(Record.map(groups ?? {}, (rows) => raiseBounds(rows, 'devDependencies'))) }),
+            );
+            const project = { ...document.project, ...(dependencies !== undefined && { dependencies: raisedTables.dependencies }), ...(optional !== undefined && { 'optional-dependencies': raisedTables.optional }) };
+            return [{ file, text: patch(text, { ...document, project, ...(groups !== undefined && { 'dependency-groups': raisedTables.groups }) }) }];
+        }),
     }),
-});
+    { afterAllProjectsVersioned: updateLocks(UvWorkspace.lockFile, ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']) },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default Object.assign(PythonVersionActions, { afterAllProjectsVersioned: updateLocks(UvWorkspace.lockFile, ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']) });
+export default PythonVersionActions;

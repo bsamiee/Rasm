@@ -12,37 +12,54 @@ import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const COUNTING_HARNESS: Record.ReadonlyRecord<string, 'counters' | 'instructions'> = { darwin: 'counters', linux: 'instructions' };
 const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
-
 const COUNTERS = { instructions: { budget: 'instructions' }, cycles: {}, p_instructions: {}, p_cycles: {}, energy_nj: { unit: 'nJ' }, cache_misses: {}, branch_misses: {} } as const;
+const COUNTING_HARNESS: Record.ReadonlyRecord<string, 'counters' | 'instructions'> = { darwin: 'counters', linux: 'instructions' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Side = { readonly cwd: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly pkg: string; readonly target: string; readonly listing: string | undefined; readonly words: readonly string[] };
 type Benchmark = (typeof Suite.Case)['Encoded'];
+type Side = { readonly cwd: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly pkg: string; readonly target: string; readonly listing: string | undefined; readonly words: readonly string[] };
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const CriterionSample = Schema.fromJsonString(
-    Schema.Struct({ iters: Schema.NonEmptyArray(Schema.Int.check(Schema.isGreaterThan(0))), times: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThan(0))) }).check(Schema.makeFilter(({ iters, times }) => iters.length === times.length || 'Criterion iteration and measurement counts differ')),
-);
-const CriterionId = Schema.fromJsonString(Schema.Struct({ full_id: Schema.NonEmptyString }));
+
 const CallgrindSummary = Schema.fromJsonString(
     Schema.Struct({ id: Schema.String.check(Schema.isPattern(CALLGRIND_CASE)), profiles: Schema.Array(Schema.Struct({ tool: Schema.String, data: Schema.Struct({ total: Schema.Struct({ metrics: Schema.Struct({ Ir: Schema.Struct({ values: Schema.Struct({ new: Schema.Finite }) }) }) }) }) })) }),
 );
-const CargoMetadata = Schema.fromJsonString(Schema.Struct({ build_directory: Schema.NonEmptyString }));
 
+const CargoMetadata = Schema.fromJsonString(Schema.Struct({ build_directory: Schema.NonEmptyString }));
 const CounterRows = Schema.Struct({ name: Schema.NonEmptyString, digest: Schema.NonEmptyString, threads: Schema.Literals(['one', 'pool']), ...Record.map(COUNTERS, () => NonNegative.pipe(Schema.NonEmptyArray, Schema.optionalKey)) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
-const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Tuple([Schema.Literal('bench')]) }), executable: Schema.NonEmptyString })));
+const CriterionId = Schema.fromJsonString(Schema.Struct({ full_id: Schema.NonEmptyString }));
+
+const CriterionSample = Schema.fromJsonString(
+    Schema.Struct({ iters: Schema.NonEmptyArray(Schema.Int.check(Schema.isGreaterThan(0))), times: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThan(0))) }).check(Schema.makeFilter(({ iters, times }) => iters.length === times.length || 'Criterion iteration and measurement counts differ')),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const missing = (expected: string, subject: string) => () => BenchmarkError.of({ _tag: 'Missing', expected }, subject);
-const globFiles = (pattern: string, directory: string) =>
-    FileSystem.FileSystem.use((fs) => fs.glob(pattern, { root: directory })).pipe(
-        Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, missing(pattern, directory)),
-        Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
-    );
+
+// --- [DECODING]
+
+const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Tuple([Schema.Literal('bench')]) }), executable: Schema.NonEmptyString })));
+
+const decodeCallgrind = Effect.fnUntraced(function* (file: string, cases: readonly string[]) {
+    const { id, profiles } = yield* NxWorkspace.decodeFile(CallgrindSummary, file);
+    const name = yield* Effect.fromOption(Array.get(cases, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), missing(`timing case at ${id}`, file));
+    const { data } = yield* Effect.fromNullishOr(profiles.find(({ tool }) => tool === 'Callgrind')).pipe(Effect.mapError(missing('Callgrind profile', file)));
+    return { name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], budget: 'instructions', sampling: 'exact' } } } satisfies Benchmark;
+});
+
+const decodeCriterion = (file: string) =>
+    Effect.zipWith(NxWorkspace.decodeFile(CriterionSample, file), NxWorkspace.decodeFile(CriterionId, join(dirname(file), 'benchmark.json')), ({ iters, times }, { full_id }): Benchmark => ({ name: full_id, metrics: { wall_ns: { samples: Array.zipWith(times, iters, (time, count) => time / count), unit: 'ns' } } }));
+
+const toBenchmark = ({ name, digest, threads, ...values }: (typeof CounterRows.Type)[number]): Benchmark => {
+    const series = Record.map(COUNTERS, (traits, metric) => Option.map(Option.fromUndefinedOr(values[metric]), (samples) => ({ samples, ...traits })));
+    const share = Option.zipWith(series.p_cycles, series.cycles, (fast, all) => ({ samples: Array.zipWith(fast.samples, all.samples, (part, whole) => part / whole), ...(threads === 'one' && { budget: 'residency' as const }) }));
+    return { name, digest, metrics: Record.getSomes({ ...series, p_core_ratio: share }) };
+};
+
+// --- [EXECUTION]
 
 const compile = ({ cwd, environment, pkg }: Side, target: string) =>
     runProcess(['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--no-run', '--message-format=json'], { cwd, stderr: 'inherit', env: environment }).pipe(
@@ -53,6 +70,12 @@ const compile = ({ cwd, environment, pkg }: Side, target: string) =>
             ),
         ),
         Effect.map(Struct.get('executable')),
+    );
+
+const globFiles = (pattern: string, directory: string) =>
+    FileSystem.FileSystem.use((fs) => fs.glob(pattern, { root: directory })).pipe(
+        Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, missing(pattern, directory)),
+        Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
 
 const installRunner = Effect.fnUntraced(function* ({ cwd, environment }: Side) {
@@ -78,23 +101,8 @@ const installRunner = Effect.fnUntraced(function* ({ cwd, environment }: Side) {
     return binary;
 });
 
-const decodeCriterion = (file: string) =>
-    Effect.zipWith(NxWorkspace.decodeFile(CriterionSample, file), NxWorkspace.decodeFile(CriterionId, join(dirname(file), 'benchmark.json')), ({ iters, times }, { full_id }): Benchmark => ({ name: full_id, metrics: { wall_ns: { samples: Array.zipWith(times, iters, (time, count) => time / count), unit: 'ns' } } }));
-
-const decodeCallgrind = Effect.fnUntraced(function* (file: string, cases: readonly string[]) {
-    const { id, profiles } = yield* NxWorkspace.decodeFile(CallgrindSummary, file);
-    const name = yield* Effect.fromOption(Array.get(cases, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), missing(`timing case at ${id}`, file));
-    const { data } = yield* Effect.fromNullishOr(profiles.find(({ tool }) => tool === 'Callgrind')).pipe(Effect.mapError(missing('Callgrind profile', file)));
-    return { name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], budget: 'instructions', sampling: 'exact' } } } satisfies Benchmark;
-});
-
-const toBenchmark = ({ name, digest, threads, ...values }: (typeof CounterRows.Type)[number]): Benchmark => {
-    const series = Record.map(COUNTERS, (traits, metric) => Option.map(Option.fromUndefinedOr(values[metric]), (samples) => ({ samples, ...traits })));
-    const share = Option.zipWith(series.p_cycles, series.cycles, (fast, all) => ({ samples: Array.zipWith(fast.samples, all.samples, (part, whole) => part / whole), ...(threads === 'one' && { budget: 'residency' as const }) }));
-    return { name, digest, metrics: Record.getSomes({ ...series, p_core_ratio: share }) };
-};
-
 const runHarness = ({ cwd, environment }: Side, command: readonly [string, ...string[]], added: Record.ReadonlyRecord<string, string> = {}) => runProcess(command, { cwd, stdout: 'inherit', stderr: 'inherit', env: { ...environment, ...added } });
+
 const HARNESSES = {
     timing: Effect.fnUntraced(function* (side: Side) {
         const binary = yield* compile(side, side.target);
@@ -118,9 +126,10 @@ const HARNESSES = {
             );
     }),
 };
+
 const Profile = Schema.Literals(Struct.keys(HARNESSES));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchExecutor = Object.assign(
     benchmarkExecutor(

@@ -52,6 +52,7 @@ type Modules = Record<'BrowserRuntime' | 'BunRuntime' | 'NodeRuntime', { readonl
     readonly Struct: typeof Struct;
     readonly UndefinedOr: typeof UndefinedOr;
 };
+
 type Selector = { readonly [M in keyof Modules]?: readonly (keyof Modules[M])[] | RegExp };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

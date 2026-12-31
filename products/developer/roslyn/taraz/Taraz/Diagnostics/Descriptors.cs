@@ -8,7 +8,6 @@ namespace Taraz;
 
 internal static partial class Descriptors {
     internal const string Fixable = nameof(Fixable);
-
     internal const string Replacement = "Write `{1}` in place of `{0}`";
 
     internal static ImmutableArray<string> FixableIds

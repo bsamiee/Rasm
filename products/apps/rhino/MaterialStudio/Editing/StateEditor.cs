@@ -17,7 +17,24 @@ namespace MaterialStudio.Editing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class StateEditor {
+    private sealed record Choice(Guid Material, Seq<SurfaceTarget> Walls, Option<string> Name, bool Shared = false) {
+        internal static Seq<Choice> Offered(StudioState state)
+            => (from entry in state.Stored
+                from finish in state.Finish
+                where state.Worn.Exists(worn => worn.Id == entry.Id) && !state.Laid.IsEmpty
+                let choice = new Choice(entry.Id, state.Targets, None)
+                select choice.Cons(finish.Design.States.Map(row => choice with { Name = Some(row.Name) }))
+                    .Add(choice with { Shared = true })).IfNone([]);
+
+        internal StudioState Applied(StudioState state)
+            => state.With((_, wall) => wall with { States = Shared ? wall.States.Remove(Material) : wall.States.AddOrUpdate(Material, Name) });
+    }
+
     internal const string Built = "As built";
+
+    private static Fin<StudioState> Against(StudioState state, MaterialDesign design, string name)
+        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(bench =>
+            bench.Comparing(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}")), leads: true)));
 
     // --- [LIBRARY]
 
@@ -26,11 +43,6 @@ internal static class StateEditor {
         from all in design.Differences(today).ToOption()
         where !all.Rows.IsEmpty
         select (today, all.Rows.Count));
-
-    private static Option<(MaterialDesign Today, int Count)> Moved(StudioState state) => state.Finish.Bind(static finish => s_moved(finish.Design));
-
-    private static Option<DesignMaterial> Kept(StudioState state)
-        => state.Stored.Bind(entry => Contents.Live<DesignMaterial>(state.Document, entry.Id)).Filter(static material => material.IsFromAnotherVersion);
 
     internal static Group<StudioState> Library { get; } = new(
         new Group<StudioState>(
@@ -58,49 +70,12 @@ internal static class StateEditor {
         Shown = static state => Moved(state).IsSome || Kept(state).IsSome,
     };
 
+    private static Option<(MaterialDesign Today, int Count)> Moved(StudioState state) => state.Finish.Bind(static finish => s_moved(finish.Design));
+
+    private static Option<DesignMaterial> Kept(StudioState state)
+        => state.Stored.Bind(entry => Contents.Live<DesignMaterial>(state.Document, entry.Id)).Filter(static material => material.IsFromAnotherVersion);
+
     // --- [STATES]
-
-    private static Fin<StudioState> Against(StudioState state, MaterialDesign design, string name)
-        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(bench =>
-            bench.Comparing(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}")), leads: true)));
-
-    internal static string ApprovedOn(DateTimeOffset date)
-        => LocalText.Write("Approved on {date}", ("date", TimeZoneInfo.ConvertTime(date, TimeProvider.System.LocalTimeZone).ToString("D", LocalText.Culture)));
-
-    internal static Error Refusal(Error error)
-        => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
-            .Map(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
-
-    internal static Option<DateTimeOffset> Approval(StudioState state)
-        => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved));
-
-    private static Item<T> Tile<T>(StudioState state, Option<string> name, Item<T> item) where T : notnull
-        => item.Styled(picture: from finish in state.Finish
-                                from design in name.Match(Some: finish.Design.In, None: () => finish.Design.Whole()).ToOption()
-                                from picture in MaterialTile.Picture(state, new Candidate { Appearance = Some<MaterialAppearance>(finish with { Design = design }) })
-                                select (ItemPicture)picture);
-
-    private static Fin<StudioState> Changed(StudioState state, MaterialDesign design)
-        => StudioState.Designed.Written(state, design).Map(next => (
-            from entry in state.Stored
-            from name in state.Finish.Bind(static finish => finish.Design.State)
-            where !design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal))
-            select next.With((_, wall) => wall.States.Find(entry.Id).Exists(held => held == Some(name))
-                ? wall with { States = design.State.IsSome ? wall.States.AddOrUpdate(entry.Id, design.State) : wall.States.Remove(entry.Id) }
-                : wall, everywhere: true)).IfNone(next));
-
-    private sealed record Choice(Guid Material, Seq<SurfaceTarget> Walls, Option<string> Name, bool Shared = false) {
-        internal static Seq<Choice> Offered(StudioState state)
-            => (from entry in state.Stored
-                from finish in state.Finish
-                where state.Worn.Exists(worn => worn.Id == entry.Id) && !state.Laid.IsEmpty
-                let choice = new Choice(entry.Id, state.Targets, None)
-                select choice.Cons(finish.Design.States.Map(row => choice with { Name = Some(row.Name) }))
-                    .Add(choice with { Shared = true })).IfNone([]);
-
-        internal StudioState Applied(StudioState state)
-            => state.With((_, wall) => wall with { States = Shared ? wall.States.Remove(Material) : wall.States.AddOrUpdate(Material, Name) });
-    }
 
     internal static Group<StudioState> States { get; } = new([
         StudioTools.Note("Approval", static state => Approval(state).Map(ApprovedOn)),
@@ -130,4 +105,29 @@ internal static class StateEditor {
         Folded = true,
         Shown = static state => state.Finish.IsSome,
     };
+
+    internal static string ApprovedOn(DateTimeOffset date)
+        => LocalText.Write("Approved on {date}", ("date", TimeZoneInfo.ConvertTime(date, TimeProvider.System.LocalTimeZone).ToString("D", LocalText.Culture)));
+
+    internal static Error Refusal(Error error)
+        => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
+            .Map(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
+
+    internal static Option<DateTimeOffset> Approval(StudioState state)
+        => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved));
+
+    private static Item<T> Tile<T>(StudioState state, Option<string> name, Item<T> item) where T : notnull
+        => item.Styled(picture: from finish in state.Finish
+                                from design in name.Match(Some: finish.Design.In, None: () => finish.Design.Whole()).ToOption()
+                                from picture in MaterialTile.Picture(state, new Candidate { Appearance = Some<MaterialAppearance>(finish with { Design = design }) })
+                                select (ItemPicture)picture);
+
+    private static Fin<StudioState> Changed(StudioState state, MaterialDesign design)
+        => StudioState.Designed.Written(state, design).Map(next => (
+            from entry in state.Stored
+            from name in state.Finish.Bind(static finish => finish.Design.State)
+            where !design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal))
+            select next.With((_, wall) => wall.States.Find(entry.Id).Exists(held => held == Some(name))
+                ? wall with { States = design.State.IsSome ? wall.States.AddOrUpdate(entry.Id, design.State) : wall.States.Remove(entry.Id) }
+                : wall, everywhere: true)).IfNone(next));
 }

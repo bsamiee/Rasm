@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Schema.tag` derives the constructor default from the literal. A decoding default still controls how the schema handles a missing input key.
+`Schema.tag` derives the constructor default from the literal. Decoding defaults control how the schema handles a missing input key.
 
 ## [02]-[REFUSED]
 
@@ -24,4 +24,4 @@ const version = Schema.tag(1);
 
 ## [04]-[FIX]
 
-`oxlint --fix` writes `Schema.tag` and keeps a decoding default behind it.
+`oxlint --fix` writes `Schema.tag` and keeps any decoding default on the resulting schema.

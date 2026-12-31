@@ -188,16 +188,16 @@ struct Debuggee {
 }
 
 impl Debuggee {
-    fn declare(&mut self, update: impl FnOnce(Capabilities) -> Capabilities) {
-        self.capabilities = update(mem::take(&mut self.capabilities));
-        self.connection.declare(&self.capabilities);
-    }
-
     fn live(&self) -> bool { !self.ended && !self.connection.is_closed() }
 
     fn accepts_breakpoints(&self) -> bool { self.stage >= Stage::Initialized && self.live() }
 
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
+
+    fn declare(&mut self, update: impl FnOnce(Capabilities) -> Capabilities) {
+        self.capabilities = update(mem::take(&mut self.capabilities));
+        self.connection.declare(&self.capabilities);
+    }
 
     async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
         self.frames(thread, frame.saturating_cast(), Some(1)).await?.stack_frames.into_iter().next().ok_or(DerangError::Frame { frame })
@@ -336,11 +336,6 @@ impl State {
         terminated.then_some(index)
     }
 
-    fn invalidate(&mut self, index: usize) {
-        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.revision = own.revision.strict_add(1));
-        self.containers.remove(&index);
-    }
-
     fn disconnected(&mut self, index: usize, attached: bool, source: Option<Arc<io::Error>>) {
         match (index, &self.phase, self.exit) {
             (0, phase, _) if phase.ended() => (),
@@ -354,6 +349,11 @@ impl State {
             }
             _ => self.finish(index),
         }
+    }
+
+    fn invalidate(&mut self, index: usize) {
+        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.revision = own.revision.strict_add(1));
+        self.containers.remove(&index);
     }
 
     fn finish(&mut self, index: usize) {
@@ -411,6 +411,8 @@ pub(crate) struct Core {
 }
 
 impl Core {
+    pub(crate) fn listener(&self) -> Option<Row> { self.listener.map(|address| Row::new(["listener"]).value(address)) }
+
     pub(crate) fn read<T>(&self, reader: impl FnOnce(&State) -> T) -> T { reader(&self.state.held.lock()) }
 
     fn first_program(&self) -> usize { usize::from(self.start.language == Language::Javascript) }
@@ -428,8 +430,6 @@ impl Core {
         let reached = time::timeout(limit, states.wait_for(|()| self.read(&mut ready))).await.map_err(|source| Fault::Handshake { limit, source })?;
         reached.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { suspension: None, source: None })
     }
-
-    pub(crate) fn listener(&self) -> Option<Row> { self.listener.map(|address| Row::new(["listener"]).value(address)) }
 
     fn note(&self, line: impl fmt::Display) { self.state.send_modify(|held| held.output.record(Origin { label: Some(NAME.to_owned()), .. }, &format!("{line}\n"))); }
 

@@ -14,11 +14,11 @@ trait Small {
     fn is_small(&self) -> bool;
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Small for Parsed {
     fn is_small(&self) -> bool { matches!(self, Ok(value) if *value < 9) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [OWNED_RESULTS]
 

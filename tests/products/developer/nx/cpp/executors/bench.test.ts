@@ -43,11 +43,13 @@ int main(int count, char** words) {
         },
         { presets: { release: { CMAKE_BUILD_TYPE: 'Release' } } },
     );
+
     const task = { graph, project: 'kernels', target: 'bench', configuration: 'release' };
     const log = join(fileWorkspace.root, 'restored.txt');
     fileWorkspace.committed();
     await fileWorkspace.execute(cmakeExecutor, { ...task, target: 'build' });
     const { outputPath } = await fileWorkspace.targetOptions(benchExecutor.options, task);
+
     return {
         run: (files: Readonly<Record<string, string>> = {}) =>
             fileWorkspace

@@ -16,7 +16,6 @@ const recordSchemes = () => {
 };
 
 const drawnSchemes = (page: Page) => page.evaluate(() => [...new Set(performance.getEntriesByName('color-scheme').flatMap((entry) => (entry instanceof PerformanceMark && typeof entry.detail === 'string' ? [entry.detail] : [])))]);
-
 const choose = (page: Page, name: string) => page.getByRole('radio', { name, exact: true }).click();
 
 // --- [TESTS] ---------------------------------------------------------------------------

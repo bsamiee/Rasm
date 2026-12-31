@@ -15,7 +15,6 @@ namespace Taraz.CSharp.Interop;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors.RefusedArgument) {
     private readonly record struct Candidate(IOperation Call, IOperation Input, IOperation Value, DataFlow Flow);
-
     private sealed record Contract(IParameterSymbol? Slot, TypeSyntax? Destination, string Name, Func<Candidate, bool?>[][] Refused, string Effect);
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

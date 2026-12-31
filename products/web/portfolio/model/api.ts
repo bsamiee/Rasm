@@ -9,7 +9,6 @@ import { Portfolio } from '#/model/portfolio';
 
 const IncompleteUpload = Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'leftover', 'removing']) });
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
-const draftEtag = { 'draft-etag': Revision };
 const Attempt = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Asset.StoredObject) });
 const integer = Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt()));
 
@@ -21,10 +20,12 @@ const Refusal = Schema.TaggedUnion({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const draftEtag = { 'draft-etag': Revision };
 const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [Refusal.cases.PreconditionFailed.pipe(HttpApiSchema.status('PreconditionFailed')), Refusal.cases.PlacementConflict.pipe(HttpApiSchema.status('Conflict'))] };
 const uploadRefused = Refusal.cases.UploadRefused.pipe(HttpApiSchema.status('BadRequest'));
 const asset = { id: Asset.Id };
 const upload = { ...asset, attempt: Schema.String };
+
 const Api = Object.assign(
     HttpApi.make('portfolio').add(
         HttpApiGroup.make('documents')

@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Error classes share one suffix so readers and `catchTag` arms recognize a failure type by its name.
+Error classes share one suffix; readers and `catchTag` arms recognize a failure type by its name.
 
 ## [02]-[REFUSED]
 
@@ -24,4 +24,4 @@ class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}
 
 ## [04]-[FIX]
 
-Editors suggest adding the suffix to the class and its reads in the module, unless the class is exported.
+For unexported classes, editors suggest adding the suffix to the class and its reads in the module.

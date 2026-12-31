@@ -11,15 +11,18 @@ import { nxFileMap } from 'nx/src/project-graph/nx-deps-cache';
 import { expect, inject } from 'vitest';
 import { TraceEvent } from '#/trace-event';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeProjects = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)));
 const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
+const decodeProjects = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const checkout = { root: workspaceRoot, ...inject('inferences') };
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const OWNERS = { GRAPH_PLUGINS: [join(checkout.root, 'products/developer/nx'), dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')))].join(delimiter), GRAPH_NX: dirname(fileURLToPath(import.meta.resolve('nx/package.json'))) };
 
 const it = Workspace.it

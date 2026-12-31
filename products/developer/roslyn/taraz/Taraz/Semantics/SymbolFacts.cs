@@ -63,7 +63,6 @@ internal static class SymbolFacts {
             .SelectMany(static frontier => frontier.Nodes);
 
     internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static inner => inner.ContainingSymbol);
-
     internal static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol? type) => Iterate(type, static derived => derived.BaseType);
 
     internal static ISymbol EnclosingMember(ISymbol symbol)

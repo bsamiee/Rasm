@@ -74,9 +74,7 @@ struct Mutations(HirIdMap<Vec<HirId>>);
 
 impl<'tcx> Delegate<'tcx> for Mutations {
     fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
     fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
     fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) { _ = matches!(bk, ty::BorrowKind::Mutable).then(|| self.mutate(place_with_id, diag_expr_id)); }
 
     fn mutate(&mut self, assignee_place: &PlaceWithHirId<'tcx>, diag_expr_id: HirId) {
@@ -89,6 +87,5 @@ impl<'tcx> Delegate<'tcx> for Mutations {
     }
 
     fn bind(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
     fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
 }

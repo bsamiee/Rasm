@@ -18,28 +18,31 @@ import { CMakeLists } from '#/cmake-lists';
 
 const CLIENT = `client-${basename(NxWorkspace.readPackageManifest(import.meta.url).name)}`;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
-const STEP_TYPES = ['configure', 'build', 'test', 'package'] as const;
-const MACRO = /\$(?<ns>p?env|vendor)?\{(?<name>[^\}]+)\}/gv;
-const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
-const MANIFESTS = ['vcpkg.json', 'vcpkg-configuration.json'] as const;
+
 const HOSTS = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows' } as const;
-const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_REGISTRIES_CACHE'] as const;
-const TIDY_WRAPPERS = new Set(['clang-tidy-cache', 'ctcache']);
 const LANGUAGES = ['C', 'CXX', 'OBJC', 'OBJCXX'] as const;
+const MANIFESTS = ['vcpkg.json', 'vcpkg-configuration.json'] as const;
+const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
+const STEP_TYPES = ['configure', 'build', 'test', 'package'] as const;
+const TIDY_WRAPPERS = new Set(['clang-tidy-cache', 'ctcache']);
+const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_REGISTRIES_CACHE'] as const;
+
+const MACRO = /\$(?<ns>p?env|vendor)?\{(?<name>[^\}]+)\}/gv;
+const STATUS = /^\[\d+\/\d+\] .*\r?\n/gmv;
+const STEP = /(?=^\[\d+\/\d+\] )/mv;
+
 const IDENTITY = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'VCPKG_ABI_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET', 'LINUX_MULTIARCH_ROOT', 'LDFLAGS', 'CMAKE_GENERATOR', 'CMAKE_GENERATOR_PLATFORM', 'CMAKE_GENERATOR_TOOLSET', 'CMAKE_TOOLCHAIN_FILE'].concat(
     LANGUAGES.flatMap((language) => [language === 'C' ? 'CC' : language, `${language}FLAGS`]),
 );
+
 const INITIAL = ['PATH', ...LANGUAGES.map((language) => `CMAKE_${language}_COMPILER_LAUNCHER`), 'TOOLCHAIN_LTO_CACHE_DIR', ...Record.values(OVERLAYS)];
-const STEP = /(?=^\[\d+\/\d+\] )/mv;
-const STATUS = /^\[\d+\/\d+\] .*\r?\n/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [ALIASES]
 
-type Step = (typeof STEP_TYPES)[number];
-type Condition = typeof Comparison.Type | { readonly type: 'anyOf' | 'allOf'; readonly conditions: readonly Condition[] } | { readonly type: 'not'; readonly condition: Condition };
 type PresetEntry = { readonly preset: typeof Preset.Type; readonly fileDir: string };
+type Step = (typeof STEP_TYPES)[number];
 
 // --- [SCHEMAS]
 
@@ -53,9 +56,12 @@ const Comparison = Schema.Union([
     Schema.Struct({ type: Schema.Literals(['inList', 'notInList']), string: Schema.String, list: Schema.Array(Schema.String) }),
     Schema.Struct({ type: Schema.Literals(['matches', 'notMatches']), ...Struct.Record(['string', 'regex'], Schema.String) }),
 ]);
+
+type Condition = typeof Comparison.Type | { readonly type: 'anyOf' | 'allOf'; readonly conditions: readonly Condition[] } | { readonly type: 'not'; readonly condition: Condition };
 const Condition: Schema.Decoder<Condition> = Schema.suspend(() => Schema.Union([Comparison, Schema.Struct({ type: Schema.Literals(['anyOf', 'allOf']), conditions: Schema.Array(Condition) }), Schema.Struct({ type: Schema.Literal('not'), condition: Condition })]));
 
 const CacheValue = Schema.Union([Schema.String, Schema.Boolean]);
+
 const Preset = Schema.Struct({
     name: Schema.String,
     ...Struct.Record(['hidden', 'inheritConfigureEnvironment'], optBool),
@@ -68,6 +74,7 @@ const Preset = Schema.Struct({
     environment: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(Schema.optionalKey),
     condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
 });
+
 const Presets = Schema.Struct({
     include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     ...Struct.Record(['configurePresets', 'buildPresets', 'testPresets', 'packagePresets'], Preset.pipe(Schema.Array, Schema.optionalKey)),
@@ -75,6 +82,7 @@ const Presets = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
+
 const Codemodel = Schema.Struct({
     paths: Schema.Struct(Struct.Record(['source', 'build'], Schema.String)),
     configurations: Schema.NonEmptyArray(
@@ -87,6 +95,7 @@ const Codemodel = Schema.Struct({
         }),
     ),
 }).pipe(Schema.fromJsonString);
+
 const Target = Schema.Struct({
     ...Struct.Record(['id', 'name'], Schema.String),
     type: optStr,
@@ -95,11 +104,15 @@ const Target = Schema.Struct({
     artifacts: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
     ...Struct.Record(['linkLibraries', 'interfaceLinkLibraries', 'dependencies'], Schema.Struct({ id: optStr }).pipe(Schema.Array, Schema.optionalKey)),
 }).pipe(Schema.fromJsonString);
+
 const CMakeCache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct(Struct.Record(['name', 'value'], Schema.String))) }));
 const Queries = { 'codemodel-v2': Codemodel, 'cache-v2': CMakeCache };
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(Struct.keys(Queries), Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
-const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
+const CompileCommands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
+
 const Dependencies = Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, platform: optStr })]).pipe(Schema.Array, Schema.optionalKey);
+const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
+
 const Registries = Schema.Struct({
     ...Overlays.fields,
     ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)),
@@ -107,16 +120,16 @@ const Registries = Schema.Struct({
     'default-features': Schema.Array(Schema.String).pipe(Schema.optionalKey),
     features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
 }).pipe(Schema.fromJsonString);
-const CompileCommands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
-const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
-const Jobs = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0));
-const decodeJobs = Schema.decodeUnknownOption(Jobs);
-const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Jobs), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
 
-// --- [CONFIGURATION]
+const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
+
+const Jobs = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0));
+
+// --- [CLASSES]
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string; readonly environment?: Record.ReadonlyRecord<string, string> }> {
     static readonly benchmarkTargets: ReadonlySet<string> = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
+
     static readonly PresetStep = Schema.Struct({
         configure: Schema.String.annotate({ description: 'Configure preset run first' }),
         build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
@@ -302,10 +315,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tally = (names: readonly string[]): Record.ReadonlyRecord<string, number> => Record.map(Array.groupBy(names, identity), Array.length);
-const stepsOf = (output: string) => output.split(STEP).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: (?:\[code=\d+\] )?(?<outputs>.*)$/mv.exec(text)?.groups?.['outputs']?.trim().split(' ') ?? [] })));
+// --- [BUILD]
 
+const stepsOf = (output: string) => output.split(STEP).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: (?:\[code=\d+\] )?(?<outputs>.*)$/mv.exec(text)?.groups?.['outputs']?.trim().split(' ') ?? [] })));
 const isFinished = ({ failed }: ReturnType<typeof stepsOf>[number]) => failed.length === 0;
+const print = (text: string) => (String.isEmpty(text.trim()) ? Effect.void : Console.log(text.trimEnd()));
+const tally = (names: readonly string[]): Record.ReadonlyRecord<string, number> => Record.map(Array.groupBy(names, identity), Array.length);
+
 const observed = (observe: (text: string) => Effect.Effect<void>) => {
     const decoder = new TextDecoder();
     return Sink.foldArray(
@@ -314,45 +330,46 @@ const observed = (observe: (text: string) => Effect.Effect<void>) => {
         (_, chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => pipe(Bytes.concat(chunks), (bytes) => Effect.as(observe(decoder.decode(bytes, { stream: true })), bytes)),
     );
 };
-const print = (text: string) => (String.isEmpty(text.trim()) ? Effect.void : Console.log(text.trimEnd()));
 
-// --- [PRESETS]
-
-const byType = Match.discriminator('type');
-const collectStrings = (value: unknown): readonly string[] =>
-    Match.value(value).pipe(
-        Match.when(Predicate.isString, (text): readonly string[] => [text]),
-        Match.when(Predicate.isObjectOrArray, (object) => Object.values(object).flatMap(collectStrings)),
-        Match.orElse(Array.empty<string>),
+const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: string, folder: string, selected?: string) {
+    const reply = join(folder, '.cmake/api/v1/reply');
+    const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(reply, jsonFile));
+    const jsonFile = yield* Effect.fromNullishOr((yield* NxWorkspace.listOptional(reply)).filter(String.startsWith('index-')).toSorted().at(-1));
+    const kinds = yield* Effect.flatMap(read(Index, { jsonFile }), ({ reply: replies }) => Effect.fromNullishOr(replies[CLIENT]));
+    const [{ paths, configurations }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeCache, kinds['cache-v2'])], UNBOUNDED);
+    const cache = new Map(entries.filter(({ value }) => value.length > 0).map(({ name, value }) => [name, value] as const));
+    const model = configurations.find(({ name }) => name === (selected ?? cache.get('CMAKE_DEFAULT_BUILD_TYPE'))) ?? configurations[0];
+    const projects = yield* Effect.forEach(model.projects, ({ directoryIndexes: [first] }) => Effect.map(Effect.fromNullishOr(model.directories[first]), (directory) => ({ root: NxWorkspace.relativize(workspaceRoot, resolve(cwd, directory.source)), directory: resolve(folder, directory.build) })));
+    const targets = yield* Effect.forEach([...model.targets, ...(model.abstractTargets ?? [])], (listed) => Effect.zipWith(read(Target, listed), Effect.fromNullishOr(projects[listed.projectIndex]), (target, { root }) => ({ ...target, root })), UNBOUNDED);
+    const byId = new Map(targets.map((target) => [target.id, target] as const));
+    const linked = targets.flatMap((target) => [...(target.dependencies ?? []), ...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? [])].flatMap(({ id = '' }) => Array.fromNullishOr(byId.get(id))).map((dependency) => [target, dependency] as const));
+    const benchmarked = new Set(
+        Traversal(targets, linked).reachable(
+            targets.filter(({ name }) => CMakeTree.benchmarkTargets.has(name)),
+            'incoming',
+        ),
     );
-const externalEnv = (value: unknown, own: ReadonlySet<string> = new Set()) => {
-    const refs = collectStrings(value).flatMap((text) => text.matchAll(MACRO).toArray());
-    return Array.dedupe(refs.flatMap(([, kind, name = '']) => (kind === 'penv' || (kind === 'env' && !own.has(name)) ? [name] : [])));
-};
-const presetLineage = (byName: ReadonlyMap<string, PresetEntry>, name: string, visited: ReadonlySet<string> = new Set()): readonly PresetEntry[] => {
-    const entry = byName.get(name);
-    return entry === undefined || visited.has(name) ? [] : [entry, ...Array.ensure(entry.preset.inherits ?? []).flatMap((parent) => presetLineage(byName, parent, new Set(visited).add(name)))];
-};
-const presetEnvironment = (entries: readonly PresetEntry[]) => Record.fromEntries(entries.toReversed().flatMap(({ preset: { environment = {} } }) => Record.toEntries(environment)));
-const evaluateCondition = (condition: Condition, expand: (text: string) => string): boolean =>
-    Match.value(condition).pipe(
-        Match.when(Predicate.isBoolean, (flag) => flag),
-        byType('const', ({ value }) => value),
-        byType('equals', 'notEquals', ({ type: op, lhs, rhs }) => (expand(lhs) === expand(rhs)) !== (op === 'notEquals')),
-        byType('inList', 'notInList', ({ type: op, string, list }) => list.map(expand).includes(expand(string)) !== (op === 'notInList')),
-        byType('matches', 'notMatches', ({ type: op, string, regex }) => new RegExp(expand(regex), 'u').test(expand(string)) !== (op === 'notMatches')),
-        byType('anyOf', 'allOf', ({ type: op, conditions }) => conditions[op === 'anyOf' ? 'some' : 'every']((c) => evaluateCondition(c, expand))),
-        byType('not', ({ condition: inner }) => !evaluateCondition(inner, expand)),
-        Match.exhaustive,
-    );
+    const generator = cache.get('CMAKE_GENERATOR') ?? '';
+    return {
+        ninja: generator.startsWith('Ninja'),
+        buildFile: generator === 'Ninja Multi-Config' ? `build-${model.name}.ninja` : 'build.ninja',
+        configuration: model.name,
+        installPrefix: Option.fromUndefinedOr(cache.get('CMAKE_INSTALL_PREFIX')),
+        projects,
+        targets: targets.filter(({ abstract, imported }) => abstract !== true && imported !== true).map((target) => ({ ...target, executables: target.type === 'EXECUTABLE' && benchmarked.has(target) ? (target.artifacts ?? []).map(({ path }) => resolve(paths.build, path)) : [] })),
+        fixes: Array.dedupe(LANGUAGES.flatMap((language) => Array.fromNullishOr(cache.get(`CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`)))),
+    };
+});
 
 // --- [VCPKG]
+
+const dependencyNames = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
 
 const readManifests = Effect.fnUntraced(function* (manifest: string) {
     const entries = yield* Effect.forEach(MANIFESTS, (name) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, name)).pipe(Effect.map(Option.map((document) => ({ file: join(manifest, name), document })))), UNBOUNDED);
     return Array.getSomes(entries);
 });
-const dependencyNames = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
+
 const overlayPorts = Effect.fnUntraced(function* (directory: string) {
     const entries = yield* NxWorkspace.listOptional(directory);
     const folders = entries.includes('vcpkg.json') || entries.includes('CONTROL') ? [directory] : entries.map((entry) => join(directory, entry)).filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory());
@@ -368,6 +385,42 @@ const overlayPorts = Effect.fnUntraced(function* (directory: string) {
     );
     return Array.getSomes(ports);
 });
+
+// --- [PRESETS]
+
+const byType = Match.discriminator('type');
+const decodeJobs = Schema.decodeUnknownOption(Jobs);
+const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Jobs), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
+const presetEnvironment = (entries: readonly PresetEntry[]) => Record.fromEntries(entries.toReversed().flatMap(({ preset: { environment = {} } }) => Record.toEntries(environment)));
+
+const collectStrings = (value: unknown): readonly string[] =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isString, (text): readonly string[] => [text]),
+        Match.when(Predicate.isObjectOrArray, (object) => Object.values(object).flatMap(collectStrings)),
+        Match.orElse(Array.empty<string>),
+    );
+
+const externalEnv = (value: unknown, own: ReadonlySet<string> = new Set()) => {
+    const refs = collectStrings(value).flatMap((text) => text.matchAll(MACRO).toArray());
+    return Array.dedupe(refs.flatMap(([, kind, name = '']) => (kind === 'penv' || (kind === 'env' && !own.has(name)) ? [name] : [])));
+};
+
+const presetLineage = (byName: ReadonlyMap<string, PresetEntry>, name: string, visited: ReadonlySet<string> = new Set()): readonly PresetEntry[] => {
+    const entry = byName.get(name);
+    return entry === undefined || visited.has(name) ? [] : [entry, ...Array.ensure(entry.preset.inherits ?? []).flatMap((parent) => presetLineage(byName, parent, new Set(visited).add(name)))];
+};
+
+const evaluateCondition = (condition: Condition, expand: (text: string) => string): boolean =>
+    Match.value(condition).pipe(
+        Match.when(Predicate.isBoolean, (flag) => flag),
+        byType('const', ({ value }) => value),
+        byType('equals', 'notEquals', ({ type: op, lhs, rhs }) => (expand(lhs) === expand(rhs)) !== (op === 'notEquals')),
+        byType('inList', 'notInList', ({ type: op, string, list }) => list.map(expand).includes(expand(string)) !== (op === 'notInList')),
+        byType('matches', 'notMatches', ({ type: op, string, regex }) => new RegExp(expand(regex), 'u').test(expand(string)) !== (op === 'notMatches')),
+        byType('anyOf', 'allOf', ({ type: op, conditions }) => conditions[op === 'anyOf' ? 'some' : 'every']((c) => evaluateCondition(c, expand))),
+        byType('not', ({ condition: inner }) => !evaluateCondition(inner, expand)),
+        Match.exhaustive,
+    );
 
 const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, variables: Record.ReadonlyRecord<string, string | undefined>) {
     const sourceDir = join(workspaceRoot, tree);
@@ -576,36 +629,6 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             'CMAKE_BUILD_PARALLEL_LEVEL',
             'CMAKE_TOOLCHAIN_FILE',
         ]),
-    };
-});
-
-const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: string, folder: string, selected?: string) {
-    const reply = join(folder, '.cmake/api/v1/reply');
-    const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(reply, jsonFile));
-    const jsonFile = yield* Effect.fromNullishOr((yield* NxWorkspace.listOptional(reply)).filter(String.startsWith('index-')).toSorted().at(-1));
-    const kinds = yield* Effect.flatMap(read(Index, { jsonFile }), ({ reply: replies }) => Effect.fromNullishOr(replies[CLIENT]));
-    const [{ paths, configurations }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeCache, kinds['cache-v2'])], UNBOUNDED);
-    const cache = new Map(entries.filter(({ value }) => value.length > 0).map(({ name, value }) => [name, value] as const));
-    const model = configurations.find(({ name }) => name === (selected ?? cache.get('CMAKE_DEFAULT_BUILD_TYPE'))) ?? configurations[0];
-    const projects = yield* Effect.forEach(model.projects, ({ directoryIndexes: [first] }) => Effect.map(Effect.fromNullishOr(model.directories[first]), (directory) => ({ root: NxWorkspace.relativize(workspaceRoot, resolve(cwd, directory.source)), directory: resolve(folder, directory.build) })));
-    const targets = yield* Effect.forEach([...model.targets, ...(model.abstractTargets ?? [])], (listed) => Effect.zipWith(read(Target, listed), Effect.fromNullishOr(projects[listed.projectIndex]), (target, { root }) => ({ ...target, root })), UNBOUNDED);
-    const byId = new Map(targets.map((target) => [target.id, target] as const));
-    const linked = targets.flatMap((target) => [...(target.dependencies ?? []), ...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? [])].flatMap(({ id = '' }) => Array.fromNullishOr(byId.get(id))).map((dependency) => [target, dependency] as const));
-    const benchmarked = new Set(
-        Traversal(targets, linked).reachable(
-            targets.filter(({ name }) => CMakeTree.benchmarkTargets.has(name)),
-            'incoming',
-        ),
-    );
-    const generator = cache.get('CMAKE_GENERATOR') ?? '';
-    return {
-        ninja: generator.startsWith('Ninja'),
-        buildFile: generator === 'Ninja Multi-Config' ? `build-${model.name}.ninja` : 'build.ninja',
-        configuration: model.name,
-        installPrefix: Option.fromUndefinedOr(cache.get('CMAKE_INSTALL_PREFIX')),
-        projects,
-        targets: targets.filter(({ abstract, imported }) => abstract !== true && imported !== true).map((target) => ({ ...target, executables: target.type === 'EXECUTABLE' && benchmarked.has(target) ? (target.artifacts ?? []).map(({ path }) => resolve(paths.build, path)) : [] })),
-        fixes: Array.dedupe(LANGUAGES.flatMap((language) => Array.fromNullishOr(cache.get(`CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`)))),
     };
 });
 

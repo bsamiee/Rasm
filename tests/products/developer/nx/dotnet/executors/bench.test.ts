@@ -14,6 +14,8 @@ const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Sche
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const KERNEL = 'Fixture.Benchmarks.KernelBench.Run';
+
 const RHINO = {
     projectType: 'application',
     benchHost: 'rhino',
@@ -23,8 +25,6 @@ const RHINO = {
         { configuration: 'Interface', framework: 'net10.0', platform: '', host: true, arguments: ['--anyCategories', 'Interface'], suite: 'Interface' },
     ],
 };
-
-const KERNEL = 'Fixture.Benchmarks.KernelBench.Run';
 
 const fullJson = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: number; readonly alloc?: number; readonly exceptions?: number } = {}) =>
     Formatter.formatJson({

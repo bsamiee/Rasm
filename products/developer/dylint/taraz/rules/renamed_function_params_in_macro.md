@@ -4,7 +4,7 @@ Reports trait impl methods a local `macro_rules!` expands with parameters the tr
 
 ## [01]-[REASON]
 
-Clippy's `renamed_function_params` skips macro output, so impl methods a local `macro_rules!` expands keep parameter names that differ from the trait's.
+Clippy's `renamed_function_params` skips macro output. Impl methods a local `macro_rules!` expands keep parameter names that differ from the trait's.
 
 ## [02]-[REWRITE]
 

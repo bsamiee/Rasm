@@ -14,8 +14,9 @@ import { CargoConfig } from '#/cargo-config';
 
 const Package = Schema.Struct({ ...Struct.Record(['name', 'version'], Schema.String), source: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) });
 const Lock = Schema.Struct({ package: NxWorkspace.listOf(Schema.Struct({ ...Package.fields, checksum: Schema.optionalKey(Schema.String) })) });
-const Metadata = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ ...Package.fields, ...Struct.Record(['id', 'manifest_path'], Schema.String) })) }));
 const Manifest = Schema.Struct({ profile: Schema.optionalKey(Schema.Unknown), workspace: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
+const Metadata = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ ...Package.fields, ...Struct.Record(['id', 'manifest_path'], Schema.String) })) }));
+
 const Unit = Schema.Struct({
     pkg_id: Schema.String,
     target: Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, edition: Schema.String }),
@@ -25,9 +26,10 @@ const Unit = Schema.Struct({
     features: Schema.Array(Schema.String),
     dependencies: Schema.Array(Schema.Struct({ index: Schema.Int, extern_crate_name: Schema.String, ...Struct.Record(['public', 'noprelude', 'nounused'], Schema.optionalKey(Schema.Boolean)) })),
 });
+
 const UnitGraph = Schema.fromJsonString(Schema.Struct({ roots: Schema.Array(Schema.Int), units: Schema.Array(Unit) }));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const resolveExecutor = executor(
     Schema.Struct({ cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }), outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root holding a digest per crate folder and feature set' }) }).annotate({

@@ -13,12 +13,14 @@ const TYPES: ReadonlySet<ESTree.Node['type']> = new Set(['ClassDeclaration', 'Cl
 const CAMEL = /^[a-z][\dA-Za-z]*$/v;
 const PASCAL = /^(?:[A-Z]|[A-Z][\dA-Z]*[a-z][\dA-Za-z]*)$/v;
 const VALUES = { casing: 'camelCase or PascalCase', patterns: [CAMEL, PASCAL] };
+const LOCAL = { kind: 'local', ...VALUES };
+
 const KINDS: readonly { readonly kind: string; readonly casing: string; readonly patterns: readonly RegExp[]; readonly holds: (variable: Variable) => boolean }[] = [
     { kind: 'type', casing: 'PascalCase', patterns: [/^[A-Z][\dA-Za-z]*$/v], holds: ({ defs }) => defs.every(({ node }) => TYPES.has(node.type)) },
     { kind: 'function', ...VALUES, holds: ({ defs }) => defs.some(({ node }) => node.type === 'FunctionDeclaration' || Node.isCallable(Node.constant(node)?.init)) },
     { kind: 'module value', casing: 'camelCase, PascalCase, or UPPER_SNAKE_CASE', patterns: [CAMEL, PASCAL, /^[A-Z][\dA-Z]*(?:_[\dA-Z]+)*$/v], holds: Program.isModuleLevel },
 ];
-const LOCAL = { kind: 'local', ...VALUES };
+
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
 const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] } satisfies Selector;
 const TABLE_RUNNERS = new Set(['each', 'for']);
@@ -26,11 +28,11 @@ const TESTS = new Set(['endsWith', 'every', 'has', 'includes', 'some', 'startsWi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isAmbient = (node: ESTree.Node | undefined): node is ESTree.Node & { readonly declare: true } => node !== undefined && 'declare' in node && node.declare;
+const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 const isBody = Node.is('BlockStatement', 'Program');
 const isLoop = Node.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'WhileStatement');
-const isAmbient = (node: ESTree.Node | undefined): node is ESTree.Node & { readonly declare: true } => node !== undefined && 'declare' in node && node.declare;
 const isShape = Node.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
-const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 const isShorthand = ({ parent }: ESTree.Node): boolean => Node.as(parent?.type === 'AssignmentPattern' ? parent.parent : parent, 'Property')?.shorthand === true;
 const isUntyped = (id: ESTree.BindingPattern): boolean => Node.annotation(id) === undefined;
 
@@ -85,7 +87,6 @@ const replaceName = (program: Program, declaration: ESTree.Node, id: ESTree.Node
 };
 
 const inlineName = (program: Program, { id, parent }: ESTree.VariableDeclarator, name: string): readonly Fix[] | undefined => (parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? replaceName(program, parent, id, name) : undefined);
-
 const canReplace = (program: Program, id: ESTree.Node, name: ESTree.Node): boolean => program.variable(id) !== program.variable(name) && program.reads(id).every((read) => program.fits(name, read));
 
 const rootName = (name: ESTree.TSTypeName): ESTree.IdentifierReference | undefined => {

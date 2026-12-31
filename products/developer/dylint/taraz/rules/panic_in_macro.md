@@ -4,7 +4,7 @@ Reports `panic!`, `todo!`, `unimplemented!`, and `unreachable!` inside a local `
 
 ## [01]-[REASON]
 
-Clippy's restriction lints skip macro output, so local `macro_rules!` expansions escape them. `panic!`, `todo!`, `unimplemented!`, and `unreachable!` abort on input a caller could handle or on code left unwritten.
+Clippy's restriction lints skip macro output. Local `macro_rules!` expansions escape them. `panic!`, `todo!`, `unimplemented!`, and `unreachable!` panic on input a caller could handle or on code left unwritten.
 
 ## [02]-[REWRITE]
 

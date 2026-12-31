@@ -1,10 +1,12 @@
 # [TNETS0005]
 
-Roslynator's `RCS1242` recommends removing an unnecessary `in` modifier. A method implementing an external contract must keep the parameter's reference kind. The suppression applies only at the same parameter position as the external `in` parameter.
+Suppresses `RCS1242` on an `in` parameter required by an external contract.
+
+Methods implementing an external contract must keep each parameter's reference kind. Suppression applies only at the same parameter position as the external `in` parameter.
 
 ## [01]-[SUPPRESSES]
 
-An implementation of a referenced assembly's `ICallback.Invoke(in int value)` must preserve `in`.
+Implementations of a referenced assembly's `ICallback.Invoke(in int value)` must preserve `in`.
 
 ```csharp
 internal sealed class Callback : ICallback {
@@ -14,7 +16,7 @@ internal sealed class Callback : ICallback {
 
 ## [02]-[KEEPS]
 
-An independent method controls its signature.
+Independent methods control their signatures.
 
 ```csharp
 internal static void Print(in int value) => Console.WriteLine(value);

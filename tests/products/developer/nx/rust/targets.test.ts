@@ -15,20 +15,20 @@ import { test } from '#/cargo-workspace';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ target_directory: Schema.String })));
-
 const decodeUnits = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ units: Schema.Array(Schema.Struct({ platform: Schema.NullOr(Schema.String) })) })));
 
 const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8').trim().split('\n');
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
-const ONE = 'pub fn one() -> u32 {\n    1\n}\n';
-const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{} {}", kit::one(), if cfg!(panic = "abort") { "abort" } else { "unwind" });\n}\n' } } };
 const LINTS = { lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } };
-const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
+const ONE = 'pub fn one() -> u32 {\n    1\n}\n';
 const RECORDING = { cargo: 'case "$*" in *" config get "*) PATH="${PATH#"${0%/*}":}"; exec cargo "$@" ;; esac\necho "$*" >> "${0%/*}/../cargo.txt"' };
+const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
+
+const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
+const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{} {}", kit::one(), if cfg!(panic = "abort") { "abort" } else { "unwind" });\n}\n' } } };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

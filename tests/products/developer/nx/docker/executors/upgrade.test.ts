@@ -10,14 +10,15 @@ import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const DIGESTS: Record.ReadonlyRecord<string, string> = { 'alpine:3.25': `sha256:${'4'.repeat(64)}`, 'database:19.1-alpine3.25': `sha256:${'2'.repeat(64)}`, 'debian:13.8-slim': `sha256:${'3'.repeat(64)}` };
 const PINNED = `sha256:${'1'.repeat(64)}`;
-const DIGESTS: Record.ReadonlyRecord<string, string> = { 'database:19.1-alpine3.25': `sha256:${'2'.repeat(64)}`, 'debian:13.8-slim': `sha256:${'3'.repeat(64)}`, 'alpine:3.25': `sha256:${'4'.repeat(64)}` };
+
 const TAGS: Record.ReadonlyRecord<string, readonly string[]> = {
-    postgres: ['17.2', '17.9', '17.10', '18', '18.1-alpine3.25', 'latest'],
     alpine: ['3.24', '3.25', '3.25.1', 'edge'],
     database: ['19.0-alpine3.24', '19.0-alpine3.25', '19.1-alpine3.24', '19.1-alpine3.25', '19.2-bookworm'],
-    gateway: ['2.9.0', 'v2.3.1', 'v2.4.0', 'v3'],
     debian: ['13.8-slim', '13.9'],
+    gateway: ['2.9.0', 'v2.3.1', 'v2.4.0', 'v3'],
+    postgres: ['17.2', '17.9', '17.10', '18', '18.1-alpine3.25', 'latest'],
 };
 
 const manifest = (images: Record.ReadonlyRecord<string, string>, version = '1.0.0') => `{\n\t"name": "stack",\n\t"version": "${version}",\n\t"nx": {"metadata": {"docker": {"images": ${Formatter.formatJson(images)}}}}\n}\n`;

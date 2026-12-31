@@ -10,11 +10,13 @@ import { test } from '#/uv-workspace';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const EXITED = { errors: [{ reason: { _tag: 'Exited', code: 1 } }] };
+const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 const VERSION = { version: '0.1.0' };
 const VIRTUAL = { 'pyproject.toml': { tool: { uv: { workspace: { members: ['library'] } } } }, 'library/pyproject.toml': { project: { name: 'library', ...VERSION, 'requires-python': '>=3.13' } } };
-const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DISCOVERY]
 
 test.for([
     { root: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj' },
@@ -63,6 +65,21 @@ test.for([
 
     await expect(Promise.allSettled([workspace.execute(runExecutor, { graph, project: 'uv-tutorial', target: 'check' })])).resolves.toMatchObject([outcome]);
 });
+
+test('reads each uv workspace from its own folder while UV_PROJECT names another', async ({ workspace, write, lock, member }) => {
+    const other = { 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg'] } } } }, 'nested/other/pkg/pyproject.toml': { project: { name: 'pkg', ...VERSION } } };
+    lock({ 'pyproject.toml': { project: { name: 'root', ...VERSION, 'requires-python': '>=3.13' }, tool: { uv: { workspace: { members: ['proj/*'] } } } }, ...member('proj/library'), ...other });
+    lock(other, 'nested/other');
+    vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));
+
+    const graph = await workspace.graph(python);
+    write({ 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg', 'stale'] } } } }, 'nested/other/stale/pyproject.toml': { project: { name: 'stale', ...VERSION } } });
+
+    expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'root']);
+    await expect(workspace.execute(runExecutor, { graph, project: 'root', target: 'check' })).resolves.toMatchObject({ success: true });
+});
+
+// --- [DEPENDENCIES]
 
 test('links a member to each member its manifest depends on and to none its dependency groups alone install', async ({ workspace, lock, member }) => {
     lock({
@@ -121,6 +138,8 @@ test.for([
     expect([first, second].map(({ dependencies }) => (dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);
 });
 
+// --- [CACHING]
+
 test('builds the graph from one uv read of each workspace, without resolving the Python interpreter', async ({ workspace, write, lock }) => {
     lock(
         Record.mapKeys(VIRTUAL, (file) => posix.join('nested/proj', file)),
@@ -160,6 +179,8 @@ test('reads the workspace again once a member manifest declares scripts, which n
     expect([before, after].map((graph) => 'install' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true]);
 });
 
+// --- [FAILURES]
+
 test.for([
     { change: 'added', files: { 'proj/added/pyproject.toml': { project: { name: 'added', ...VERSION, 'requires-python': '>=3.13' } } }, projects: ['added', 'library', 'removed', 'root'], reason: /Missing workspace member `added`/v },
     { change: 'removed', files: { 'proj/removed/pyproject.toml': null, 'proj/removed/src/removed/__init__.py': null }, projects: ['library', 'root'], reason: /removed without a pyproject\.toml/v },
@@ -190,17 +211,4 @@ test('keeps the projects of every other lock while one lock fails to decode', as
 
     await expect(graphed).rejects.toSatisfy(matchError(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml: /v));
     await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
-});
-
-test('reads each uv workspace from its own folder while UV_PROJECT names another', async ({ workspace, write, lock, member }) => {
-    const other = { 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg'] } } } }, 'nested/other/pkg/pyproject.toml': { project: { name: 'pkg', ...VERSION } } };
-    lock({ 'pyproject.toml': { project: { name: 'root', ...VERSION, 'requires-python': '>=3.13' }, tool: { uv: { workspace: { members: ['proj/*'] } } } }, ...member('proj/library'), ...other });
-    lock(other, 'nested/other');
-    vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));
-
-    const graph = await workspace.graph(python);
-    write({ 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg', 'stale'] } } } }, 'nested/other/stale/pyproject.toml': { project: { name: 'stale', ...VERSION } } });
-
-    expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'root']);
-    await expect(workspace.execute(runExecutor, { graph, project: 'root', target: 'check' })).resolves.toMatchObject({ success: true });
 });

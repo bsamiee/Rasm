@@ -17,6 +17,7 @@ const [ELSEWHERE, OTHER] = REMOTES;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
+
 const systems = `import { dirname } from 'node:path';
 import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
@@ -38,6 +39,7 @@ export const { name, createNodes } = Plugin({
         },
     }),
 });\n`;
+
 const projects = Record.fromIterableWith(['near', 'far', 'reader', 'apart', 'aside'], (name) => [`${name}/project.json`, Formatter.formatJson({ name, ...(name === 'reader' && { implicitDependencies: ['far'] }) })]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -138,12 +140,14 @@ describe('a run that leaves targets to another system', () => {
 
     it('batches matching projects by remote system, configuration and exact forwarded arguments', { concurrent: true }, async ({ workspace }) => {
         const remote = { executor: 'nx:noop', metadata: { platforms: [ELSEWHERE] } };
+
         const targets = {
             build: { executor: 'nx:noop', dependsOn: ['build--pack', 'build--tools', { target: 'build--native', params: 'forward' }, { target: 'build--native', configuration: 'debug', params: 'forward' }, { target: 'build--native', configuration: 'release', params: 'forward' }] },
             'build--native': { ...remote, metadata: { ...remote.metadata, configurations: { release: { platforms: [OTHER] } } }, configurations: { debug: {}, release: {} } },
             'build--pack': remote,
             'build--tools': { executor: 'nx:noop', metadata: { platforms: [OTHER] } },
         };
+
         workspace.install(...packages).write({ ...files, 'one/project.json': Formatter.formatJson({ name: 'one', targets }), 'two/project.json': Formatter.formatJson({ name: 'two', targets }) });
         await workspace.run(execPath, [NX, 'run-many', '-t', 'build', '-p', 'one,two', '--', 'a,b', '--', 'two words', '', '--'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: REMOTES.join(' '), NAVGAN_HAND_BACK: 'hand-back' } });
 

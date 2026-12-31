@@ -12,27 +12,11 @@ use crate::state::Role;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HTTP_TIMEOUT: Duration = Duration::from_mins(1);
 pub(crate) const LABEL_NO_ENVIRONMENT: &str = namespaced!("no-env");
 
+const HTTP_TIMEOUT: Duration = Duration::from_mins(1);
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-impl Role {
-    pub(crate) fn ttl(self, settings: &Settings) -> Option<u64> {
-        match self {
-            Self::Builder => Some(Duration::from_hours(1).as_secs()),
-            Self::Pool => settings.idle_seconds(),
-        }
-    }
-
-    pub(crate) fn environment(self, config: &Config) -> EnvironmentSelection<'_> {
-        let name = match self {
-            Self::Pool => config.sandbox.environment.as_deref(),
-            Self::Builder => config.base.environment.as_deref(),
-        };
-        EnvironmentSelection { name, omit_credentials: Some(name.is_none()) }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct ObservedEnvironment {
@@ -40,14 +24,6 @@ pub(crate) struct ObservedEnvironment {
     pub(crate) pin: EnvironmentPin,
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     credentials_omitted: bool,
-}
-
-impl From<&Sandbox> for ObservedEnvironment {
-    fn from(value: &Sandbox) -> Self {
-        let Sandbox { environment, labels, .. } = value;
-        let credentials_omitted = environment.holds_creator_logins != Some(true) && labels.get(LABEL_NO_ENVIRONMENT).is_some_and(|label| label == "true");
-        Self { pin: environment.clone(), credentials_omitted }
-    }
 }
 
 impl ObservedEnvironment {
@@ -70,6 +46,14 @@ impl ObservedEnvironment {
     }
 }
 
+impl From<&Sandbox> for ObservedEnvironment {
+    fn from(value: &Sandbox) -> Self {
+        let Sandbox { environment, labels, .. } = value;
+        let credentials_omitted = environment.holds_creator_logins != Some(true) && labels.get(LABEL_NO_ENVIRONMENT).is_some_and(|label| label == "true");
+        Self { pin: environment.clone(), credentials_omitted }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn connect() -> Result<Client, AppError> {
@@ -83,3 +67,20 @@ pub(crate) fn connect() -> Result<Client, AppError> {
 }
 
 pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * bytesize::KIB)) }
+
+impl Role {
+    pub(crate) fn ttl(self, settings: &Settings) -> Option<u64> {
+        match self {
+            Self::Builder => Some(Duration::from_hours(1).as_secs()),
+            Self::Pool => settings.idle_seconds(),
+        }
+    }
+
+    pub(crate) fn environment(self, config: &Config) -> EnvironmentSelection<'_> {
+        let name = match self {
+            Self::Pool => config.sandbox.environment.as_deref(),
+            Self::Builder => config.base.environment.as_deref(),
+        };
+        EnvironmentSelection { name, omit_credentials: Some(name.is_none()) }
+    }
+}

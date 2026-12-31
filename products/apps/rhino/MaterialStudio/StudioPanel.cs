@@ -34,16 +34,9 @@ internal static class StudioTools {
     internal static Key Compare { get; } = new Key.Named(nameof(Compare));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
 
-    extension(Option<SessionView> session) {
-        internal bool Shows(Key tool) => session.Exists(held => !held.Hidden && held.Panel != PanelState.Closed && held.Tool == tool);
-    }
-
     internal static StateScope<StudioState, MaterialFinish> Finished { get; } = new(static state => state.Finish) {
         Write = Some<Func<StudioState, MaterialFinish, Fin<StudioState>>>(static (state, finish) => state.With(finish)),
     };
-
-    internal static Row<StudioState> Note(string name, Func<StudioState, Option<string>> text)
-        => Row.Show<StudioState>(name, state => text(state).Map<View>(static said => new View.Text(said) { Role = TypeRole.Note }).IfNone(View.Empty)) with { Shown = state => text(state).IsSome };
 
     private static readonly Group<StudioState> s_material = new(
         Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Edited = state.Edited with { Name = Conversions.Present(name.Trim()) } }),
@@ -77,6 +70,13 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Place), Placement.Groups) { Shown = static state => state.Appearance.IsSome || !state.Stretched.IsEmpty },
         new Tool<StudioState>("Send", MaterialFiles.Groups.Add(BrickSolids.Rows)),
     ];
+
+    extension(Option<SessionView> session) {
+        internal bool Shows(Key tool) => session.Exists(held => !held.Hidden && held.Panel != PanelState.Closed && held.Tool == tool);
+    }
+
+    internal static Row<StudioState> Note(string name, Func<StudioState, Option<string>> text)
+        => Row.Show<StudioState>(name, state => text(state).Map<View>(static said => new View.Text(said) { Role = TypeRole.Note }).IfNone(View.Empty)) with { Shown = state => text(state).IsSome };
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -121,10 +121,7 @@ internal static class StudioPanel {
     };
 
     internal static HostView.Panel Definition { get; } = Interface.Panel;
-
     internal static CommandDefinition Command { get; } = Interface.Editing(Toggle, static (doc, tool) => Open(doc, tool));
-
-    // --- [TOOLS]
 
     internal static IO<Unit> Open(RhinoDoc doc, Key tool, Option<string> sought = default)
         => Definition.Host.Visible(doc, isSelectedTab: false)

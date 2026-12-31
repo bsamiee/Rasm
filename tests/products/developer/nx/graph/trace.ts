@@ -15,13 +15,23 @@ import { TraceEvent } from '#/trace-event';
 
 const HEAVY = /^(?:@nx\/js|@effect\/platform-node|typescript)(?:\/|$)/v;
 const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
+const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true };
+const Trace = { recording: true };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Trace = { recording: true };
-
+const encode = Schema.encodeSync(TraceEvent);
 const locations = (path: string) => [path, pathToFileURL(path).href];
 const ownedBy = (scripts: readonly string[], location: string) => scripts.some((script) => location.startsWith(script));
+
+const describe = Match.type<unknown>().pipe(
+    Match.when(Predicate.isString, (text) => text),
+    Match.when(
+        (value: unknown): value is URL => value instanceof URL,
+        ({ href }) => href,
+    ),
+    Match.orElse(Formatter.format),
+);
 
 const wrap = <O extends object, K extends keyof O & string>(owner: O, names: readonly K[], record: (kind: K, resource: unknown) => void) =>
     names.forEach((name) => {
@@ -37,17 +47,6 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
         });
     });
 
-const encode = Schema.encodeSync(TraceEvent);
-
-const describe = Match.type<unknown>().pipe(
-    Match.when(Predicate.isString, (text) => text),
-    Match.when(
-        (value: unknown): value is URL => value instanceof URL,
-        ({ href }) => href,
-    ),
-    Match.orElse(Formatter.format),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
@@ -60,19 +59,25 @@ const writeEvent = (event: typeof TraceEvent.Type) => {
     fs.writeSync(traced, `${encode(event)}\n`);
 };
 
+const recordLookup = (kind: string, resource: unknown) => writeEvent({ kind, resource: describe(resource), caller: '', fromPlugin: false });
+
+// --- [RUNTIME_HOOKS]
+
 const stackInfo = () => {
     const frames = getCallSites().map(({ scriptName }) => scriptName);
     return { caller: frames.find((frame) => ownedBy(owners, frame)) ?? '', throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))), outsideNx: !frames.some((frame) => ownedBy(nx, frame)) };
 };
+
 const recordEffect = (kind: string, resource: unknown) => {
     const { caller, outsideNx } = stackInfo();
     writeEvent({ kind, resource: describe(resource), caller, fromPlugin: caller !== '' || outsideNx });
 };
+
 const recordRead = (kind: string, resource: unknown) => {
     const { caller, throughNx } = stackInfo();
     writeEvent({ kind, resource: describe(resource), caller, fromPlugin: caller !== '' && !throughNx });
 };
-const recordLookup = (kind: string, resource: unknown) => writeEvent({ kind, resource: describe(resource), caller: '', fromPlugin: false });
+
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], recordEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], recordEffect);
 wrap(fs.promises, ['writeFile', 'appendFile'], recordEffect);
@@ -80,6 +85,7 @@ wrap(fs, ['readFile', 'readFileSync', 'readdir', 'readdirSync'], recordRead);
 wrap(fs.promises, ['readFile', 'readdir'], recordRead);
 wrap(fs, ['access', 'accessSync', 'existsSync', 'lstat', 'lstatSync', 'open', 'openSync', 'readlink', 'readlinkSync', 'realpath', 'realpathSync', 'stat', 'statSync'], recordLookup);
 wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], recordLookup);
+
 Object.defineProperty(process, 'env', {
     value: new Proxy(process.env, {
         get(target, name): unknown {
@@ -92,6 +98,7 @@ Object.defineProperty(process, 'env', {
         set: (target, name, value: unknown) => Reflect.set(target, name, value),
     }),
 });
+
 Object.assign(workerThreads, {
     Worker: class extends workerThreads.Worker {
         constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
@@ -101,11 +108,14 @@ Object.assign(workerThreads, {
     },
 });
 
-const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true };
+// --- [MODULE_HOOKS]
+
 const separated = `import { Separators } from '${import.meta.resolve('#/separators')}';
 export const { ${Object.keys(Separators.path).join(', ')} } = Separators.path;
 export default Separators.path;`;
+
 const pendingImports = new Map<string, { readonly specifier: string; readonly caller: string }>();
+
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
         const caller = context.parentURL ?? '';
@@ -122,6 +132,7 @@ registerHooks({
         return url === SEPARATED.url ? { ...SEPARATED, source: separated } : nextLoad(url, context);
     },
 });
+
 syncBuiltinESMExports();
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,6 +9,20 @@ utils:
               has: { stopBy: end, kind: command_name, regex: '^read$' }
               all:
                   - has: { stopBy: end, kind: word, regex: '^-[a-zA-Z]*[nN]' }
+    variable-test:
+        any:
+            - kind: test_command
+              not: { has: { nthChild: 2 } }
+              has:
+                  any:
+                      - kind: simple_expansion, expansion, string
+                      - kind: unary_expression
+                        all: [{ has: { field: operator, regex: '^-[nvz]$' } }, { has: { kind: 'simple_expansion, expansion, string, word' } }]
+            - kind: command
+              all:
+                  - has: { field: name, regex: '^test$' }
+                  - has: { nthChild: 2, regex: '^-[nz]$' }
+                  - not: { has: { nthChild: 4 } }
     wait:
         kind: command
         any:
@@ -33,20 +47,6 @@ utils:
                                 all:
                                     - has: { field: name, pattern: $DELAY }
                                     - has: { stopBy: end, matches: wait }
-    variable-test:
-        any:
-            - kind: test_command
-              not: { has: { nthChild: 2 } }
-              has:
-                  any:
-                      - kind: simple_expansion, expansion, string
-                      - kind: unary_expression
-                        all: [{ has: { field: operator, regex: '^-[nvz]$' } }, { has: { kind: 'simple_expansion, expansion, string, word' } }]
-            - kind: command
-              all:
-                  - has: { field: name, regex: '^test$' }
-                  - has: { nthChild: 2, regex: '^-[nz]$' }
-                  - not: { has: { nthChild: 4 } }
 rule:
     any:
         - kind: if_statement, for_statement, c_style_for_statement

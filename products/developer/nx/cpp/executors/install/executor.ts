@@ -7,7 +7,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Effect, FileSystem, Option, Predicate, Schema, String } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(
     Schema.Struct({ tree: Schema.String.annotate({ description: 'Folder of the presets file, relative to the workspace root' }), step: CMakeTree.PresetStep.annotate({ description: 'Configure preset (and optional cmake --build arguments) installed from' }) }).annotate({

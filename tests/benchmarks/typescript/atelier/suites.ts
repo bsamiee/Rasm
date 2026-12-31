@@ -13,6 +13,7 @@ const ViewReply = Schema.Struct({ object: Schema.Struct({ width: Schema.Int, hei
 const suites = {
     photoshop: Effect.fnUntraced(function* () {
         const { run, view } = yield* AtelierSession.make(UxpManifest.hosts.PS.product);
+
         const id = yield* Effect.acquireRelease(
             run(
                 `const { app, action, imaging, constants } = require("photoshop");
@@ -27,7 +28,9 @@ return doc.id;`,
             ),
             (opened) => run(`const { app } = require("photoshop");\nawait app.documents.find((item) => item.id === ${opened}).closeWithoutSaving();\nreturn true;`, Schema.Literal(true)).pipe(Effect.orDie),
         );
+
         const name = 'view 2048 x 1024 px document';
+
         const viewDocument = Effect.timed(view(`/document[@id=${id}]`)).pipe(
             Effect.flatMap(([wall, { content, structuredContent }]) => Effect.map(Schema.decodeUnknownEffect(ViewReply)(structuredContent), ({ object: { width, height } }) => ({ wall, images: content.filter(Schema.is(McpSchema.ImageContent)).length, ratio: width / height }))),
             Effect.filterOrFail(
@@ -36,6 +39,7 @@ return doc.id;`,
             ),
             Effect.map(({ wall }) => Duration.toMillis(wall) * 1e6),
         );
+
         yield* viewDocument;
         return [{ name, metrics: { wall_ns: { samples: yield* Effect.all(Array.makeBy(6, () => viewDocument)) } } }];
     }, Effect.scoped),

@@ -4,6 +4,8 @@ use core::hint::black_box;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SINGLE_FIELDS]
+
 #[derive(Debug)]
 struct FrameCount {
     frames: u32,
@@ -29,6 +31,8 @@ struct Secret {
 impl fmt::Debug for Secret {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result { out.write_str("[redacted]") }
 }
+
+// --- [MULTIPLE_FIELDS]
 
 #[derive(Clone)]
 struct Copied {

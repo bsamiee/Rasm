@@ -22,7 +22,6 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         ];
 
         private readonly ImmutableArray<IMethodSymbol> _conversions = GetMethods(host.Type(typeof(Convert)), nameof(Convert.ToString));
-
         private readonly ImmutableArray<IMethodSymbol> _formats = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.Format));
 
         private readonly ImmutableArray<ISymbol> _equalities = [
@@ -38,7 +37,6 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         ];
 
         internal ImmutableArray<ISymbol> Parses { get; } = [.. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.Parse), nameof(Enum.TryParse))];
-
         internal ImmutableArray<ISymbol> Listings { get; } = [.. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.GetValues))];
 
         // --- [MAPPINGS]

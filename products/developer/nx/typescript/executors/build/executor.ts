@@ -6,16 +6,15 @@ import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { Traversal } from '@rasm/nx/traversal';
 import { Array, Boolean, Cause, Clock, Deferred, Effect, FileSystem, Filter, Formatter, Option, Order, Record, Schema, Semaphore, Stream, Struct } from 'effect';
-
 import { openSolution } from '#/open-solution';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String }));
-const declarations = Filter.fromPredicate((file: string) => (file.endsWith('.ts') ? basename(file).includes('.d.') : /\.d\.[cm]ts$/v.test(file)));
 const ask = <A>(subject: string, request: () => Promise<A>) => Effect.tryPromise({ try: request, catch: (cause) => new Cause.UnknownError(cause, `the compiler refused ${subject}`) });
+const declarations = Filter.fromPredicate((file: string) => (file.endsWith('.ts') ? basename(file).includes('.d.') : /\.d\.[cm]ts$/v.test(file)));
+const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String }));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const buildExecutor = executor.batch(
     Schema.Struct({
@@ -30,6 +29,7 @@ const buildExecutor = executor.batch(
         const pending = new Map(running.map(({ id, succeeded }) => [id, succeeded]));
         const slots = Semaphore.makeUnsafe(parallel);
         const groups = Map.groupBy(running, ({ options }) => Formatter.formatJson(Struct.pick(options, ['compiler', 'solution'])));
+
         return Stream.fromIterable(groups.values()).pipe(
             Stream.flatMap(
                 (tasks) =>
@@ -44,6 +44,7 @@ const buildExecutor = executor.batch(
                         const requiredProjects = new Set(tasks.flatMap(({ project, upstream }) => [project.name, ...upstream]));
                         const typescriptProjects = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);
                         const roots = createProjectRootMappings(typescriptProjects);
+
                         const runtimes = parsedConfigs.map(({ path, files, options, references }) => ({
                             path,
                             reachable: new Set(Traversal.from([path], (from) => programAt[from]?.references ?? [])),
@@ -51,6 +52,7 @@ const buildExecutor = executor.batch(
                             byOwner: Map.groupBy(files, (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? ''),
                             compilerOptions: { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, disableSourceOfProjectReferenceRedirect: true, rootDir: root },
                         }));
+
                         const packages = Record.map(
                             Record.filter(typescriptProjects, (_, name) => requiredProjects.has(name)),
                             ({ data }, name) => ({
@@ -64,11 +66,14 @@ const buildExecutor = executor.batch(
                                 ),
                             }),
                         );
+
                         const configs = Record.values(packages).flatMap(({ home, outDir, programs }) =>
                             programs.flatMap(({ config, sources }) => (outDir === undefined || sources.length === 0 ? [] : [[config, Formatter.formatJson({ compilerOptions: { composite: true, rootDir: home, outDir: resolve(root, outDir) }, files: sources })] as const])),
                         );
+
                         const declaredConfigs = new Set(configs.map(([path]) => path));
                         const activeRuntimes = new Set(tasks.flatMap(({ project }) => (packages[project.name]?.programs ?? []).map(Struct.get('path'))));
+
                         const base = yield* Effect.acquireDisposable(
                             ask('the packages of the workspace', () => api.createSnapshot({ fileSystem: fileSystem.createFileSystemLayer(configs), createPrograms: runtimes.flatMap(({ path, compilerOptions }) => (activeRuntimes.has(path) ? [{ rootFiles: [], compilerOptions }] : [])) })),
                         );
@@ -107,6 +112,7 @@ const buildExecutor = executor.batch(
                             );
                             return { diagnostics: [...diagnostics.flat(), ...emits.flatMap(Struct.get('diagnostics'))], outputs: emits.flatMap(({ outputFiles }) => [...outputFiles]) };
                         }, Effect.scoped);
+
                         const compileProject = Effect.fnUntraced(function* ({ project, compiled, options: { outDir, emitDeclarationOnly } }: (typeof plans)[number]) {
                             const folder = resolve(root, outDir);
                             const results = yield* Effect.reduce(

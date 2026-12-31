@@ -35,25 +35,12 @@ internal sealed record SetupSide(bool OtherSide = false) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LightingSetups {
+    private static readonly HashMap<Guid, Seq<string>> s_terms = toHashMap(LightingSetup.Named.Map(static look => (IdOf(look), look.Synonyms)));
+
     private static PresetLibrary<LightingSetup> Saved { get; } =
         new("lighting-setups", LightingSetup.Json, PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
             Stock = LightingSetup.Named.Map(static look => new PresetEntry<LightingSetup>(IdOf(look), look.Title, look.Value)).Strict(),
         };
-
-    private static readonly HashMap<Guid, Seq<string>> s_terms = toHashMap(LightingSetup.Named.Map(static look => (IdOf(look), look.Synonyms)));
-
-    private static Guid IdOf(Preset<LightingSetup> look) => ContentKeys.Of("lighting-setup", hash => hash.Text(look.Key)).Id;
-
-    internal static IO<Seq<OfferedSetup>> Offered(RhinoDoc doc)
-        => Saved.Of(Some(doc)).Read.Map(static setups => setups.Choose(static setup => setup.Value.ToOption().Map(held => new OfferedSetup(Named(setup), held) {
-            Name = setup.Name, Own = setup.Location.IsSome, Terms = s_terms.Find(setup.Id).IfNone([]),
-        })).Strict());
-
-    internal static IO<(T Item, SetupSide Side)> Sided<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
-        => new Stages<SetupSide, (T Item, SetupSide Side)>(new(), side => Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named)
-            .Bind(item => IO.pure(Next.Done<SetupSide, (T Item, SetupSide Side)>((item, side)))) with { TransparentCommands = false }) {
-            Properties = static _ => [Property.Of(static (SetupSide side) => side.OtherSide) with { Name = SetupSide.Caption }],
-        }.Ask(doc);
 
     internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
         ("Picture", Standing(run, static (command, name, lighting) => new OutputExport.Reference(name, lighting).Run(command.Document))),
@@ -80,7 +67,12 @@ internal static class LightingSetups {
             return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
         })))) { Refusal = GradeCommands.Refused };
 
-    // --- [SETUPS]
+    // --- [STORAGE]
+
+    internal static IO<Seq<OfferedSetup>> Offered(RhinoDoc doc)
+        => Saved.Of(Some(doc)).Read.Map(static setups => setups.Choose(static setup => setup.Value.ToOption().Map(held => new OfferedSetup(Named(setup), held) {
+            Name = setup.Name, Own = setup.Location.IsSome, Terms = s_terms.Find(setup.Id).IfNone([]),
+        })).Strict());
 
     internal static IO<Unit> Added(RhinoDoc doc, string suggested, LightingSetup lighting)
         => from name in GradeCommands.Named(doc, Some(suggested), "Reference.Name")
@@ -93,7 +85,17 @@ internal static class LightingSetups {
         return save(said).Bind(_ => Notice.Tell(said));
     }
 
-    // --- [CHOICES]
+    private static string Named(PresetEntry<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
+    private static string Said(string message, string name) => Wording.Write(LocalText.Culture, message, ("name", name));
+    private static Guid IdOf(Preset<LightingSetup> look) => ContentKeys.Of("lighting-setup", hash => hash.Text(look.Key)).Id;
+
+    // --- [PROMPTS]
+
+    internal static IO<(T Item, SetupSide Side)> Sided<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
+        => new Stages<SetupSide, (T Item, SetupSide Side)>(new(), side => Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named)
+            .Bind(item => IO.pure(Next.Done<SetupSide, (T Item, SetupSide Side)>((item, side)))) with { TransparentCommands = false }) {
+            Properties = static _ => [Property.Of(static (SetupSide side) => side.OtherSide) with { Name = SetupSide.Caption }],
+        }.Ask(doc);
 
     private static IO<Unit> Standing(CommandRun run, Func<CommandRun, string, LightingSetup, IO<Unit>> act)
         => from setups in Offered(run.Document)
@@ -107,8 +109,6 @@ internal static class LightingSetups {
            from done in act(run, setup)
            select done;
 
-    private static string Named(PresetEntry<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
-
     private static IO<PresetLocation> Placed(RhinoDoc doc)
         => PlugInSettings.Locations.Read
         .Bind(locations => GradeCommands.Chosen(doc, "Command.Place", locations, static at => Wording.Place(at, LocalText.Culture)));
@@ -117,6 +117,4 @@ internal static class LightingSetups {
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) }).Ask(doc);
 
     private static IO<FilePath> Setup(RhinoDoc doc, FileChoice choice, string prompt) => GradeCommands.Filed(doc, choice, prompt, prompt, CodecKind.Json.Key);
-
-    private static string Said(string message, string name) => Wording.Write(LocalText.Culture, message, ("name", name));
 }

@@ -183,8 +183,6 @@ pub(super) struct Selection {
 impl Selection {
     pub(super) fn holds(&self, thread: i64) -> bool { self.stops().any(|stop| stop.holds(thread)) }
 
-    fn stops(&self) -> impl Iterator<Item = &Stop> { self.phase.stops().filter(|stop| stop.program == self.index) }
-
     pub(super) fn container(&self, session: &Core, reference: u64) -> Result<Container, DerangError> {
         session.read(|held| {
             held.revision(self.index, self.debuggee.revision)?;
@@ -201,6 +199,8 @@ impl Selection {
         };
         current().map(|()| id)
     }
+
+    fn stops(&self) -> impl Iterator<Item = &Stop> { self.phase.stops().filter(|stop| stop.program == self.index) }
 }
 
 #[derive(Debug, Clone, Copy)]

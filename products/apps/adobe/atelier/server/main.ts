@@ -20,7 +20,7 @@ import { makeLinkedPlugins } from '#/linked-plugins';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 
@@ -43,6 +43,7 @@ main()(
                 const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                 const plugins = yield* makeLinkedPlugins(links, identifier);
+
                 const pluginTools = Stream.unwrap(
                     Effect.map(Applications.bind, (bind) => {
                         const attach = Function.memoize((source: Upstream<UxpPeer>) => bind(source, plugins.owner(source.peer)));
@@ -52,7 +53,9 @@ main()(
                         }).pipe(Stream.map(Array.map(attach)));
                     }),
                 );
+
                 const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([pluginTools, ApplicationMcpServers.upstreams], { route })));
+
                 const automation = AutomationToolkit.layer({
                     identify,
                     descriptions: {
@@ -81,6 +84,7 @@ main()(
                             }),
                         ),
                 });
+
                 return Layer.merge(upstreams, Declarations.resources).pipe(Layer.provideMerge(automation));
             }),
         ).pipe(

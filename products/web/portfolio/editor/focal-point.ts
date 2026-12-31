@@ -10,9 +10,7 @@ import { Placement } from '#/model/placement';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
 const Message = UiSchema.TaggedEnum({ Dragged: { event: Move.Event }, Slid: { point: Point } });
-
 const Events = UiSchema.TaggedEnum({ Moved: Point.fields });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

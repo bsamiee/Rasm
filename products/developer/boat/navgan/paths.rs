@@ -34,8 +34,6 @@ impl Paths {
     }
 
     pub(crate) fn runs_file(&self) -> PathBuf { self.state.join("runs.jsonl") }
-
     pub(crate) fn ssh_key_file(&self) -> PathBuf { self.config.join("ssh/id_ed25519") }
-
     pub(crate) fn ssh_config_file(&self, sandbox_id: &str) -> PathBuf { self.state.join("ssh").join(sandbox_id).with_added_extension("conf") }
 }

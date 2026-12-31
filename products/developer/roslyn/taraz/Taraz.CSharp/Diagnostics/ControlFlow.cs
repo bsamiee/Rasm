@@ -6,9 +6,7 @@ namespace Taraz;
 
 internal static partial class Descriptors {
     private const string ControlFlowCategory = "ControlFlow";
-
     private const string SentinelTitle = "Sentinel stands for absence, state absence in the type";
-
     private const string SentinelMessage = "`{1}` stands for absence in `{0}`, state absence through {2}";
 
     public static readonly DiagnosticDescriptor CoveredCatchAll = Create(

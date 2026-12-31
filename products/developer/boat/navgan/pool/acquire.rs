@@ -32,6 +32,38 @@ pub(crate) enum Want<'member> {
     Named(&'member str),
 }
 
+#[derive(Debug)]
+pub(crate) struct Taken {
+    pub(crate) member: Member,
+    pub(crate) target: Target,
+    pub(crate) acquired: &'static str,
+    pub(crate) warm: bool,
+    pub(crate) waited: Duration,
+    renewal: JoinSet<()>,
+}
+
+impl Taken {
+    pub(crate) fn acquire(pool: &Pool<'_>, want: Want<'_>, lease: Option<&Lease>) -> Result<Self, PoolError> {
+        let request = Acquisition { pool, want, lease, workspace: pool.workspace.key(), began: Instant::now() };
+        wait::settle(Duration::ZERO, &mut |unreached| {
+            let (member, how) = request.ready()?;
+            let waited = request.began.elapsed().saturating_sub(unreached);
+            let connecting = Instant::now();
+            let id = member.id.as_deref().ok_or_else(|| PoolError::Ended(member.name.clone()))?;
+            match request.connection(&member, id) {
+                Ok((target, warm, renewal)) => {
+                    let created = member.start.as_ref().filter(|start| member.last_used_at.saturating_sub(start.at) <= millis(waited));
+                    let acquired = created.map_or((&how).into(), |_| "created");
+                    Ok(Break(Self { member, target, acquired, warm, waited, renewal }))
+                }
+                Err(error) => request.recover(&member, id, error).map(|()| Continue(unreached + connecting.elapsed())),
+            }
+        })
+    }
+
+    pub(crate) fn renewed(&mut self) { Handle::current().block_on(core::mem::take(&mut self.renewal).join_all()); }
+}
+
 #[derive(strum::IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
 enum How {
@@ -268,45 +300,7 @@ impl Acquisition<'_, '_> {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct Taken {
-    pub(crate) member: Member,
-    pub(crate) target: Target,
-    pub(crate) acquired: &'static str,
-    pub(crate) warm: bool,
-    pub(crate) waited: Duration,
-    renewal: JoinSet<()>,
-}
-
-impl Taken {
-    pub(crate) fn acquire(pool: &Pool<'_>, want: Want<'_>, lease: Option<&Lease>) -> Result<Self, PoolError> {
-        let request = Acquisition { pool, want, lease, workspace: pool.workspace.key(), began: Instant::now() };
-        wait::settle(Duration::ZERO, &mut |unreached| {
-            let (member, how) = request.ready()?;
-            let waited = request.began.elapsed().saturating_sub(unreached);
-            let connecting = Instant::now();
-            let id = member.id.as_deref().ok_or_else(|| PoolError::Ended(member.name.clone()))?;
-            match request.connection(&member, id) {
-                Ok((target, warm, renewal)) => {
-                    let created = member.start.as_ref().filter(|start| member.last_used_at.saturating_sub(start.at) <= millis(waited));
-                    let acquired = created.map_or((&how).into(), |_| "created");
-                    Ok(Break(Self { member, target, acquired, warm, waited, renewal }))
-                }
-                Err(error) => request.recover(&member, id, error).map(|()| Continue(unreached + connecting.elapsed())),
-            }
-        })
-    }
-
-    pub(crate) fn renewed(&mut self) { Handle::current().block_on(core::mem::take(&mut self.renewal).join_all()); }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn check_owner(member: &Member, workspace: &str) -> Result<(), PoolError> {
-    let pid = std::process::id();
-    let borrowed = || member.live_leases().any(|lease| lease.pid == pid && lease.workspace.as_deref() == Some(workspace));
-    member.affinity.as_deref().filter(|&owner| owner != workspace && !borrowed()).map_or(Ok(()), |owner| Err(PoolError::OtherWorkspace { name: member.name.clone(), owner: owner.to_owned() }))
-}
 
 pub(crate) fn check_idle(member: &Member, action: &'static str) -> Result<(), PoolError> {
     match member.holders() {
@@ -333,4 +327,10 @@ pub(crate) fn release_workspace(pool: &mut ProjectState, workspace: &str) -> Res
         .filter_map(|member| member.last_workspace.take())
         .count();
     Ok((released.is_some() || forgotten != 0, released))
+}
+
+fn check_owner(member: &Member, workspace: &str) -> Result<(), PoolError> {
+    let pid = std::process::id();
+    let borrowed = || member.live_leases().any(|lease| lease.pid == pid && lease.workspace.as_deref() == Some(workspace));
+    member.affinity.as_deref().filter(|&owner| owner != workspace && !borrowed()).map_or(Ok(()), |owner| Err(PoolError::OtherWorkspace { name: member.name.clone(), owner: owner.to_owned() }))
 }

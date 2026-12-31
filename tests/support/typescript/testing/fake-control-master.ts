@@ -3,12 +3,6 @@ import { Readable } from 'node:stream';
 import { SshReader, SshWriter } from '@peculiar/ssh';
 import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, UndefinedOr } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Fields = readonly (number | bigint | string | boolean | Uint8Array)[];
-type Send<Kinds> = (kind: keyof Kinds, ...fields: Fields) => void;
-type Handlers<Kinds> = Readonly<Partial<Record<keyof Kinds, (message: SshReader, send: Send<Kinds>) => void>>>;
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MUX = { hello: 0x00_00_00_01, version: 4, check: 0x10_00_00_04, alive: 0x80_00_00_05, proxy: 0x10_00_00_0f, proxied: 0x80_00_00_0f, pid: 4242 } as const;
@@ -22,9 +16,13 @@ const controls = new Map<number, (id: number) => Fields>([
     [MUX.proxy, (id) => [MUX.proxied, id]],
 ]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const byCode = <Kinds extends Readonly<Record<string, number>>>(kinds: Kinds, handlers: Handlers<Kinds>) => new Map<number | undefined, Handlers<Kinds>[keyof Kinds]>(Record.toEntries(kinds).map(([name, code]) => [code, handlers[name]] as const));
+type Fields = readonly (number | bigint | string | boolean | Uint8Array)[];
+type Send<Kinds> = (kind: keyof Kinds, ...fields: Fields) => void;
+type Handlers<Kinds> = Readonly<Partial<Record<keyof Kinds, (message: SshReader, send: Send<Kinds>) => void>>>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const frame = (head: readonly number[], fields: Fields) => {
     const writer = new SshWriter();
@@ -65,6 +63,10 @@ const onFrame = (source: Readable, handle: (body: Uint8Array) => void) => {
 };
 
 const splitBytes = (bytes: Uint8Array, size: number) => Array.makeBy(Math.ceil(bytes.length / size), (index) => bytes.subarray(index * size, (index + 1) * size));
+
+const byCode = <Kinds extends Readonly<Record<string, number>>>(kinds: Kinds, handlers: Handlers<Kinds>) => new Map<number | undefined, Handlers<Kinds>[keyof Kinds]>(Record.toEntries(kinds).map(([name, code]) => [code, handlers[name]] as const));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step = PACKET * PACKET, sftp, ...channel }: Handlers<typeof CHANNEL> & { readonly step?: number; readonly sftp?: Handlers<typeof SFTP> } = {}) {
     const sockets = new Set<Socket>();

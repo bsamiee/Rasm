@@ -36,6 +36,8 @@ const IDLE_RATIO: u32 = 300;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONFIGURATION]
+
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 #[command(after_help = format!("A request path names the program and its arguments, one percent-encoded segment each, and its query names each variable the server receives.\n\
@@ -66,9 +68,10 @@ pub(crate) struct Timeouts {
 
 impl Timeouts {
     pub(crate) fn linger(self, cost: Duration) -> Duration { self.idle.unwrap_or_else(|| cost.saturating_mul(IDLE_RATIO).clamp(IDLE_FLOOR, IDLE_CEILING)) }
-
     fn duration(text: &str) -> Result<Duration, jiff::Error> { SpanParser::new().parse_unsigned_duration(text) }
 }
+
+// --- [EXECUTION]
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Command {

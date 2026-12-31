@@ -15,7 +15,7 @@ const ProductEntry = Schema.Struct({
     outputPath: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip is written' }),
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const packExecutor = executor(
     Schema.Struct({

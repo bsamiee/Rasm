@@ -54,6 +54,41 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
     })
 }
 
+pub(super) fn configure(pool: &Pool<'_>, target: &Target, readback: Option<&str>, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Vec<u8>>, PoolError> {
+    const SSH_KEY_LIMIT: Duration = Duration::from_mins(3);
+    const CONNECT_RETRIES: usize = 5;
+    let Pool { paths, provider, .. } = pool;
+    let public_key = transport::ensure_key(paths)?;
+    let id = target.alias.as_str();
+    let sandbox = provider.sandbox(id);
+    let access = wait::policy(SSH_KEY_LIMIT).retry_if(|| requested(demand(), || sandbox.authorize_ssh_key(&public_key)), ProviderError::can_retry_access)??;
+    let read = core::fmt::from_fn(|out| readback.map_or(Ok(()), |path| write!(out, " && {{ cat -- {} 2>/dev/null || :; }}", shell_quote(path))));
+    let initialize = format!("mkdir -p {}{read}", crate::runner::REMOTE_STATE_DIR);
+    let prepare = || {
+        let output = transport::run_quiet(target, &initialize)?;
+        match output.status.code() {
+            Some(255) | None => Err(TransferError::Ssh { step: "initializing the runner directory".to_owned(), status: output.status, stderr: text(&output.stderr) }),
+            Some(_) => Ok(output),
+        }
+    };
+    let open = |credentials| {
+        _ = target.close_master();
+        transport::configure(paths, target, &credentials)?;
+        let interval = wait::poll_interval();
+        (|| requested(demand(), prepare))
+            .retry(ExponentialBuilder::new().with_min_delay(interval).with_max_delay(interval.saturating_mul(5)).with_max_times(CONNECT_RETRIES))
+            .notify(|_, _| output::note(format_args!("SSH to {id} is not ready yet; retrying")))
+            .call()
+            .map_err(|source| PoolError::SshUnreachable { id: id.to_owned(), source, condition: provider.require(id).map(|current| current.condition().to_string()).map_err(Box::new) })?
+            .map_err(PoolError::from)
+    };
+    match access.map_or(Ok(None), open)? {
+        Some(output) if output.status.success() => Ok(Some(output.stdout)),
+        Some(output) => Err(PoolError::Ssh { id: id.to_owned(), message: text(&output.stderr) }),
+        None => Ok(None),
+    }
+}
+
 fn open_connection(pool: &Pool<'_>, reservation: &Member, sandbox: &Sandbox, start: &Start, restore: Option<BaseRecord>) -> Result<Option<Provisioned>, PoolError> {
     let connecting = Instant::now();
     sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", reservation.name, sandbox.condition())));
@@ -160,39 +195,4 @@ fn thread_speed(target: &Target) -> Option<u32> {
         .inspect_err(|error| output::note(format_args!("cannot measure thread speed: {error}")))
         .ok()
         .and_then(|output| u32::from_ascii_bytes(output.stdout.trim_ascii()).inspect_err(|error| output::note(format_args!("cannot read thread speed: {error}"))).ok())
-}
-
-pub(super) fn configure(pool: &Pool<'_>, target: &Target, readback: Option<&str>, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Vec<u8>>, PoolError> {
-    const SSH_KEY_LIMIT: Duration = Duration::from_mins(3);
-    const CONNECT_RETRIES: usize = 5;
-    let Pool { paths, provider, .. } = pool;
-    let public_key = transport::ensure_key(paths)?;
-    let id = target.alias.as_str();
-    let sandbox = provider.sandbox(id);
-    let access = wait::policy(SSH_KEY_LIMIT).retry_if(|| requested(demand(), || sandbox.authorize_ssh_key(&public_key)), ProviderError::can_retry_access)??;
-    let read = core::fmt::from_fn(|out| readback.map_or(Ok(()), |path| write!(out, " && {{ cat -- {} 2>/dev/null || :; }}", shell_quote(path))));
-    let initialize = format!("mkdir -p {}{read}", crate::runner::REMOTE_STATE_DIR);
-    let prepare = || {
-        let output = transport::run_quiet(target, &initialize)?;
-        match output.status.code() {
-            Some(255) | None => Err(TransferError::Ssh { step: "initializing the runner directory".to_owned(), status: output.status, stderr: text(&output.stderr) }),
-            Some(_) => Ok(output),
-        }
-    };
-    let open = |credentials| {
-        _ = target.close_master();
-        transport::configure(paths, target, &credentials)?;
-        let interval = wait::poll_interval();
-        (|| requested(demand(), prepare))
-            .retry(ExponentialBuilder::new().with_min_delay(interval).with_max_delay(interval.saturating_mul(5)).with_max_times(CONNECT_RETRIES))
-            .notify(|_, _| output::note(format_args!("SSH to {id} is not ready yet; retrying")))
-            .call()
-            .map_err(|source| PoolError::SshUnreachable { id: id.to_owned(), source, condition: provider.require(id).map(|current| current.condition().to_string()).map_err(Box::new) })?
-            .map_err(PoolError::from)
-    };
-    match access.map_or(Ok(None), open)? {
-        Some(output) if output.status.success() => Ok(Some(output.stdout)),
-        Some(output) => Err(PoolError::Ssh { id: id.to_owned(), message: text(&output.stderr) }),
-        None => Ok(None),
-    }
 }

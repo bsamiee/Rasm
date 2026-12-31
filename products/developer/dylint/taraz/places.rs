@@ -76,6 +76,7 @@ impl<'tcx> Delegate<'tcx> for TemporaryDrops<'_, 'tcx> {
     fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
     fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: HirId, _: ty::BorrowKind) { self.borrowed(place_with_id); }
     fn mutate(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
     fn bind(&mut self, binding_place: &PlaceWithHirId<'tcx>, _: HirId) {
         self.found = self.found
             || binding_place.place.ty().needs_drop(self.cx.tcx, self.cx.typing_env())
@@ -85,6 +86,7 @@ impl<'tcx> Delegate<'tcx> for TemporaryDrops<'_, 'tcx> {
                     _ => None,
                 }) == Some(true);
     }
+
     fn fake_read(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) { self.borrowed(place_with_id); }
 }
 
@@ -133,6 +135,12 @@ pub(crate) fn accessed_field(typeck: &TypeckResults<'_>, access: &Expr<'_>) -> O
     }
 }
 
+pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+    let mut drops = TemporaryDrops { cx, found: false };
+    ExprUseVisitor::for_clippy(cx, expr.hir_id.owner.def_id, &mut drops).walk_expr(expr).into_ok();
+    drops.found
+}
+
 pub(crate) fn place(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<Place> {
     match expr.kind {
         ExprKind::Field(..) => accessed_field(cx.typeck_results(), expr)?.as_local().map(Place::Field),
@@ -174,12 +182,4 @@ pub(crate) fn pattern_variant(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, pat: 
         Res::Def(DefKind::Variant, variant) => Some(variant),
         _ => selected.ctor_parent(&tcx),
     }
-}
-
-// --- [TEMPORARIES]
-
-pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
-    let mut drops = TemporaryDrops { cx, found: false };
-    ExprUseVisitor::for_clippy(cx, expr.hir_id.owner.def_id, &mut drops).walk_expr(expr).into_ok();
-    drops.found
 }

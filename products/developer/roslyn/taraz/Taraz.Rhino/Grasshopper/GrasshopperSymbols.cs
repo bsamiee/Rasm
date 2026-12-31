@@ -15,21 +15,17 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         ("Twig", ["GetItemArray", "GetNullArray", "GetMetaArray", "GetITwig", "GetIndices", "GetIPears", "GetPears"], []),
         ("Tree", ["GetITree", "GetSingularTreeValue"], []),
     ];
+
     private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
     private readonly INamedTypeSymbol? _storable = host.Type("T:GrasshopperIO.IStorable");
 
     internal INamedTypeSymbol? Component { get; } = host.Type("T:Grasshopper2.Components.Component");
-
     internal INamedTypeSymbol? DataAccess { get; } = host.Type("T:Grasshopper2.Components.IDataAccess");
-
     internal INamedTypeSymbol? DocumentObject { get; } = host.Type("T:Grasshopper2.Doc.IDocumentObject");
-
     internal INamedTypeSymbol? Reader { get; } = host.Type("T:GrasshopperIO.IReader");
 
     internal ImmutableArray<ISymbol> Stores { get; } = host.Members("M:Grasshopper2.Doc.DocumentObject.Store(GrasshopperIO.IWriter)");
-
     internal ImmutableArray<ISymbol> TypeRegistrations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
-
     internal ImmutableArray<ISymbol> GenericConstructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
 
     internal bool IsOpenType(IOperation value)
@@ -56,21 +52,15 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         "M:Grasshopper2.Components.Component.PostProcessTree(Grasshopper2.Data.ITree,System.Int32,Grasshopper2.Doc.Solution)");
 
     internal ImmutableArray<ISymbol> Threading { get; } = host.Members("P:Grasshopper2.Components.Component.Threading");
-
     internal IFieldSymbol? InterfaceThread { get; } = host.Members("F:Grasshopper2.Components.ThreadingState.UiSingleThreaded").OfType<IFieldSymbol>().FirstOrDefault();
-
     internal ImmutableArray<ISymbol> AnimationProgress { get; } = host.Members("E:Grasshopper2.Animation.AnimationServer.Progress");
-
     internal ImmutableArray<ISymbol> Waits { get; } = host.Members("O:Grasshopper2.Doc.SolutionServer.StartWait");
-
     internal ImmutableArray<ISymbol> Starts { get; } = host.Members("O:Grasshopper2.Doc.SolutionServer.Start");
-
     internal ImmutableArray<ISymbol> Tokens { get; } = host.Members("P:Grasshopper2.Doc.Solution.Token");
 
     // --- [DECLARATIONS]
 
     internal INamedTypeSymbol? Merit { get; } = host.Type("T:Grasshopper2.Types.Conversion.MeritAttribute");
-
     internal IFieldSymbol? Zilch { get; } = host.Members("F:Grasshopper2.Types.Conversion.Merit.Zilch").OfType<IFieldSymbol>().FirstOrDefault();
 
     internal ImmutableArray<ISymbol> Registrations { get; } = host.Members(
@@ -101,15 +91,15 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> RegularAdders { get; } = host.Members("P:Grasshopper2.Components.ModularInputAdder.RegularAdder", "P:Grasshopper2.Components.ModularOutputAdder.RegularAdder");
 
+    internal ImmutableArray<ISymbol> AccessVariability { get; } = host.Members(
+        "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
+
     internal ImmutableArray<(IFieldSymbol Access, ImmutableArray<IMethodSymbol> Reads, ImmutableArray<IMethodSymbol> Writes)> Accesses
         => field.IsDefault ? field = [
             .. from row in s_accesses
                from access in host.Members($"F:Grasshopper2.Parameters.Access.{row.Level}").OfType<IFieldSymbol>()
                select (access, GetMethods(DataAccess, [$"Get{row.Level}", .. row.Reads]), GetMethods(DataAccess, [$"Set{row.Level}", .. row.Writes])),
         ] : field;
-
-    internal ImmutableArray<ISymbol> AccessVariability { get; } = host.Members(
-        "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
 
     internal ImmutableDictionary<object, ImmutableArray<IFieldSymbol>> Variations
         => field ??= (from variant in host.Type("T:Grasshopper2.Parameters.AccessVariability")?.GetMembers().OfType<IFieldSymbol>() ?? []
@@ -118,12 +108,6 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
                       select (Value: variant.ConstantValue, Accesses: Accesses.Select(static row => row.Access)
                           .Where(access => levels.Contains($"{access.Name}s", StringComparer.Ordinal)).ToImmutableArray()))
             .ToImmutableDictionary(static row => row.Value, static row => row.Accesses);
-
-    internal ImmutableArray<ISymbol> TreeProperties(params ImmutableArray<string> names)
-        => [.. from owner in host.Members("T:Grasshopper2.Data.ITree", "T:Grasshopper2.Data.Tree", "T:Grasshopper2.Data.Tree`1").OfType<INamedTypeSymbol>()
-                from name in names
-                from property in owner.GetMembers(name).OfType<IPropertySymbol>()
-                select property];
 
     internal ImmutableArray<ISymbol> TreeEdits {
         get {
@@ -139,4 +123,10 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
             ];
         }
     }
+
+    internal ImmutableArray<ISymbol> TreeProperties(params ImmutableArray<string> names)
+        => [.. from owner in host.Members("T:Grasshopper2.Data.ITree", "T:Grasshopper2.Data.Tree", "T:Grasshopper2.Data.Tree`1").OfType<INamedTypeSymbol>()
+                from name in names
+                from property in owner.GetMembers(name).OfType<IPropertySymbol>()
+                select property];
 }

@@ -19,35 +19,30 @@ const SETTINGS = {
     ty: { 'ty.toml': ['rules'], [UvWorkspace.manifest]: ['tool', 'ty', 'rules'] },
     vulture: { [UvWorkspace.manifest]: ['tool', 'vulture'] },
 } as const satisfies Record<string, Record.ReadonlyRecord<string, readonly string[]>>;
+
 const CONFIGS: ReadonlySet<string> = new Set(Record.values(SETTINGS).flatMap(Struct.keys));
+
 const STUB_FILES = '*.pyi';
 const PYTHON: readonly string[] = ['*.py', STUB_FILES];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
+
 const IMPORTABLE = /^[\p{ID_Start}_]\p{ID_Continue}*(?:-stubs)?$/v;
+const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
+
 const MAX_AUTO_WORKERS = 8;
 const MEMBER_RULE = 'missing-direct-dependency';
 const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const RESOLUTION = ['UV_CONFIG_FILE', 'UV_DEFAULT_INDEX', 'UV_EXCLUDE_NEWER', 'UV_INDEX', 'UV_NO_CONFIG', 'UV_PRERELEASE', 'UV_PREVIEW_FEATURES', 'UV_RESOLUTION'];
 const SHARED = 'any';
-const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PYPROJECT]
-
 const strings = Schema.Array(Schema.String);
-const Patterns = Schema.Struct({ python_files: Schema.Union([Schema.String, strings]).pipe(Schema.optionalKey), timeout: Schema.optionalKey(Schema.Unknown) });
-const PytestSettings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
 const MypySettings = Schema.Struct({ platform: Schema.optionalKey(Schema.String), disable_error_code: Schema.Union([strings, Schema.String]).pipe(Schema.optionalKey), num_workers: Schema.optionalKey(MypyWorkers) });
+const Patterns = Schema.Struct({ python_files: Schema.Union([Schema.String, strings]).pipe(Schema.optionalKey), timeout: Schema.optionalKey(Schema.Unknown) });
+const PytestSettings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const TyRules = Schema.Struct({ all: Schema.optionalKey(Schema.String), [MEMBER_RULE]: Schema.optionalKey(Schema.String) });
-
-const decodePytest = Schema.decodeUnknownOption(PytestSettings);
-const decodeMypy = Schema.decodeUnknownOption(MypySettings);
-const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
-const decodeTyRules = Schema.decodeUnknownOption(TyRules);
-
-// --- [OPTIONS]
 
 const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
@@ -57,12 +52,19 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flag = (name: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [name, value]);
+const decodeMypy = Schema.decodeUnknownOption(MypySettings);
+const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
+const decodePytest = Schema.decodeUnknownOption(PytestSettings);
+const decodeTyRules = Schema.decodeUnknownOption(TyRules);
+
 const exclude = (folder: string) => `!${NxWorkspace.fileset(folder, '**', '*')}`;
+const flag = (name: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [name, value]);
+
 const outermostRoots = (roots: readonly string[]) => {
     const distinct = new Set(roots);
     return [...distinct].filter((root) => distinct.isDisjointFrom(new Set(NxWorkspace.ancestors(root))));
 };
+
 const resolveEditables = (workspaceRoot: string, dir: string) => {
     const folder = join(workspaceRoot, dir);
     const stat = lstatSync(folder, { throwIfNoEntry: false });
@@ -78,7 +80,7 @@ const resolveEditables = (workspaceRoot: string, dir: string) => {
     };
 };
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

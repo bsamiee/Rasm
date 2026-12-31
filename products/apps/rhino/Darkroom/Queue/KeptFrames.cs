@@ -38,7 +38,6 @@ internal sealed partial class KeptSize {
 
 internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written) {
     public bool Equals([NotNullWhen(true)] KeptGeneration? other) => other is not null && (Entry, Moment, Generation) == (other.Entry, other.Moment, other.Generation);
-
     public override int GetHashCode() => HashCode.Combine(Entry, Moment, Generation);
 }
 
@@ -50,15 +49,13 @@ internal static class KeptFrames {
     private static readonly FileExtension s_chosen = FileExtension.Create(".chosen");
     private static readonly NamePart s_kept = NamePart.Create("Kept");
     private static readonly StoreCodec<ViewFrames> s_choices = RhinoJson.Info<ViewFrames>();
-    private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
 
+    private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
     private static readonly Atom<Option<KeptGeneration>> s_published = Atom(Option<KeptGeneration>.None);
 
     internal static HostEvent<KeptGeneration> Changed { get; } = HostEvent.Of(s_published).Choose(identity);
 
     // --- [STORAGE]
-
-    internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
     public static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location(s_kept));
 
@@ -67,11 +64,6 @@ internal static class KeptFrames {
             { Exists: true } held => held.EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length),
             _ => 0L,
         });
-
-    public static IO<Unit> Clear(HashSet<Guid> except)
-        => Scanned(static folder => Directories(folder.To()).Choose(static path =>
-                Guid.TryParseExact(Path.GetFileName(path), "N", out Guid entry) ? Some(entry) : None).Strict())
-            .Bind(entries => Drop(entries.Filter(entry => !except.Contains(entry))));
 
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
@@ -142,9 +134,16 @@ internal static class KeptFrames {
            from notified in s_published.SwapIO(_ => Some(reference))
            select reference;
 
+    public static IO<Unit> Clear(HashSet<Guid> except)
+        => Scanned(static folder => Directories(folder.To()).Choose(static path =>
+                Guid.TryParseExact(Path.GetFileName(path), "N", out Guid entry) ? Some(entry) : None).Strict())
+            .Bind(entries => Drop(entries.Filter(entry => !except.Contains(entry))));
+
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
         IO.lift(NamePart.From(entry.ToString("N"))).Bind(scope => FilePublication.Serialized(new FolderAddress(folder), scope,
             IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit)))));
+
+    private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
 
     // --- [CHOICES]
 
@@ -181,12 +180,9 @@ internal static class KeptFrames {
            from place in folder.Subfolder([scope])
            select place[name, s_chosen];
 
-    private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
-
     // --- [GENERATIONS]
 
     private static string EntryFolder(FolderPath folder, Guid entry) => Path.Join(folder.To(), entry.ToString("N"));
-
     private static string MomentsFolder(FolderPath folder, Guid entry) => Path.Join(EntryFolder(folder, entry), nameof(SequenceNumber));
 
     private static string MomentFolder(FolderPath folder, Guid entry, int moment)
@@ -231,6 +227,8 @@ internal static class KeptFrames {
         => Folder.Bind(folder => IO.liftAsync(env => Task.Run(() => scan(folder), env.Token)));
 
     // --- [READS]
+
+    internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
     internal static IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> Pair(Guid entry, int moment, Option<KeptGeneration> pin = default)
         => Scanned(folder => {

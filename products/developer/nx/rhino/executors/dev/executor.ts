@@ -2,7 +2,7 @@ import { executor } from '@rasm/nx/executor';
 import { Array, Config, Console, Option, Schema, String } from 'effect';
 import { findPlugInFolder } from '#/find-plug-in-folder';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const devExecutor = executor(Schema.Struct({ source: findPlugInFolder.option }).annotate({ description: 'Prepares the published Rhino plug-in directory for RHINO_PACKAGE_DIRS development loading' }), function* ({ source }, context) {
     const publishRoot = yield* findPlugInFolder(context, source);

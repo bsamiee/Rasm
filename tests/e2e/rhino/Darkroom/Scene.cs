@@ -37,6 +37,7 @@ public static partial class Scene {
     private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
     private const string CyclesDevice = "ccl.Device, csycles";
     private const string NativeRhino = "librasm-rhino.dylib";
+
     private static readonly Guid s_imageFormationId = new(0x72433230u, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2);
     private static readonly Guid s_stripesId = new(0x45ae93a8u, 0x0400, 0x486a, 0xaf, 0x24, 0xb7, 0x0e, 0x9f, 0x05, 0x59, 0x8d);
 
@@ -374,6 +375,46 @@ public static partial class Scene {
 
     // --- [CYCLES]
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void PrepareMetalWhenReady(Action render, Action<string> failed) {
+        object core = Core(owner: null);
+        object settings = AllSettings(core);
+        MethodInfo deviceReady = core.GetType().GetMethod("IsDeviceReady") ?? throw new MissingMethodException(CyclesCore, "IsDeviceReady");
+        SetSkipPreview(settings, value: true);
+        int pending = 1;
+        AddInitialisationCompleted(core, Changed);
+        AddDeviceKernelReady(core, Changed);
+        RhinoApp.Idle += Ready;
+
+        void Changed(object? _, EventArgs __) => Volatile.Write(ref pending, 1);
+
+        void Ready(object? _, EventArgs __) {
+            try {
+                if (InitialisationFailed(core) || CompileProcessError(core))
+                    throw new InvalidOperationException(GetFormattedCompileLog(core));
+                if (Interlocked.Exchange(ref pending, 0) is 0 || !Initialised(core))
+                    return;
+                object metal = ((IEnumerable<object>)Devices(owner: null)).FirstOrDefault(IsMetal)
+                    ?? throw new InvalidOperationException("RhinoCycles did not enumerate a Metal render device.");
+                if (deviceReady.Invoke(core, BindingFlags.DoNotWrapExceptions, binder: null, [metal], CultureInfo.InvariantCulture) is not (true, { } actual))
+                    return;
+                Finish();
+                SetSelectedDevice(settings, DeviceString(actual));
+                ProfileLine(CyclesDevicePrefix + NiceName(actual));
+                render();
+            } catch (Exception error) when (HostFailure(error)) {
+                Finish();
+                failed(error.ToString());
+            }
+        }
+
+        void Finish() {
+            RhinoApp.Idle -= Ready;
+            RemoveInitialisationCompleted(core, Changed);
+            RemoveDeviceKernelReady(core, Changed);
+        }
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_It")]
     [return: UnsafeAccessorType(CyclesCore)]
     private static extern object Core([UnsafeAccessorType(CyclesCore)] object? owner);
@@ -425,53 +466,7 @@ public static partial class Scene {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_NiceName")]
     private static extern string NiceName([UnsafeAccessorType(CyclesDevice)] object device);
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void PrepareMetalWhenReady(Action render, Action<string> failed) {
-        object core = Core(owner: null);
-        object settings = AllSettings(core);
-        MethodInfo deviceReady = core.GetType().GetMethod("IsDeviceReady") ?? throw new MissingMethodException(CyclesCore, "IsDeviceReady");
-        SetSkipPreview(settings, value: true);
-        int pending = 1;
-        AddInitialisationCompleted(core, Changed);
-        AddDeviceKernelReady(core, Changed);
-        RhinoApp.Idle += Ready;
-
-        void Changed(object? _, EventArgs __) => Volatile.Write(ref pending, 1);
-
-        void Ready(object? _, EventArgs __) {
-            try {
-                if (InitialisationFailed(core) || CompileProcessError(core))
-                    throw new InvalidOperationException(GetFormattedCompileLog(core));
-                if (Interlocked.Exchange(ref pending, 0) is 0 || !Initialised(core))
-                    return;
-                object metal = ((IEnumerable<object>)Devices(owner: null)).FirstOrDefault(IsMetal)
-                    ?? throw new InvalidOperationException("RhinoCycles did not enumerate a Metal render device.");
-                if (deviceReady.Invoke(core, BindingFlags.DoNotWrapExceptions, binder: null, [metal], CultureInfo.InvariantCulture) is not (true, { } actual))
-                    return;
-                Finish();
-                SetSelectedDevice(settings, DeviceString(actual));
-                ProfileLine(CyclesDevicePrefix + NiceName(actual));
-                render();
-            } catch (Exception error) when (HostFailure(error)) {
-                Finish();
-                failed(error.ToString());
-            }
-        }
-
-        void Finish() {
-            RhinoApp.Idle -= Ready;
-            RemoveInitialisationCompleted(core, Changed);
-            RemoveDeviceKernelReady(core, Changed);
-        }
-    }
-
     // --- [RECEIPTS]
-
-    private static void Publish(string path, string text) {
-        string temporary = path + ".tmp";
-        File.WriteAllText(temporary, text);
-        File.Move(temporary, path, overwrite: true);
-    }
 
     internal static (string Device, string Output) ReadDeviceReceipt(string output)
         => output.Split(CyclesDevicePrefix, StringSplitOptions.None) switch {
@@ -480,6 +475,12 @@ public static partial class Scene {
             [_, _] => throw new InvalidDataException("Missing device name in the Cycles device marker."),
             _ => throw new InvalidDataException("Expected one Cycles device marker."),
         };
+
+    private static void Publish(string path, string text) {
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path, overwrite: true);
+    }
 
     private static void ProfileLine(string message) {
         _ = PutLine(message);

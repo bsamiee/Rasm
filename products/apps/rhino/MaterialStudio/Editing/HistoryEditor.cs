@@ -19,6 +19,14 @@ namespace MaterialStudio.Editing;
 
 internal static class HistoryEditor {
     private sealed record AgedEvent(Key Control, string Name, Driven<double> Amount) {
+        internal static Lens<AgedEvent, Cue> Timed { get; } = Lens<AgedEvent, Cue>.New(
+            static aged => aged.Course.Map(static course => AxisRange.Validated((float)course.From, (float)course.To).Match<Cue>(
+                Succ: static span => new Cue.Clip(span), Fail: _ => new Cue.Point((float)course.From))).IfNone(static () => new Cue.Point(0f)),
+            static cue => aged => cue switch {
+                Cue.Clip { Span: var span } => aged.Placed(span.From, span.To),
+                Cue.Point { At: var at } => aged.Placed(at, at),
+            });
+
         private Option<(Following<double> Held, double From, double To)> Course
             => from held in Amount.Following
                let knots = held.Response.Knots
@@ -40,19 +48,18 @@ internal static class HistoryEditor {
                     }),
                 })),
             }).IfNone(this);
-
-        internal static Lens<AgedEvent, Cue> Timed { get; } = Lens<AgedEvent, Cue>.New(
-            static aged => aged.Course.Map(static course => AxisRange.Validated((float)course.From, (float)course.To).Match<Cue>(
-                Succ: static span => new Cue.Clip(span), Fail: _ => new Cue.Point((float)course.From))).IfNone(static () => new Cue.Point(0f)),
-            static cue => aged => cue switch {
-                Cue.Clip { Span: var span } => aged.Placed(span.From, span.To),
-                Cue.Point { At: var at } => aged.Placed(at, at),
-            });
     }
 
     private sealed record AgedHistory(double Years, double Most, Seq<AgedEvent> Events);
 
-    // --- [TIMELINE]
+    internal static Group<StudioState> Age { get; } = new Group<AgedHistory>((Row.Of<AgedHistory, AgedHistory>(
+        nameof(AgedHistory.Years), static history => Some(history), static (_, next) => next) with {
+        Help = "Drag the year to see the wall at that age. Drag an event to move it, or its ends to make it start later or finish sooner.",
+    }).Drawn(Drawn)) { Name = nameof(Age) }
+        .Under(new StateScope<MaterialDesign, AgedHistory>(Read) { Write = Some(Written) })
+        .Under(StudioState.Designed) with {
+        Shown = static state => state.Age.IsSome,
+    };
 
     private static View Drawn(Bound<AgedHistory> history) {
         AxisRange years = AxisRange.Validated(0f, (float)history.Value.Map(static held => held.Most).IfNone(1d)).IfFail(AxisRange.Unit);
@@ -68,17 +75,6 @@ internal static class HistoryEditor {
             SnapToCues = true,
         };
     }
-
-    // --- [DESIGNS]
-
-    internal static Group<StudioState> Age { get; } = new Group<AgedHistory>((Row.Of<AgedHistory, AgedHistory>(
-        nameof(AgedHistory.Years), static history => Some(history), static (_, next) => next) with {
-        Help = "Drag the year to see the wall at that age. Drag an event to move it, or its ends to make it start later or finish sooner.",
-    }).Drawn(Drawn)) { Name = nameof(Age) }
-        .Under(new StateScope<MaterialDesign, AgedHistory>(Read) { Write = Some(Written) })
-        .Under(StudioState.Designed) with {
-        Shown = static state => state.Age.IsSome,
-    };
 
     private static Option<AgedHistory> Read(MaterialDesign design)
         => from value in RepairPlan.Clock(design)

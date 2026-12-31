@@ -24,7 +24,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="SDK Files">
+    <ItemGroup>
         <None Include="Sdk/**" Pack="true" PackagePath="Sdk/%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>
 

@@ -8,8 +8,8 @@ import { recordTasks } from '#/record-tasks';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const UPGRADE_INPUTS = ['flake.nix', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const FOLLOW_LOCK = fileURLToPath(import.meta.resolve('#/follow-lock'));
+const UPGRADE_INPUTS = ['flake.nix', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ const sweepBuildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
     );
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

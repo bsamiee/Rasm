@@ -3,9 +3,24 @@ import { expect, type Page, test } from '@playwright/test';
 import { Array } from 'effect';
 import stylelint from 'stylelint';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONFIG = fileURLToPath(new URL('../../../.config/stylelint.config.ts', import.meta.url));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const computedStyles = (page: Page, css: string) =>
+    page.evaluate((text) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(text);
+        document.adoptedStyleSheets = [sheet];
+        return [...document.querySelectorAll('div')].map((element) => {
+            const style = getComputedStyle(element);
+            return [...style].map((name) => `${name}: ${style.getPropertyValue(name)}`).join('; ');
+        });
+    }, css);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const DECLARATIONS = [
     'overflow: clip',
@@ -35,17 +50,6 @@ const DECLARATIONS = [
     '&:not(p) { opacity: 1; overflow: auto; }',
     '@media (width > 1px) { opacity: 0.25; margin: 5px; }',
 ];
-
-const computedStyles = (page: Page, css: string) =>
-    page.evaluate((text) => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(text);
-        document.adoptedStyleSheets = [sheet];
-        return [...document.querySelectorAll('div')].map((element) => {
-            const style = getComputedStyle(element);
-            return [...style].map((name) => `${name}: ${style.getPropertyValue(name)}`).join('; ');
-        });
-    }, css);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

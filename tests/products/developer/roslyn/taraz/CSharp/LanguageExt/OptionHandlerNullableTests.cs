@@ -51,6 +51,24 @@ public sealed class OptionHandlerNullableTests : CSharpRuleTest<OptionHandlerRul
         """);
 
     [Fact]
+    public Task AnExtensionOutOfScopeIsCalledThroughItsQualifiedType()
+        => VerifyCodeFixAsync(
+            """
+        using LanguageExt;
+
+        internal static class Names {
+            internal static string? Read(Option<string> name) => {|TNET0806:name.IsNone ? null : (string)name|};
+        }
+        """,
+            """
+        using LanguageExt;
+
+        internal static class Names {
+            internal static string? Read(Option<string> name) => LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions.ValueUnsafe(name);
+        }
+        """);
+
+    [Fact]
     public Task KeepsTransformationsAndOptionsThatCanChangeBetweenReads()
         => VerifyAnalyzerAsync(
             """
@@ -96,24 +114,6 @@ public sealed class OptionHandlerNullableTests : CSharpRuleTest<OptionHandlerRul
             private int reads;
 
             internal override Option<string> Value => ++reads == 1 ? "present" : Option<string>.None;
-        }
-        """);
-
-    [Fact]
-    public Task AnExtensionOutOfScopeIsCalledThroughItsQualifiedType()
-        => VerifyCodeFixAsync(
-            """
-        using LanguageExt;
-
-        internal static class Names {
-            internal static string? Read(Option<string> name) => {|TNET0806:name.IsNone ? null : (string)name|};
-        }
-        """,
-            """
-        using LanguageExt;
-
-        internal static class Names {
-            internal static string? Read(Option<string> name) => LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions.ValueUnsafe(name);
         }
         """);
 }

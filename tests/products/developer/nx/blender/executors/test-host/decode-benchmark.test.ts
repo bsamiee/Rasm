@@ -6,8 +6,8 @@ import { Effect, FileSystem, Formatter, Path, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f' };
 const RENDER = { render_ns: 1_250_000_000, render_sample_ns: 20_000_000, render_peak_bytes: 268_959_744 };
+const VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f' };
 
 const decoded = Effect.fnUntraced(function* ({ verdict = VERDICT, render = {} }: { readonly verdict?: object; readonly render?: object }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

@@ -257,12 +257,6 @@ def _sources(package: str, /) -> Outcome[dict[str, ContentHash]]:
         return keyed((str(path.relative_to(root)), file_hash(path)) for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts)
 
 
-@cache
-def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
-    distribution = metadata.distribution(name)
-    return distribution.version, tuple(map(Requirement, distribution.requires or ()))
-
-
 def _versions(package: str, /) -> frozendict[str, str]:
     """Installed version of every distribution a package depends on, the extras asked for included."""
     start: tuple[str, frozenset[str]] = canonicalize_name(package), frozenset()
@@ -277,3 +271,9 @@ def _versions(package: str, /) -> frozendict[str, str]:
         )
 
     return frozendict({name: _installed(name)[0] for name, _ in reachable((start,), required)})
+
+
+@cache
+def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
+    distribution = metadata.distribution(name)
+    return distribution.version, tuple(map(Requirement, distribution.requires or ()))

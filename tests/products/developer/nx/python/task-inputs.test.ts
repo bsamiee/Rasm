@@ -9,9 +9,9 @@ import { test } from '#/uv-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const APPLICATION = { path: 'proj/application', table: { project: { dependencies: ['library'] }, tool: { uv: { sources: { library: { workspace: true } } } } } };
 const ONE = 'def one() -> int:\n    return 1\n';
 const TESTED = { 'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n' };
-const APPLICATION = { path: 'proj/application', table: { project: { dependencies: ['library'] }, tool: { uv: { sources: { library: { workspace: true } } } } } };
 
 const it = test.extend('repository', { scope: 'file' }, async ({ fileWorkspace, manifests: { member, root }, lockFiles }) => {
     lockFiles(fileWorkspace, {

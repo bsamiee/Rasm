@@ -4,8 +4,8 @@ import type { Program } from '#/ast/program';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Member = NonNullable<ReturnType<Program['fields']>[number]> & { readonly value: ESTree.Node };
 type Export = { readonly name: string; readonly node: ESTree.Node; readonly definition: ESTree.Node; readonly binding?: Variable; readonly typeOnly: boolean };
+type Member = NonNullable<ReturnType<Program['fields']>[number]> & { readonly value: ESTree.Node };
 
 class Exports {
     static readonly #models = new WeakMap<Program, Exports>();

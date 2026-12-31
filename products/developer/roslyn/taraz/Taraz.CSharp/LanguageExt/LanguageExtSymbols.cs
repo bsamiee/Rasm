@@ -10,70 +10,60 @@ namespace Taraz.CSharp.LanguageExt;
 
 internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol? prelude) {
     private static readonly ImmutableArray<string> s_maps = ["T:LanguageExt.AtomHashMap`2", "T:LanguageExt.AtomHashMap`3"];
+
     private static readonly ImmutableArray<string> s_atoms = [
         .. s_maps, "T:LanguageExt.Atom`1", "T:LanguageExt.Atom`2", "T:LanguageExt.AtomSeq`1", "T:LanguageExt.AtomQue`1", "T:LanguageExt.Ref`1",
         "T:LanguageExt.VersionHashMap`2", "T:LanguageExt.VersionHashMap`3", "T:LanguageExt.VersionHashMap`6",
     ];
+
     private readonly INamedTypeSymbol? _lower = Type(host, prelude, "T:LanguageExt.Lower");
     private readonly ImmutableArray<INamedTypeSymbol> _failures = [.. new[] { host.Type(typeof(Exception)), Type(host, prelude, "T:LanguageExt.Common.Error") }.OfType<INamedTypeSymbol>()];
+
     private readonly ImmutableHashSet<ISymbol> _results = [
         with(SymbolEqualityComparer.Default),
         .. Resolve(host, prelude,
             "T:LanguageExt.Fin`1", "T:LanguageExt.Either`2", "T:LanguageExt.Validation`2", "T:LanguageExt.Try`1", "T:LanguageExt.Option`1",
             "T:LanguageExt.Fin", "T:LanguageExt.Either`1", "T:LanguageExt.Validation`1", "T:LanguageExt.Try", "T:LanguageExt.Option"),
     ];
+
     private readonly ImmutableHashSet<ISymbol> _effects = [
         with(SymbolEqualityComparer.Default),
         .. Resolve(host, prelude, "T:LanguageExt.IO`1", "T:LanguageExt.IO", "T:LanguageExt.Eff", "T:LanguageExt.Eff`1", "T:LanguageExt.Eff`2"),
     ];
+
     private readonly ImmutableArray<ISymbol> _scopes = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket", "M:LanguageExt.IO`1.BracketFail", "O:LanguageExt.IO`1.Fork");
+
     private readonly ImmutableArray<ISymbol> _transactionCalls = Resolve(host, prelude,
         "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
+
     private readonly ImmutableArray<ISymbol> _transactionEffects = Resolve(host, prelude,
         "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshotIO", "O:LanguageExt.Prelude.serialIO");
+
     private readonly ImmutableArray<ISymbol> _nones = Resolve(host, prelude, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
     private readonly INamedTypeSymbol? _fail = Type(host, prelude, "T:LanguageExt.Fail`1");
     private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
-    internal static LanguageExtSymbols For(CompilationStart host) => host.Table(static start => new LanguageExtSymbols(start, start.Type("T:LanguageExt.Prelude")));
-
     internal INamedTypeSymbol? Prelude { get; } = prelude;
-
     internal INamedTypeSymbol? Fin { get; } = Type(host, prelude, "T:LanguageExt.Fin`1");
-
     internal INamedTypeSymbol? Validation { get; } = Type(host, prelude, "T:LanguageExt.Validation`2");
-
     internal INamedTypeSymbol? Either { get; } = Type(host, prelude, "T:LanguageExt.Either`2");
-
     internal INamedTypeSymbol? Try { get; } = Type(host, prelude, "T:LanguageExt.Try`1");
-
     internal INamedTypeSymbol? Option { get; } = Type(host, prelude, "T:LanguageExt.Option`1");
-
     internal INamedTypeSymbol? Seq { get; } = Type(host, prelude, "T:LanguageExt.Seq`1");
-
     internal INamedTypeSymbol? IOModule { get; } = Type(host, prelude, "T:LanguageExt.IO");
-
     internal INamedTypeSymbol? IO { get; } = Type(host, prelude, "T:LanguageExt.IO`1");
-
     internal INamedTypeSymbol? EnvIO { get; } = Type(host, prelude, "T:LanguageExt.EnvIO");
-
     internal INamedTypeSymbol? Kind { get; } = Type(host, prelude, "T:LanguageExt.Traits.K`2");
-
     internal INamedTypeSymbol? Unit { get; } = Type(host, prelude, "T:LanguageExt.Unit");
-
     internal INamedTypeSymbol? Error { get; } = Type(host, prelude, "T:LanguageExt.Common.Error");
-
     internal INamedTypeSymbol? Expected { get; } = Type(host, prelude, "T:LanguageExt.Common.Expected");
-
     internal ImmutableArray<INamedTypeSymbol> AtomMaps { get; } = [.. Resolve(host, prelude, s_maps).OfType<INamedTypeSymbol>()];
-
     internal ImmutableArray<INamedTypeSymbol> Atoms { get; } = [.. Resolve(host, prelude, s_atoms).OfType<INamedTypeSymbol>()];
 
     internal ImmutableArray<INamedTypeSymbol> Maps { get; }
         = [.. Resolve(host, prelude, "T:LanguageExt.HashMap`2", "T:LanguageExt.HashMap`3", "T:LanguageExt.Map`2", "T:LanguageExt.Map`3").OfType<INamedTypeSymbol>()];
 
     internal ImmutableArray<ISymbol> ErrorFactories { get; } = Resolve(host, prelude, "O:LanguageExt.Common.Error.New");
-
     internal ImmutableArray<ISymbol> Lifts { get; } = Resolve(host, prelude, "O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
 
     internal ImmutableArray<ISymbol> Runs { get; } = Resolve(host, prelude,
@@ -93,7 +83,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         "O:LanguageExt.Fin`1.Match", "O:LanguageExt.Option`1.Match", "O:LanguageExt.Either`2.Match", "O:LanguageExt.Validation`2.Match", "O:LanguageExt.Try`1.Match");
 
     internal ImmutableArray<ISymbol> Fallbacks { get; } = Resolve(host, prelude, "O:LanguageExt.Option`1.IfNone");
-
     internal ImmutableArray<ISymbol> Guards { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.guard", "O:LanguageExt.Prelude.guardnot");
 
     internal ImmutableArray<ISymbol> Failures { get; } = Resolve(host, prelude,
@@ -108,25 +97,20 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         "O:LanguageExt.Prelude.Success", "O:LanguageExt.Prelude.FinSucc", "O:LanguageExt.Prelude.SuccessEff");
 
     internal ImmutableArray<ISymbol> ErrorThrows { get; } = Resolve(host, prelude, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
-
     internal ImmutableArray<ISymbol> Acquisitions { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.use", "O:LanguageExt.Prelude.useAsync");
-
     internal ISymbol? Bracket { get; } = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket").FirstOrDefault();
-
     internal ImmutableArray<ISymbol> TryRuns { get; } = Resolve(host, prelude, "O:LanguageExt.TryExtensions.Run");
 
-    private static INamedTypeSymbol? Type(CompilationStart host, INamedTypeSymbol? prelude, string id) => prelude is null ? null : host.Type(id);
+    internal static LanguageExtSymbols For(CompilationStart host) => host.Table(static start => new LanguageExtSymbols(start, start.Type("T:LanguageExt.Prelude")));
 
+    private static INamedTypeSymbol? Type(CompilationStart host, INamedTypeSymbol? prelude, string id) => prelude is null ? null : host.Type(id);
     private static ImmutableArray<ISymbol> Resolve(CompilationStart host, INamedTypeSymbol? prelude, params ImmutableArray<string> ids) => prelude is null ? [] : host.Members(ids);
 
     // --- [CARRIERS]
 
     internal bool IsKind(ITypeSymbol? type) => Kind is not null && type is not null && (IsSame(type, Kind) || type.AllInterfaces.Any(contract => IsSame(contract, Kind)));
-
     internal bool IsResult(ITypeSymbol? type) => HasCarrier(type, _results);
-
     internal bool IsEffect(ITypeSymbol? type) => HasCarrier(type, _effects);
-
     internal bool IsFailure(ITypeSymbol? type) => _failures.Any(root => InheritsFrom(type, root));
 
     private bool HasCarrier(ITypeSymbol? type, ImmutableHashSet<ISymbol> carriers)

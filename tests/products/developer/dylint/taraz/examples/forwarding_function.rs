@@ -46,6 +46,8 @@ impl Calibration for Gauge {
     fn current_row(&self) -> u32 { Location::caller().line().strict_add(self.level) }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Calibration for u8 {
     type Value = u32;
 
@@ -53,8 +55,6 @@ impl Calibration for u8 {
 
     fn current_row(&self) -> u32 { u32::from(*self) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ARGUMENTS_AND_RETURNS]
 

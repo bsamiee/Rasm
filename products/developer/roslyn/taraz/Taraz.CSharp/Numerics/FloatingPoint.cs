@@ -89,14 +89,12 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
         });
 
     private static bool NamesNaN(IPatternOperation pattern) => pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Numeric.IsNaN(constant.Value));
-
     private static IOperation LastOperation(IOperation branch) => branch is IBlockOperation { Operations: [.., var last] } ? LastOperation(last) : SkipConversions(branch);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EpsilonDivisorRule() : CompilationStartAnalyzer(Descriptors.EpsilonDivisor) {
     private const double HalfEpsilon = 5.9604644775390625e-8d;
-
     private const double HalfMaxValue = 65504d;
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

@@ -11,6 +11,7 @@ from rasm.records.structs import FieldEnum
 PASS_GRADE: Final = 9.5
 ATTRIBUTE_FLOOR: Final = 9.3
 HALF_STEP_LIMIT: Final = 9.0
+
 MAX_TRIALS: Final = 8
 CONTEST_PAIRS: Final = 16
 

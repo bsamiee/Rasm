@@ -4,9 +4,9 @@
 
 ## [01]-[REASON]
 
-Steps of an async function run outside Effect, so a rejection has no typed failure and interruption leaves them running. Return an Effect built with `Effect.gen`, and bridge each promise through `Effect.tryPromise`. Elements of an async generator belong in a `Stream`.
+Steps of an async function run outside Effect. Rejections have no typed failure, and interruption leaves them running. Return an Effect built with `Effect.gen`, and bridge each promise through `Effect.tryPromise`. Elements of an async generator belong in a `Stream`.
 
-A generator that returns a value stays unreported. A `Stream` ends with no value, so a host that reads both the elements and the result can take no other form.
+Generators returning a value stay unreported. `Stream` ends with no value. Hosts that read both elements and the result can take no other form.
 
 ## [02]-[REFUSED]
 

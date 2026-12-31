@@ -33,7 +33,7 @@ const rewrite: (value: Schema.Json, outDir: string) => Schema.Json = Match.fn((.
     Match.orElse((value) => value),
 );
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const packExecutor = executor(
     Schema.Struct({
@@ -50,10 +50,12 @@ const packExecutor = executor(
         const modules = join(source, 'node_modules');
         const omitted = new Set(['.git', basename(modules)]);
         const filter = (path: string) => path === source || (!omitted.has(basename(path)) && (!PathFilter.excludes(selection, normalizePath(relative(source, path))) || lstat(path).then((entry) => entry.isDirectory())));
+
         const [licenses, { license, repository }] = yield* Effect.all(
             [fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }), NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }), Effect.mapError(cloneFile(source, cwd, { recursive: true, filter }), ({ cause }) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`))],
             { concurrency: 'unbounded' },
         );
+
         yield* Effect.all(
             [
                 ...[join(root, NxWorkspace.MANIFESTS[1]), modules].map((path) => {
@@ -64,8 +66,10 @@ const packExecutor = executor(
             ],
             { concurrency: 'unbounded', discard: true },
         );
+
         const manifest = join(cwd, NxWorkspace.MANIFESTS[0]);
         const own = readJsonFile<Schema.JsonObject>(manifest);
+
         writeJsonFile(manifest, {
             ...(license !== undefined && { license }),
             ...(repository !== undefined && { repository: Predicate.isString(repository) ? repository : { ...repository, directory } }),
@@ -74,6 +78,7 @@ const packExecutor = executor(
                 return key === 'sideEffects' && Array.isArray(mappedValue) ? Array.dedupe(mappedValue) : mappedValue;
             }),
         });
+
         const staging = yield* fs.makeTempDirectoryScoped();
         const manager = detectPackageManager(root);
         const command = { npm: ['pack', '--pack-destination', staging], pnpm: ['pack', '--pack-destination', staging], bun: ['pm', 'pack', '--destination', staging], yarn: ['pack', '--out', join(staging, 'package.tgz')] }[manager];

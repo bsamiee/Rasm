@@ -2,9 +2,9 @@ language: swift
 severity: error
 utils:
     idle-arm: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break)[\t-\r ]*$' } }
+    read: { kind: simple_identifier, pattern: $NAME, not: { inside: { kind: 'navigation_suffix, value_argument_label' } } }
     rooted: { kind: 'call_expression, navigation_expression', has: { nthChild: 1, any: [{ kind: simple_identifier, pattern: $NAME }, { matches: rooted }] } }
     effect: { any: [{ matches: rooted }, { kind: assignment, has: { field: target, has: { matches: rooted } } }, { kind: 'await_expression, try_expression', has: { matches: effect } }] }
-    read: { kind: simple_identifier, pattern: $NAME, not: { inside: { kind: 'navigation_suffix, value_argument_label' } } }
 rule:
     kind: switch_statement
     not: { has: { kind: switch_entry, nthChild: { position: 3, ofRule: { kind: switch_entry } } } }

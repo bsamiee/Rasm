@@ -18,10 +18,10 @@ const FAB_FOLDERS = new Set(['Config', 'Content', 'Resources', 'Source']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Report = UnrealDescriptor.fromJson(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
-const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
-const Strings = Schema.Array(Schema.String);
 const Prefix = Schema.Struct(Struct.Record(['tree', 'configuration', 'folder'], Schema.String));
+const Report = UnrealDescriptor.fromJson(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
+const Strings = Schema.Array(Schema.String);
+
 const Options = Schema.Struct({
     descriptor: Schema.optionalKey(Schema.String).annotate({ description: '.uproject or .uplugin, relative to the workspace root as each other path, absent when installing a CMake prefix alone' }),
     projects: Strings.check(Schema.isMinLength(1)).annotate({ description: '.uproject files loading the descriptor, their engine associations naming its engines' }),
@@ -84,6 +84,8 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
         { discard: true },
     );
 });
+
+const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
 
 const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string, plugin: string, { dependencies, packageFolder, archive }: typeof Options.Type, engines: readonly UnrealEngine[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -162,7 +164,7 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
           });
 }, Effect.scoped);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const unrealExecutor = executor(Options, function* (options, { host, root, project }) {
     const fs = yield* FileSystem.FileSystem;

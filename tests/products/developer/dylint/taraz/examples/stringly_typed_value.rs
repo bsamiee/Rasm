@@ -11,7 +11,6 @@ use xot::{NameId, NamespaceId, PrefixId, Xot};
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DONE: &str = "done";
-
 const PAUSE: &str = "pause";
 
 const VISUALIZATION: &str = "http://www.buildingsmart-tech.org/bcf/visinfo/2";

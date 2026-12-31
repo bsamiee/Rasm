@@ -4,7 +4,7 @@ Reports trait constants that every impl sets to the same value.
 
 ## [01]-[REASON]
 
-Values every impl restates belong to the trait as its default, which a new impl receives without writing it.
+Values every impl restates belong on the trait as a default that new impls inherit.
 
 Traits open to downstream impls retain their existing constant requirement or default.
 

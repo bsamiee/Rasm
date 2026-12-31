@@ -77,6 +77,8 @@ impl Generation {
         })
     }
 
+    pub(super) fn connection(&self) -> Option<&(Peer<RoleClient>, Arc<ServerPeerInfo>)> { self.ready.get().filter(|(peer, _)| !self.stopping.is_cancelled() && !peer.is_transport_closed()) }
+
     // --- [LIFECYCLE]
 
     pub(super) async fn run(self: Arc<Self>, relay: Relay) {
@@ -174,8 +176,6 @@ impl Generation {
     }
 
     // --- [ACTIVITY]
-
-    pub(super) fn connection(&self) -> Option<&(Peer<RoleClient>, Arc<ServerPeerInfo>)> { self.ready.get().filter(|(peer, _)| !self.stopping.is_cancelled() && !peer.is_transport_closed()) }
 
     pub(super) fn register(self: &Arc<Self>, caller: &Arc<Caller>) -> Option<impl Deref<Target = Arc<Self>> + Send + Sync + use<>> {
         let admitted = self.activity.send_if_modified(|held| match held {

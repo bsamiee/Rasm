@@ -83,12 +83,6 @@ nonisolated struct ProviderTool: Sendable {
         self.environment = environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
     }
 
-    private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
-        Configuration(
-            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory.flatMap { directory in FilePath(directory) },
-            platformOptions: .session(shutDownWithin: grace))
-    }
-
     func resolvedExecutable() async throws(AccountError) -> FilePath {
         do throws(SubprocessError) { return try await executable.resolveExecutablePath(in: .custom(environment)) } catch { throw AccountError(provider, child: .subprocess(error)) }
     }
@@ -115,6 +109,12 @@ nonisolated struct ProviderTool: Sendable {
             }
         }
         return AccountError(mapped) ?? AccountError(failure)
+    }
+
+    private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
+        Configuration(
+            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory.flatMap { directory in FilePath(directory) },
+            platformOptions: .session(shutDownWithin: grace))
     }
 }
 

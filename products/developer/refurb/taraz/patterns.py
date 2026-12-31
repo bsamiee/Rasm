@@ -55,6 +55,11 @@ def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] 
     return captures if all(pair is not None and (pair[1] is captures[pair[0]] or same(pair[1], captures[pair[0]])) for pair in pairs) else None
 
 
+def captured(expression: Expression, /, *forms: str) -> Expression | None:
+    """The expression the one capture of the first matching form meets."""
+    return next((part for form in forms for name, part in (matched(pattern(form), expression) or {}).items() if "." not in name), None)
+
+
 def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] | None]:
     """Each capture or declaration with the expression it meets, and `None` where the trees differ."""
     match form, found:
@@ -70,11 +75,6 @@ def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] 
             return chain.from_iterable(map(_aligned, form, found))
         case _:
             return iter(() if form == found and not isinstance(form, Expression) else (None,))
-
-
-def captured(expression: Expression, /, *forms: str) -> Expression | None:
-    """The expression the one capture of the first matching form meets."""
-    return next((part for form in forms for name, part in (matched(pattern(form), expression) or {}).items() if "." not in name), None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

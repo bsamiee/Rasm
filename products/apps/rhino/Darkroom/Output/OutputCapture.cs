@@ -38,24 +38,22 @@ internal sealed partial class NameField {
 }
 
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
-    public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
-
     public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+
+    public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
+        from queue in ViewList.Read(run.Document)
+        from capture in (Prompt.Edit(Wording.Write(LocalText.Culture, "Files.Targets"), new OutputEdit(queue.Output, 0), static edit => edit.Capture)
+            with { Properties = OutputEdit.Properties, Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
+        from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
+        select written);
+
+    public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
     public OutputConvention Numbering { get; init; } = OutputConvention.Default;
     public bool Delivers { get; init; }
     public bool ExportLut { get; init; }
     public bool ExportStMap { get; init; }
-
     public Option<ProofPaper> Proof { get; init; }
-
-    internal Seq<OutputExport> Beside
-        => Conversions.Present<OutputExport>(ExportStMap, new OutputExport.StMap()).ToSeq() + Proof.Map<OutputExport>(static paper => new OutputExport.Proof(paper)).ToSeq();
-
-    internal static Property<OutputCapture, string> Numbers
-        => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
-            static text => OutputConvention.From(text).MapFail(static error => Wording.Example(OutputConvention.Default.ToValue(), error)),
-            Some<Func<OutputCapture, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
 
     [JsonIgnore]
     public OutputTarget Primary {
@@ -79,6 +77,14 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                     ? Seq<NamePart>() : Seq(NamePart.Ordinal(index + 1)))).Strict();
             });
 
+    internal Seq<OutputExport> Beside
+        => Conversions.Present<OutputExport>(ExportStMap, new OutputExport.StMap()).ToSeq() + Proof.Map<OutputExport>(static paper => new OutputExport.Proof(paper)).ToSeq();
+
+    internal static Property<OutputCapture, string> Numbers
+        => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
+            static text => OutputConvention.From(text).MapFail(static error => Wording.Example(OutputConvention.Default.ToValue(), error)),
+            Some<Func<OutputCapture, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
+
     internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution, Seq<string> caption, SequenceNumber moment)
         => from parts in Parts
            from pictures in parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, resolution)).As()
@@ -86,10 +92,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                StagedFile.Encoded(extension, stream => export.Encoded(print, stack, stream, resolution, caption), [export.Part])));
 
     public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target with { Recipe = Guid.CreateVersion7() }) };
-
-    private static Seq<OutputTarget> Identified(Seq<OutputTarget> targets) => targets.Map((target, index) => target.Recipe == Guid.Empty
-        ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
-        : target).Strict();
 
     public IO<(Option<FilePath> Document, string Title, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
         EffectChain docStack, Option<LocalDate> date = default, Option<FilePath> original = default)
@@ -112,22 +114,12 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     internal Fin<NamePart> StemIn(Option<FilePath> document, string title)
         => (Stem is Stem.DocumentName name ? name with { FallbackToTitle = true } : Stem).Of(document, Conversions.Present(title));
 
-    public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
-        from queue in ViewList.Read(run.Document)
-        from capture in (Prompt.Edit(Wording.Write(LocalText.Culture, "Files.Targets"), new OutputEdit(queue.Output, 0), static edit => edit.Capture)
-            with { Properties = OutputEdit.Properties, Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
-        from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
-        select written);
+    private static Seq<OutputTarget> Identified(Seq<OutputTarget> targets) => targets.Map((target, index) => target.Recipe == Guid.Empty
+        ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
+        : target).Strict();
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
-    private Option<OutputTarget> Target => Capture.Targets.At(Current);
-
-    private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
-        => Target.ToFin(Fault.Of(FinishingReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
-            Targets = Capture.Targets.Take(Current) + replacement.Map(next => next with { Recipe = Capture.Targets[Current].Recipe }).ToSeq() + Capture.Targets.Skip(Current + 1),
-        }, replacement.IsSome ? Current : int.Max(Current - 1, 0)));
-
     public static Func<OutputEdit, Seq<Property<OutputEdit>>> Properties { get; } = static edit => [
         Property.Of(static (OutputEdit held) => held.Capture.Folder),
         Property.Of(static (OutputEdit held) => held.Capture.Stem),
@@ -141,12 +133,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];
 
-    private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
-        => target switch {
-            OutputTarget.Flat { Kind: var kind } => new(Item.Of(kind).Name),
-            OutputTarget.GainMap { Container: var container } => new(Item.Of(container).Name + nameof(OutputTarget.GainMap)),
-            OutputTarget.Exr or OutputTarget.Dng or OutputTarget.Layered => Item.Of(target),
-        };
+    private Option<OutputTarget> Target => Capture.Targets.At(Current);
 
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [
@@ -174,4 +161,16 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Row.Run<OutputEdit>(nameof(OutputExport.Lut), _ => OutputExport.Lut.Default.Run(doc)),
         Row.Run<OutputEdit>(nameof(OutputExport.StMap), _ => new OutputExport.StMap().Run(doc)),
     ];
+
+    private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
+        => Target.ToFin(Fault.Of(FinishingReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
+            Targets = Capture.Targets.Take(Current) + replacement.Map(next => next with { Recipe = Capture.Targets[Current].Recipe }).ToSeq() + Capture.Targets.Skip(Current + 1),
+        }, replacement.IsSome ? Current : int.Max(Current - 1, 0)));
+
+    private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
+        => target switch {
+            OutputTarget.Flat { Kind: var kind } => new(Item.Of(kind).Name),
+            OutputTarget.GainMap { Container: var container } => new(Item.Of(container).Name + nameof(OutputTarget.GainMap)),
+            OutputTarget.Exr or OutputTarget.Dng or OutputTarget.Layered => Item.Of(target),
+        };
 }

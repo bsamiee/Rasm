@@ -19,6 +19,7 @@ const RELEASES = {
     shipped: '; Shipped analyzer releases\n',
     rules: { Lib: 'LIB0001 | Usage | Warning | Lib rule\n', Rules: 'RUL0001 | Design | Error | Rules rule\n' },
 };
+
 const FILES = {
     'libs/Lib/Lib.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <Version>1.2.0</Version>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include="../Rules/Rules.csproj" />\n  </ItemGroup>\n</Project>\n',
     'libs/Lib/AnalyzerReleases.Shipped.md': RELEASES.shipped,

@@ -37,9 +37,15 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
 
     public Option<Unicolour> Color { get; init; }
 
+    internal static Fin<Seq<DesignChange>> Between(MaterialFinish mine, MaterialFinish theirs) => s_between((mine.Design, theirs.Design));
+
     internal Key Key => Key.Composed(Change.Rows.Map(static row => row.Key));
 
-    internal static Fin<Seq<DesignChange>> Between(MaterialFinish mine, MaterialFinish theirs) => s_between((mine.Design, theirs.Design));
+    internal Option<string> Worded(StudioState state)
+        => Change.Rows is [var only] ? only.Values(RhinoQuantities.Of(state.Document)) switch {
+            var (from, to) when from == to => "Set another way",
+            var (from, to) => $"{from.IfNone("Not there")}  →  {to.IfNone("Not there")}",
+        } : None;
 
     private static string Sectioned(Difference<MaterialDesign> row) => row.Place.Count > 1 ? string.Join(" · ", row.Place.Init) : "Steps";
 
@@ -63,12 +69,6 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
            from property in theirs.Field(place).Bind(static field => Optional(field.Property as Property<MaterialDesign, Driven<Unicolour>>))
            from color in property.Read(theirs)
            select color.Value;
-
-    internal Option<string> Worded(StudioState state)
-        => Change.Rows is [var only] ? only.Values(RhinoQuantities.Of(state.Document)) switch {
-            var (from, to) when from == to => "Set another way",
-            var (from, to) => $"{from.IfNone("Not there")}  →  {to.IfNone("Not there")}",
-        } : None;
 }
 
 internal readonly union Division(ViewLine, MaterialTarget);
@@ -76,18 +76,18 @@ internal readonly union Division(ViewLine, MaterialTarget);
 internal sealed record Comparison(Subject Other) {
     private const double Level = 1e-3;
 
-    public bool OtherLeads { get; init; }
-    public Option<Division> Division { get; init; }
-
-    internal Option<ViewLine> Split => Division.Bind(static held => held is ViewLine line ? Some(line) : None);
-    internal Option<MaterialTarget> Beside => Division.Bind(static held => held is MaterialTarget wall ? Some(wall) : None);
-
     internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.Compared, static held => held.OtherLeads)
         .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('\\'))) with {
         Name = "Show the other",
         Shown = static state => state.Rival.IsSome && state.Beside.IsNone,
         Help = "Switch the wall between the two candidates in place. In a split view they change sides.",
     };
+
+    public bool OtherLeads { get; init; }
+    public Option<Division> Division { get; init; }
+
+    internal Option<ViewLine> Split => Division.Bind(static held => held is ViewLine line ? Some(line) : None);
+    internal Option<MaterialTarget> Beside => Division.Bind(static held => held is MaterialTarget wall ? Some(wall) : None);
 
     // --- [SPLIT]
 
@@ -103,10 +103,6 @@ internal sealed record Comparison(Subject Other) {
             Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Detents = [new Detent(0d, "Upright"), new Detent(double.Pi / 2d, "Level")] }, static _ => true),
     ];
 
-    private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale, Func<ViewLine, bool> moves)
-        => Row.Of<StudioState, double>(name, state => state.Split.Map(read), (state, value) => state.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),
-            _ => new Domain<double>.Measured(scale)) with { Shown = state => state.Split.Exists(moves) };
-
     internal static Widget Divider(WidgetState<StudioState> state, ViewportRef port)
         => (from line in state.Value.Split
             where line.Viewport == Some(port.Id) && !state.Value.Bench.Original && !state.Value.Realtime
@@ -114,6 +110,10 @@ internal sealed record Comparison(Subject Other) {
             from camera in CameraView.Of(port.Viewport, state.Document).ToOption()
             select camera.Sheet.Divider(state, state.Of(s_line), state.Value.Bench.Compared.Exists(static held => held.OtherLeads)
                 ? (state.Value.Title, rival.Title) : (rival.Title, state.Value.Title))).IfNone(Widget.Empty);
+
+    private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale, Func<ViewLine, bool> moves)
+        => Row.Of<StudioState, double>(name, state => state.Split.Map(read), (state, value) => state.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),
+            _ => new Domain<double>.Measured(scale)) with { Shown = state => state.Split.Exists(moves) };
 
     private static IO<Unit> Halved(StudioState state)
         => IO.lift(() => Optional(state.Document.Views.ActiveView).Map(static view => view.ActiveViewport.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView)))).OnMainThread
@@ -164,6 +164,8 @@ internal sealed record Comparison(Subject Other) {
     private static IO<Unit> Taken(StudioState state, DesignChange change)
         => StudioState.Source(state.Document).Write(new Commit<StudioState>($"{change.Name} from {state.Rival.Map(static other => other.Title).IfNone("the other")}",
             now => StudioState.Designed.Changed(now, design => change.Change.Over(design))));
+
+    // --- [CONTROLS]
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>([

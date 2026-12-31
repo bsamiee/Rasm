@@ -4,7 +4,7 @@ Reports `map_err` conversions that `?` applies, and hand-written `From` impls th
 
 ## [01]-[REASON]
 
-`?` converts an error through `From` already, and a hand-written `From` wrapping its source in one variant restates `#[from]`.
+`?` converts an error through `From`, and hand-written `From` impls wrapping their source in one variant restate `#[from]`.
 
 ## [02]-[REWRITE]
 

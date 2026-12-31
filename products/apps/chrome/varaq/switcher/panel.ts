@@ -22,17 +22,19 @@ import { SwitcherEntry } from '#/switcher/entry';
 
 const STRIP = { width: 224, neighborScale: 0.825, gap: { hero: 14, neighbors: 10, pair: 4 }, margin: 0 } as const;
 const STRIP_PADDING = 24;
+
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
-const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
+
 const HIDDEN = { 'aria-hidden': 'true' } as const;
+const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 
 const PAGERS = { prev: { label: 'previous_tabs', direction: -1 }, next: { label: 'next_tabs', direction: 1 } } as const satisfies Record<string, { readonly label: keyof typeof messages; readonly direction: number }>;
 
 const SHEET_HOTKEY = { default: 'Mod+K', alternates: ['Mod+Alt+K'] } as const;
 
-const Query = Html.ref('Query', 'input');
 const Actions = Html.ref('Actions', 'input');
 const Card = Html.ref('Card', 'div');
+const Query = Html.ref('Query', 'input');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,10 +90,25 @@ const Perform = Command.make('Switcher.perform', { args: { entry: SwitcherEntry,
         Effect.orElseSucceed(() => (action === 'copy' ? Msg.CopyRefused() : Component.noop)),
     ),
 );
-const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
+
 const focusActions = HtmlCommand.focus(Actions, () => Component.noop);
+const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
 
 // --- [SUBSCRIPTIONS]
+
+const answerCopy = (url: string) =>
+    Subscription.direct<string, never>('copy', [], url, (_context, { enter }) => {
+        const controller = new AbortController();
+        const copy = (event: Event) =>
+            enter((address) => {
+                const { activeElement } = document;
+                const handled = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd ? undefined : event;
+                handled?.preventDefault();
+                (handled instanceof ClipboardEvent ? handled.clipboardData : undefined)?.setData('text/plain', address);
+            });
+        ['beforecopy', 'copy'].forEach((name) => document.addEventListener(name, copy, { signal: controller.signal }));
+        return () => controller.abort();
+    });
 
 const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
     Subscription.make('tabs', hostTabId, () =>
@@ -109,20 +126,6 @@ const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
             }),
         ),
     );
-
-const answerCopy = (url: string) =>
-    Subscription.direct<string, never>('copy', [], url, (_context, { enter }) => {
-        const controller = new AbortController();
-        const copy = (event: Event) =>
-            enter((address) => {
-                const { activeElement } = document;
-                const handled = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd ? undefined : event;
-                handled?.preventDefault();
-                (handled instanceof ClipboardEvent ? handled.clipboardData : undefined)?.setData('text/plain', address);
-            });
-        ['beforecopy', 'copy'].forEach((name) => document.addEventListener(name, copy, { signal: controller.signal }));
-        return () => controller.abort();
-    });
 
 // --- [STRIP]
 
@@ -159,6 +162,7 @@ const createStepKeys = (backward: string, forward: string) => [
     { key: forward, repeat: true, message: Msg.Stepped({ delta: 1, isInvocation: false }) },
 ];
 
+const closeKeys = allowAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.Ran({ action: 'close' }) })));
 const sheetKeys = HtmlKeyboard.shortcuts(allowAlt([{ key: 'Escape', message: Msg.ActionsChanged({ query: Option.none() }) }]));
 
 const stripKeys = [
@@ -169,13 +173,10 @@ const stripKeys = [
     { key: 'Backspace', meta: true, whileTyping: true, message: Msg.Ran({ action: 'close' }) },
 ];
 
-const closeKeys = allowAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.Ran({ action: 'close' }) })));
-
 // --- [CARDS]
 
-const drawIcon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
-
 const drawGroupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
+const drawIcon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
 
 const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: segment, matched }, index) => (matched ? h.mark.key(`${index}`).class('match').children(segment) : segment));
 
@@ -347,8 +348,6 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             .onMount(Hover({ item: 'data-tab', current: model.activeKey }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (key) => Msg.Pointed({ key }) }))))
             .children(cards.length === 0 ? h.p.class('empty').children(getMessage('none')) : cards);
 
-        // --- [SEARCH_BAR]
-
         const { host = '', tab } = selectedEntry ?? {};
         const details = [
             selectedEntry !== undefined && tab === undefined ? h.span.class('tab-tag').children(getMessage('recently_closed')) : undefined,
@@ -377,8 +376,6 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             .attrs({ type: 'button', 'aria-label': `${getMessage('actions')} ${formatForDisplay(SHEET_HOTKEY)}`, 'aria-keyshortcuts': formatForAria(SHEET_HOTKEY) ?? undefined, 'aria-expanded': `${Option.isSome(actions)}` })
             .on('click', Msg.ActionsToggled())
             .children(formatForDisplay(SHEET_HOTKEY));
-
-        // --- [ACTION_SHEET]
 
         const sheet = Option.map(actions, (inputValue) =>
             ActionCombobox(h, {

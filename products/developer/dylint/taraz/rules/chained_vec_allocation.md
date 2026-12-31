@@ -4,7 +4,7 @@ Reports direct collection of a chain with an owned `Vec` followed by an array, a
 
 ## [01]-[REASON]
 
-`Vec` can reuse the allocation from its own consuming iterator. A `Chain` loses that specialization and builds another buffer. Extending the original vector retains its elements and any spare capacity.
+`Vec` can reuse the allocation from its own consuming iterator. `Chain` loses that specialization and builds another buffer. Extending the original vector retains its elements and any spare capacity.
 
 ## [02]-[REWRITE]
 
@@ -19,4 +19,6 @@ fn joined(mut first: Vec<u32>, last: Option<u32>) -> Vec<u32> {
 }
 ```
 
-Keep the original operand evaluation order when the expressions do work. Preserve a deliberate capacity change with an explicit capacity operation.
+- When operands do work, keep their original evaluation order
+- Preserve a deliberate capacity change with an explicit capacity operation
+- Diagnostics state the rewrite in their help, with no automatic fix

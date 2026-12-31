@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { Effect, Schema, Struct } from 'effect';
 import { runExecutor } from '#/executors/run/executor';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchExecutor = benchmarkExecutor(
     {

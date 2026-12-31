@@ -22,10 +22,10 @@ import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const DIRECT = '----';
+const EXTENDSCRIPT = { compiler: new ExtendScript(), language: 'JSLg' };
 const SCRIPTS: Record.ReadonlyRecord<string, AdobeProduct['script']> = Record.map(products, ({ script }: AdobeProduct) => script);
 const UXP = new ScriptCompiler({ targets: UxpManifest.engine, async: true });
-const EXTENDSCRIPT = { compiler: new ExtendScript(), language: 'JSLg' };
-const DIRECT = '----';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,20 +36,25 @@ const Route = Data.taggedEnum<Route>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const canWaitForPlugin = AutomationError.hasReason('reported', 'unanswered', 'unresponsive', 'circuitOpen');
 const isAutomationError = Schema.is(AutomationError);
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
-const canWaitForPlugin = AutomationError.hasReason('reported', 'unanswered', 'unresponsive', 'circuitOpen');
+
 const encodeEvidence = Schema.encodeEffect(Schema.toCodecJson(AutomationTools.tools.execute_script.successSchema.mapFields(Struct.pick(['written', 'released']))));
+
 const scriptOf = (native: AdobeProduct['script'], { scriptCandidates }: typeof Installation.ScriptingDictionary.Type) => {
     const { suite, language, compiler = EXTENDSCRIPT.compiler } = native ?? {};
+
     const candidates = scriptCandidates.flatMap(({ code, parameters }) => {
         const named = parameters.filter((term) => term.code !== DIRECT);
         const required = named.filter((term) => term.optional !== true);
         const direct = Array.isReadonlyArrayEmpty(required);
         return required.length > 1 || (suite !== undefined && !code.startsWith(suite)) ? [] : [{ command: code, direct, choices: direct ? named : required }];
     });
+
     const inLanguage = (name: string, engine: ScriptCompiler) =>
         Array.findFirst(candidates, ({ command, choices }) => Array.findFirst(choices, (term) => !term.list && term.enumerators.some((entry) => entry.code === name)).pipe(Option.map(({ code }) => Route.Script({ command, compiler: engine, parameters: { [code]: { _tag: 'enumerator', name } } }))));
+
     return Option.orElse(inLanguage(language ?? EXTENDSCRIPT.language, compiler), () => (language === undefined ? Array.findFirst(candidates, Struct.get('direct')).pipe(Option.map(({ command }) => Route.Script({ command, compiler, parameters: {} }))) : inLanguage(EXTENDSCRIPT.language, EXTENDSCRIPT.compiler)));
 };
 
@@ -60,12 +65,14 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
             application,
             watched: { instance },
         } = target;
+
         const deadline = within === undefined ? undefined : (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(within);
         const expired = () => Effect.fail(AutomationError.of({ _tag: 'undelivered' }, `${application.name} script deadline`));
         const remaining: Effect.Effect<Duration.Duration | undefined, AutomationError> = deadline === undefined ? Effect.undefined : Effect.flatMap(Clock.monotonicTimeNanos, (now) => (now < deadline ? Effect.succeed(Duration.nanos(deadline - now)) : expired()));
         const unanswered = (cause?: unknown) => Effect.fail(AutomationError.of({ _tag: 'unansweredMayHaveRun' }, `${application.name} script`, { cause }));
         const timed = <A, E, R>(start: (budget: Duration.Duration | undefined) => Effect.Effect<A, E, R>, orElse: () => Effect.Effect<never, AutomationError>) => Effect.flatMap(remaining, (duration) => (duration === undefined ? start(duration) : Effect.timeoutOrElse(start(duration), { duration, orElse })));
         yield* Effect.annotateCurrentSpan({ application: application.identifier, instance, ...(within !== undefined && { within: Duration.toMillis(within) }) });
+
         const discover = Effect.fnUntraced(function* (canAwait: boolean) {
             const native = SCRIPTS[application.product] ?? SCRIPTS[application.identifier];
             const read = Effect.flatMap(remaining, (budget) => server.dictionary({ url: application.url, instance, prompting: !canAwait, ...(budget !== undefined && { within: budget }) }));
@@ -81,6 +88,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                       ({ reason }) => Effect.as(Effect.annotateCurrentSpan({ discovery: reason._tag === 'reported' ? reason.code : reason._tag }), Route.Unlinked()),
                   );
         });
+
         const prepare = Effect.gen(function* () {
             const { peer, canAwait } = yield* plugins.lookup(target, UxpPeer.Evaluate);
             const route = Option.isSome(peer) ? Route.Linked({ peer: peer.value }) : yield* Effect.flatMap(canAwait, discover);
@@ -94,6 +102,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
             const destination = route._tag === 'Unlinked' ? Route.Linked({ peer: yield* plugins.awaitLinked(target, UxpPeer.Evaluate) }) : route;
             return { destination, script };
         });
+
         const { destination, script } = yield* timed(() => prepare, expired).pipe(Effect.tapError(() => Effect.annotateCurrentSpan({ delivery: 'undelivered' })));
         return yield* Match.valueTags(destination, {
             Linked: Effect.fnUntraced(function* ({ peer: { client, identity } }) {
@@ -107,6 +116,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
             Script: Effect.fnUntraced(function* ({ command, parameters }) {
                 const { reply, ...execution } = yield* timed((budget) => server.execute({ instance, command, ...(budget !== undefined && { within: budget }), arguments: { [DIRECT]: script.source.text, ...parameters } }), unanswered).pipe(Effect.catchTag('RpcClientError', unanswered));
                 yield* Effect.annotateCurrentSpan({ delivery: 'replied', writes: Result.isSuccess(execution.written) ? execution.written.success.length : 'unreadable', ...(execution.released !== undefined && { release: execution.released.reason._tag }) });
+
                 const result = yield* script
                     .decode(Schema.Json)(reply)
                     .pipe(
@@ -120,6 +130,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                                   ),
                         ),
                     );
+
                 return { result, ...execution };
             }),
         }).pipe(Effect.tapError((error) => (isAutomationError(error) ? Effect.annotateCurrentSpan({ delivery: error.reason._tag }) : Effect.void)));

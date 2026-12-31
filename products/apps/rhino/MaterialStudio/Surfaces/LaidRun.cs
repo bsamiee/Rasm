@@ -31,36 +31,22 @@ namespace MaterialStudio.Surfaces;
 // --- [FACES]
 
 internal sealed record WallFace(SurfaceTarget Target, Rhino.Geometry.Plane Frame, ArcPolygon Outline, double Tolerance) {
-    internal Seq<Placed<MasonryOpening>> Arches { get; init; }
-
     private readonly Seq<(Complex From, Complex To)> _sides = Outline.Flattened(Tolerance).Bind(static line => line.Zip(line.Tail, static (from, to) => (from, to))).Strict();
 
+    internal Seq<Placed<MasonryOpening>> Arches { get; init; }
     internal Interval Across { get; } = new(Outline.Bounds.Min.X, Outline.Bounds.Max.X);
     internal Interval Up { get; } = new(Outline.Bounds.Min.Y, Outline.Bounds.Max.Y);
 
-    private Seq<Interval> Solid(double level)
-        => toSeq(_sides.Filter(side => (side.From.Imaginary > level) != (side.To.Imaginary > level))
-            .Map(side => double.Lerp(side.From.Real, side.To.Real, (level - side.From.Imaginary) / (side.To.Imaginary - side.From.Imaginary))).Order().Chunk(2))
-            .Filter(static pair => pair.Length is 2).Map(static pair => new Interval(pair[0], pair[1])).Strict();
+    internal static IO<Seq<(GeometryBase Shape, Option<WallFace> Flat)>> Read(RhinoObject owner, SurfaceTarget target, double tolerance)
+        => from shape in owner.Geometry.DuplicateFaces(target.Face.IsSet ? [target.Face] : [])
+           from solid in shape is Extrusion extrusion ? Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Map(static brep => (GeometryBase)brep) : IO.pure(shape)
+           from openings in IO.lift(() => WallArches.Openings(owner))
+           select solid is Brep brep ? toSeq(brep.Faces).Map(face => (Shape: (GeometryBase)face, Flat: Flat(face, target, tolerance).Map(flat => flat with {
+               Arches = openings.Filter(opening => double.Abs(flat.Frame.DistanceTo(opening.Origin)) <= tolerance && opening.Z * flat.Frame.ZAxis < 0d).Strict(),
+           }))).Strict() : [(solid, None)];
 
     internal Seq<Interval> Piers => Upright(identity);
-
     internal Seq<Interval> Openings => Upright(static spans => spans.Zip(spans.Tail, static (left, right) => new Interval(left.T1, right.T0)).Strict());
-
-    private Seq<Interval> Upright(Func<Seq<Interval>, Seq<Interval>> read) {
-        Seq<double> levels = toSeq(_sides.Map(static side => side.From.Imaginary).Distinct().Order()).Strict();
-        return levels.Zip(levels.Tail, (low, high) => read(Solid((low + high) / 2d))).Flatten().Filter(span => Stands(span.T0) && Stands(span.T1)).Distinct().Strict();
-
-        bool Stands(double at) => _sides.Exists(side => double.Abs(side.From.Real - at) <= Tolerance && double.Abs(side.To.Real - at) <= Tolerance);
-    }
-
-    internal Seq<(Point3d From, Point3d To)> Lying(bool level, double at) {
-        return _sides.Filter(side => On(side.From) && On(side.To)).Map(side => (Place(side.From), Place(side.To))).Strict();
-
-        bool On(Complex corner) => double.Abs((level ? corner.Imaginary : corner.Real) - at) <= Tolerance;
-
-        Point3d Place(Complex corner) => Frame.PointAt(corner.Real, corner.Imaginary);
-    }
 
     internal Seq<(double At, bool Below)> Ledges {
         get {
@@ -71,6 +57,13 @@ internal sealed record WallFace(SurfaceTarget Target, Rhino.Geometry.Plane Frame
 
             bool Level(double at, Complex corner) => double.Abs(corner.Imaginary - at) <= Tolerance;
         }
+    }
+
+    internal Seq<(Point3d From, Point3d To)> Lying(bool level, double at) {
+        return _sides.Filter(side => On(side.From) && On(side.To)).Map(side => (Place(side.From), Place(side.To))).Strict();
+
+        bool On(Complex corner) => double.Abs((level ? corner.Imaginary : corner.Real) - at) <= Tolerance;
+        Point3d Place(Complex corner) => Frame.PointAt(corner.Real, corner.Imaginary);
     }
 
     internal Seq<Primitive> Courses(double from, double pitch)
@@ -87,18 +80,20 @@ internal sealed record WallFace(SurfaceTarget Target, Rhino.Geometry.Plane Frame
 
     internal bool Turns(WallFace next) => Frame.ZAxis.IsParallelTo(next.Frame.ZAxis) is not 1;
 
-    // --- [READING]
-
     internal static Seq<SurfaceTarget> Targets(ReachedSurface surface)
         => (surface.Faces.IsEmpty ? Seq(ComponentIndex.Unset) : surface.Faces).Map(face => new SurfaceTarget(surface.Placed.Object.Id, face)).Strict();
 
-    internal static IO<Seq<(GeometryBase Shape, Option<WallFace> Flat)>> Read(RhinoObject owner, SurfaceTarget target, double tolerance)
-        => from shape in owner.Geometry.DuplicateFaces(target.Face.IsSet ? [target.Face] : [])
-           from solid in shape is Extrusion extrusion ? Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Map(static brep => (GeometryBase)brep) : IO.pure(shape)
-           from openings in IO.lift(() => WallArches.Openings(owner))
-           select solid is Brep brep ? toSeq(brep.Faces).Map(face => (Shape: (GeometryBase)face, Flat: Flat(face, target, tolerance).Map(flat => flat with {
-               Arches = openings.Filter(opening => double.Abs(flat.Frame.DistanceTo(opening.Origin)) <= tolerance && opening.Z * flat.Frame.ZAxis < 0d).Strict(),
-           }))).Strict() : [(solid, None)];
+    private Seq<Interval> Solid(double level)
+        => toSeq(_sides.Filter(side => (side.From.Imaginary > level) != (side.To.Imaginary > level))
+            .Map(side => double.Lerp(side.From.Real, side.To.Real, (level - side.From.Imaginary) / (side.To.Imaginary - side.From.Imaginary))).Order().Chunk(2))
+            .Filter(static pair => pair.Length is 2).Map(static pair => new Interval(pair[0], pair[1])).Strict();
+
+    private Seq<Interval> Upright(Func<Seq<Interval>, Seq<Interval>> read) {
+        Seq<double> levels = toSeq(_sides.Map(static side => side.From.Imaginary).Distinct().Order()).Strict();
+        return levels.Zip(levels.Tail, (low, high) => read(Solid((low + high) / 2d))).Flatten().Filter(span => Stands(span.T0) && Stands(span.T1)).Distinct().Strict();
+
+        bool Stands(double at) => _sides.Exists(side => double.Abs(side.From.Real - at) <= Tolerance && double.Abs(side.To.Real - at) <= Tolerance);
+    }
 
     private static Option<WallFace> Flat(BrepFace face, SurfaceTarget target, double tolerance) {
         Vector3d normal = face.NormalAt(face.Domain(0).Mid, face.Domain(1).Mid) * (face.OrientationIsReversed ? -1d : 1d);
@@ -126,23 +121,7 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
     internal Option<MaterialOverrides> Own { get; init; }
     internal Seq<Placed<MasonryOpening>> Openings { get; init; }
     internal MaterialPieces Read { get; init; } = LaidSurface.Unread;
-
-    internal Seq<MaterialPiece> Pieces => Read.Pieces;
-    internal double PerMeter => (Standing * Vector3d.XAxis).Length;
-    internal double Slack => Face.Tolerance / PerMeter;
-    internal double Area => Outline.Area * PerMeter * PerMeter;
     internal Transform Onto { get; } = Standing.TryGetInverse(out Transform onto) ? onto : Transform.Unset;
-
-    internal Option<Complex> Lands(Point3d point) {
-        (Point3d at, Bounds box) = (Onto * point, Outline.Bounds);
-        return Conversions.Present(new BoundingBox(box.Min.X, box.Min.Y, 0d, box.Max.X, box.Max.Y, 0d).ClosestPoint(at).DistanceTo(at) <= Slack, new Complex(at.X, at.Y));
-    }
-
-    internal IO<LaidFace> Laid(MaterialFinish finish, MaterialUnitState units = default)
-        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, this) with { State = units }).Map(pieces => this with { Read = pieces });
-
-    internal Seq<Polyline> Drawn(bool middles)
-        => LaidSurface.Lines(Read, middles, Slack).Map(line => new Polyline(line.Map(at => Standing * new Point3d(at.Real, at.Imaginary, 0d)))).Strict();
 
     internal static Option<LaidFace> Of(WallFace face, Transform to, Transform placement) {
         (Complex origin, Complex across, Complex up) = (Flat((Vector3d)(to * face.Frame.Origin)), Flat(to * face.Frame.XAxis), Flat(to * face.Frame.YAxis));
@@ -157,6 +136,22 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
         static Complex Flat(Vector3d at) => new(at.X, at.Y);
     }
 
+    internal Seq<MaterialPiece> Pieces => Read.Pieces;
+    internal double PerMeter => (Standing * Vector3d.XAxis).Length;
+    internal double Slack => Face.Tolerance / PerMeter;
+    internal double Area => Outline.Area * PerMeter * PerMeter;
+
+    internal Option<Complex> Lands(Point3d point) {
+        (Point3d at, Bounds box) = (Onto * point, Outline.Bounds);
+        return Conversions.Present(new BoundingBox(box.Min.X, box.Min.Y, 0d, box.Max.X, box.Max.Y, 0d).ClosestPoint(at).DistanceTo(at) <= Slack, new Complex(at.X, at.Y));
+    }
+
+    internal IO<LaidFace> Laid(MaterialFinish finish, MaterialUnitState units = default)
+        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, this) with { State = units }).Map(pieces => this with { Read = pieces });
+
+    internal Seq<Polyline> Drawn(bool middles)
+        => LaidSurface.Lines(Read, middles, Slack).Map(line => new Polyline(line.Map(at => Standing * new Point3d(at.Real, at.Imaginary, 0d)))).Strict();
+
     internal double Shared(LaidFace next) => Outline.Bounds.Max.X - next.Outline.Bounds.Min.X;
 
     internal bool RunsOn(LaidFace next, double longest, double joint) {
@@ -168,31 +163,7 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
 }
 
 internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope Box) {
-    private const double Smallest = 1e-12;
-    private const double Beyond = 0.125;
-    private const double Aside = 1e-7;
-    private const int Halvings = 10;
-
     internal sealed record Facet(Geometry Region, Point3d Origin, Vector3d Across, Vector3d Up) {
-        internal double Area => Region.Area * Vector3d.CrossProduct(Across, Up).Length;
-
-        private Point3d At(double across, double up) => Origin + across * Across + up * Up;
-
-        internal ((long, long, long), (long, long, long), (long, long, long)) Lying(Envelope wall, double tolerance) {
-            return (Rounded(At(wall.MinX, wall.MinY)), Rounded(At(wall.MaxX, wall.MinY)), Rounded(At(wall.MinX, wall.MaxY)));
-
-            (long, long, long) Rounded(Point3d at) => (Whole(at.X), Whole(at.Y), Whole(at.Z));
-
-            long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance, MidpointRounding.ToEven));
-        }
-
-        internal Seq<Polyline> Drawn(NetTopologySuite.Index.Strtree.STRtree<LineString> lines) {
-            IPreparedGeometry face = PreparedGeometryFactory.Prepare(Region);
-            return toSeq(lines.Query(Region.EnvelopeInternal)).Filter(face.Intersects).Map(line => face.Covers(line) ? line : line.Intersection(Region))
-                .Bind(static kept => toSeq(Range(0, kept.NumGeometries)).Map(kept.GetGeometryN)).Filter(static part => part.Length > 0d)
-                .Map(part => new Polyline(part.Coordinates.Select(point => At(point.X, point.Y)))).Strict();
-        }
-
         internal static Option<Facet> Of((Point3d Place, Complex At) a, (Point3d Place, Complex At) b, (Point3d Place, Complex At) c) {
             (Vector3d first, Vector3d second) = (b.Place - a.Place, c.Place - a.Place);
             (Complex along, Complex beside) = (b.At - a.At, c.At - a.At);
@@ -203,12 +174,53 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
                 return new Facet(GeometryFactory.Default.CreatePolygon([Corner(a.At), Corner(b.At), Corner(c.At), Corner(a.At)]), a.Place - across * a.At.Real - up * a.At.Imaginary, across, up);
             });
         }
+
+        internal double Area => Region.Area * Vector3d.CrossProduct(Across, Up).Length;
+
+        internal ((long, long, long), (long, long, long), (long, long, long)) Lying(Envelope wall, double tolerance) {
+            return (Rounded(At(wall.MinX, wall.MinY)), Rounded(At(wall.MaxX, wall.MinY)), Rounded(At(wall.MinX, wall.MaxY)));
+
+            (long, long, long) Rounded(Point3d at) => (Whole(at.X), Whole(at.Y), Whole(at.Z));
+            long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance, MidpointRounding.ToEven));
+        }
+
+        internal Seq<Polyline> Drawn(NetTopologySuite.Index.Strtree.STRtree<LineString> lines) {
+            IPreparedGeometry face = PreparedGeometryFactory.Prepare(Region);
+            return toSeq(lines.Query(Region.EnvelopeInternal)).Filter(face.Intersects).Map(line => face.Covers(line) ? line : line.Intersection(Region))
+                .Bind(static kept => toSeq(Range(0, kept.NumGeometries)).Map(kept.GetGeometryN)).Filter(static part => part.Length > 0d)
+                .Map(part => new Polyline(part.Coordinates.Select(point => At(point.X, point.Y)))).Strict();
+        }
+
+        private Point3d At(double across, double up) => Origin + across * Across + up * Up;
     }
+
+    private const double Smallest = 1e-12;
+    private const double Beyond = 0.125;
+    private const double Aside = 1e-7;
+    private const int Halvings = 10;
 
     internal Option<MaterialOverrides> Own { get; init; }
     internal MaterialPieces Read { get; private init; } = LaidSurface.Unread;
     internal MaterialOrder Order { get; private init; } = LaidSurface.Unread.Order;
     internal double Slack { get; private init; }
+
+    internal static IO<Option<LaidMesh>> Of(RhinoDoc doc, MaterialFinish finish, PlacedObject placed, GeometryBase shape, UnitsNet.Length detail) {
+        double formed = finish.Formed.Meters.ToDouble();
+        return from meshing in use(() => new MeshingParameters { Tolerance = Quantities.As(detail, doc.ModelUnits) })
+               from triangles in MeshRequest.TriangleCorners(shape, MeshType.Render, Some(meshing))
+               from corners in Followed(points => finish.Repeats(doc, placed, points), triangles, (detail / finish.Width).ToDouble(), Halvings)
+               select Unrolled(toSeq(corners.Map(corner => (Place: placed.Placement * corner.Place, At: new Complex(corner.Share.X, corner.Share.Y - 1d) * formed)).Chunk(3))
+                   .Choose(static at => Facet.Of(at[0], at[1], at[2])).Strict());
+
+        Option<LaidMesh> Unrolled(Seq<Facet> facets) {
+            Envelope box = facets.Fold(new Envelope(), static (held, facet) => held.ExpandedBy(facet.Region.EnvelopeInternal));
+            double beyond = Beyond * formed;
+            return Conversions.Present(!facets.IsEmpty, new LaidMesh(placed.Owner.Id, toSeq(facets.GroupBy(facet => facet.Lying(box, doc.ModelAbsoluteTolerance))).Map(static same => toSeq(same).Strict())
+                .Map(static same => same[0] with { Region = UnaryUnionOp.Union(same.Map(static facet => facet.Region)) }).Strict(),
+                new Envelope(box.MinX - beyond, box.MaxX + beyond, box.MinY - beyond, box.MaxY + beyond)) { Slack = (detail / finish.Width).ToDouble() * formed });
+        }
+    }
+
     internal double Area => Facets.Sum(static facet => facet.Area);
 
     internal IO<LaidMesh> Laid(MaterialFinish finish, MaterialUnitState units)
@@ -239,25 +251,6 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
 
     private static Coordinate Corner(Complex at) => new(at.Real, at.Imaginary);
 
-    // --- [READING]
-
-    internal static IO<Option<LaidMesh>> Of(RhinoDoc doc, MaterialFinish finish, PlacedObject placed, GeometryBase shape, UnitsNet.Length detail) {
-        double formed = finish.Formed.Meters.ToDouble();
-        return from meshing in use(() => new MeshingParameters { Tolerance = Quantities.As(detail, doc.ModelUnits) })
-               from triangles in MeshRequest.TriangleCorners(shape, MeshType.Render, Some(meshing))
-               from corners in Followed(points => finish.Repeats(doc, placed, points), triangles, (detail / finish.Width).ToDouble(), Halvings)
-               select Unrolled(toSeq(corners.Map(corner => (Place: placed.Placement * corner.Place, At: new Complex(corner.Share.X, corner.Share.Y - 1d) * formed)).Chunk(3))
-                   .Choose(static at => Facet.Of(at[0], at[1], at[2])).Strict());
-
-        Option<LaidMesh> Unrolled(Seq<Facet> facets) {
-            Envelope box = facets.Fold(new Envelope(), static (held, facet) => held.ExpandedBy(facet.Region.EnvelopeInternal));
-            double beyond = Beyond * formed;
-            return Conversions.Present(!facets.IsEmpty, new LaidMesh(placed.Owner.Id, toSeq(facets.GroupBy(facet => facet.Lying(box, doc.ModelAbsoluteTolerance))).Map(static same => toSeq(same).Strict())
-                .Map(static same => same[0] with { Region = UnaryUnionOp.Union(same.Map(static facet => facet.Region)) }).Strict(),
-                new Envelope(box.MinX - beyond, box.MaxX + beyond, box.MinY - beyond, box.MaxY + beyond)) { Slack = (detail / finish.Width).ToDouble() * formed });
-        }
-    }
-
     private static IO<Seq<(Point3d Place, Point3d Share)>> Followed(Func<Seq<Point3d>, IO<Seq<Point3d>>> read, Seq<Point3d> triangles, double slack, int halvings) {
         return from shares in read(triangles)
                from between in read(toSeq(triangles.Chunk(3)).Bind(static at => Seq(Middle(at[0], at[1]), Middle(at[1], at[2]), Middle(at[2], at[0]))).Strict())
@@ -280,8 +273,6 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
     internal static LaidSurface Empty { get; } = new([], [], 0);
     internal static MaterialPieces Unread { get; } = new([], new MaterialOrder([], [], 0));
 
-    public static LaidSurface operator +(LaidSurface held, LaidSurface next) => new(held.Faces + next.Faces, held.Meshes + next.Meshes, held.Left + next.Left);
-
     internal static IO<LaidSurface> Worn(RhinoDoc doc, DocumentUnits units, MaterialFinish finish, ReachedSurface surface, Option<UnitsNet.Length> detail = default) {
         PlacedObject placed = surface.Placed;
         return (from read in WallFace.Targets(surface).MapM(target => WallFace.Read(placed.Object, target, units.Tolerances.Absolute))
@@ -297,6 +288,8 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
                 let followed = meshes.IfNone([]).Somes().Map(mesh => mesh with { Own = own.Bind(identity) }).Strict()
                 select new LaidSurface(faces, followed, bent.Count - followed.Count)).Bracket().OnMainThread;
     }
+
+    public static LaidSurface operator +(LaidSurface held, LaidSurface next) => new(held.Faces + next.Faces, held.Meshes + next.Meshes, held.Left + next.Left);
 
     internal static string Told(int left, string reason)
         => left is 0 ? "" : LocalText.Write(" {count, plural, one {One face is} other {{count, number} faces are}} left out, as {reason}.", ("count", left), ("reason", reason));
@@ -333,37 +326,27 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
 
     internal int Left { get; private init; }
 
-    internal Seq<LaidFace> Faces => Runs.Flatten().Strict();
-
-    private Seq<MaterialPieces> Pieces => Faces.Map(static face => face.Read) + Meshes.Map(static mesh => mesh.Read);
-
-    internal double Widest => Pieces.Bind(static read => read.Joints).Map(static joint => joint.Width).Max(0d);
-
-    internal bool LacksShapes => Pieces.Exists(static read => read.Pieces.Exists(static piece => !piece.IsTraced));
-
-    internal Seq<(Guid Wall, Seq<Polyline> Lines, bool Meshed)> Drawn(bool middles)
-        => (Faces.Map(face => (face.Wall, face.Drawn(middles), false)) + Meshes.Map(mesh => (mesh.Wall, mesh.Drawn(middles), true))).Strict();
-
     internal Seq<CutPiece> Cuts { get; } = Runs.Bind(run => run.Map((face, at) => face.Pieces
         .Filter(piece => piece.IsCut && Shown(piece) is > Sliver and < 1d - Sliver && !Turns(run, at, piece.Outline.Bounds, Least.Header, Joint) && !Passes(run, at, piece, Joint))
         .Map(piece => new CutPiece(face, piece)))).Flatten().Strict();
 
-    private static bool Turns(Seq<LaidFace> run, int at, Bounds box, double header, double joint) {
-        Bounds face = run[at].Outline.Bounds;
-        return (at > 0 && box.Min.X - face.Min.X <= joint / 2d && Bends(run[at - 1].Shared(run[at])))
-            || (at < run.Count - 1 && face.Max.X - box.Max.X <= joint / 2d && run[at].Shared(run[at + 1]) >= header - joint && box.Size.X >= header);
+    internal static IO<LaidRun> Read(MaterialFinish finish, LaidSurface surface, MaterialUnitState units = default)
+        => (from read in surface.Faces.MapM(face => face.Laid(finish, units))
+            from meshes in surface.Meshes.MapM(mesh => mesh.Laid(finish, units))
+            let longest = read.Bind(static face => face.Pieces).Map(static piece => piece.Size.Length).Max(0d)
+            let joint = Width(read.Bind(static face => face.Read.Joints).Strict(), beside: true)
+            let least = UnitLayout.Of(finish.Design).Last.Bind(layout => layout.Least.Member.Read(finish.Design)).IfNone(0d)
+            let runs = Chains(read, (face, next) => face.RunsOn(next, longest, joint))
+            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run) with { State = units }))
+            select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(),
+                (least * (longest + joint) - 5d * joint / 4d, longest / 2d - 3d * joint / 4d), joint) { Left = surface.Left }).OffMainThread;
 
-        bool Bends(double shared) => shared >= header - joint ? box.Size.X >= header : shared > joint / 2d && double.Abs(box.Size.X - shared) <= joint / 2d;
-    }
-
-    private static bool Passes(Seq<LaidFace> run, int at, MaterialPiece piece, double joint) {
-        (Bounds face, Bounds box) = (run[at].Outline.Bounds, piece.Outline.Bounds);
-        return box.Size.Y >= piece.Extent.Imaginary - joint / 4d
-            && ((at > 0 && box.Min.X - face.Min.X <= joint / 2d && Goes(run[at - 1])) || (at < run.Count - 1 && face.Max.X - box.Max.X <= joint / 2d && Goes(run[at + 1])));
-
-        bool Goes(LaidFace next)
-            => !run[at].Face.Turns(next.Face) && next.Pieces.Exists(part => part.Element == piece.Element && part.Place == piece.Place && part.Outline.Bounds.Size.X + box.Size.X >= piece.Extent.Real - joint / 4d);
-    }
+    internal Seq<LaidFace> Faces => Runs.Flatten().Strict();
+    private Seq<MaterialPieces> Pieces => Faces.Map(static face => face.Read) + Meshes.Map(static mesh => mesh.Read);
+    internal double Widest => Pieces.Bind(static read => read.Joints).Map(static joint => joint.Width).Max(0d);
+    internal bool LacksShapes => Pieces.Exists(static read => read.Pieces.Exists(static piece => !piece.IsTraced));
+    internal double Narrowest => Cuts.Map(static cut => cut.Length).Min(double.PositiveInfinity);
+    internal int Bought => Orders.Bind(static order => order.Bought).Sum(static bought => bought.Count);
 
     internal int Mitered => Runs.Bind(run => run.Zip(run.Tail))
         .Filter(pair => pair.First.Face.Turns(pair.Second.Face) && pair.First.Shared(pair.Second) <= Joint / 2d)
@@ -373,6 +356,9 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
 
     internal int Whole => Runs.Sum(run => run.Bind(static face => face.Pieces).Filter(static piece => Shown(piece) > Sliver).Map(static piece => (piece.Element, piece.Place)).Distinct()
         .Except(Cuts.Filter(cut => run.Exists(face => ReferenceEquals(face, cut.Face))).Map(static cut => (cut.Piece.Element, cut.Piece.Place))).Count());
+
+    internal Seq<(Guid Wall, Seq<Polyline> Lines, bool Meshed)> Drawn(bool middles)
+        => (Faces.Map(face => (face.Wall, face.Drawn(middles), false)) + Meshes.Map(mesh => (mesh.Wall, mesh.Drawn(middles), true))).Strict();
 
     internal bool IsShort(CutPiece cut) => cut.Length < Least.Cut * cut.Face.PerMeter;
 
@@ -399,29 +385,12 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
            from place in laid.Face.Frame.RemapToPlaneSpace(laid.Standing * new Point3d(corner.At.Real, corner.At.Imaginary, 0d), out Point3d spot) ? Some(spot) : None
            select new BrickCorner(laid.Face, place.X, place.Y, corner.Right, corner.Top, piece.Extent.Real * laid.PerMeter);
 
-    internal double Narrowest => Cuts.Map(static cut => cut.Length).Min(double.PositiveInfinity);
-
-    internal int Bought => Orders.Bind(static order => order.Bought).Sum(static bought => bought.Count);
-
     internal static Seq<(string Name, int Count)> Specials(Seq<MaterialOrder> orders)
         => toSeq(orders.Bind(static order => order.Bought).Choose(static bought => bought.Kind.Map(kind => (Name: kind.Name.Map(static name => name.Replace('_', ' ')).IfNone("special"), bought.Count)))
             .GroupBy(static bought => bought.Name, StringComparer.Ordinal).Select(static alike => (alike.Key, alike.Sum(static bought => bought.Count)))).Strict();
 
     internal static double Width(Seq<LayoutJoint> joints, bool beside)
         => joints.Filter(joint => joint.First.Place.Course == joint.Second.Place.Course == beside).Map(static joint => joint.Width).DefaultIfEmpty().Average();
-
-    private static double Shown(MaterialPiece piece) => piece.Outline.Area / (piece.Size.Length * piece.Size.Height);
-
-    internal static IO<LaidRun> Read(MaterialFinish finish, LaidSurface surface, MaterialUnitState units = default)
-        => (from read in surface.Faces.MapM(face => face.Laid(finish, units))
-            from meshes in surface.Meshes.MapM(mesh => mesh.Laid(finish, units))
-            let longest = read.Bind(static face => face.Pieces).Map(static piece => piece.Size.Length).Max(0d)
-            let joint = Width(read.Bind(static face => face.Read.Joints).Strict(), beside: true)
-            let least = UnitLayout.Of(finish.Design).Last.Bind(layout => layout.Least.Member.Read(finish.Design)).IfNone(0d)
-            let runs = Chains(read, (face, next) => face.RunsOn(next, longest, joint))
-            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run) with { State = units }))
-            select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(),
-                (least * (longest + joint) - 5d * joint / 4d, longest / 2d - 3d * joint / 4d), joint) { Left = surface.Left }).OffMainThread;
 
     internal static Seq<Seq<T>> Chains<T>(Seq<T> all, Func<T, T, bool> meets) where T : class {
         return all.Head.Map(first => {
@@ -436,4 +405,23 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
             => toSeq(LanguageExt.List.unfold((At: first, Others: others), held => held.Others.Find(next => meets(held.At, next))
                 .Map(next => (next, (At: next, Others: held.Others.Filter(other => !ReferenceEquals(other, next)).Strict()))))).Strict();
     }
+
+    private static bool Turns(Seq<LaidFace> run, int at, Bounds box, double header, double joint) {
+        Bounds face = run[at].Outline.Bounds;
+        return (at > 0 && box.Min.X - face.Min.X <= joint / 2d && Bends(run[at - 1].Shared(run[at])))
+            || (at < run.Count - 1 && face.Max.X - box.Max.X <= joint / 2d && run[at].Shared(run[at + 1]) >= header - joint && box.Size.X >= header);
+
+        bool Bends(double shared) => shared >= header - joint ? box.Size.X >= header : shared > joint / 2d && double.Abs(box.Size.X - shared) <= joint / 2d;
+    }
+
+    private static bool Passes(Seq<LaidFace> run, int at, MaterialPiece piece, double joint) {
+        (Bounds face, Bounds box) = (run[at].Outline.Bounds, piece.Outline.Bounds);
+        return box.Size.Y >= piece.Extent.Imaginary - joint / 4d
+            && ((at > 0 && box.Min.X - face.Min.X <= joint / 2d && Goes(run[at - 1])) || (at < run.Count - 1 && face.Max.X - box.Max.X <= joint / 2d && Goes(run[at + 1])));
+
+        bool Goes(LaidFace next)
+            => !run[at].Face.Turns(next.Face) && next.Pieces.Exists(part => part.Element == piece.Element && part.Place == piece.Place && part.Outline.Bounds.Size.X + box.Size.X >= piece.Extent.Real - joint / 4d);
+    }
+
+    private static double Shown(MaterialPiece piece) => piece.Outline.Area / (piece.Size.Length * piece.Size.Height);
 }

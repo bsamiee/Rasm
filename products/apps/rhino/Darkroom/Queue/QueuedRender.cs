@@ -36,11 +36,8 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
     public Option<CameraView> Opening { get; init; }
 
     internal NodaTime.Duration Duration => NodaTime.Duration.FromSeconds(Count / Rate);
-
     internal bool Moves => Sequence.Kind is not AnimationKind.Sun;
-
     public int Count => Sequence.Count;
-
     public Option<SunWindow> Sun => Sequence.Kind is AnimationKind.Sun sun ? Some(sun.Window) : None;
 
     public AnimationSeries Sunned(SunWindow window)
@@ -52,13 +49,9 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
 internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> Name { get; init; }
     public Option<Guid> Look { get; init; }
-
     public Option<EffectChain> Grade { get; init; }
-
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new();
-    [JsonIgnore]
-    public Option<PrintResolution> Print => Size.Print;
     public Option<RenderRegion> Region { get; init; }
     [Unit(RatioUnit.DecimalFraction)] public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
@@ -70,27 +63,18 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<UnitRect> Subject { get; init; }
     public Option<Guid> SourceId { get; init; }
 
-    internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
+    public static QueuedRender Of(RenderView view) => new(Guid.CreateVersion7(), view);
 
+    [JsonIgnore] public Option<PrintResolution> Print => Size.Print;
     public int Frames => Series.Map(static series => series.Count).IfNone(1);
-
     internal bool Graded => Look.IsSome || Grade.IsSome;
-
     internal Option<CameraView> Opening => Series.Filter(static series => series.Moves).Bind(static series => series.Opening);
+    public string Label => Name.IfNone(() => View == RenderView.Active ? nameof(RenderView.Active) : View.Name);
+
+    // --- [CAMERAS]
 
     internal IO<CameraView> Camera(RhinoDoc doc)
         => Opening.Match(Some: IO.pure, None: () => SourceCamera(doc)).Bind(camera => IO.lift(Framed(camera)));
-
-    internal IO<CameraView> SourceCamera(RhinoDoc doc)
-        => View.Source switch {
-            RenderSettings.RenderingSources.NamedView => CameraView.Read(doc, new NamedViewState(View.Name) { Id = SourceId }),
-            RenderSettings.RenderingSources.SpecificViewport => SourceId.Match(Some: id => CameraView.Read(doc, id), None: () => View.Camera(doc)),
-            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => View.Camera(doc),
-        };
-
-    private Fin<CameraView> Framed(CameraView camera)
-        => Framing.Filter(framing => framing.Measure.Of(camera).IsSome)
-            .Map(framing => OutputCamera(camera).Bind(framing.Apply)).IfNone(() => camera);
 
     internal IO<CameraView> Camera(RhinoDoc doc, int moment)
         => from opening in Camera(doc)
@@ -98,6 +82,13 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                Motion(doc, series, opening).Bind(motion => IO.lift(motion.Frame(moment)))).IfNone(() => IO.pure(opening))
            from sized in IO.lift(OutputCamera(camera))
            select sized;
+
+    internal IO<CameraView> SourceCamera(RhinoDoc doc)
+        => View.Source switch {
+            RenderSettings.RenderingSources.NamedView => CameraView.Read(doc, new NamedViewState(View.Name) { Id = SourceId }),
+            RenderSettings.RenderingSources.SpecificViewport => SourceId.Match(Some: id => CameraView.Read(doc, id), None: () => View.Camera(doc)),
+            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => View.Camera(doc),
+        };
 
     internal Fin<CameraView> OutputCamera(CameraView camera)
         => Size.Pixels.Match(Some: pixels => camera.Sized(pixels, Subject), None: () => camera);
@@ -108,16 +99,10 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            let share = new Vector2((float)(shown.Window.Width / source.Window.Width), (float)(shown.Window.Height / source.Window.Height))
            select new UnitRect(Within(area.Low, share), Within(area.High, share));
 
-    private static UnitPoint Within(UnitPoint at, Vector2 share) => UnitPoint.Clamped(UnitPoint.Center.Vector + (at.Vector - UnitPoint.Center.Vector) * share);
-
     internal IO<CameraSequence> Motion(RhinoDoc doc, AnimationSeries series, CameraView opening)
         => from origin in IO.lift(series.Opening.Map(Framed).IfNone(() => opening))
            from motion in series.Sequence.Resolve(doc, series.Rate, origin)
            select series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome ? motion.Map(Framed) : motion;
-
-    private IO<CameraSequence> SizedMotion(RhinoDoc doc, AnimationSeries series, Option<CameraView> opening)
-        => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Motion(doc, series, camera))
-            .Map(motion => motion.Map(OutputCamera));
 
     internal IO<Seq<JobFrame>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
         => Series.Match(
@@ -125,10 +110,6 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                 ? SizedMotion(doc, series, opening).Bind(static motion => IO.lift(JobFrame.Of(motion)))
                 : Hours(doc, series),
             None: static () => IO.pure(Seq<JobFrame>()));
-
-    private IO<Seq<JobFrame>> Hours(RhinoDoc doc, AnimationSeries series)
-        => JobFrame.Of(doc, series.Sequence, series.Rate).Bind(moments =>
-            series.Sun.Filter(_ => Environment.IsNone).Map(window => SkyLighting.Through(doc, window, moments)).IfNone(() => IO.pure(moments)));
 
     internal IO<(JobFrame Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
         => Series.Match(
@@ -141,6 +122,39 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),
             None: () => IO.pure((new JobFrame(), Option<CameraView>.None)));
+
+    private Fin<CameraView> Framed(CameraView camera)
+        => Framing.Filter(framing => framing.Measure.Of(camera).IsSome)
+            .Map(framing => OutputCamera(camera).Bind(framing.Apply)).IfNone(() => camera);
+
+    private static UnitPoint Within(UnitPoint at, Vector2 share) => UnitPoint.Clamped(UnitPoint.Center.Vector + (at.Vector - UnitPoint.Center.Vector) * share);
+
+    private IO<CameraSequence> SizedMotion(RhinoDoc doc, AnimationSeries series, Option<CameraView> opening)
+        => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Motion(doc, series, camera))
+            .Map(motion => motion.Map(OutputCamera));
+
+    private IO<Seq<JobFrame>> Hours(RhinoDoc doc, AnimationSeries series)
+        => JobFrame.Of(doc, series.Sequence, series.Rate).Bind(moments =>
+            series.Sun.Filter(_ => Environment.IsNone).Map(window => SkyLighting.Through(doc, window, moments)).IfNone(() => IO.pure(moments)));
+
+    // --- [JOBS]
+
+    public RenderJob Job
+        => new() {
+            View = Some(View),
+            Size = Some(Size),
+            Region = Region,
+            Overscan = Overscan,
+            Settings = [
+                ChannelRequest.Including(GradedFrame.CaptureChannels),
+                .. Quality.Map(static quality => quality.Chosen).IfNone([]),
+                .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
+                .. Sun.Map(static local => RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local))).ToSeq(),
+            ],
+            Materials = Clay.Map(static clay => MaterialOverride.Clay(clay.Albedo, clay.Roughness)).ToSeq(),
+        };
+
+    internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
@@ -170,24 +184,6 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
             RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => IO.pure(Option<Guid>.None),
         }).OnMainThread;
 
-    public RenderJob Job
-        => new() {
-            View = Some(View),
-            Size = Some(Size),
-            Region = Region,
-            Overscan = Overscan,
-            Settings = [
-                ChannelRequest.Including(GradedFrame.CaptureChannels),
-                .. Quality.Map(static quality => quality.Chosen).IfNone([]),
-                .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
-                .. Sun.Map(static local => RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local))).ToSeq(),
-            ],
-            Materials = Clay.Map(static clay => MaterialOverride.Clay(clay.Albedo, clay.Roughness)).ToSeq(),
-        };
-
-    public string Label
-        => Name.IfNone(() => View == RenderView.Active ? nameof(RenderView.Active) : View.Name);
-
     public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack, Grade);
 
     internal QueuedRender Wearing(Option<Guid> look) => this with { Look = look, Grade = None };
@@ -215,6 +211,4 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
         Property<QueuedRender> stated = own.Mapped(static held => held.IsSome, enabled => Conversions.Present(enabled, initial));
         return stated.Cons(Property.Derived<T>().Map(setting => setting.Under(own.Inside())));
     }
-
-    public static QueuedRender Of(RenderView view) => new(Guid.CreateVersion7(), view);
 }

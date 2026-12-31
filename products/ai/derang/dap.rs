@@ -218,6 +218,8 @@ impl Connection {
         connection
     }
 
+    pub(crate) fn is_closed(&self) -> bool { self.0.requests.lock().outgoing.as_ref().map_or(true, mpsc::Sender::is_closed) }
+
     pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.requests.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
     pub(crate) async fn request<R>(&self, arguments: R::Arguments) -> Result<R::Response, DerangError>
@@ -258,6 +260,15 @@ impl Connection {
         self.send(None, |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal })).await.map(drop)
     }
 
+    pub(crate) async fn closed(&self) -> Option<Arc<io::Error>> {
+        self.0.closed.cancelled().await;
+        self.cause()
+    }
+
+    pub(crate) async fn disconnect(&self, terminate_debuggee: Option<bool>, suspend_debuggee: Option<bool>) -> Result<(), DerangError> {
+        self.request::<Disconnect>(DisconnectArguments { restart: Some(false), terminate_debuggee, suspend_debuggee }).await
+    }
+
     async fn send(&self, waiter: Option<oneshot::Sender<Response>>, message: impl FnOnce(u64) -> Message) -> Result<u64, DerangError> {
         let died = |source| DerangError::Died { suspension: None, source };
         let sender = self.0.requests.lock().outgoing.clone().map_err(died)?;
@@ -271,16 +282,7 @@ impl Connection {
         })
     }
 
-    pub(crate) fn is_closed(&self) -> bool { self.0.requests.lock().outgoing.as_ref().map_or(true, mpsc::Sender::is_closed) }
-
-    pub(crate) async fn closed(&self) -> Option<Arc<io::Error>> {
-        self.0.closed.cancelled().await;
-        self.cause()
-    }
-
-    pub(crate) async fn disconnect(&self, terminate_debuggee: Option<bool>, suspend_debuggee: Option<bool>) -> Result<(), DerangError> {
-        self.request::<Disconnect>(DisconnectArguments { restart: Some(false), terminate_debuggee, suspend_debuggee }).await
-    }
+    fn cause(&self) -> Option<Arc<io::Error>> { self.0.requests.lock().outgoing.as_ref().err().cloned().flatten() }
 
     pub(crate) fn close(&self, cause: Option<Arc<io::Error>>) {
         self.0.requests.with_mut(|link| {
@@ -289,11 +291,17 @@ impl Connection {
         });
         self.0.closed.cancel();
     }
-
-    fn cause(&self) -> Option<Arc<io::Error>> { self.0.requests.lock().outgoing.as_ref().err().cloned().flatten() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn decoded<T>(input: &[u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
+where T: DeserializeOwned {
+    let (mut decoder, mut track) = (serde_json::Deserializer::from_slice(input), serde_path_to_error::Track::new());
+    T::deserialize(serde_path_to_error::Deserializer::new(&mut decoder, &mut track))
+        .and_then(|value| decoder.end().map(|()| value))
+        .map_err(|error| serde_path_to_error::Error::new(track.path(), error))
+}
 
 fn refusal(body: Option<Value>) -> Result<Option<String>, serde_path_to_error::Error<serde_json::Error>> {
     let error = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose()?.and_then(|response| response.error);
@@ -303,12 +311,4 @@ fn refusal(body: Option<Value>) -> Result<Option<String>, serde_path_to_error::E
             Ok(variables.into_iter().flatten().fold(error.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), &value)))
         })
         .transpose()
-}
-
-pub(crate) fn decoded<T>(input: &[u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
-where T: DeserializeOwned {
-    let (mut decoder, mut track) = (serde_json::Deserializer::from_slice(input), serde_path_to_error::Track::new());
-    T::deserialize(serde_path_to_error::Deserializer::new(&mut decoder, &mut track))
-        .and_then(|value| decoder.end().map(|()| value))
-        .map_err(|error| serde_path_to_error::Error::new(track.path(), error))
 }

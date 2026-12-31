@@ -4,7 +4,7 @@ Reports local types and variants that repeat another type's fields or variants, 
 
 ## [01]-[REASON]
 
-Types restating another type's fields or variants hold one shape twice, so every edit and conversion follows both copies.
+Types restating another type's fields or variants hold one shape twice. Every edit and conversion follows both copies.
 
 ## [02]-[REWRITE]
 

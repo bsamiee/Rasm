@@ -12,6 +12,7 @@ const parseColor = (css: string) => Result.getOrThrow(Color.parse(css));
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
+
 const INK = ['.query-input', '.tab-host', '.tab-position', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-host'];
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -107,6 +108,25 @@ it('switches to the tab an Alt+Tab steps to where Alt goes up before the step is
     await expect(switcher.host).toHaveCount(0);
     await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
 });
+
+(
+    [
+        { place: 'the page', from: 8 },
+        { place: 'the panel', from: 480 },
+    ] as const
+).forEach(({ place, from }) =>
+    it(`switches to the selected tab once the pointer moves over ${place} with no modifier down, where the release never arrived`, async ({ page, switcher }) => {
+        await switcher.openTab('https://atlas.test/', 'Atlas');
+        await switcher.open();
+        await switcher.pressShortcut();
+
+        await page.mouse.move(from, 200);
+        await page.mouse.move(from + 24, 200, { steps: 3 });
+
+        await expect(switcher.host).toHaveCount(0);
+        await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
+    }),
+);
 
 it('latches and filters by a typed key on a page whose Permissions-Policy refuses the keyboard map', async ({ page, switcher }) => {
     await switcher.openTab('https://safe.test/', 'Safe');
@@ -213,25 +233,6 @@ it('closes the selected tab by the key its Action Sheet names', async ({ page, s
 
     await expect.poll(() => switcher.tabs('https://second.test/*')).toStrictEqual([]);
 });
-
-(
-    [
-        { place: 'the page', from: 8 },
-        { place: 'the panel', from: 480 },
-    ] as const
-).forEach(({ place, from }) =>
-    it(`switches to the selected tab once the pointer moves over ${place} with no modifier down, where the release never arrived`, async ({ page, switcher }) => {
-        await switcher.openTab('https://atlas.test/', 'Atlas');
-        await switcher.open();
-        await switcher.pressShortcut();
-
-        await page.mouse.move(from, 200);
-        await page.mouse.move(from + 24, 200, { steps: 3 });
-
-        await expect(switcher.host).toHaveCount(0);
-        await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
-    }),
-);
 
 (
     [

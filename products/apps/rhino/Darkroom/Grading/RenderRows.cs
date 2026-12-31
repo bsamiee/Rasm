@@ -23,70 +23,14 @@ internal static class RenderRows {
         Content = static (snapshot, _) => snapshot.Targets.Head.ToSeq().Bind(workspace => Rendering(workspace, snapshot.Format.Culture)),
     };
 
+    // --- [ROWS]
+
     internal static Seq<Row<Workspace>> Rendering(Workspace workspace, CultureInfo culture)
         => workspace.Picture.Active.Filter(_ => workspace.RenderingPreview).Match(
             Some: active => ActiveRender(workspace, culture) + Some(workspace.Picture)
                 .Filter(picture => picture.SourceId == active.Id && picture.Frame.IsSome)
                 .Map<Row<Workspace>>(_ => RenderSource(culture, Some(Wording.FormatSpan(active.State.Elapsed, culture)))).ToSeq(),
             None: () => workspace.Picture.Frame.Match(_ => Rendered(workspace, culture), static () => []));
-
-    private static Display<Workspace> RenderSource(CultureInfo culture, Option<string> note)
-        => new Display<Workspace, View>((workspace, _) => workspace.Picture.Frame.Map<View>(source => {
-            string camera = Overlays.CameraName(workspace);
-            string dimensions = Wording.Write(culture, "Picture.Dimensions", ("width", source.Extent.Width), ("height", source.Extent.Height));
-            View proof = new LivePicture(RenderPicture.Thumbnail(workspace, EffectChain.Empty)) {
-                Width = new Sizing.Fixed(new StyleLength { Controls = 3f }), Height = new Sizing.Fixed(new StyleLength { Controls = 2f }),
-                Accessibility = new() { Role = AccessibilityRole.Image, Label = camera },
-            };
-            View details = new View.Flex(PhysicalAxis.Vertical, [
-                new View.Text(camera) { Role = TypeRole.Heading },
-                new View.Text(dimensions) { Role = TypeRole.Note },
-                .. note.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq(),
-            ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-            return new View.Fitted(
-                new View.Flex(PhysicalAxis.Horizontal, proof, details) { Gap = Gap.Group, Align = UnitPoint.Leading },
-                new View.Flex(PhysicalAxis.Vertical, proof, details) { Gap = Gap.Inner }) {
-                Key = new Key.Named(nameof(RenderSource)),
-                Width = Sizing.Fill,
-            };
-        }));
-
-    internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
-        => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-            static state => RenderPreview.Render(state.Document, state.Now)).Styled(icon: Overlays.IconFor("Render")) with {
-            Shown = static state => state.CanRender,
-        };
-
-    internal static Command<Workspace>.Run Primary(Workspace workspace, CultureInfo culture)
-        => (workspace.Run.InProgress, workspace.RenderingPreview) switch {
-            (true, _) => Row.Run<Workspace>(Wording.Write(culture, "Run.OpenQueue"), static held => FinishingPanel.Page(held, PanelInterface.Views))
-                .Styled(icon: Overlays.IconFor("Views")),
-            (_, true) => Row.Run<Workspace>(Wording.Write(culture, "Rail.RenderStatus"), static held => FinishingPanel.Page(held, PanelInterface.Render))
-                .Styled(icon: Overlays.IconFor("Render")),
-            _ => RenderAction(workspace, culture),
-        };
-
-    internal static Option<string> RenderTiming(Workspace workspace, CultureInfo culture) {
-        QueuedRender entry = workspace.Now;
-        Option<string> span = workspace.Run.Time(entry).Map(time => Wording.FormatSpan(time, culture))
-            .Map(text => entry.Clay.IsSome ? Wording.Write(culture, "Picture.ClaySpan", ("span", text)) : text);
-        Option<string> clock = workspace.Run.JobOf(entry.Id).Bind(static job => job.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
-        return (from length in span
-                from at in clock
-                select Wording.Write(culture, "Picture.SpanClock", ("span", length), ("clock", at))) || span || clock;
-    }
-
-    private static Seq<Row<Workspace>> Rendered(Workspace workspace, CultureInfo culture)
-        => [
-            RenderSource(culture, RenderTiming(workspace, culture)),
-            Row.Run<Workspace>(Wording.Write(culture, "Picture.Return"), static state => FinishingPanel.Page(state, PanelInterface.Picture)),
-            new Group<Workspace>(BaseAdjustments.Main.Map<Row<Workspace>>(setting => EffectRows.Sampled(workspace, setting))) {
-                Name = Wording.Write(culture, "Picture.Test"), Folded = true,
-            },
-            .. Some(workspace.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<Workspace>)Row.Change<Workspace>(
-                Wording.Write(culture, "Picture.ChangesCount", ("count", count)),
-                static state => state.Toggled(new PictureTool.Changes()))).ToSeq(),
-        ];
 
     internal static Seq<Row<Workspace>> ActiveRender(Workspace workspace, CultureInfo culture)
         => workspace.Picture.Active.Map(active => {
@@ -110,20 +54,6 @@ internal static class RenderRows {
                 : Seq(words, stop);
         }).IfNone([]);
 
-    internal static IO<Unit> Keep(Workspace workspace, GradedFrame frame, CultureInfo culture)
-        => from draft in IO.lift(() => workspace.Now)
-           let entry = workspace.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
-           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.PreviewSide, frame.Stamp)
-           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
-               Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)),
-               queue => queue.Added(entry)))).As()
-           from shown in Workspace.Write(workspace.Document, view => view with {
-               Entry = Some(entry.Id),
-               Pinned = None,
-               DismissedStop = workspace.Picture.Stopped.Map(static stopped => stopped.Id),
-           })
-           select unit;
-
     internal static Seq<Row<Workspace>> Changes(Workspace workspace, CultureInfo culture) {
         Option<NodaTime.Duration> total = workspace.Run.Time(workspace.Now);
         string All()
@@ -145,4 +75,78 @@ internal static class RenderRows {
             Row.Change<Workspace>(Wording.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];
     }
+
+    internal static Option<string> RenderTiming(Workspace workspace, CultureInfo culture) {
+        QueuedRender entry = workspace.Now;
+        Option<string> span = workspace.Run.Time(entry).Map(time => Wording.FormatSpan(time, culture))
+            .Map(text => entry.Clay.IsSome ? Wording.Write(culture, "Picture.ClaySpan", ("span", text)) : text);
+        Option<string> clock = workspace.Run.JobOf(entry.Id).Bind(static job => job.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
+        return (from length in span
+                from at in clock
+                select Wording.Write(culture, "Picture.SpanClock", ("span", length), ("clock", at))) || span || clock;
+    }
+
+    private static Seq<Row<Workspace>> Rendered(Workspace workspace, CultureInfo culture)
+        => [
+            RenderSource(culture, RenderTiming(workspace, culture)),
+            Row.Run<Workspace>(Wording.Write(culture, "Picture.Return"), static state => FinishingPanel.Page(state, PanelInterface.Picture)),
+            new Group<Workspace>(BaseAdjustments.Main.Map<Row<Workspace>>(setting => EffectRows.Sampled(workspace, setting))) {
+                Name = Wording.Write(culture, "Picture.Test"), Folded = true,
+            },
+            .. Some(workspace.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<Workspace>)Row.Change<Workspace>(
+                Wording.Write(culture, "Picture.ChangesCount", ("count", count)),
+                static state => state.Toggled(new PictureTool.Changes()))).ToSeq(),
+        ];
+
+    private static Display<Workspace> RenderSource(CultureInfo culture, Option<string> note)
+        => new Display<Workspace, View>((workspace, _) => workspace.Picture.Frame.Map<View>(source => {
+            string camera = Overlays.CameraName(workspace);
+            string dimensions = Wording.Write(culture, "Picture.Dimensions", ("width", source.Extent.Width), ("height", source.Extent.Height));
+            View proof = new LivePicture(RenderPicture.Thumbnail(workspace, EffectChain.Empty)) {
+                Width = new Sizing.Fixed(new StyleLength { Controls = 3f }), Height = new Sizing.Fixed(new StyleLength { Controls = 2f }),
+                Accessibility = new() { Role = AccessibilityRole.Image, Label = camera },
+            };
+            View details = new View.Flex(PhysicalAxis.Vertical, [
+                new View.Text(camera) { Role = TypeRole.Heading },
+                new View.Text(dimensions) { Role = TypeRole.Note },
+                .. note.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq(),
+            ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+            return new View.Fitted(
+                new View.Flex(PhysicalAxis.Horizontal, proof, details) { Gap = Gap.Group, Align = UnitPoint.Leading },
+                new View.Flex(PhysicalAxis.Vertical, proof, details) { Gap = Gap.Inner }) {
+                Key = new Key.Named(nameof(RenderSource)),
+                Width = Sizing.Fill,
+            };
+        }));
+
+    // --- [ACTIONS]
+
+    internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
+        => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
+            static state => RenderPreview.Render(state.Document, state.Now)).Styled(icon: Overlays.IconFor("Render")) with {
+            Shown = static state => state.CanRender,
+        };
+
+    internal static Command<Workspace>.Run Primary(Workspace workspace, CultureInfo culture)
+        => (workspace.Run.InProgress, workspace.RenderingPreview) switch {
+            (true, _) => Row.Run<Workspace>(Wording.Write(culture, "Run.OpenQueue"), static held => FinishingPanel.Page(held, PanelInterface.Views))
+                .Styled(icon: Overlays.IconFor("Views")),
+            (_, true) => Row.Run<Workspace>(Wording.Write(culture, "Rail.RenderStatus"), static held => FinishingPanel.Page(held, PanelInterface.Render))
+                .Styled(icon: Overlays.IconFor("Render")),
+            _ => RenderAction(workspace, culture),
+        };
+
+    internal static IO<Unit> Keep(Workspace workspace, GradedFrame frame, CultureInfo culture)
+        => from draft in IO.lift(() => workspace.Now)
+           let entry = workspace.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
+           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.PreviewSide, frame.Stamp)
+           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
+               Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)),
+               queue => queue.Added(entry)))).As()
+           from shown in Workspace.Write(workspace.Document, view => view with {
+               Entry = Some(entry.Id),
+               Pinned = None,
+               DismissedStop = workspace.Picture.Stopped.Map(static stopped => stopped.Id),
+           })
+           select unit;
 }

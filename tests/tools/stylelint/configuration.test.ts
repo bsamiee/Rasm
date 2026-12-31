@@ -2,9 +2,11 @@ import { fileURLToPath } from 'node:url';
 import stylelint from 'stylelint';
 import { expect, it } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONFIG = fileURLToPath(new URL('../../../.config/stylelint.config.ts', import.meta.url));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rulesOf = async (code: string) => {
     const { results } = await stylelint.lint({ code, configFile: CONFIG });

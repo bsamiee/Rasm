@@ -37,7 +37,6 @@ namespace Darkroom.Pictures;
 
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private sealed record Subject(Guid Id, Option<KeptGeneration> Kept, Option<Guid> Session, bool Final);
-
     private sealed record Grade(long Revision, EffectChain Stack, EffectChain Shown, bool Stops, Option<VideoScope> Plot);
 
     private sealed class Answers<TKey, T>(EnvIO lifetime, IO<Unit> arrived) where TKey : notnull {
@@ -88,8 +87,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     }
 
     private sealed class Arrivals {
-        internal Conduit<Unit, Unit> Posts { get; } = Conduit.make(Buffer<Unit>.Newest(1));
         private readonly Ref<(EffectChain Stored, EffectChain Drawn)> _grades = Ref((EffectChain.Empty, EffectChain.Empty));
+
+        internal Conduit<Unit, Unit> Posts { get; } = Conduit.make(Buffer<Unit>.Newest(1));
 
         internal IO<EffectChain> Shown(EffectChain stored) => atomicIO(() => _grades.Swap(held => held.Stored == stored ? held : (stored, stored)).Drawn);
 
@@ -145,7 +145,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<CameraView> LiveCamera { get; init; }
     public Option<string> LiveCameraName { get; init; }
     public Option<string> LiveStyle { get; init; }
-
     public Option<(Guid Viewport, CameraView Camera)> Viewer { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
@@ -164,6 +163,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Seq<Effect> LutOmitted { get; init; }
     private HashMap<Key, Transform> Sheets { get; init; }
 
+    public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
+
     internal Option<GradedFrame> RegisteredPrevious
         => from previous in Previous
            from frame in Frame
@@ -173,9 +174,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            where (long)prior.Pixels.Width * now.Pixels.Height == (long)prior.Pixels.Height * now.Pixels.Width && now.Matches(prior, tolerances)
            select previous;
 
-    public bool Walking(Tolerances tolerances) => !Opening && Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.StandsWith(frame.Camera, tolerances)));
+    // --- [FRAME]
 
-    public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
+    public bool Walking(Tolerances tolerances) => !Opening && Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.StandsWith(frame.Camera, tolerances)));
 
     public IO<Unit> Approach(RhinoDoc doc)
         => IO.lift(RequiredFrame)
@@ -352,6 +353,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     // --- [MEASUREMENTS]
 
+    internal static Reading<Option<ToneField.Grid>> Legible(Picture shown) => Toned(shown.Converted(ColorEncoding.Srgb, s_linearDisplay), s_legible).ToOption();
+
     private static IO<T> Measured<T>(GradedFrame proxy, EffectChain stack, Func<EffectGraph, Fin<Reading<T>>> read)
         => use(proxy.Run(graph => read(graph).Map(reading => (graph.Root, reading)), stack.Supplied(proxy.Source.Roles), proxy.Extent), static ran => ran.Picture.Dispose())
             .Map(static ran => ran.Value).Bracket();
@@ -404,8 +407,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     from places in cells
                     select (kind, fields, places)))).As();
         });
-
-    internal static Reading<Option<ToneField.Grid>> Legible(Picture shown) => Toned(shown.Converted(ColorEncoding.Srgb, s_linearDisplay), s_legible).ToOption();
 
     private static Reading<ToneField.Grid> Toned(Picture picture, Measurement.Tones tones)
         => picture.Read(tones).Map(static cells => new ToneField.Grid(default, cells.Width, cells.Height,

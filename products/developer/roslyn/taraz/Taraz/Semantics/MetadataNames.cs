@@ -11,20 +11,6 @@ internal static class MetadataNames {
     extension(CompilationStart host) {
         internal INamedTypeSymbol? Type(Type type) => host.Resolve(type) as INamedTypeSymbol;
 
-        private ITypeSymbol? Resolve(Type type)
-            => type switch {
-                { IsArray: true } when type.GetElementType() is { } elementType && host.Resolve(elementType) is { } element
-                    && (type.GetArrayRank() > 1 || type == elementType.MakeArrayType()) => host.Compilation.CreateArrayTypeSymbol(element, type.GetArrayRank()),
-                { IsPointer: true } when type.GetElementType() is { } elementType && host.Resolve(elementType) is { } element
-                    => host.Compilation.CreatePointerTypeSymbol(element),
-                { IsByRef: true } when type.GetElementType() is { } element => host.Resolve(element),
-                { IsConstructedGenericType: true } when host.Resolve(type.GetGenericTypeDefinition()) is INamedTypeSymbol definition
-                    => Construct(definition, [.. type.GetGenericArguments().Select(argument => host.Resolve(argument))]),
-                { IsArray: false, IsPointer: false, IsByRef: false, IsConstructedGenericType: false, FullName: { } name }
-                    => host.Type($"T:{name.Replace('+', '.')}"),
-                _ => null,
-            };
-
         internal ITypeSymbol? Resolve(TypeName name, IMethodSymbol context)
             => name switch {
                 { IsSimple: true, AssemblyName: null, FullName: ['!', '!', .. var index] } => Parameter(context.TypeArguments, index),
@@ -38,18 +24,6 @@ internal static class MetadataNames {
                 { IsByRef: true } => host.Resolve(name.GetElementType(), context),
                 _ => null,
             };
-
-        private INamedTypeSymbol? Definition(TypeName name, AssemblyNameInfo? assembly) {
-            string metadataName = TypeName.Unescape(name.FullName);
-            IEnumerable<INamedTypeSymbol> InReferences()
-                => from candidate in host.AllMetadata.SourceModule.ReferencedAssemblySymbols.Prepend(host.Compilation.Assembly)
-                   where assembly is null || host.Compilation.Options.AssemblyIdentityComparer.ReferenceMatchesDefinition(assembly.FullName, candidate.Identity)
-                   let resolved = FindInAssembly(name, candidate)
-                   where resolved is { TypeKind: not TypeKind.Error }
-                   select resolved;
-
-            return assembly is null ? host.Compilation.GetTypeByMetadataName(metadataName) ?? Unique(InReferences()) : Unique(InReferences());
-        }
 
         internal INamedTypeSymbol? WithPrivateMembers(ITypeSymbol? type)
             => type switch {
@@ -67,28 +41,33 @@ internal static class MetadataNames {
                     },
                 _ => null,
             };
+
+        private ITypeSymbol? Resolve(Type type)
+            => type switch {
+                { IsArray: true } when type.GetElementType() is { } elementType && host.Resolve(elementType) is { } element
+                    && (type.GetArrayRank() > 1 || type == elementType.MakeArrayType()) => host.Compilation.CreateArrayTypeSymbol(element, type.GetArrayRank()),
+                { IsPointer: true } when type.GetElementType() is { } elementType && host.Resolve(elementType) is { } element
+                    => host.Compilation.CreatePointerTypeSymbol(element),
+                { IsByRef: true } when type.GetElementType() is { } element => host.Resolve(element),
+                { IsConstructedGenericType: true } when host.Resolve(type.GetGenericTypeDefinition()) is INamedTypeSymbol definition
+                    => Construct(definition, [.. type.GetGenericArguments().Select(argument => host.Resolve(argument))]),
+                { IsArray: false, IsPointer: false, IsByRef: false, IsConstructedGenericType: false, FullName: { } name }
+                    => host.Type($"T:{name.Replace('+', '.')}"),
+                _ => null,
+            };
+
+        private INamedTypeSymbol? Definition(TypeName name, AssemblyNameInfo? assembly) {
+            string metadataName = TypeName.Unescape(name.FullName);
+            IEnumerable<INamedTypeSymbol> InReferences()
+                => from candidate in host.AllMetadata.SourceModule.ReferencedAssemblySymbols.Prepend(host.Compilation.Assembly)
+                   where assembly is null || host.Compilation.Options.AssemblyIdentityComparer.ReferenceMatchesDefinition(assembly.FullName, candidate.Identity)
+                   let resolved = FindInAssembly(name, candidate)
+                   where resolved is { TypeKind: not TypeKind.Error }
+                   select resolved;
+
+            return assembly is null ? host.Compilation.GetTypeByMetadataName(metadataName) ?? Unique(InReferences()) : Unique(InReferences());
+        }
     }
-
-    private static INamedTypeSymbol? FindInAssembly(TypeName name, IAssemblySymbol assembly)
-        => assembly.GetTypeByMetadataName(TypeName.Unescape(name.FullName)) ?? (name.IsNested
-            ? FindInAssembly(name.DeclaringType, assembly) is { TypeKind: not TypeKind.Error } outer
-                ? Unique(outer.GetTypeMembers().Where(type => string.Equals(type.MetadataName, TypeName.Unescape(name.Name), StringComparison.Ordinal)))
-                : null
-            : assembly.ResolveForwardedType(TypeName.Unescape(name.FullName)));
-
-    private static string ClrName(INamedTypeSymbol type)
-        => string.Join(".", ContainingSymbols(type.ContainingNamespace).OfType<INamespaceSymbol>().Where(static space => !space.IsGlobalNamespace)
-            .Reverse().Select(static space => space.MetadataName)
-            .Append(string.Join("+", Iterate(type, static nested => nested.ContainingType).Reverse().Select(static nested => nested.MetadataName))));
-
-    private static INamedTypeSymbol? Unique(IEnumerable<INamedTypeSymbol> types)
-        => types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToImmutableArray() is [var type] ? type : null;
-
-    private static IEnumerable<ITypeSymbol> TypeArguments(INamedTypeSymbol? owner)
-        => Iterate(owner, static type => type.ContainingType).Reverse().SelectMany(static type => type.TypeArguments);
-
-    private static ITypeSymbol? Parameter(IEnumerable<ITypeSymbol> parameters, string index)
-        => int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal) ? parameters.ElementAtOrDefault(ordinal) : null;
 
     internal static ITypeSymbol Substitute(Compilation compilation, ITypeSymbol type, Func<ITypeParameterSymbol, ITypeSymbol?> arguments) {
         ITypeSymbol Apply(ITypeSymbol symbol) => Substitute(compilation, symbol, arguments);
@@ -113,6 +92,27 @@ internal static class MetadataNames {
             _ => type,
         };
     }
+
+    private static INamedTypeSymbol? FindInAssembly(TypeName name, IAssemblySymbol assembly)
+        => assembly.GetTypeByMetadataName(TypeName.Unescape(name.FullName)) ?? (name.IsNested
+            ? FindInAssembly(name.DeclaringType, assembly) is { TypeKind: not TypeKind.Error } outer
+                ? Unique(outer.GetTypeMembers().Where(type => string.Equals(type.MetadataName, TypeName.Unescape(name.Name), StringComparison.Ordinal)))
+                : null
+            : assembly.ResolveForwardedType(TypeName.Unescape(name.FullName)));
+
+    private static string ClrName(INamedTypeSymbol type)
+        => string.Join(".", ContainingSymbols(type.ContainingNamespace).OfType<INamespaceSymbol>().Where(static space => !space.IsGlobalNamespace)
+            .Reverse().Select(static space => space.MetadataName)
+            .Append(string.Join("+", Iterate(type, static nested => nested.ContainingType).Reverse().Select(static nested => nested.MetadataName))));
+
+    private static INamedTypeSymbol? Unique(IEnumerable<INamedTypeSymbol> types)
+        => types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToImmutableArray() is [var type] ? type : null;
+
+    private static IEnumerable<ITypeSymbol> TypeArguments(INamedTypeSymbol? owner)
+        => Iterate(owner, static type => type.ContainingType).Reverse().SelectMany(static type => type.TypeArguments);
+
+    private static ITypeSymbol? Parameter(IEnumerable<ITypeSymbol> parameters, string index)
+        => int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal) ? parameters.ElementAtOrDefault(ordinal) : null;
 
     private static INamedTypeSymbol? Construct(INamedTypeSymbol definition, ImmutableArray<ITypeSymbol?> arguments)
         => (arguments.Length >= definition.Arity ? definition.ContainingType switch {

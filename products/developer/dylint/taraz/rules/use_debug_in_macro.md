@@ -4,7 +4,7 @@ Reports `{:?}` in `print!`, `println!`, `eprint!`, `eprintln!`, `write!`, and `w
 
 ## [01]-[REASON]
 
-Clippy's restriction lints skip macro output, so local `macro_rules!` expansions escape them. `{:?}` prints a value's structure where a reader expects its `Display` text.
+Clippy's restriction lints skip macro output. Local `macro_rules!` expansions escape them. `{:?}` prints a value's structure where a reader expects its `Display` text.
 
 ## [02]-[REWRITE]
 

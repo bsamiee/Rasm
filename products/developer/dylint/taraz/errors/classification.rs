@@ -20,9 +20,9 @@ use crate::types::{is_error, is_text, pointee, result_parts};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cause {
-    Layout,
     Above,
     Below,
+    Layout,
 }
 
 #[derive(Clone, Copy, strum::IntoStaticStr)]

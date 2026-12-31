@@ -1,55 +1,71 @@
 # [MEZRAB]
 
-Mezrab is a Chrome extension: one shortcut copies a tab's link, and a toast matching Chrome's own Link copied toast confirms it.
+Mezrab is a Chrome extension: one shortcut copies a tab's link, and a toast matching Chrome's Link copied toast confirms it.
 
-## [01]-[USE]
+## [01]-[ACTION]
 
 Mezrab's toolbar button and keyboard shortcut run one action:
 - Mezrab binds `Command+Shift+U` on macOS, `Alt+Shift+U` on Linux where IBus holds `Ctrl+Shift+U` for Unicode input, and `Ctrl+Shift+U` elsewhere
-- Installs that leave Mezrab's shortcut unassigned, as another extension holds it, open `chrome://extensions/shortcuts`
+- Mezrab opens `chrome://extensions/shortcuts` on install when another extension holds its shortcut and Chrome leaves it unassigned
 - Copied links keep their query, fragment, and non-ASCII characters as the URL standard serializes them
-- Each first action after Chrome stops Mezrab's service worker copies the tab's link
-- Toasts draw Chrome's centered 48px pill, with text 40px from the pill's start and 16px from its end, at any page zoom
-- Toasts keep that size when page zoom changes while they show
-- Toasts keep Chrome's 4px from each side of a viewport too narrow for their pill, with the whole Share link button inside
-- Toasts set Chrome's 13px type on a 24px line, whatever font size Chrome's setting or the page sets
-- Chrome's minimum font size setting raises that type to its own size on the same 24px line, inside the 48px pill
-- Toasts paint the fill of Chrome's toast at its default theme:
-  - `#062E6F` under `#F2F2F2` text in a light scheme
-  - `#ECF3FE` under `#191B1F` text in a dark scheme
-- Toasts in an Incognito window paint that dark pair in a light scheme too, as Chrome's toasts do there
-- Toasts paint a `CanvasText` background under `Canvas` text when `prefers-contrast: more` matches
-- Toasts draw a solid border under forced colors and none without them
-- Toasts draw their link icon in `CanvasText` and their Share link icon in `ButtonText` under forced colors
+- Each first action after Chrome stops the service worker copies the tab's link
+
+## [02]-[TOAST]
+
+Toast fill and text match Chrome's default and Incognito themes and adjust for high contrast:
+
+| [INDEX] | [CONDITION]               | [BACKGROUND] | [TEXT]    |
+| :-----: | :------------------------ | :----------- | :-------- |
+|  [01]   | Light scheme              | `#062E6F`    | `#F2F2F2` |
+|  [02]   | Dark scheme               | `#ECF3FE`    | `#191B1F` |
+|  [03]   | Incognito in light scheme | `#ECF3FE`    | `#191B1F` |
+|  [04]   | `prefers-contrast: more`  | `CanvasText` | `Canvas`  |
+
+Layout, appearance, and page interaction follow Chrome's toast behavior:
+- Toasts draw Chrome's centered 48px pill with text 40px from the start and 16px from the end at any page zoom
+- Toasts keep that size when page zoom changes while visible
+- When a viewport is too narrow for the pill, toasts keep Chrome's 4px inset on each side with the full Share link button inside
+- Toasts set Chrome's 13px type on a 24px line regardless of Chrome's font size setting or page CSS
+- Chrome's setting for minimum font size raises that type to the configured size on the same 24px line inside the 48px pill
+- Under forced colors, toasts draw a solid border (none without forced colors), a `CanvasText` link icon, and a `ButtonText` Share link icon
 - Toasts enter over 300ms and leave over 150ms on Chrome's toast curves
-- Toasts run no transition under `prefers-reduced-motion` and leave the page when their timeout ends
+- Under `prefers-reduced-motion: reduce`, toasts run no transition and leave the page when their timeout ends
 - Toasts announce Link copied to screen readers on each action
 - Toasts stay visible in their own case under page CSS that unsets every element and hides and uppercases the root element
 - Toasts pass clicks on their pill to the page beneath
-- Toasts show on a page that painted and still parses behind a script yet to load
-- Toasts show whatever Chrome's Copied to clipboard confirmations setting holds, as no extension API reads it
-- Toasts leave the page after 4s, or after 8s with a Share link button as Chrome's action toasts do
-- Actions that find a toast showing keep one toast, with keyboard focus where it was, and restart its timeout
-- Timeouts pause while a hovering pointer or keyboard focus rests on the Share link button, and run again after it leaves
+- Toasts show on pages that painted and continue parsing behind an unloaded script
+- Without an extension API for Chrome's Copied to clipboard confirmations setting, toasts show regardless of its value
+- Toasts leave the page after 4s, or after 8s with a Share link button to match Chrome's action toasts
+- Repeating an action while a toast shows keeps one toast, preserves keyboard focus, and restarts its timeout
+- Timeouts pause while a hovering pointer or keyboard focus rests on the Share link button and resume once both leave
 - Timeouts keep running under the hover a tap leaves on screens with no hovering pointer
-- Toasts stay open with their timeout paused while a share they started is pending, and close once the share settles
-- Toasts on `http:` and `https:` pages end in a Share link button when `navigator.canShare` accepts the tab's URL and title
-- Toasts show no Share link button in a browser without Web Share, as on Linux
-- Share link buttons draw the 28px circle of Chrome's toast menu button, 12px after the text and 10px from the pill's end, in a 50px by 48px target
-- Share link buttons lay toast text color at 12.8% over their circle under a hovering pointer, fading over 250ms
-- Share link buttons add a 17.5% layer of toast text color over that hover layer while pressed
-- Keyboard focus draws a 2px ring around the unfilled circle in Chrome's inverse focus ring color:
-  - `#A8C7FA` in a light scheme
-  - `#0B57D0` in a dark scheme
-- Tab after a page's last field reaches the Share link button while its toast shows
-- Share link buttons draw `ios_share` on macOS, `share_windows` on Windows, and `share` elsewhere
-- Each click or Enter on a Share link button shares the tab's URL once through a system share sheet, with a page title where one is set
-- Escape closes a toast while focus rests inside it, and reaches the page while focus rests outside it
-- Toasts that close with focus inside return it to whichever element held it before, or to the page when focus came from outside
-- Toasts that close with focus outside them leave focus where it is
+- Toasts stay open with their timeout paused while a share from the toast is pending and close once that share finishes
 - Toast hosts leave the page DOM once their exit motion ends or Chrome cancels it
-- Pages where `activeTab` grants no access to the tab's URL, `chrome://` pages among them, copy nothing, draw no toast, and badge `✕`
-- Actions whose clipboard write fails copy nothing, draw no toast, and badge `✕`
-- Pages that refuse a toast, SVG documents among them, keep the copied link and badge `✓`
-- Mezrab's toolbar button title names the reason behind each badge
-- Badges and their titles stay until the tab loads another page or a later action on it replaces them
+
+## [03]-[SHARE_LINK]
+
+Share link buttons appear on `http:` and `https:` pages when `navigator.canShare` accepts the tab's URL and title, and stay absent in browsers without Web Share (including Linux):
+- Buttons draw the 28px circle of Chrome's toast menu button, 12px after the text and 10px from the pill's end, in a 50px by 48px target
+- Under a hovering pointer, buttons fade toast text color at 12.8% over their circle in 250ms
+- While pressed, buttons add a 17.5% layer of toast text color over the hover layer
+- Keyboard focus draws a 2px ring around the unfilled circle in the inverse color of Chrome's focus ring:
+  - `#A8C7FA` in light schemes
+  - `#0B57D0` in dark schemes
+- Tab after a page's last field reaches the Share link button while its toast shows
+- Buttons draw `ios_share` on macOS, `share_windows` on Windows, and `share` elsewhere
+- Each click or Enter on a Share link button shares the tab's URL once through a system share sheet, with the page title when one is set
+- Escape closes a toast while focus rests inside it and reaches the page while focus rests outside it
+- Closing a toast with focus inside returns focus to the previously focused element, or to the page when focus came from outside
+- Closing a toast with focus outside leaves focus where it is
+
+## [04]-[BADGES]
+
+When an action cannot copy or confirm a link, Mezrab draws no toast, badges the toolbar button, and sets its title to the reason:
+
+| [INDEX] | [CONDITION]                                           | [CLIPBOARD]       | [BADGE] |
+| :-----: | :---------------------------------------------------- | :---------------- | :------ |
+|  [01]   | `activeTab` denies URL access (including `chrome://`) | Copies nothing    | `✕`     |
+|  [02]   | Clipboard write fails                                 | Copies nothing    | `✕`     |
+|  [03]   | Page refuses toast (including SVG documents)          | Keeps copied link | `✓`     |
+
+Badges and their titles stay until the tab loads another page or a later action on that tab replaces them.

@@ -4,7 +4,7 @@ Reports source files and `mod.rs` folders in a module's folder that no module of
 
 ## [01]-[REASON]
 
-Cargo compiles only files a module tree or target reaches, so an undeclared file (`write.rs` beside a `lib.rs` declaring `read` alone) goes unbuilt and unchecked while it reads as code.
+Cargo compiles only files a module tree or target reaches. Undeclared files (`write.rs` beside a `lib.rs` declaring `read` alone) go unbuilt and unchecked while reading as code.
 
 ## [02]-[REWRITE]
 

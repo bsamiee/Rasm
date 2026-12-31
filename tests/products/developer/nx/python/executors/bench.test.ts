@@ -9,15 +9,16 @@ import { test } from '#/uv-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' };
 const BENCHED = {
     'pytest.toml': '[pytest]\npython_files = ["*.py"]\nstrict = true\ntimeout = "30"\n',
     'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n',
     'proj/library/tests/bench_library.py':
         'from library import one\n\n\ndef test_bench(benchmark, bench_probe) -> None:\n    result = benchmark.pedantic(bytes, args=(one() + bench_probe,), rounds=12, warmup_rounds=3, iterations=100)\n    assert result == bytes(18)\n    benchmark.extra_info["payload_bytes"] = len(result)\n',
 };
-const SUPPORT = [{ project: { 'entry-points': { pytest11: { bench_support: 'bench_support' } } } }, 'import pytest\n\n\n@pytest.fixture\ndef bench_probe() -> int:\n    return 17\n'] as const;
+
 const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group': 'test' }, 'pytest-benchmark==5.3.1', 'bench-support'] };
+const OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' };
+const SUPPORT = [{ project: { 'entry-points': { pytest11: { bench_support: 'bench_support' } } } }, 'import pytest\n\n\n@pytest.fixture\ndef bench_probe() -> int:\n    return 17\n'] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -43,7 +44,6 @@ test.concurrent.for([
     await expect(workspace.execute(benchExecutor, task, { alpha: 0.5, minPairs: 1, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Comparison.Json)(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.bench.json'), 'utf-8'));
-
     const expected = { ecosystem: 'python', suite: 'library', cases: [{ name: 'bench_library.py::test_bench', unit: 'ns', payloads: new Set([18]) }] };
 
     expect([base, head].map((side) => ({ ecosystem: side?.ecosystem, suite: side?.suite, cases: side?.benchmarks.map(({ name, metrics }) => ({ name: basename(name), unit: metrics['wall_ns']?.unit, payloads: new Set(metrics['payload_bytes']?.rounds.flat()) })) }))).toStrictEqual([expected, expected]);

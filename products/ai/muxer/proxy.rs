@@ -33,6 +33,8 @@ mod upstream;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [STATE]
+
 #[derive(Debug)]
 enum Route {
     Idle,
@@ -74,6 +76,8 @@ impl State {
     fn generations(&self) -> impl Iterator<Item = &Generation> { iter::chain(self.route.active(), &self.draining).map(Arc::as_ref) }
 }
 
+// --- [REPORT]
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Phase {
@@ -99,6 +103,8 @@ pub(crate) struct Status {
     pub(crate) launch: Launch,
 }
 
+// --- [SERVICE]
+
 pub(crate) struct Proxy {
     hub: Arc<Hub<Relay>>,
     pub(crate) mut(self) http: StreamableHttpService<Connection, LocalSessionManager>,
@@ -116,6 +122,36 @@ impl Proxy {
         });
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
         Arc::new(Self { hub, http })
+    }
+
+    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service.state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
+
+    pub(crate) fn status(&self) -> Status {
+        let held = self.hub.service.state.borrow();
+        let (phase, cause, launch) = match &held.route {
+            Route::Active(generation) => {
+                let phase = match generation.ready.get() {
+                    Some(_) if generation.connection().is_some() => Phase::Up,
+                    Some(_) => Phase::Draining,
+                    None => Phase::Starting,
+                };
+                (phase, None, generation.launch.lock().clone())
+            }
+            Route::Down { retry_at, cause } if *retry_at > Instant::now() => (Phase::Down, Some(cause.clone()), held.launch.clone()),
+            Route::Down { cause, .. } => (Phase::Idle, Some(cause.clone()), held.launch.clone()),
+            Route::Idle => (Phase::Idle, None, held.launch.clone()),
+            Route::Stopped => (Phase::Stopped, None, held.launch.clone()),
+        };
+        Status {
+            phase,
+            protocol: held.last.as_ref().map(|(info, _)| info.protocol_version.clone()),
+            starts: held.starts,
+            failures: held.failures,
+            cause,
+            cost: held.last.as_ref().map(|&(_, cost)| cost),
+            calls: held.generations().map(|generation| generation.activity.borrow().callers.len()).sum(),
+            launch,
+        }
     }
 
     pub(crate) async fn run(self: Arc<Self>) {
@@ -170,35 +206,5 @@ impl Proxy {
             }
             Route::Idle | Route::Active(_) | Route::Down { .. } | Route::Stopped => false,
         })
-    }
-
-    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service.state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
-
-    pub(crate) fn status(&self) -> Status {
-        let held = self.hub.service.state.borrow();
-        let (phase, cause, launch) = match &held.route {
-            Route::Active(generation) => {
-                let phase = match generation.ready.get() {
-                    Some(_) if generation.connection().is_some() => Phase::Up,
-                    Some(_) => Phase::Draining,
-                    None => Phase::Starting,
-                };
-                (phase, None, generation.launch.lock().clone())
-            }
-            Route::Down { retry_at, cause } if *retry_at > Instant::now() => (Phase::Down, Some(cause.clone()), held.launch.clone()),
-            Route::Down { cause, .. } => (Phase::Idle, Some(cause.clone()), held.launch.clone()),
-            Route::Idle => (Phase::Idle, None, held.launch.clone()),
-            Route::Stopped => (Phase::Stopped, None, held.launch.clone()),
-        };
-        Status {
-            phase,
-            protocol: held.last.as_ref().map(|(info, _)| info.protocol_version.clone()),
-            starts: held.starts,
-            failures: held.failures,
-            cause,
-            cost: held.last.as_ref().map(|&(_, cost)| cost),
-            calls: held.generations().map(|generation| generation.activity.borrow().callers.len()).sum(),
-            launch,
-        }
     }
 }

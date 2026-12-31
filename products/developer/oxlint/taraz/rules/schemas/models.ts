@@ -8,20 +8,23 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ERRORS = { Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] } satisfies Selector;
 const CATCH_ALLS = { Schema: ['Any', 'Unknown', 'Void'] } satisfies Selector;
+const ERRORS = { Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] } satisfies Selector;
 const UNREACHABLE = { Schema: ['Never'] } satisfies Selector;
+
 const STEPS = ['annotate', 'check', 'encodeKeys'] as const;
 const STRUCTS = ['Struct', 'StructWithRest', 'TaggedStruct'] as const;
 const DATA = [...STRUCTS, 'Array', 'Literal', 'Literals', 'NonEmptyArray', 'Record', 'TaggedUnion', 'Tuple', 'TupleWithRest', 'Union'] as const;
+
 const PARTS: ReadonlyMap<string, Selector['Schema']> = new Map<string, Selector['Schema']>([
-    ['fields', STRUCTS],
     ['cases', ['TaggedUnion']],
+    ['fields', STRUCTS],
 ]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const alternatives = (program: Program, input: Node): readonly ESTree.Node[] => Node.acyclic<readonly ESTree.Node[]>([], (list, again) => program.literal(list, 'ArrayExpression')?.elements.flatMap((node) => (node?.type === 'SpreadElement' ? again(node.argument) : (node ?? []))) ?? [])(input);
+const pathSegments = (node: ESTree.Node): readonly { readonly node: ESTree.Node; readonly name: string }[] => (node.type === 'TSQualifiedName' ? [...pathSegments(node.left), { node: node.right, name: node.right.name }] : [node].flatMap((root) => (root.type === 'Identifier' ? [{ node: root, name: root.name }] : [])));
 
 const schemaConstructor = (program: Program, node: Node) =>
     Node.acyclic<ESTree.Node | undefined>(undefined, (schema, again) => {
@@ -29,8 +32,6 @@ const schemaConstructor = (program: Program, node: Node) =>
         const isStep = program.is(callee, { Schema: STEPS }) || (callee?.type === 'MemberExpression' && program.member(callee) === undefined && ['mapFields', ...STEPS].includes(Node.key(callee) ?? ''));
         return program.is(callee, { Schema: DATA }) ? callee : again(isStep ? subject : undefined);
     })(node);
-
-const pathSegments = (node: ESTree.Node): readonly { readonly node: ESTree.Node; readonly name: string }[] => (node.type === 'TSQualifiedName' ? [...pathSegments(node.left), { node: node.right, name: node.right.name }] : [node].flatMap((root) => (root.type === 'Identifier' ? [{ node: root, name: root.name }] : [])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

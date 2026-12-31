@@ -25,11 +25,8 @@ nonisolated struct RefreshSchedule: Sendable {
     }
 
     mutating func openMenu(at now: Date) { (menu, isOverdue) = ((true, now), true) }
-
     mutating func closeMenu() { menu.isVisible = false }
-
     mutating func beginRead() { isOverdue = false }
-
     mutating func endRead(at now: Date) { readAt = now }
 
     func next(resets: [Date], retryAt: Date? = nil, changes: [Date], now: Date) -> (wait: Duration, reads: Bool)? {

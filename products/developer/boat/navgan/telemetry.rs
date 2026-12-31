@@ -19,15 +19,6 @@ use crate::runs::{Completion, Execution, Record, RecordKind, Removed, Started, S
 
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-macro_rules! attribute {
-    ($phases:ident. $phase:ident) => {
-        Some(KeyValue::new(namespaced!(stringify!($phase), "_seconds"), $phases.$phase.value()))
-    };
-    ($name:literal, $value:expr) => {
-        $value.map(|value| KeyValue::new(namespaced!($name), value))
-    };
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
@@ -52,6 +43,15 @@ impl Outcome {
     }
 
     fn error(self) -> Option<&'static str> { (self != Self::Success).then_some(self.into_str()) }
+}
+
+macro_rules! attribute {
+    ($phases:ident. $phase:ident) => {
+        Some(KeyValue::new(namespaced!(stringify!($phase), "_seconds"), $phases.$phase.value()))
+    };
+    ($name:literal, $value:expr) => {
+        $value.map(|value| KeyValue::new(namespaced!($name), value))
+    };
 }
 
 struct Event<'run> {

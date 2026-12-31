@@ -54,7 +54,6 @@ nonisolated struct AntigravityLogin: ProviderLogin {
 
 nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     struct Command: Decodable, Sendable { let data: Quota }
-
     struct Quota: Decodable, Sendable { let groups: [Group] }
 
     struct Group: Decodable, Sendable {
@@ -123,10 +122,18 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     let locations: FileLocations
     let environment: [Subprocess.Environment.Key: String]
 
+    private var tool: ProviderTool { ProviderTool(.antigravity, .name("agy"), environment: environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { _, disabled in disabled }) }
+
     private static func dataDirectory(in home: URL) -> URL { home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory) }
     private static func loginFile(in home: URL) -> URL { dataDirectory(in: home).appending(path: "antigravity-oauth-token") }
 
-    private var tool: ProviderTool { ProviderTool(.antigravity, .name("agy"), environment: environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { _, disabled in disabled }) }
+    private static func isolation(in home: URL) throws(AccountError) -> [Subprocess.Environment.Key: String?] {
+        let directory = try AccountError.catching {
+            try home.createDirectory(permissions: .ownerReadWriteExecute)
+            return try home.localPath.string
+        }
+        return ["HOME": directory, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
+    }
 
     private func home(of store: LoginStore) -> URL {
         switch store {
@@ -218,20 +225,9 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             }
         }
     }
-
-    // --- [PROCESSES]
-
-    private static func isolation(in home: URL) throws(AccountError) -> [Subprocess.Environment.Key: String?] {
-        let directory = try AccountError.catching {
-            try home.createDirectory(permissions: .ownerReadWriteExecute)
-            return try home.localPath.string
-        }
-        return ["HOME": directory, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 nonisolated extension RemoteMethod<AntigravityClient.ACPInitializeParams, JSONValue> { fileprivate static var initialize: Self { "initialize" } }
-
 nonisolated extension RemoteMethod<AntigravityClient.ACPAuthenticateParams, JSONValue> { fileprivate static var authenticate: Self { "authenticate" } }

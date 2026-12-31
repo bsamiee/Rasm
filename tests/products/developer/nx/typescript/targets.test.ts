@@ -15,22 +15,20 @@ import { assert, expect } from 'vitest';
 
 const { it } = Workspace;
 
-const ROOT = { 'package.json': Formatter.formatJson({ name: 'root', type: 'module', workspaces: ['libs/*', 'libs/*/*'] }), 'package-lock.json': '' };
 const OXLINT_PLUGIN_MANIFEST = NxWorkspace.findManifest('@nx/oxlint', join(workspaceRoot, 'package.json'));
 
-const SOLUTION = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }', 'tsconfig.node.json': '{ "include": ["**/*.ts"], "compilerOptions": { "composite": true } }' };
-
 const EXTENDED = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true } }', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["**/*.ts"] }' };
+const ROOT = { 'package.json': Formatter.formatJson({ name: 'root', type: 'module', workspaces: ['libs/*', 'libs/*/*'] }), 'package-lock.json': '' };
+const SOLUTION = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }', 'tsconfig.node.json': '{ "include": ["**/*.ts"], "compilerOptions": { "composite": true } }' };
 const WORKSPACE = { ...ROOT, ...EXTENDED, 'tsconfig.page.json': '{ "extends": "./tsconfig.layer.json", "include": ["**/*.page.ts"] }', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/concept/index.ts': 'export {};\n', 'libs/bare/package.json': '{ "name": "bare" }' };
 
 const inferred = ({ nodes, externalNodes }: ProjectGraph) => ({ externalNodes, targets: Record.map(nodes, ({ data }) => data.targets) });
+const lint = (workspace: Workspace) => getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {}).implementationFactory();
 
 const oxlintPlugin = () => {
     assert(OXLINT_PLUGIN_MANIFEST !== undefined);
     return pathToFileURL(OXLINT_PLUGIN_MANIFEST).href;
 };
-
-const lint = (workspace: Workspace) => getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {}).implementationFactory();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -9,17 +9,13 @@ namespace Taraz.CSharp.Numerics;
 
 internal readonly record struct IntegerRange(int Bytes, bool Signed) {
     internal int Width => Bytes * 8;
+    internal BigInteger Minimum => Signed ? -(BigInteger.One << ValueBits) : BigInteger.Zero;
+    internal BigInteger Maximum => (BigInteger.One << ValueBits) - BigInteger.One;
 
     private int ValueBits => Width - (Signed ? 1 : 0);
 
-    internal BigInteger Minimum => Signed ? -(BigInteger.One << ValueBits) : BigInteger.Zero;
-
-    internal BigInteger Maximum => (BigInteger.One << ValueBits) - BigInteger.One;
-
     internal bool Contains(BigInteger value) => value >= Minimum && value <= Maximum;
-
     internal bool Contains(IntegerRange other) => (!other.Signed || Signed) && ValueBits >= other.ValueBits;
-
     internal int Shift(int count) => count & (Width - 1);
 }
 
@@ -30,16 +26,15 @@ internal sealed class NumericTypes(CompilationStart host, INamedTypeSymbol? half
         }.Select(host.Type).Append(wide).Append(unsignedWide).OfType<INamedTypeSymbol>(),
     ];
 
-    internal static NumericTypes For(CompilationStart host)
-        => host.Table(static start => new NumericTypes(start, start.Type("T:System.Half"), start.Type("T:System.Int128"), start.Type("T:System.UInt128")));
-
     internal INamedTypeSymbol? Half { get; } = half;
-
     internal INamedTypeSymbol? Int128 { get; } = wide;
 
     internal ImmutableArray<INamedTypeSymbol> FloatingPoint { get; } = [
         .. new[] { host.Compilation.GetSpecialType(SpecialType.System_Double), host.Compilation.GetSpecialType(SpecialType.System_Single), half }.OfType<INamedTypeSymbol>(),
     ];
+
+    internal static NumericTypes For(CompilationStart host)
+        => host.Table(static start => new NumericTypes(start, start.Type("T:System.Half"), start.Type("T:System.Int128"), start.Type("T:System.UInt128")));
 
     internal ImmutableArray<IMethodSymbol> IntegerMethods(string name) => [.. _integerMath.SelectMany(type => GetMethods(type, name))];
 

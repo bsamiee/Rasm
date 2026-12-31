@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Annotating a literal with `unknown` or `object` discards the fields the compiler just inferred. Use `satisfies` when a contract needs checking. An untrusted value read at runtime can still enter the program as `unknown`.
+Annotating a literal with `unknown` or `object` discards the fields the compiler inferred. When a contract requires checking, use `satisfies`. Untrusted values read at runtime can enter the program as `unknown`.
 
 ## [02]-[REFUSED]
 

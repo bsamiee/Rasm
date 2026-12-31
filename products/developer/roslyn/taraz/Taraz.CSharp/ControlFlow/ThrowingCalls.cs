@@ -22,6 +22,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         private readonly INamedTypeSymbol? _parsable = host.Type("T:System.IParsable`1");
         private readonly NumericTypes _numbers = NumericTypes.For(host);
         private readonly Mutations _mutations = Mutations.For(host);
+
         private readonly ImmutableArray<INamedTypeSymbol> _maps = [
             .. new[] {
                 typeof(Dictionary<,>), typeof(IDictionary<,>), typeof(IReadOnlyDictionary<,>), typeof(SortedDictionary<,>), typeof(SortedList<,>),
@@ -31,7 +32,9 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             .. host.Members("T:System.Collections.Frozen.FrozenDictionary`2").OfType<INamedTypeSymbol>(),
             .. persistentMaps,
         ];
+
         private readonly ImmutableArray<ISymbol> _collectionClears = host.Members($"O:{typeof(ICollection<>).FullName}.{nameof(ICollection<>.Clear)}");
+
         private readonly ImmutableArray<ISymbol> _listings = host.Members([
             "O:System.IO.Directory.EnumerateDirectories", "O:System.IO.Directory.EnumerateFiles", "O:System.IO.Directory.EnumerateFileSystemEntries",
             "O:System.IO.Directory.GetDirectories", "O:System.IO.Directory.GetFiles", "O:System.IO.Directory.GetFileSystemEntries",
@@ -40,19 +43,22 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 nameof(DirectoryInfo.GetDirectories), nameof(DirectoryInfo.GetFiles), nameof(DirectoryInfo.GetFileSystemInfos),
             }.Select(static name => $"O:{typeof(DirectoryInfo).FullName}.{name}"),
         ]);
+
         private readonly ImmutableArray<ISymbol> _entryNames = host.Members(
             $"P:{typeof(FileSystemInfo).FullName}.{nameof(FileSystemInfo.Name)}", $"P:{typeof(FileSystemInfo).FullName}.{nameof(FileSystemInfo.FullName)}",
             $"P:{typeof(FileSystemInfo).FullName}.{nameof(FileSystemInfo.Extension)}", $"P:{typeof(FileInfo).FullName}.{nameof(FileInfo.Name)}",
             $"P:{typeof(DirectoryInfo).FullName}.{nameof(DirectoryInfo.Name)}");
+
         private readonly ImmutableArray<ISymbol> _textTypes = [
             .. new[] { typeof(Path), typeof(string), typeof(MemoryExtensions), typeof(ReadOnlySpan<>) }.Select(host.Type).OfType<ISymbol>(),
         ];
+
         private readonly ConcurrentDictionary<IMethodSymbol, IMethodSymbol?> _siblings = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentDictionary<IMethodSymbol, IMethodSymbol?> _forwardedSiblings = new(SymbolEqualityComparer.Default);
 
-        // --- [FINDINGS]
-
         internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation];
+
+        // --- [FINDINGS]
 
         internal IEnumerable<Diagnostic> Local(IOperation operation, OperationAnalysisContext analysis)
             => ThrowingMethod(operation) is { } method

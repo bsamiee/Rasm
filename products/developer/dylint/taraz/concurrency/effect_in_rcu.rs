@@ -79,27 +79,6 @@ lint!(|tcx, _| {
     updates: FxHashSet<DefId> = updates,
 }; EFFECT_IN_RCU: "sends and notifications to shared observers from an `ArcSwapAny::rcu` callback");
 
-impl<'tcx> LateLintPass<'tcx> for Pass {
-    fn check_expr(&mut self, cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) {
-        let entered = match call.kind {
-            ExprKind::MethodCall(_, _, [update], _) | ExprKind::Call(_, [_, update])
-                if !self.updates.is_empty() && fn_def_id(cx, call).is_some_and(|method| self.updates.contains(&method)) && !expanded_externally(cx, call.span) =>
-                Some(expr_or_init(cx, update.peel_borrows())),
-            _ => None,
-        }
-        .and_then(|update| match update.kind {
-            ExprKind::Closure(closure) if let &Body { params: [snapshot], value } = cx.tcx.hir_body(closure.body) => Some((update.hir_id, snapshot.pat.hir_id, value)),
-            _ => None,
-        });
-        let pass = &*self;
-        entered.into_iter().flat_map(|scope| pass.effects(cx, scope)).for_each(|(expr, publish, span)| {
-            emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(publish)), |diag| {
-                diag.help("publish after the update succeeds, using the snapshot returned by `rcu` to identify the committed change");
-            });
-        });
-    }
-}
-
 impl Pass {
     fn effects<'tcx>(&self, cx: &LateContext<'tcx>, (update, snapshot, root): (HirId, HirId, &'tcx Expr<'tcx>)) -> impl Iterator<Item = (&'tcx Expr<'tcx>, DefId, Span)> {
         let mut pending = vec![root];
@@ -147,5 +126,26 @@ impl Pass {
                 _ => None,
             }
         })
+    }
+}
+
+impl<'tcx> LateLintPass<'tcx> for Pass {
+    fn check_expr(&mut self, cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) {
+        let entered = match call.kind {
+            ExprKind::MethodCall(_, _, [update], _) | ExprKind::Call(_, [_, update])
+                if !self.updates.is_empty() && fn_def_id(cx, call).is_some_and(|method| self.updates.contains(&method)) && !expanded_externally(cx, call.span) =>
+                Some(expr_or_init(cx, update.peel_borrows())),
+            _ => None,
+        }
+        .and_then(|update| match update.kind {
+            ExprKind::Closure(closure) if let &Body { params: [snapshot], value } = cx.tcx.hir_body(closure.body) => Some((update.hir_id, snapshot.pat.hir_id, value)),
+            _ => None,
+        });
+        let pass = &*self;
+        entered.into_iter().flat_map(|scope| pass.effects(cx, scope)).for_each(|(expr, publish, span)| {
+            emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(publish)), |diag| {
+                diag.help("publish after the update succeeds, using the snapshot returned by `rcu` to identify the committed change");
+            });
+        });
     }
 }

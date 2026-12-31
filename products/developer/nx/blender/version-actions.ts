@@ -10,7 +10,7 @@ import { BlenderManifest } from '#/manifest';
 
 const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BlenderVersionActions = versionActions({
     options: Schema.Struct({ storeUrl: BlenderManifest.extensionsPlatform, platforms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }),

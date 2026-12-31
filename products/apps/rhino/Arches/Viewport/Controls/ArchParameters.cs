@@ -35,10 +35,10 @@ internal sealed partial class RingBack {
     [UseDelegateFromConstructor]
     public partial Seq<ArchOrder> Orders(double width, double proud);
 
-    private static ArchOrder Flat(UnitKind kind, double width, double proud) => new() { Strip = true, Length = 2d, Thickness = width, Kind = kind with { Projection = proud } };
-
     public static RingBack Of(Seq<ArchOrder> orders)
         => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind.Is(last.Kind)))).IfNone(Nothing);
+
+    private static ArchOrder Flat(UnitKind kind, double width, double proud) => new() { Strip = true, Length = 2d, Thickness = width, Kind = kind with { Projection = proud } };
 }
 
 [SmartEnum]
@@ -62,34 +62,16 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
     private static readonly ArchOrder s_strip = new() { Strip = true, Thickness = 0.5, Kind = UnitKind.Strip };
 
     public int HeadersDeep { get => Bearing.Headers; init => Bearing = Bearing with { Headers = value }; }
-
     public bool WholeBricks { get => Bearing.Rough; init => Bearing = Bearing with { Rough = value }; }
-
     public bool EdgeStrip { get => Strip.IsSome; init => Strip = value ? Strip || Some(s_strip) : None; }
-
     public RingBack Back { get; init => (field, BackWidth, BackProud) = (value, Header / 2d, value.Proud * Header); } = RingBack.Nothing;
-
     public double BackWidth { get; init; }
-
     public double BackProud { get; init; }
-
     public double ToothedEdge { get; init; }
-
     public int Chequer { get; init; }
 
-    private Seq<ArchOrder> Laid
-        => (Strip.ToSeq() + ArchOrder.Recessed(Rings, RingStep, Bearing).Map((ring, place) => Seq(place is 0 ? ring with { Toothed = ToothedEdge } : ring)
-                + (Chequer > 0 && place < Rings - 1 ? Seq(new ArchOrder { Headers = Chequer, Open = true, Kind = UnitKind.Chequer with { Projection = ring.Kind.Projection } }) : [])).Flatten()
-            + Back.Orders(BackWidth / Header, BackProud)).Strict();
-
-    private double Pitch(ArchOrder order) => order.Headers * (order.Thickness * Header + Joint);
-
-    private double Edges => Strip.Map(Pitch).IfNone(0d) + Back.Orders(BackWidth / Header, BackProud).Sum(Pitch) - Joint;
-
     internal double StripWidth => Pitch(Strip.IfNone(s_strip)) - Joint;
-
     internal (double Offset, double Pace) PerRing => (Edges - Chequer * (Header + Joint), Pitch(Bearing) + Chequer * (Header + Joint));
-
     internal (double Offset, double Pace) PerHeader => (Edges + (Rings - 1d) * Chequer * (Header + Joint), Rings * (Bearing.Thickness * Header + Joint));
 
     internal static RingOrders Of(ArchRing ring) => s_orders.GetValue(ring, Read);
@@ -102,6 +84,14 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
         }).OrderBy(static row => row.Index).Select(static row => row.Order)).Strict();
         return ring with { Orders = orders, Crown = pulled ? orders.Sum(Pitch) - Joint : ring.Crown };
     }
+
+    private Seq<ArchOrder> Laid
+        => (Strip.ToSeq() + ArchOrder.Recessed(Rings, RingStep, Bearing).Map((ring, place) => Seq(place is 0 ? ring with { Toothed = ToothedEdge } : ring)
+                + (Chequer > 0 && place < Rings - 1 ? Seq(new ArchOrder { Headers = Chequer, Open = true, Kind = UnitKind.Chequer with { Projection = ring.Kind.Projection } }) : [])).Flatten()
+            + Back.Orders(BackWidth / Header, BackProud)).Strict();
+
+    private double Pitch(ArchOrder order) => order.Headers * (order.Thickness * Header + Joint);
+    private double Edges => Strip.Map(Pitch).IfNone(0d) + Back.Orders(BackWidth / Header, BackProud).Sum(Pitch) - Joint;
 
     private static RingOrders Read(ArchRing ring) {
         Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && !order.Kind.Is(UnitKind.Dentil)).Strict();
@@ -116,9 +106,17 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
     }
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchParameters {
+    private const double Narrowest = 0.3;
+
+    private static readonly double s_maximumDistance = double.Sqrt(double.MaxValue);
+
+    private static readonly Scale s_keyWidths = new(new Notation.Number { Suffix = " ×" }) {
+        Low = Limit.Of(0.5, MasonryReason.KeystoneNarrow), High = Limit.Of(2d, MasonryReason.KeystoneWide), Step = 0.05,
+        Detents = [new(1d, "As the others"), new(1.5, "Half as wide again")],
+    };
 
     // --- [BINDINGS]
 
@@ -176,20 +174,43 @@ internal static class ArchParameters {
 
     // --- [SHAPE]
 
-    extension(RiseRange range) {
-        internal Scale ToScale() {
-            return Scale.Length.Within(At(range.Low, range.Below), At(range.High, range.Above)) with {
-                Signed = true,
-                Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, ArchState.Called(name))).Strict(),
-            };
+    internal static Domain<ArchType>.Offered Types { get; } = new(toSeq(ArchType.Items));
 
-            static Limit At(double rise, Option<MasonryReason> refusal) => refusal.Map(reason => Limit.Of(rise, reason)).IfNone(rise);
-        }
-    }
+    public static Property<ArchState, ArchType> Type { get; } =
+        Property.Of(static (ArchState state) => state.Type, static (state, type) =>
+            state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with {
+                Menu = state.Menu.Map(menu => menu with { Family = type.Family }),
+            })) with {
+            Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
+        };
 
-    private const double Narrowest = 0.3;
+    public static Property<ArchState, string> Name { get; } = new(new Key.Named(nameof(Name)), nameof(Name), static state => state.Title) {
+        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the shape and the rise",
+        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => string.Equals(text, state.Title, StringComparison.Ordinal) ? state
+            : ArchShape.Of(text).Bind(named => state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))))),
+    };
 
-    private static readonly double s_maximumDistance = double.Sqrt(double.MaxValue);
+    public static Property<ArchState, ArchFamily> Family { get; } =
+        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
+            Menu = new ProfileMenu(family, state.Menu.Bind(static menu => menu.Viewport)),
+        });
+
+    public static Property<ArchState, ArchCrown> Crown { get; } =
+        Property.Of(static (ArchState state) => state.Crown, static (state, crown) => state.Shaped(state.Arch.Shape.Crowned(crown))) with {
+            Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
+        };
+
+    public static Property<ArchState, int> Lobes { get; } = Ruled(
+        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))),
+        static _ => Scale.Count.Within(Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
+
+    public static Property<ArchState, double> Rise { get; } = Length(
+        Property.Of(static (ArchState state) => state.Rise, static (state, rise) => state.Risen(rise)),
+        Rises);
+
+    public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
+        => state.Type.Own.Bind(own => RadiusOn(state, rises, own.ToScale().Rescaled(state.Span), index));
 
     private static Scale Rises(ArchState state) {
         Scale rises = state.Reach.Map(reach => reach.Rescaled(state.Span))
@@ -207,13 +228,6 @@ internal static class ArchParameters {
         Limit span = Limit.Of(length, ArchReason.CurveSetsSpan);
         return Scale.Length.Within(span, span);
     }
-
-    public static Property<ArchState, double> Rise { get; } = Length(
-        Property.Of(static (ArchState state) => state.Rise, static (state, rise) => state.Risen(rise)),
-        Rises);
-
-    public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
-        => state.Type.Own.Bind(own => RadiusOn(state, rises, own.ToScale().Rescaled(state.Span), index));
 
     private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;
@@ -250,56 +264,21 @@ internal static class ArchParameters {
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) { Write = Some(Risen) }, _ => radii))) : None;
     }
 
-    internal static Domain<ArchType>.Offered Types { get; } = new(toSeq(ArchType.Items));
+    extension(RiseRange range) {
+        internal Scale ToScale() {
+            return Scale.Length.Within(At(range.Low, range.Below), At(range.High, range.Above)) with {
+                Signed = true,
+                Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, ArchState.Called(name))).Strict(),
+            };
 
-    public static Property<ArchState, ArchType> Type { get; } =
-        Property.Of(static (ArchState state) => state.Type, static (state, type) =>
-            state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with {
-                Menu = state.Menu.Map(menu => menu with { Family = type.Family }),
-            })) with {
-            Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
-        };
-
-    public static Property<ArchState, string> Name { get; } = new(new Key.Named(nameof(Name)), nameof(Name), static state => state.Title) {
-        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the shape and the rise",
-        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
-        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => string.Equals(text, state.Title, StringComparison.Ordinal) ? state
-            : ArchShape.Of(text).Bind(named => state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))))),
-    };
-
-    public static Property<ArchState, ArchFamily> Family { get; } =
-        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
-            Menu = new ProfileMenu(family, state.Menu.Bind(static menu => menu.Viewport)),
-        });
-
-    public static Property<ArchState, ArchCrown> Crown { get; } =
-        Property.Of(static (ArchState state) => state.Crown, static (state, crown) => state.Shaped(state.Arch.Shape.Crowned(crown))) with {
-            Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
-        };
-
-    public static Property<ArchState, int> Lobes { get; } = Ruled(
-        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))),
-        static _ => Scale.Count.Within(Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
+            static Limit At(double rise, Option<MasonryReason> refusal) => refusal.Map(reason => Limit.Of(rise, reason)).IfNone(rise);
+        }
+    }
 
     // --- [PLACE]
 
-    private static Property<ArchState, double> Spanned(double still)
-        => Beside(Own(Length(
-            Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
-            state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
-                : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
-                    Detents = Shared(state, "Span of {0}", static other => other.Length),
-                })), still);
-
-    private static Property<ArchState, double> Headed(double still)
-        => Beside(Own(Ruled(
-            Property.Of(static (ArchState state) => state.Heading, (state, heading) => state.Spanned(still, (held, foot) => held.Headed(heading, foot))),
-            static _ => Scale.Angle with { Curve = new ScaleCurve.Periodic(double.Tau), Low = -double.Pi })), still);
-
     public static Property<ArchState, double> Span { get; } = Spanned(0d);
-
     public static Property<ArchState, double> BothFeet { get; } = Spanned(0.5);
-
     public static Property<ArchState, double> Heading { get; } = Headed(0d);
 
     public static Seq<(Property<ArchState, double> Span, Property<ArchState, double> Heading)> Feet { get; } =
@@ -325,8 +304,6 @@ internal static class ArchParameters {
             Detents = new Detent(Height(state, !left), "Feet level").Cons(Courses(state)),
         }));
     }
-
-    private static Seq<Detent> Courses(ArchState state) => state.CourseMarks.Map(static at => new Detent(at, "Wall course"));
 
     public static Property<ArchState, double> Stilt { get; } = Length(
         Property.Of(static (ArchState state) => state.Arch.Stilt, static (state, stilt) => state.Fitted(state.Arch with { Stilt = stilt })) with {
@@ -378,9 +355,6 @@ internal static class ArchParameters {
             return Scale.Length.Within(Limit.Of(least, ArchReason.SpanClosed), Limit.Of(both - least, ArchReason.SpanClosed)) with { Detents = [new(both / 2d, "Both openings alike")] };
         }));
 
-    private static Seq<double> Paced(Arch arch, double pier)
-        => arch.Row.Piers.IsEmpty ? [pier] : arch.Row.Piers.Map((width, index) => index == arch.PierBay % arch.Row.Piers.Count ? pier : width).Strict();
-
     public static Property<ArchState, string> Piers { get; } = new(new Key.Named(nameof(Piers)), nameof(Piers), static state =>
         LocalText.Culture.WithDigits(string.Join(", ", (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture))))) {
         Help = "Widths of the piers in order, repeated along the row. A number is in the units of the document, any other length names its own",
@@ -389,21 +363,29 @@ internal static class ArchParameters {
             .Bind(piers => state.Arch.Rowed(state.Arch.Row with { Piers = piers })).Map(state.With)),
     };
 
+    private static Property<ArchState, double> Spanned(double still)
+        => Beside(Own(Length(
+            Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
+            state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
+                : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
+                    Detents = Shared(state, "Span of {0}", static other => other.Length),
+                })), still);
+
+    private static Property<ArchState, double> Headed(double still)
+        => Beside(Own(Ruled(
+            Property.Of(static (ArchState state) => state.Heading, (state, heading) => state.Spanned(still, (held, foot) => held.Headed(heading, foot))),
+            static _ => Scale.Angle with { Curve = new ScaleCurve.Periodic(double.Tau), Low = -double.Pi })), still);
+
+    private static Seq<Detent> Courses(ArchState state) => state.CourseMarks.Map(static at => new Detent(at, "Wall course"));
+
+    private static Seq<double> Paced(Arch arch, double pier)
+        => arch.Row.Piers.IsEmpty ? [pier] : arch.Row.Piers.Map((width, index) => index == arch.PierBay % arch.Row.Piers.Count ? pier : width).Strict();
+
     private static Fin<Seq<double>> Widths(ArchState state, string text, char[] marks)
         => toSeq(text.Split(marks, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Traverse(width =>
             UnitText.ParseNumber(width).RunSafe().BindFail(_ => UnitText.ParseLength(width, LengthUnit.Meters).Map(length => Quantities.As(length, LengthUnit.Meters) / state.Metres).RunSafe())).As();
 
     // --- [STONES]
-
-    public static double Around(ArchState state) => state.Arch.Shape.Profile.Bedding.TotalLength * state.Span;
-
-    private static double Available(ArchState state) => state.Arch.Section.Map(section => section.Available * state.Span).IfNone(() => Around(state));
-
-    private static Limit Widest(ArchState state, double taper) {
-        double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
-        double room = state.Arch.FootLimit / taper;
-        return room < thickest ? Limit.Of(room, ArchReason.RingsOverlap) : Limit.Of(thickest, MasonryReason.HollowPassed);
-    }
 
     public static Property<ArchState, double> Ring { get; } = Length(
         Property.Of(static (ArchState state) => state.Ring, static (state, ring) => state.Fitted(state.Arch with {
@@ -430,6 +412,26 @@ internal static class ArchParameters {
         Stone(static ring => ring.Count) with { Key = new Key.Named(nameof(StoneCount)), Name = "Stone count" },
         static state => Stones(state, state.Stone));
 
+    public static Property<ArchState, double> Joint { get; } = Length(
+        Stone(static ring => ring.Joint),
+        static state => Scale.Length.Within(0d, Limit.Of(Available(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
+
+    public static Domain<ArcCorner>.Offered Corners { get; } = new(toSeq(ArcCorner.Items));
+    public static Property<ArchState, ArcCorner> Corner { get; } = Stone(static ring => ring.Corner) with { Domain = static _ => Corners };
+    public static Property<ArchState, bool> Thrust { get; } = Property.Of(static (ArchState state) => state.Thrust);
+
+    public static double Around(ArchState state) => state.Arch.Shape.Profile.Bedding.TotalLength * state.Span;
+
+    private static double Available(ArchState state) => state.Arch.Section.Map(section => section.Available * state.Span).IfNone(() => Around(state));
+
+    private static double Thinnest(ArchState state) => 0.05 * state.Metre;
+
+    private static Limit Widest(ArchState state, double taper) {
+        double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
+        double room = state.Arch.FootLimit / taper;
+        return room < thickest ? Limit.Of(room, ArchReason.RingsOverlap) : Limit.Of(thickest, MasonryReason.HollowPassed);
+    }
+
     private static Scale Stones(ArchState state, ArchRing ring) {
         double fits = double.Floor(Available(state) / double.Max(Thinnest(state), 2.5 * ring.Joint));
         return (ring.Keystone
@@ -438,50 +440,7 @@ internal static class ArchParameters {
             : Scale.Count.Within(Limit.Of(1d, MasonryReason.NoStone), Limit.Of(double.Clamp(fits, 1d, ArchRing.MaximumStones), MasonryReason.StonesThin))) with { Origin = 1d };
     }
 
-    public static Property<ArchState, double> Joint { get; } = Length(
-        Stone(static ring => ring.Joint),
-        static state => Scale.Length.Within(0d, Limit.Of(Available(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
-
-    // --- [RINGS]
-
-    private static double Thinnest(ArchState state) => 0.05 * state.Metre;
-
-    internal static Property<ArchState, double> OrderDepth(int index)
-        => Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Depth.Key), LocalText.Of("Order {0}", LocalText.Culture.Figure(index + 1)).Local,
-            state => state.Arch.Ring.Bind(ring => ring.Orders.At(index).Map(order => order.Depth.IfNone(ring.Depth)))) {
-            Help = "Depth to the back of this order. Set it to the full depth to follow the arch",
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, depth) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with {
-                    Orders = ring.Orders.Map((order, place) =>
-                    place == index ? order with { Depth = Some(depth).Filter(value => value < ring.Depth) } : order).Strict()
-                }),
-            })),
-        }, state => Scale.Length.Within(Limit.Of(0d, ArchReason.DepthClosed) with { Excluded = true }, Limit.Of(state.Depth, ArchReason.OrdersDeep)) with {
-            Detents = [new(state.Depth, "Full depth")],
-        });
-
-    private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
-        => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
-            (state, orders) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => orders.Applied(ring, pulled)) }));
-
-    private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, (double Offset, double Pace)> reach, Func<ArchState, Limit> most) {
-        Property<ArchState, int> laid = Laid(member, pulled: true);
-        return Beside(Ruled(laid, state => {
-            (double rest, double pace) = reach(RingOrders.Of(state.Stone));
-            Limit room = Widest(state, state.Stone.Taper);
-            double now = laid.Read(state).IfNone(1);
-            return Scale.Count.Within(1d, Seq(
-                room with { At = double.Max(now, double.Floor((room.At - rest) / pace + ArchProfile.Tolerance)) },
-                Limit.Of(double.Max(now, double.Floor(now * state.Arch.RowCapacity / state.Bays)), ArchReason.TooManyArches),
-                most(state)).Reduce(static (one, next) => next.At < one.At ? next : one));
-        }), 0.5d);
-    }
-
-    private static Limit Recess(ArchState state)
-        => RingOrders.Of(state.Stone).RingStep is > 0d and var step
-            ? Limit.Of(1d + double.Max(0d, double.Floor((state.Stone.Depth - Thinnest(state)) / step)), ArchReason.OrdersDeep) : (Limit)double.PositiveInfinity;
-
-    private static double Headers(ArchState state) => double.Max(1d, double.Floor((state.Stone.Crown + state.Stone.Joint) / (Thinnest(state) + state.Stone.Joint)));
+    // --- [ORDERS]
 
     public static Property<ArchState, int> Rings { get; } = Ruled(Laid(static orders => orders.Rings), static state => {
         (Limit deep, double thick) = (Recess(state), double.Max(1d, double.Floor(Headers(state) / RingOrders.Of(state.Stone).HeadersDeep)));
@@ -497,17 +456,9 @@ internal static class ArchParameters {
         Scale.Count.Within(1d, Limit.Of(double.Max(1d, double.Floor(Headers(state) / RingOrders.Of(state.Stone).Rings)), MasonryReason.RingsThin)));
 
     public static Property<ArchState, int> HeadersOut { get; } = Pulled(static orders => orders.HeadersDeep, static orders => orders.PerHeader, static _ => double.PositiveInfinity);
-
     public static Property<ArchState, bool> WholeBricks { get; } = Laid(static orders => orders.WholeBricks);
-
     public static Property<ArchState, bool> EdgeStrip { get; } = Laid(static orders => orders.EdgeStrip);
-
     public static Property<ArchState, bool> StripOut { get; } = Beside(Laid(static orders => orders.EdgeStrip, pulled: true), 0.5d);
-
-    private static Limit Room(ArchState state, Func<double, double> most) {
-        Limit widest = Widest(state, state.Stone.Taper);
-        return widest with { At = most(widest.At - state.Ring) };
-    }
 
     public static Property<ArchState, double> CourseHeight { get; } = Length(Stone(static ring => ring.CourseHeight), static state =>
         Scale.Length.Above(0d) with {
@@ -562,9 +513,6 @@ internal static class ArchParameters {
         Help = "Share of the rise laid in level courses that step out before the joints start to tilt",
     };
 
-    private static Seq<(double Share, double Station)> Levels(ArchState state)
-        => state.Arch.Standard.Bind(static bay => bay.Section).Map(static section => section.LevelCourses).IfNone([]);
-
     public static Property<ArchState, int> CoursesUp { get; } = Beside(Ruled(
         new Property<ArchState, int>(LevelCourses.Key, LevelCourses.Name, static state => state.Arch.Ring.Map(ring =>
             Levels(state).Filter(level => level.Share <= ring.Level + ArchProfile.Tolerance).Count)) {
@@ -574,12 +522,52 @@ internal static class ArchParameters {
         },
         static state => Scale.Count.Within(0d, Limit.Of(Levels(state).Count, MasonryReason.CoursesLevel))), 0.5d);
 
-    public static Domain<double>.Measured Skewback { get; } = new(
-        Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {
-            Detents = [new(double.Pi / 3d, "Equilateral")],
+    internal static Property<ArchState, double> OrderDepth(int index)
+        => Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Depth.Key), LocalText.Of("Order {0}", LocalText.Culture.Figure(index + 1)).Local,
+            state => state.Arch.Ring.Bind(ring => ring.Orders.At(index).Map(order => order.Depth.IfNone(ring.Depth)))) {
+            Help = "Depth to the back of this order. Set it to the full depth to follow the arch",
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, depth) => state.Fitted(state.Arch with {
+                Ring = state.Arch.Ring.Map(ring => ring with {
+                    Orders = ring.Orders.Map((order, place) =>
+                    place == index ? order with { Depth = Some(depth).Filter(value => value < ring.Depth) } : order).Strict()
+                }),
+            })),
+        }, state => Scale.Length.Within(Limit.Of(0d, ArchReason.DepthClosed) with { Excluded = true }, Limit.Of(state.Depth, ArchReason.OrdersDeep)) with {
+            Detents = [new(state.Depth, "Full depth")],
         });
 
-    public static Property<ArchState, double> Slope { get; } = Stone(static ring => ring.Slope) with { Domain = static _ => Skewback };
+    private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
+        => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
+            (state, orders) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => orders.Applied(ring, pulled)) }));
+
+    private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, (double Offset, double Pace)> reach, Func<ArchState, Limit> most) {
+        Property<ArchState, int> laid = Laid(member, pulled: true);
+        return Beside(Ruled(laid, state => {
+            (double rest, double pace) = reach(RingOrders.Of(state.Stone));
+            Limit room = Widest(state, state.Stone.Taper);
+            double now = laid.Read(state).IfNone(1);
+            return Scale.Count.Within(1d, Seq(
+                room with { At = double.Max(now, double.Floor((room.At - rest) / pace + ArchProfile.Tolerance)) },
+                Limit.Of(double.Max(now, double.Floor(now * state.Arch.RowCapacity / state.Bays)), ArchReason.TooManyArches),
+                most(state)).Reduce(static (one, next) => next.At < one.At ? next : one));
+        }), 0.5d);
+    }
+
+    private static Limit Recess(ArchState state)
+        => RingOrders.Of(state.Stone).RingStep is > 0d and var step
+            ? Limit.Of(1d + double.Max(0d, double.Floor((state.Stone.Depth - Thinnest(state)) / step)), ArchReason.OrdersDeep) : (Limit)double.PositiveInfinity;
+
+    private static double Headers(ArchState state) => double.Max(1d, double.Floor((state.Stone.Crown + state.Stone.Joint) / (Thinnest(state) + state.Stone.Joint)));
+
+    private static Limit Room(ArchState state, Func<double, double> most) {
+        Limit widest = Widest(state, state.Stone.Taper);
+        return widest with { At = most(widest.At - state.Ring) };
+    }
+
+    private static Seq<(double Share, double Station)> Levels(ArchState state)
+        => state.Arch.Standard.Bind(static bay => bay.Section).Map(static section => section.LevelCourses).IfNone([]);
+
+    // --- [KEYSTONE]
 
     public static Property<ArchState, bool> Keystone { get; } = Stone(static ring => ring.Keystone) with {
         Write = Some<Func<ArchState, bool, Fin<ArchState>>>(static (state, keyed) => state.Fitted(state.Arch with {
@@ -619,16 +607,20 @@ internal static class ArchParameters {
     public static Property<ArchState, int> KeySteps { get; } = Ruled(Stone(static ring => ring.KeySteps), static state =>
         Scale.Count.Within(0d, Limit.Of(int.Max(0, state.Stone.Count / 2 - 1), MasonryReason.KeystoneAlone)));
 
-    private static readonly Scale s_keyWidths = new(new Notation.Number { Suffix = " ×" }) {
-        Low = Limit.Of(0.5, MasonryReason.KeystoneNarrow), High = Limit.Of(2d, MasonryReason.KeystoneWide), Step = 0.05,
-        Detents = [new(1d, "As the others"), new(1.5, "Half as wide again")],
-    };
-
     public static Property<ArchState, double> KeyWidth { get; } = Ruled(Stone(static ring => ring.KeyWidth), static _ => s_keyWidths);
 
-    public static Domain<ArcCorner>.Offered Corners { get; } = new(toSeq(ArcCorner.Items));
+    // --- [ABUTMENTS]
 
-    public static Property<ArchState, ArcCorner> Corner { get; } = Stone(static ring => ring.Corner) with { Domain = static _ => Corners };
+    public static Domain<double>.Measured Skewback { get; } = new(
+        Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {
+            Detents = [new(double.Pi / 3d, "Equilateral")],
+        });
+
+    public static Property<ArchState, double> Slope { get; } = Stone(static ring => ring.Slope) with { Domain = static _ => Skewback };
+
+    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite)
+        => (Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone))),
+            Beside(Ruled(Stone(member, static (ring, angle) => ring with { LeftJamb = angle, RightJamb = angle }), static state => Jambs(state, 0.5)), 0.5));
 
     private static Scale Jambs(ArchState state, double share, double opposite = 0d)
         => Scale.Angle.Within(
@@ -639,10 +631,4 @@ internal static class ArchParameters {
                 ? []
                 : Seq(new Detent(-opposite, "Skew, jambs parallel"), new Detent(opposite, "Splay, jambs alike"))),
         };
-
-    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite)
-        => (Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone))),
-            Beside(Ruled(Stone(member, static (ring, angle) => ring with { LeftJamb = angle, RightJamb = angle }), static state => Jambs(state, 0.5)), 0.5));
-
-    public static Property<ArchState, bool> Thrust { get; } = Property.Of(static (ArchState state) => state.Thrust);
 }

@@ -22,4 +22,4 @@ list.keys().toArray();
 
 ## [04]-[FIX]
 
-Editors suggest `[...items.keys()]` for a range from `0` over a proven array.
+Editors suggest `[...items.keys()]` for a range from `0` over a proved array.

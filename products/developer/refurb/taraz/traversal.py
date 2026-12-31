@@ -37,8 +37,8 @@ from refurb_taraz.symbols import fullname, resolved
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_IMMUTABLE = frozenset(map(fullname, (str, bytes, int, float, tuple, frozenset, range)))
 _EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubclass, len, ord, type)))
+_IMMUTABLE = frozenset(map(fullname, (str, bytes, int, float, tuple, frozenset, range)))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

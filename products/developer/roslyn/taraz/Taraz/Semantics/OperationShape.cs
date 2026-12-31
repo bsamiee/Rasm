@@ -9,16 +9,8 @@ namespace Taraz;
 internal readonly record struct OperationShape(OperationKind Kind, int Children, ITypeSymbol? Type, ISymbol? Member, object? Detail) {
     private readonly record struct NullabilitySymbol(ISymbol? Symbol) {
         public bool Equals(NullabilitySymbol other) => SymbolEqualityComparer.IncludeNullability.Equals(Symbol, other.Symbol);
-
         public override int GetHashCode() => SymbolEqualityComparer.IncludeNullability.GetHashCode(Symbol);
     }
-
-    public bool Equals(OperationShape other)
-        => Kind == other.Kind && Children == other.Children && SymbolEqualityComparer.IncludeNullability.Equals(Type, other.Type)
-        && SymbolEqualityComparer.IncludeNullability.Equals(Member, other.Member) && Equals(Detail, other.Detail);
-
-    public override int GetHashCode()
-        => (Kind, Children, SymbolEqualityComparer.IncludeNullability.GetHashCode(Type), SymbolEqualityComparer.IncludeNullability.GetHashCode(Member), Detail).GetHashCode();
 
     internal static OperationShape Of(IOperation operation, Func<ISymbol, int?>? ordinals = null, IMethodSymbol? excluded = null) {
         OperationShape Shape(ISymbol? member = null, object? detail = null)
@@ -87,14 +79,17 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
         };
     }
 
+    public bool Equals(OperationShape other)
+        => Kind == other.Kind && Children == other.Children && SymbolEqualityComparer.IncludeNullability.Equals(Type, other.Type)
+        && SymbolEqualityComparer.IncludeNullability.Equals(Member, other.Member) && Equals(Detail, other.Detail);
+
+    public override int GetHashCode()
+        => (Kind, Children, SymbolEqualityComparer.IncludeNullability.GetHashCode(Type), SymbolEqualityComparer.IncludeNullability.GetHashCode(Member), Detail).GetHashCode();
+
     internal static bool Equivalent(IOperation left, IOperation right)
         => left.DescendantsAndSelf(static part => part is not INameOfOperation).Zip(right.DescendantsAndSelf(static part => part is not INameOfOperation),
             static (one, other) => (Variable(one) ?? Variable(other)) is not null ? IsSameValue(one, other)
             : Of(one) is { Kind: not OperationKind.None } shape && shape.Equals(Of(other))).All(static equal => equal);
-
-    private static (bool Exists, bool Identity, bool Implicit, bool Numeric, bool Nullable, bool Reference, bool Union, NullabilitySymbol Method, NullabilitySymbol Constraint) Conversion(CommonConversion conversion)
-        => (conversion.Exists, conversion.IsIdentity, conversion.IsImplicit, conversion.IsNumeric, conversion.IsNullable, conversion.IsReference, conversion.IsUnion,
-            new(conversion.MethodSymbol), new(conversion.ConstrainedToType));
 
     internal static object? Literal(object? value)
         => value switch {
@@ -103,4 +98,8 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             decimal number => decimal.GetBits(number) is [var a, var b, var c, var flags] ? (a, b, c, flags) : null,
             _ => value,
         };
+
+    private static (bool Exists, bool Identity, bool Implicit, bool Numeric, bool Nullable, bool Reference, bool Union, NullabilitySymbol Method, NullabilitySymbol Constraint) Conversion(CommonConversion conversion)
+        => (conversion.Exists, conversion.IsIdentity, conversion.IsImplicit, conversion.IsNumeric, conversion.IsNullable, conversion.IsReference, conversion.IsUnion,
+            new(conversion.MethodSymbol), new(conversion.ConstrainedToType));
 }

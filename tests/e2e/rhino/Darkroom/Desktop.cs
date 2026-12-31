@@ -59,61 +59,6 @@ internal sealed class Desktop : IDisposable {
 
     private static string Parent(string path) => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
 
-    // --- [INSTALLATION]
-
-    private static async Task<string[]> InstallAsync(string home, string support, DirectoryInfo source, Version hostBuild, CancellationToken cancellation) {
-        string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
-        string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
-        return await Configured("PlugIns").Split(',').ToAsyncEnumerable().Select(async (name, token) => {
-            string archive = Distribution(name, hostBuild);
-            string local = Path.Combine(home, Path.GetFileName(archive));
-            File.Copy(archive, local);
-            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home, source), token).ConfigureAwait(false);
-            string shell = Assert.Single(Directory.GetFiles(packages, name + ".rhp", SearchOption.AllDirectories));
-            VerifyInstall(name, local, Parent(shell));
-            return shell;
-        }).ToArrayAsync(cancellation).ConfigureAwait(false);
-    }
-
-    private static string Distribution(string name, Version hostBuild) {
-        string folder = Path.Combine(Configured("PackagedArtifacts"), name);
-        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak", SearchOption.AllDirectories)
-            .Select(static path => {
-                string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
-                Version version = Version.Parse(release.Contains('_', StringComparison.Ordinal) ? release.Replace('_', '.') : $"{release}.0");
-                return (Path: path, Version: version);
-            })
-            .Where(archive => archive.Version.Major == hostBuild.Major && archive.Version <= hostBuild)
-            .GroupBy(static archive => archive.Version)
-            .OrderByDescending(static release => release.Key);
-        return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
-    }
-
-    private static void VerifyInstall(string name, string archive, string installed) {
-        string published = Path.Combine(Configured("PublishedArtifacts"), name, Configured("ArtifactConfiguration"));
-        using ZipArchive package = ZipFile.OpenRead(archive);
-        ZipArchiveEntry[] entries = [.. package.Entries.Where(static entry => entry.Name.Length > 0).OrderBy(static entry => entry.FullName, StringComparer.Ordinal)];
-        string[] files = [.. entries.Select(static entry => entry.FullName)];
-        JsonElement manifest = JsonElement.Parse(File.ReadAllBytes(Path.Combine(published, "yak-files.json")));
-        Assert.Equal(files, manifest.GetProperty("mac").EnumerateArray().Select(static path => path.GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
-        Assert.Equal(files, Directory.EnumerateFiles(installed, "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(installed, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
-        Assert.All(entries, entry => {
-            using Stream contents = entry.Open();
-            string digest = Convert.ToHexString(SHA256.HashData(contents));
-            Assert.All<string>(entry.FullName is "manifest.yml" ? [installed] : [installed, published], root => {
-                string path = Path.Combine(root, entry.FullName);
-                string found = Digest(path);
-                Assert.True(string.Equals(digest, found, StringComparison.Ordinal), $"{archive} SHA-256 {digest} differs from {path} SHA-256 {found}");
-            });
-        });
-    }
-
-    internal static string Digest(string path) {
-        using FileStream file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file));
-    }
-
     // --- [RUNS]
 
     public async Task<string> RenderAsync(string mode, bool replay, CancellationToken cancellation) {
@@ -235,6 +180,61 @@ internal sealed class Desktop : IDisposable {
         void Changed(object? _, EventArgs __) => changed.Writer.TryWrite(unit);
     }
 
+    // --- [INSTALLATION]
+
+    private static async Task<string[]> InstallAsync(string home, string support, DirectoryInfo source, Version hostBuild, CancellationToken cancellation) {
+        string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
+        string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
+        return await Configured("PlugIns").Split(',').ToAsyncEnumerable().Select(async (name, token) => {
+            string archive = Distribution(name, hostBuild);
+            string local = Path.Combine(home, Path.GetFileName(archive));
+            File.Copy(archive, local);
+            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home, source), token).ConfigureAwait(false);
+            string shell = Assert.Single(Directory.GetFiles(packages, name + ".rhp", SearchOption.AllDirectories));
+            VerifyInstall(name, local, Parent(shell));
+            return shell;
+        }).ToArrayAsync(cancellation).ConfigureAwait(false);
+    }
+
+    private static string Distribution(string name, Version hostBuild) {
+        string folder = Path.Combine(Configured("PackagedArtifacts"), name);
+        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak", SearchOption.AllDirectories)
+            .Select(static path => {
+                string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
+                Version version = Version.Parse(release.Contains('_', StringComparison.Ordinal) ? release.Replace('_', '.') : $"{release}.0");
+                return (Path: path, Version: version);
+            })
+            .Where(archive => archive.Version.Major == hostBuild.Major && archive.Version <= hostBuild)
+            .GroupBy(static archive => archive.Version)
+            .OrderByDescending(static release => release.Key);
+        return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
+    }
+
+    private static void VerifyInstall(string name, string archive, string installed) {
+        string published = Path.Combine(Configured("PublishedArtifacts"), name, Configured("ArtifactConfiguration"));
+        using ZipArchive package = ZipFile.OpenRead(archive);
+        ZipArchiveEntry[] entries = [.. package.Entries.Where(static entry => entry.Name.Length > 0).OrderBy(static entry => entry.FullName, StringComparer.Ordinal)];
+        string[] files = [.. entries.Select(static entry => entry.FullName)];
+        JsonElement manifest = JsonElement.Parse(File.ReadAllBytes(Path.Combine(published, "yak-files.json")));
+        Assert.Equal(files, manifest.GetProperty("mac").EnumerateArray().Select(static path => path.GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.Equal(files, Directory.EnumerateFiles(installed, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(installed, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.All(entries, entry => {
+            using Stream contents = entry.Open();
+            string digest = Convert.ToHexString(SHA256.HashData(contents));
+            Assert.All<string>(entry.FullName is "manifest.yml" ? [installed] : [installed, published], root => {
+                string path = Path.Combine(root, entry.FullName);
+                string found = Digest(path);
+                Assert.True(string.Equals(digest, found, StringComparison.Ordinal), $"{archive} SHA-256 {digest} differs from {path} SHA-256 {found}");
+            });
+        });
+    }
+
+    internal static string Digest(string path) {
+        using FileStream file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
+    }
+
     // --- [RECEIPTS]
 
     private static string ProfileReceipts(string mode, string output, Guid[] sessions, bool seed) {
@@ -286,6 +286,16 @@ internal sealed class Desktop : IDisposable {
         return report;
     }
 
+    private static string? Diagnostic(string path) {
+        try {
+            return ReadText(path);
+        } catch (IOException error) {
+            return error.ToString();
+        } catch (UnauthorizedAccessException error) {
+            return error.ToString();
+        }
+    }
+
     private static string? ReadText(string path) {
         try {
             using StreamReader file = new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
@@ -297,17 +307,15 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
-    private static string? Diagnostic(string path) {
-        try {
-            return ReadText(path);
-        } catch (IOException error) {
-            return error.ToString();
-        } catch (UnauthorizedAccessException error) {
-            return error.ToString();
-        }
-    }
-
     // --- [PROCESSES]
+
+    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory)
+        => new(file, args) {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
 
     private static ProcessStartInfo Isolated(string executable, string[] arguments, string home, DirectoryInfo source) {
         string scratch = Parent(home);
@@ -333,14 +341,6 @@ internal sealed class Desktop : IDisposable {
         start.Environment["TMPDIR"] = scratch;
         return start;
     }
-
-    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory)
-        => new(file, args) {
-            WorkingDirectory = directory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
 
     internal static async Task<string> CheckedAsync(ProcessStartInfo start, CancellationToken cancellation) {
         using Process process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {start.FileName}");

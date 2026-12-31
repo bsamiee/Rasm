@@ -34,7 +34,7 @@ namespace Darkroom.Tests;
 public sealed class WorkspaceTests(Fixtures fixtures) {
     private static readonly Instant s_end = Instant.FromUtc(2026, 12, 17, 4, 30);
 
-    // --- [RESULTS]
+    private static SessionView Docked(Key page) => new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, page, Hidden: false);
 
     [Fact]
     public void UncheckingAReadyPrintLeavesItOutWhileRecheckedAndMissingPrintsKeepTheirOwnChoice() {
@@ -98,8 +98,6 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         Assert.True((returned with { Run = After(new JobState.Finished(s_end), print).Run }).ShowsResults);
     }
 
-    // --- [PICTURES]
-
     [Fact]
     public async Task AViewWithALookOfItsOwnShowsItAfterAPreviewAndKeepsAnEditFromTheDocument() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -127,8 +125,6 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         Assert.Equal(look.Effects.Effects, plain.ViewStack.ThrowIfFail().Effects);
         Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).ViewStack.ThrowIfFail().Effects);
     }
-
-    // --- [PANEL]
 
     [Fact]
     public async Task EscapeClosesEditorsToolAndFilmsRevealsTheHiddenPanelAndLeavesTheRunGoing() {
@@ -214,8 +210,4 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         Assert.Equal((PanelState.Closed, true), (inactive, hidden));
         Assert.Equal((PanelState.Docked, true), (reopened, selected));
     }
-
-    // --- [FIXTURES]
-
-    private static SessionView Docked(Key page) => new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, page, Hidden: false);
 }

@@ -15,7 +15,6 @@ public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descr
         if (host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not { } accessorAttribute) return [];
 
         INamedTypeSymbol? accessorType = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
-
         ISymbol? nameOption = host.Members("P:System.Runtime.CompilerServices.UnsafeAccessorAttribute.Name").FirstOrDefault();
         INamedTypeSymbol? referenceAssembly = host.AllMetadata.GetTypeByMetadataName(typeof(ReferenceAssemblyAttribute).FullName);
         ImmutableArray<(object? Value, string Description, bool IsStatic, bool IsField, string? MemberName)> kinds = [

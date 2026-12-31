@@ -1,10 +1,10 @@
 # [NO_EMPTY_OBJECT_SPREAD]
 
-`taraz/no-empty-object-spread` omits optional properties without building an empty fallback.
+`taraz/no-empty-object-spread` reports a conditional object spread whose fallback branch is an empty object literal.
 
 ## [01]-[REASON]
 
-Spreading a falsy value into an object adds no keys. Keep the original test for absence so that zero, false and the empty string survive. Assigning `undefined` creates a key that consumers can still observe.
+Spreading a falsy value into an object adds no keys. Keep the original test for absence to preserve zero, false, and the empty string. Assigning `undefined` creates an observable key.
 
 ## [02]-[REFUSED]
 
@@ -20,4 +20,4 @@ const options = { ...(limit !== undefined && { limit }) };
 
 ## [04]-[FIX]
 
-`oxlint --fix` writes `test && fields` when the test is a boolean expression, and negates it when the empty object comes first.
+`oxlint --fix` writes `test && fields` when the test is a boolean expression and negates the test when the empty object comes first.

@@ -8,6 +8,7 @@ const host = `${Match.value(platform).pipe(
     Match.when('win32', () => 'windows'),
     Match.orElse((system) => system),
 )}-${arch}`;
+
 const hostPlatform = { host, other: host === 'linux-x64' ? 'macos-arm64' : 'linux-x64' };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

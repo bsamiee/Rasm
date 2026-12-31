@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`NodeRuntime.runMain` and other program runs start the program on import when they sit inside an exported function or beside exports, so a test or another module importing the file runs it. The run goes in the last statement of a module exporting nothing, or under `if (import.meta.main)`.
+`NodeRuntime.runMain` and other program runs start the program on import when placed inside an exported function or beside exports. Importing the file from a test or another module then runs the program. Place the run in the last statement of a module exporting nothing, or under `if (import.meta.main)`.
 
 ## [02]-[REFUSED]
 

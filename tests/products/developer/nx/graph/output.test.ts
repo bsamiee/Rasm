@@ -7,10 +7,14 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const plugins = createRequire(join(workspaceRoot, 'package.json'));
+
 const EXECUTORS = Record.map(
     {
         cmake: '@rasm/nx-cpp/executors/cmake/executor#cmakeExecutor',
@@ -27,9 +31,11 @@ const EXECUTORS = Record.map(
         return { implementation, batchImplementation: implementation, preferBatch: true, schema: './schema.json' };
     },
 );
+
 const LOCK = Formatter.formatJson({ name: 'repository', lockfileVersion: 3, requires: true, packages: { '': { name: 'repository' } } });
 
 const project = (name: string, executor: string, options: object, files: Record.ReadonlyRecord<string, string> = {}) => Record.mapKeys({ 'project.json': Formatter.formatJson({ name, metadata: { technologies: ['typescript'] }, targets: { say: { executor, options } } }), ...files }, (file) => `${name}/${file}`);
+
 const cmake = (name: string, status: number) =>
     project(
         name,
@@ -41,8 +47,10 @@ const cmake = (name: string, status: number) =>
             'command.txt': `said:${name}:command:\n`,
         },
     );
+
 const crate = (name: string) => project(name, 'said:cargo', { cwd: '.', commands: [{ args: ['build', '--message-format=json'] }], packages: { [name]: name }, ...(name === 'cargo-breaks' && { batchGroup: name }) }, { 'lib.rs': '' });
 const checked = (name: string) => project(name, 'said:check', { project: '.', selection: [], locked: true, command: ['checker'], source: name }, { 'one.py': '' });
+
 const suite = (name: string, body: string) =>
     project(
         name,
@@ -50,6 +58,7 @@ const suite = (name: string, body: string) =>
         { config: `${name}/vitest.config.ts`, projects: [name] },
         { 'package.json': Formatter.formatJson({ name, type: 'module' }), 'vitest.config.ts': `export default { test: { name: '${name}', reporters: ['default'] } };\n`, 'one.test.ts': `import { test } from 'vitest';\n\ntest('says', () => { ${body} });\n` },
     );
+
 const compiled = (name: string, value: string) => project(name, 'said:build', { compiler: 'typescript', solution: 'tsconfig.json', outDir: `out/${name}`, emitDeclarationOnly: true }, { 'package.json': Formatter.formatJson({ name }), 'index.ts': `export const held: 'held' = '${value}';\n` });
 const compiledByMsbuild = (name: string) => project(name, 'said:dotnet', { project: `${name}/${name}.csproj`, command: ['build'] }, { [`${name}.csproj`]: '<Project />' });
 const styled = (name: string) => project(name, 'said:style', { project: `${name}/${name}.csproj`, sources: [], nested: [], command: ['format'] });

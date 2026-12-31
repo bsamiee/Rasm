@@ -21,6 +21,7 @@ import { SiteRoute } from '#/site/route';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { documents, orServiceUnavailable, references } = Tables;
+
 const SITE_CSP = {
     'default-src': ["'self'"],
     'connect-src': ["'self'"],
@@ -57,6 +58,7 @@ const readDocument = Effect.fn('Documents.read')(
         orServiceUnavailable,
     ),
 );
+
 const storeDraft = SqlSchema.findOne({
     Request: Schema.Struct({ body: documents.schema.fields.body, publish: Schema.Boolean, revision: documents.schema.fields.revision }),
     Result: Schema.Struct({ revision: documents.schema.fields.revision, stored: Schema.BooleanFromBit, unplaced: Schema.Struct({ path: JsonPath, assetId: Asset.Id }).pipe(Schema.Array, Schema.fromJsonString) }),
@@ -76,6 +78,7 @@ const storeDraft = SqlSchema.findOne({
             return Effect.map(Database.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
         }),
 });
+
 const writeDocument = Effect.fn('Documents.write')(
     function* (request: Parameters<typeof storeDraft>[0]) {
         const { revision, stored, unplaced } = yield* storeDraft(request);

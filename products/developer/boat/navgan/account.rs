@@ -21,11 +21,6 @@ pub(crate) struct Profile<'state> {
     state_directory: &'state OsStr,
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Identity {
-    machine: Option<ProjectName>,
-}
-
 impl Profile<'_> {
     pub(crate) const fn has_machine(&self) -> bool { self.account.machine.is_some() }
 
@@ -61,12 +56,14 @@ pub(crate) struct Settings {
 
 impl Settings {
     pub(crate) fn acquire_wait(&self) -> Duration { Duration::from_secs(self.acquire_wait_seconds.into()) }
-
     pub(crate) fn idle_seconds(&self) -> Option<u64> { NonZero::new(self.idle_minutes).map(|minutes| Duration::from_mins(minutes.get().into()).as_secs()) }
-
     pub(crate) fn idle_ms(&self) -> Option<u64> { self.idle_seconds().map(|seconds| seconds * 1000) }
-
     pub(crate) fn is_slow(&self, speed: Option<u32>) -> Option<bool> { self.min_thread_mib_per_second.zip(speed).map(|(floor, speed)| speed < floor) }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Identity {
+    machine: Option<ProjectName>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

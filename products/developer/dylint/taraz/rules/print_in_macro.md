@@ -4,7 +4,7 @@ Reports `print!`, `println!`, `eprint!`, and `eprintln!` inside a local `macro_r
 
 ## [01]-[REASON]
 
-Clippy's restriction lints skip macro output, so local `macro_rules!` expansions escape them. Standard output and error writes bypass the program's tracing subscriber.
+Clippy's restriction lints skip macro output. Local `macro_rules!` expansions escape them. Standard output and error writes bypass the program's tracing subscriber.
 
 ## [02]-[REWRITE]
 

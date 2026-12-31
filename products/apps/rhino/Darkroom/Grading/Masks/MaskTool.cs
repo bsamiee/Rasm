@@ -163,6 +163,9 @@ internal static class MaskTool {
             => Row.Change<Workspace>(Wording.Write(culture, key), state => Edited(state, tool, prior => Placed(prior, tool).Map(change)));
     }
 
+    internal static string Title(Workspace workspace, Coverage coverage, bool brief = false)
+        => Wording.Where(coverage, id => Some(workspace.OwnerName(id)), RhinoQuantities.Of(workspace.Document), brief);
+
     private static LevelRange Banded(LevelRange range)
         => (range.Lower.IsSome, range.Upper.IsSome) switch {
             (true, true) => range with { Upper = None },
@@ -170,7 +173,4 @@ internal static class MaskTool {
             (true, false) => range with { Upper = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.Low, by: 2d)) },
             (false, false) => new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
         };
-
-    internal static string Title(Workspace workspace, Coverage coverage, bool brief = false)
-        => Wording.Where(coverage, id => Some(workspace.OwnerName(id)), RhinoQuantities.Of(workspace.Document), brief);
 }

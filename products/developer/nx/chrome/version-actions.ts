@@ -7,11 +7,11 @@ import { WebStoreItem } from '@rasm/web-extension/web-store/item';
 import { Cause, Config, Effect, Option, Pull, Schema, SemVer } from 'effect';
 import { StoreCredentials } from '#/store-credentials';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isVersionCore = Schema.is(ExtensionManifest.fields.version);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file], options: StoreCredentials, manifest: ExtensionManifest.Json })({
     readVersion: ({ manifest }) => manifest.displayVersion,

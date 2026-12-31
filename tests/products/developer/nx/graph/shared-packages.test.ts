@@ -8,9 +8,16 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PATCHER = import.meta.resolve('@effect/tsgo/package.json');
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const digest = (path: string) => hash('sha256', readFileSync(path));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const it = Workspace.it.extend('compiler', ({ workspace }) => {
     const artifacts = join(dirname(createRequire(PATCHER).resolve(`@effect/tsgo-${platform}-${arch}/package.json`)), 'artifacts/typescript');
     const [artifact = ''] = globSync('*/tsc{,.exe}', { cwd: artifacts });
@@ -18,8 +25,6 @@ const it = Workspace.it.extend('compiler', ({ workspace }) => {
     const packages = Record.fromIterableWith(['typescript', name], (installed) => [`node_modules/${installed}/package.json`, Formatter.formatJson({ name: installed, version: dirname(artifact) })]);
     return { installed: join('node_modules', name, 'lib', basename(artifact)), artifact: join(artifacts, artifact), root: workspace.write({ 'package.json': '{ "name": "repository", "private": true }', ...packages }).install(PATCHER).root };
 });
-
-const digest = (path: string) => hash('sha256', readFileSync(path));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

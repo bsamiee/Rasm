@@ -39,8 +39,6 @@ from rasm.records.files import RecordFile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [OPTIONS]
-
 
 class _CliJudges(tuple[str, ...]):
     __slots__ = ()
@@ -62,9 +60,6 @@ class _StudyOptions(Selection):
             help="One or more judges as `NAME` or `NAME:MODEL`. `claude`, `gpt` and `gemini` use paid services. Other judges answer in folders. Defaults to the saved panel or `MAHAK_JUDGE`.",
         ),
     ] = ()
-
-
-# --- [STUDIES]
 
 
 class _Study(msgspec.Struct, frozen=True, kw_only=True):

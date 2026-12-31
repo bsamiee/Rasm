@@ -36,15 +36,10 @@ internal enum MemberRole {
 internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions options, ImmutableArray<DiagnosticDescriptor> descriptors) {
     private sealed class CompilationFacts(Compilation compilation, AnalyzerOptions options) {
         internal Lazy<CompilationStart> Host { get; } = new(() => new(compilation, options, []));
-
         internal ConcurrentDictionary<Type, Lazy<object>> Tables { get; } = new();
-
         internal ConcurrentDictionary<string, ImmutableArray<ISymbol>> Symbols { get; } = new(StringComparer.Ordinal);
-
         internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
-
         internal ConcurrentDictionary<SyntaxTree, SemanticModel> Models { get; } = new();
-
         internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         internal Lazy<Compilation> Metadata { get; } = new(() =>
@@ -56,22 +51,20 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     private static readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
     private readonly CompilationFacts _facts = FactsOf(compilation, options);
-
     private readonly ConcurrentDictionary<string, byte> _unknownRules = new(StringComparer.Ordinal);
 
-    private ImmutableDictionary<string, DiagnosticDescriptor> Rules
-        => field ??= descriptors.ToImmutableDictionary(static rule => rule.Id, StringComparer.Ordinal);
-
     internal Compilation Compilation { get; } = compilation;
-
     internal AnalyzerOptions Options { get; } = options;
-
-    internal Compilation AllMetadata => _facts.Metadata.Value;
 
     internal static CompilationStart For(Compilation compilation, AnalyzerOptions options) => FactsOf(compilation, options).Host.Value;
 
     private static CompilationFacts FactsOf(Compilation compilation, AnalyzerOptions options)
         => s_facts.GetValue(compilation, static _ => new()).GetOrAdd(options, settings => new(compilation, settings));
+
+    internal Compilation AllMetadata => _facts.Metadata.Value;
+
+    private ImmutableDictionary<string, DiagnosticDescriptor> Rules
+        => field ??= descriptors.ToImmutableDictionary(static rule => rule.Id, StringComparer.Ordinal);
 
     // --- [SYMBOLS]
 
@@ -88,15 +81,9 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     }
 
     internal INamedTypeSymbol? Type(string id) => Members(id).OfType<INamedTypeSymbol>().FirstOrDefault();
-
     internal ImmutableArray<ISymbol> Members(string id) => _facts.Symbols.GetOrAdd(id, Resolve);
-
     internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Members(id))];
-
     internal ImmutableArray<ISymbol> Members(MemberRole role) => Table(static host => host.RoleMembers).TryGetValue(role, out Lazy<ImmutableArray<ISymbol>>? members) ? members.Value : [];
-
-    internal T Table<T>(Func<CompilationStart, T> build) where T : class
-        => (T)_facts.Tables.GetOrAdd(typeof(T), _ => new(() => build(_facts.Host.Value))).Value;
 
     private ImmutableArray<ISymbol> Resolve(string id)
         => id.StartsWith("O:", StringComparison.Ordinal) && id.LastIndexOf('.') is > 2 and var dot && id[(dot + 1)..].Replace('#', '.') is var name
@@ -113,11 +100,8 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
     // --- [TABLES]
 
-    private ImmutableDictionary<MemberRole, Lazy<ImmutableArray<ISymbol>>> RoleMembers
-        => Enum.GetValues(typeof(MemberRole)).Cast<MemberRole>().GroupJoin(
-            Rows("MemberRoles").Where(static row => row.Length is 2), static role => role.ToString(), static row => row[1],
-            (role, entries) => (Role: role, Symbols: new Lazy<ImmutableArray<ISymbol>>(() => Members([.. entries.Select(static row => row[0])]))),
-            StringComparer.Ordinal).ToImmutableDictionary(static item => item.Role, static item => item.Symbols);
+    internal T Table<T>(Func<CompilationStart, T> build) where T : class
+        => (T)_facts.Tables.GetOrAdd(typeof(T), _ => new(() => build(_facts.Host.Value))).Value;
 
     internal IEnumerable<ImmutableArray<string>> Rows(string table)
         => _facts.Rows.GetOrAdd(table, name => [
@@ -125,6 +109,12 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
             .. string.Equals(name, "MemberRoles", StringComparison.OrdinalIgnoreCase) ? MetadataRoleRows() : [],
             .. AdditionalRows(name),
         ]);
+
+    private ImmutableDictionary<MemberRole, Lazy<ImmutableArray<ISymbol>>> RoleMembers
+        => Enum.GetValues(typeof(MemberRole)).Cast<MemberRole>().GroupJoin(
+            Rows("MemberRoles").Where(static row => row.Length is 2), static role => role.ToString(), static row => row[1],
+            (role, entries) => (Role: role, Symbols: new Lazy<ImmutableArray<ISymbol>>(() => Members([.. entries.Select(static row => row[0])]))),
+            StringComparer.Ordinal).ToImmutableDictionary(static item => item.Role, static item => item.Symbols);
 
     private IEnumerable<ImmutableArray<string>> EmbeddedRows(string table) {
         bool hasRhino = Compilation.ReferencedAssemblyNames.Any(static reference => reference.Name is "RhinoCommon" or "Grasshopper2" or "Eto");

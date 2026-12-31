@@ -18,20 +18,19 @@ import '#/bar/page.css';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ROOT = 'bar';
 const NOTHING_FOUND: typeof Suggestion.Found.Type = { bookmarks: [], visits: [] };
+const ROOT = 'bar';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Exit = { Chosen: { destination: Destination, disposition: Destination.Disposition }, Dismissed: {} };
+const BarEvent = UiSchema.TaggedEnum(Exit);
 const Model = Schema.Struct({ text: Schema.String, query: Schema.String, sources: Suggestion.Sources, found: Suggestion.Found, ...Struct.Record(['isFinding', 'isRevealed'], Schema.Boolean) });
 const Msg = UiSchema.TaggedEnum({ ...Exit, Revealed: { typed: Schema.String }, Queried: { text: Schema.String }, Found: { found: Suggestion.Found }, Closed: { tabId: Schema.Int }, Listed: { sources: Suggestion.Sources } });
-const BarEvent = UiSchema.TaggedEnum(Exit);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const getMessage = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
-const display = (url: string): string => url.replace(/^https?:\/\/(?:www\.)?/v, '').replace(/\/$/v, '');
 
 // --- [COMMANDS]
 
@@ -48,6 +47,13 @@ const List = Command.make('Bar.list', { args: { close: Schema.optionalKey(Schema
 
 // --- [ROWS]
 
+const display = (url: string): string => url.replace(/^https?:\/\/(?:www\.)?/v, '').replace(/\/$/v, '');
+
+const drawLeading = (h: Html.H<typeof Msg.Type>, { destination, url }: typeof Suggestion.Type) => {
+    const drawFavicon = () => (url === '' ? undefined : h.img.attrs({ class: 'favicon', src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: url, size: '32' }).toString()}`), alt: '', width: '16', height: '16' }));
+    return Destination.match(destination, { Blank: () => Icon(h, Icon.Mask.make({ url: addGlyph })), Search: () => Icon(h, Icon.Mask.make({ url: searchGlyph })), Address: drawFavicon, Tab: drawFavicon });
+};
+
 const toCommand = ({ destination, id, group, title, url }: typeof Suggestion.Type) => {
     const isTyped = group === undefined;
     return {
@@ -63,11 +69,6 @@ const toCommand = ({ destination, id, group, title, url }: typeof Suggestion.Typ
             ...(destination._tag === 'Tab' ? [{ id: 'close', label: getMessage('close'), tone: 'danger' as const, shortcut: 'Mod+Backspace' as const, message: Msg.Closed({ tabId: destination.tabId }) }] : []),
         ],
     };
-};
-
-const drawLeading = (h: Html.H<typeof Msg.Type>, { destination, url }: typeof Suggestion.Type) => {
-    const drawFavicon = () => (url === '' ? undefined : h.img.attrs({ class: 'favicon', src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: url, size: '32' }).toString()}`), alt: '', width: '16', height: '16' }));
-    return Destination.match(destination, { Blank: () => Icon(h, Icon.Mask.make({ url: addGlyph })), Search: () => Icon(h, Icon.Mask.make({ url: searchGlyph })), Address: drawFavicon, Tab: drawFavicon });
 };
 
 // --- [COMPONENT]
@@ -111,7 +112,7 @@ const Bar = Html.component({ name: 'Bar', props: Schema.Struct({ originId: Schem
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
     const page = yield* ExtensionPage.current;

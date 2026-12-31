@@ -41,11 +41,21 @@ import { TestClock } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
 const decodeLanguage = Schema.decodeUnknownOption(Schema.TaggedStruct('enumerator', { name: Schema.String }));
-const decodeText = Schema.decodeUnknownEffect(Schema.String);
 const decodeReply = Schema.decodeUnknownEffect(AppleEventValue);
-const unexpected = () => Effect.die(new Error('unexpected request'));
+const decodeText = Schema.decodeUnknownEffect(Schema.String);
+const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [INPUTS]
+
+const ACROBAT = { ...Struct.Record(['event', 'security', 'spell', 'util', 'Report'], {}), app: { alert: () => 'shown' }, documentFileName: 'form.pdf' };
+const ILLUSTRATOR = { app: { userInteractionLevel: 'DISPLAYALERTS' }, UserInteractionLevel: { DONTDISPLAYALERTS: 'DONTDISPLAYALERTS' } };
+const INDESIGN = { app: { activeDocument: { name: 'menu.indd' }, scriptPreferences: {}, doScript: (step: () => void) => step() }, ...Struct.Record(['MeasurementUnits', 'ScriptLanguage', 'UndoModes', 'UserInteractionLevels'], {}) };
+const PHOTOSHOP = { app: { activeDocument: { name: 'poster.psd' }, displayDialogs: 'ALL' }, DialogModes: { NO: 'NO' } };
+
+const WRITTEN = Result.succeed([new URL('file:///Users/artist/menu.pdf')]);
 
 const dictionaryOf = (suite: string, command: typeof Installation.ScriptingDictionary.Type.command, scriptCandidates = command) =>
     Installation.ScriptingDictionary.make({ ...Struct.Record(['class', 'record-type', 'value-type', 'enumeration'], []), suite: [{ name: 'Scripting', code: suite }], command, scriptCandidates });
@@ -76,15 +86,8 @@ const install = (
     };
 };
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PHOTOSHOP = { app: { activeDocument: { name: 'poster.psd' }, displayDialogs: 'ALL' }, DialogModes: { NO: 'NO' } };
-const INDESIGN = { app: { activeDocument: { name: 'menu.indd' }, scriptPreferences: {}, doScript: (step: () => void) => step() }, ...Struct.Record(['MeasurementUnits', 'ScriptLanguage', 'UndoModes', 'UserInteractionLevels'], {}) };
-const ILLUSTRATOR = { app: { userInteractionLevel: 'DISPLAYALERTS' }, UserInteractionLevel: { DONTDISPLAYALERTS: 'DONTDISPLAYALERTS' } };
-const ACROBAT = { ...Struct.Record(['event', 'security', 'spell', 'util', 'Report'], {}), app: { alert: () => 'shown' }, documentFileName: 'form.pdf' };
-const WRITTEN = Result.succeed([new URL('file:///Users/artist/menu.pdf')]);
-
 const extendScript = (globals: object) => (text: string) => runEcmaScript(text, 3, globals);
+
 const LANGUAGES: Record.ReadonlyRecord<string, (text: string) => unknown> = {
     JSLg: extendScript(INDESIGN),
     USLg: (text) => {
@@ -93,9 +96,11 @@ const LANGUAGES: Record.ReadonlyRecord<string, (text: string) => unknown> = {
         return MutableRef.get(reply);
     },
 };
+
 const direct = { name: 'direct', code: '----', types: ['text'], list: false, optional: false, enumerators: [] };
 const javascript = { name: 'do javascript', code: 'miscDjxM', parameters: [{ ...direct, name: 'with arguments', code: 'jarg', list: true, optional: true }, direct] };
 const doJavaScript = Effect.succeed(dictionaryOf('misc', [javascript]));
+
 const inDesign = (code: string, languages: readonly string[], keyword = 'lang', optional = true) => ({
     dictionaries: [Effect.succeed(dictionaryOf(code.slice(0, 4), [{ name: 'do script', code, parameters: [{ name: 'language', code: keyword, types: ['script language'], list: false, optional, enumerators: languages.map((language) => ({ name: `engine ${language}`, code: language })) }, direct] }]))],
     evaluate: (text: string, language: Option.Option<string>) =>
@@ -124,10 +129,11 @@ const INSTALLED = {
 };
 
 const discovery = ({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, prompting: boolean) => ({ dictionary: application.url.href, instance: watched.instance, prompting });
-
 const execution = ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>, command: string, eventArguments?: Record.ReadonlyRecord<string, Schema.Json>) => ({ execute: watched.instance, command, eventArguments: eventArguments ?? {} });
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [SETUP]
+
+const unexpected = () => Effect.die(new Error('unexpected request'));
 
 class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runner.test/Mac', {
     make: Effect.fnUntraced(function* (pushes: Queue.Queue<typeof AutomationRpcs.Event.Type>, handed: Ref.Ref<readonly object[]>) {
@@ -137,25 +143,32 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
         const dial = Layer.succeed(Socket.WebSocketConstructor, (href) => new WebSocket(href, { headers: { origin: 'file://' } }));
         const plugins = yield* makeLinkedPlugins(links, 'app.suite');
         const runScript = yield* makeScriptRunner(plugins);
+
         return {
             owner: plugins.owner,
+
             link: Effect.fnUntraced(function* ({ application }: Pick<typeof INSTALLED.acrobat, 'application'>, { serves, id = 'app.suite.photoshop', received = Effect.void }: { readonly serves: 'scripts' | 'pictures'; readonly id?: string; readonly received?: Effect.Effect<void> }) {
                 const previous = yield* links.current;
                 const app = yield* Effect.fromOption(Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === application.product));
                 const bundle = Effect.succeed(application.url);
+
                 const contracts = {
                     scripts: UxpApplication.layer({ bundle, execute: (code, label) => Ref.update(handed, Array.append({ plugin: application.name, label })).pipe(Effect.andThen(received), Effect.andThen(new Containment({}, {}).evaluate(code, { scope: { require: fakeRequire({ photoshop: PHOTOSHOP }) } }))) }),
                     pictures: UxpApplication.layer({ bundle, render: () => Effect.void }),
                 };
+
                 const plugin = Layer.succeed(UxpPlugin, { id, host: { app }, requiredPermissions: {} });
                 yield* UxpLink.layer({ url }).pipe(Layer.provide([Layer.provide(contracts[serves], fakeUxpHost.platform), plugin, dial]), Layer.build);
                 return yield* links.waitFor((peer) => !previous.includes(peer) && peer.identity.plugin === id && UxpPeer.runsIn(application)(peer.identity));
             }),
+
             quit: ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>) => Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(Record.values(INSTALLED).flatMap((each) => (each.watched.instance === watched.instance ? [] : [each.watched]))) })),
             run: runScript,
             findDrawing: (target: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>) => Effect.map(plugins.require(target, UxpPeer.Render), ({ identity }) => identity.plugin),
+
             call: Effect.fnUntraced(function* <A, E, R, E2, R2>(work: Effect.Effect<A, E, R>, meanwhile: Effect.Effect<unknown, E2, R2>) {
                 const start = Effect.provideContext(Effect.forkScoped(meanwhile), yield* Effect.context<R2 | Scope.Scope>());
+
                 const answer = yield* work.pipe(
                     Effect.updateService(ToolCall, (call) => ({
                         ...call,
@@ -169,6 +182,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                     })),
                     Effect.result,
                 );
+
                 return { answer, handed: yield* Ref.getAndSet(handed, []) };
             }),
         };
@@ -177,24 +191,30 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
     static readonly layer = Effect.gen(function* () {
         const hosts = Record.values(INSTALLED);
         const [pushes, handed, unread] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), Ref.make<readonly object[]>([]), Ref.make(Record.fromIterableWith(hosts, ({ watched, dictionaries }) => [watched.instance, dictionaries]))]);
+
         const installations = Array.dedupeWith(
             hosts.map(({ application }) => application),
             (left, right) => left.url.href === right.url.href,
         );
+
         yield* Queue.offerAll(pushes, [AutomationRpcs.Event.cases.installations.make({ installations, unreadable: [] }), AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(hosts.map(({ watched }) => watched)) })]);
+
         const handlers = AutomationRpcs.toLayer({
             ...Struct.Record(['installations', 'installation', 'installationsOpening', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'actions', 'intern', 'act', 'capture', 'screen', 'scale', 'diagnostics'], unexpected),
             launch: () => Stream.die(new Error('unexpected launch')),
             subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
+
             dictionary: Effect.fnUntraced(function* ({ url, instance, prompting }) {
                 yield* Ref.update(handed, Array.append({ dictionary: url.href, instance, prompting }));
                 const { watched } = yield* Array.findFirst(hosts, (host) => host.watched.instance === instance && host.application.url.href === url.href).pipe(Effect.fromOption, Effect.orDie);
                 return yield* Ref.modify(unread, (dictionaries) => [Array.head(dictionaries[watched.instance] ?? []), Record.map(dictionaries, (left, generation) => (generation === watched.instance ? Array.drop(left, 1) : left))]).pipe(Effect.flatMap(Option.getOrElse(unexpected)));
             }),
+
             execute: Effect.fnUntraced(function* ({ instance, command, arguments: { '----': source, ...eventArguments } }) {
                 const { evaluate } = yield* Array.findFirst(hosts, ({ watched }) => watched.instance === instance).pipe(Effect.fromOption, Effect.orDie);
                 yield* Ref.update(handed, Array.append({ execute: instance, command, eventArguments }));
                 const text = yield* Effect.orDie(decodeText(source));
+
                 const answered = yield* Effect.try({
                     try: () =>
                         evaluate(
@@ -206,9 +226,11 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                         ),
                     catch: (cause) => AutomationError.classify(cause),
                 });
+
                 return { reply: yield* Effect.orDie(decodeReply(answered)), written: WRITTEN };
             }),
         });
+
         const client = AutomationClient.layerHandlers.pipe(Layer.provide(handlers));
         return HttpRouter.serve(Layer.effect(Mac, Mac.make(pushes, handed)), { disableLogger: true, disableListenLog: true }).pipe(
             Layer.provide([client, layerTest]),
@@ -219,6 +241,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
 
 const typings = TypeScriptDeclarations.layerBundled(dirname(findPackageJSON('@rasm/atelier', import.meta.url) ?? ''));
 const declarations = Server.layer({ name: 'atelier', version: '0.1.0', registrations: Declarations.layer }).pipe(Layer.provide([McpServer.McpServer.layer, AdobeInstallation.layer(), typings, layerAead, layerSecureRandom]));
+
 const registry = temporaryFolder(
     Record.mapEntries(
         {
@@ -234,6 +257,7 @@ const registry = temporaryFolder(
         (plugins, app) => [`Library/Application Support/Adobe/UXP/PluginsInfo/v1/${app}.json`, Formatter.formatJson({ plugins })],
     ),
 );
+
 const machine = Layer.effect(
     UxpPackage.Machine,
     Effect.map(registry, (home) => ({ platform: 'darwin' as const, home })),

@@ -44,6 +44,14 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
 
     private readonly (bool Complete, ImmutableDictionary<int, int> Eager) _evaluation = replacement.Evaluation(patternLambda);
 
+    private static (ImmutableArray<IOperation> Pattern, ILocalSymbol? Returned, int Anchor, bool Returns) ParseStatement(IBlockOperation body) {
+        ImmutableArray<IOperation> statements = BodyOf(body);
+        ILocalSymbol? returned = statements is [.., IReturnOperation { ReturnedValue: { } value }] ? (SkipConversions(value) as ILocalReferenceOperation)?.Local : null;
+        ImmutableArray<IOperation> pattern = returned is null ? statements : statements.RemoveAt(statements.Length - 1);
+        int firstNonDeclaration = pattern.TakeWhile(static statement => statement is IVariableDeclarationGroupOperation).Count();
+        return (pattern, returned, Math.Min(firstNonDeclaration, pattern.Length - 1), returned is null && statements is [.., IReturnOperation]);
+    }
+
     internal IOperation Root
         => field ??= _statement.Pattern.IsDefault ? SingleOperation(patternLambda.Body)!
             : _statement.Pattern[_statement.Anchor] switch {
@@ -53,14 +61,6 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
             };
 
     internal bool IsComplete => (_statement.Pattern.IsDefault ? SingleOperation(patternLambda.Body) is not null : _statement.Anchor >= 0) && _evaluation.Complete;
-
-    private static (ImmutableArray<IOperation> Pattern, ILocalSymbol? Returned, int Anchor, bool Returns) ParseStatement(IBlockOperation body) {
-        ImmutableArray<IOperation> statements = BodyOf(body);
-        ILocalSymbol? returned = statements is [.., IReturnOperation { ReturnedValue: { } value }] ? (SkipConversions(value) as ILocalReferenceOperation)?.Local : null;
-        ImmutableArray<IOperation> pattern = returned is null ? statements : statements.RemoveAt(statements.Length - 1);
-        int firstNonDeclaration = pattern.TakeWhile(static statement => statement is IVariableDeclarationGroupOperation).Count();
-        return (pattern, returned, Math.Min(firstNonDeclaration, pattern.Length - 1), returned is null && statements is [.., IReturnOperation]);
-    }
 
     // --- [FINDINGS]
 
@@ -76,8 +76,6 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
                 SingleLine(string.Join(" ", match.Sites.Select(static site => site.ToString()))),
                 SingleLine(match.Rendered.Display))
             : null;
-
-    private static string SingleLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private (ImmutableArray<SyntaxNode> Sites, (Edit.Replacement Edit, string Display) Rendered)? FindExpression(IOperation subject, SemanticModel model)
         => Matches(Root, subject, Bindings.s_empty).FirstOrDefault(KeepsEvaluation) is { } match ? ([subject.Syntax], replacement.Render(subject.Syntax, model, match)) : null;
@@ -127,7 +125,17 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
                     .SequenceEqual(evaluated.OrderBy(ordinal => _evaluation.Eager[ordinal])));
     }
 
+    private static string SingleLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     // --- [MATCHING]
+
+    internal static (BinaryOperatorKind Kind, IOperation Left, IOperation Right)? NormalizeComparison(IBinaryOperation binary)
+        => binary.OperatorMethod is not null || binary.IsLifted ? null : binary.OperatorKind switch {
+            var kind and (BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual) => (ReversedComparison(kind), binary.RightOperand, binary.LeftOperand),
+            var kind and (BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
+                => (kind, binary.LeftOperand, binary.RightOperand),
+            _ => null,
+        };
 
     private IEnumerable<Bindings> Matches(IOperation pattern, IOperation subject, Bindings bindings)
         => (SkipConversions(pattern), SkipConversions(subject)) switch {
@@ -240,14 +248,6 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
             && (Variable(operation) is not { } variable
                 || !bindings.Locals.Values.Contains(variable, SymbolEqualityComparer.Default)
                 || parameters.Contains(variable, SymbolEqualityComparer.Default)));
-
-    internal static (BinaryOperatorKind Kind, IOperation Left, IOperation Right)? NormalizeComparison(IBinaryOperation binary)
-        => binary.OperatorMethod is not null || binary.IsLifted ? null : binary.OperatorKind switch {
-            var kind and (BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual) => (ReversedComparison(kind), binary.RightOperand, binary.LeftOperand),
-            var kind and (BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
-                => (kind, binary.LeftOperand, binary.RightOperand),
-            _ => null,
-        };
 
     // --- [UNIFICATION]
 

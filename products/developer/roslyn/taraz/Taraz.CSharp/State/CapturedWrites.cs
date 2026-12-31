@@ -23,29 +23,22 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         ];
 
         private readonly Mutations _mutations = Mutations.For(host);
-
         private readonly ThinktectureSymbols _generated = host.Table(static start => new ThinktectureSymbols(start));
+        private readonly ImmutableArray<IMethodSymbol> _identityTests = GetMethods(host.Type(typeof(object)), nameof(ReferenceEquals));
+        private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
+        private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
+        private readonly INamedTypeSymbol? _random = host.Type("T:System.Random");
+        private readonly ImmutableArray<ISymbol> _tasks = host.Members($"T:{typeof(Task).FullName}", "T:System.Threading.Tasks.ValueTask");
+        private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
 
         private readonly ImmutableArray<ISymbol> _counters = host.Members(
             $"O:{typeof(Interlocked).FullName}.{nameof(Interlocked.Increment)}", $"O:{typeof(Interlocked).FullName}.{nameof(Interlocked.Decrement)}");
-
-        private readonly ImmutableArray<IMethodSymbol> _identityTests = GetMethods(host.Type(typeof(object)), nameof(ReferenceEquals));
-
-        private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
-
-        private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
 
         private readonly ImmutableArray<ISymbol> _locks = [
             .. new[] { typeof(Monitor), typeof(Mutex), typeof(Semaphore), typeof(SemaphoreSlim), typeof(SpinLock), typeof(ReaderWriterLock), typeof(ReaderWriterLockSlim) }
                 .Select(host.Type).OfType<ISymbol>(),
             .. host.Members("T:System.Threading.Lock"),
         ];
-
-        private readonly INamedTypeSymbol? _random = host.Type("T:System.Random");
-
-        private readonly ImmutableArray<ISymbol> _tasks = host.Members($"T:{typeof(Task).FullName}", "T:System.Threading.Tasks.ValueTask");
-
-        private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
 
         private readonly ImmutableArray<ISymbol> _combinators = host.Members(
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.SelectMany)}",
@@ -60,6 +53,8 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 .Where(static method => Mutations.TakesDelegate(method) && method.Name is not nameof(ParallelEnumerable.Aggregate)),
         ];
 
+        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation, OperationKind.FieldReference];
+
         private bool IsCombinator(IMethodSymbol method)
             => IsOneOf(method, _combinators)
             || (s_combinatorNames.Contains(method.Name, StringComparer.Ordinal) && InAssemblyOf(method, package.Prelude) && Mutations.TakesDelegate(method))
@@ -68,8 +63,6 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, package.Atoms);
 
         // --- [REPORTS]
-
-        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation, OperationKind.FieldReference];
 
         protected override IEnumerable<Access> Facts(IOperation operation, OperationAnalysisContext analysis)
             => operation switch {
@@ -181,17 +174,6 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [CALLBACKS]
 
-        private bool HasNoValue(ITypeSymbol type)
-            => type.SpecialType is SpecialType.System_Void || IsSame(type, package.Unit) || IsOneOf(type, _tasks)
-            || (type is INamedTypeSymbol { TypeArguments: [.., var result] } && IsSame(result, package.Unit));
-
-        private SyntaxNode? ResultlessWork(IOperation call)
-            => Iterate(call.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().FirstOrDefault(argument
-                => argument is { Parameter.Type: var work, Parent: IInvocationOperation { TargetMethod: var consumer } }
-                && (work.TypeKind is TypeKind.Delegate || package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
-                && !IsCombinator(consumer)
-                && !InAssemblyOf(consumer, package.Option))?.Syntax;
-
         private IEnumerable<IOperation> Bodies(IInvocationOperation call, OperationAnalysisContext analysis)
             => from argument in call.Arguments
                where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
@@ -261,15 +243,24 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 ? operation is IInvocationOperation invoked && IsSame(invoked.TargetMethod, local) && package.EvaluatesHere(invoked)
                 : operation.Syntax == start.Syntax).Nearest is { IsEmpty: false };
 
-        // --- [RECOVERY]
+        private SyntaxNode? ResultlessWork(IOperation call)
+            => Iterate(call.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().FirstOrDefault(argument
+                => argument is { Parameter.Type: var work, Parent: IInvocationOperation { TargetMethod: var consumer } }
+                && (work.TypeKind is TypeKind.Delegate || package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
+                && !IsCombinator(consumer)
+                && !InAssemblyOf(consumer, package.Option))?.Syntax;
+
+        private bool HasNoValue(ITypeSymbol type)
+            => type.SpecialType is SpecialType.System_Void || IsSame(type, package.Unit) || IsOneOf(type, _tasks)
+            || (type is INamedTypeSymbol { TypeArguments: [.., var result] } && IsSame(result, package.Unit));
+
+        private bool IsReadInRecovery(IOperation root, ISymbol variable) => root.Descendants().Any(read => IsSame(Storage(read), variable) && IsInRecovery(read));
 
         private bool IsInRecovery(IOperation read)
             => Iterate(read.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
                 && argument.Value != Receiver(call)
                 && ((call.TargetMethod.Name is "Catch" or "catch" or "MapFail" or "IfFail" or "Finally" && InAssemblyOf(call.TargetMethod, package.Prelude))
                     || package.ReleaseMethod(argument) is not null));
-
-        private bool IsReadInRecovery(IOperation root, ISymbol variable) => root.Descendants().Any(read => IsSame(Storage(read), variable) && IsInRecovery(read));
 
         // --- [RETURNED_VALUES]
 

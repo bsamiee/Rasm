@@ -27,15 +27,16 @@ const entries = (archive: string) =>
 
 const it = makeMethods(Workspace.it);
 
-const PLUGIN = import.meta.resolve('@rasm/nx-blender/package.json');
 const IGNORED = 'node_modules\ncache\nindex\npacked\n';
+const PLUGIN = import.meta.resolve('@rasm/nx-blender/package.json');
 const SOURCES = { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nname = "Marker Tools"\ntagline = "Marks points"\nmaintainer = "Studio"\ntype = "add-on"\nblender_version_min = "5.0.0"\nlicense = ["SPDX:GPL-3.0-or-later"]\n', '__init__.py': '' };
+
+const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
 const LINUX = 'shapes-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl';
 const MACOS = 'shapes-1.0.0-cp313-cp313-macosx_11_0_arm64.whl';
-const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
 
-const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
 const extension = (root: string, project?: string) => ({ ...Record.mapEntries(SOURCES, (content, path) => [join(root, path), content]), ...(project !== undefined && { [join(root, 'pyproject.toml')]: project }) });
+const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
 
 const lock = (workspace: Workspace, folder: string) => workspace.runEffect('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }).pipe(Effect.provide(layer));
 
@@ -176,6 +177,7 @@ describe('registry wheels', () => {
 describe('workspace libraries', () => {
     const library = (name: string, dependencies: readonly string[] = []) => `${pyproject(`${name}-lib`, dependencies)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n`;
     const libraryFiles = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
+
     const wheel = (workspace: Workspace, name: string, tag = 'py3-none-any', files: Record.ReadonlyRecord<string, string> = {}) =>
         workspace.zip(`built/${name}/${name}_lib-1.2.3-${tag}.whl`, {
             [`demo/${name}/__init__.py`]: 'ORIGIN = "build"\n',

@@ -9,14 +9,25 @@ namespace Taraz.Rhino.Documents.Lifetimes;
 
 internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk) {
     private ImmutableArray<ISymbol> DrawPipeline { get; } = host.Members("P:Rhino.Display.DrawEventArgs.Display");
-
     internal ImmutableArray<ISymbol> BeforeDraw { get; } = host.Members("O:Rhino.Display.DisplayConduit.PreDrawObjects");
-
     internal ImmutableArray<ISymbol> AfterDraw { get; } = host.Members("O:Rhino.Display.DisplayConduit.PostDrawObjects");
 
     private ImmutableArray<ISymbol> RedrawMethods { get; } = host.Members("M:Rhino.DocObjects.Tables.ViewTable.EnableRedraw(System.Boolean,System.Boolean,System.Boolean)");
-
     private ImmutableArray<ISymbol> RedrawState { get; } = host.Members("P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled");
+
+    private ImmutableArray<ISymbol> Streams { get; } = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
+    private ImmutableArray<ISymbol> Pairs { get; } = host.Members(MemberRole.PairedCallbacks);
+
+    internal IMethodSymbol? EndEncoding { get; } = host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
+
+    internal ImmutableArray<ISymbol> Encoders { get; } = [
+        .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
+           from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
+           from member in owner.GetMembers()
+           where member is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary }
+               && MemberType(member) is { } result && (IsSame(result, encoder) || result.AllInterfaces.Any(contract => IsSame(contract, encoder)))
+           select member,
+    ];
 
     internal ImmutableDictionary<ISymbol, ISymbol> ClosingMembers => field ??= (
         from open in host.Members("T:Rhino.Display.DisplayPipeline", "T:Rhino.Runtime.ViewCaptureWriter", "T:Rhino.FileIO.TextLog",
@@ -39,21 +50,6 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         .Concat(from method in RedrawMethods from property in RedrawState select (Open: method, Close: property))
         .ToImmutableDictionary(static pair => pair.Open, static pair => pair.Close, DeclarationComparer.s_shared);
 
-    private ImmutableArray<ISymbol> Streams { get; } = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
-
-    private ImmutableArray<ISymbol> Pairs { get; } = host.Members(MemberRole.PairedCallbacks);
-
-    internal IMethodSymbol? EndEncoding { get; } = host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
-
-    internal ImmutableArray<ISymbol> Encoders { get; } = [
-        .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
-           from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
-           from member in owner.GetMembers()
-           where member is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary }
-               && MemberType(member) is { } result && (IsSame(result, encoder) || result.AllInterfaces.Any(contract => IsSame(contract, encoder)))
-           select member,
-    ];
-
     internal ImmutableHashSet<ISymbol> Closings => field ??= [with(DeclarationComparer.s_shared), .. ClosingMembers.Values];
 
     internal ISymbol? Close(ISymbol? open)
@@ -72,15 +68,6 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
 
     // --- [LEAKS]
 
-    private (ISymbol Property, IOperation? Instance, IOperation Value)? SwitchWrite(IOperation step)
-        => step switch {
-            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value: var value } when IsSame(Close(property.Property), property.Property)
-                => (property.Property, property.Instance, value),
-            IInvocationOperation call when IsOneOf(call.TargetMethod, RedrawMethods) && RedrawState is [var property] && Argument(call, 0) is { } value
-                => (property, call.Instance, value),
-            _ => null,
-        };
-
     internal IOperation? OpenedState(IOperation operation, ISymbol container, DataFlow flow)
         => (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } && write.Target == operation ? write : operation) switch {
             var step when SwitchWrite(step) is (var property, var instance, var value) => flow.ReachingDefinitions(value) is { IsEmpty: false } origins
@@ -89,9 +76,6 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
             IInvocationOperation call when !IsDrawCall(call, container, flow, BeforeDraw) => call,
             _ => null,
         };
-
-    private static bool ReadsSwitch(DataFlow flow, ISymbol property, IOperation? instance, IOperation value)
-        => SkipConversions(value) is IPropertyReferenceOperation read && IsSame(property, read.Property) && IsSameReceiver(flow, instance, read.Instance);
 
     internal bool Leaks(DataFlow flow, IOperation open, ISymbol close) {
         bool isUndoRecord = open is IInvocationOperation record && IsOneOf(record.TargetMethod, sdk.UndoRecords);
@@ -126,6 +110,18 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
                 rejected: open.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && IsResult(tested) : null)
             : flow.Escapes(open, IsClosed, suspended is null ? IsNested : null);
     }
+
+    private (ISymbol Property, IOperation? Instance, IOperation Value)? SwitchWrite(IOperation step)
+        => step switch {
+            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value: var value } when IsSame(Close(property.Property), property.Property)
+                => (property.Property, property.Instance, value),
+            IInvocationOperation call when IsOneOf(call.TargetMethod, RedrawMethods) && RedrawState is [var property] && Argument(call, 0) is { } value
+                => (property, call.Instance, value),
+            _ => null,
+        };
+
+    private static bool ReadsSwitch(DataFlow flow, ISymbol property, IOperation? instance, IOperation value)
+        => SkipConversions(value) is IPropertyReferenceOperation read && IsSame(property, read.Property) && IsSameReceiver(flow, instance, read.Instance);
 
     // --- [CALLBACKS]
 

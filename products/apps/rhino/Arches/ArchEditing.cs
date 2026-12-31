@@ -39,47 +39,25 @@ namespace Arches;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[Guid("19621927-ab9e-4357-9166-f36fd8b9a14e")]
-internal static class ArchPanel {
-
-    internal static PanelDefinition<ArchState> Definition { get; } = new(
-        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), new Group<ArchState> {
-            Name = "Order depths",
-            Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
-                .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),
-        })),
-        static doc => ArchState.Selected(doc)) {
-        Identity = typeof(ArchPanel),
-        Presentation = new(nameof(ArchPanel)) { Caption = nameof(Arches), Icon = ArchesPlugIn.Icon(nameof(ArchEditing.Edit)) },
-        Clock = TimeProvider.System,
-    };
-}
-
 internal static class ArchEditing {
     internal enum ThrustVisibility { Toggle, On, Off }
 
     internal sealed record StoneOutput(bool DeleteInput = true, bool Blocks = true);
+    private sealed record CutStones(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Loose, Seq<InstanceSeries> Blocks, Seq<MasonryUnit> Units);
 
     internal const string AlongCurve = "Along";
     internal const string Straight = nameof(Straight);
-
-    internal static Prompt<Seq<Guid>> Arches(CommandRun run)
-        => Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
-            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), Maximum = None, HoldsPreselectedObjects = run.Mode is RunMode.Scripted,
-        }, static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
 
     // --- [VALUES]
 
     private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.OneSpringer.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
-    private static Seq<Property<ArchState>> OfOne(ArchState state) => s_values.Filter(handle => handle.Offered(state) && !s_ofRow.Contains(handle.Value.Key)).Map(static handle => handle.Value).Strict();
-
     private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
         handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => ArchParameters.Types } } : handle).Strict();
 
-    internal static Seq<Row<ArchState>> Fields => s_values.Map(static Row<ArchState> (handle) => Row.Of(handle.Value) with { Shown = handle.Offered }).Strict();
-
     internal static Seq<Property<ArchState>> Values { get; } = s_values.Map(static handle => handle.Value).Strict();
+
+    internal static Seq<Row<ArchState>> Fields => s_values.Map(static Row<ArchState> (handle) => Row.Of(handle.Value) with { Shown = handle.Offered }).Strict();
 
     internal static IO<Unit> Edit(CommandRun run)
         => from held in ArchState.SelectedOwners(run.Document)
@@ -91,11 +69,25 @@ internal static class ArchEditing {
                    .. BayOptions(run, source), .. Placing(run, ids)])
            select edited;
 
+    private static Seq<Property<ArchState>> OfOne(ArchState state) => s_values.Filter(handle => handle.Offered(state) && !s_ofRow.Contains(handle.Value.Key)).Map(static handle => handle.Value).Strict();
+
     // --- [ARCHES]
+
+    internal static Prompt<Seq<Guid>> Arches(CommandRun run)
+        => Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
+            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), Maximum = None, HoldsPreselectedObjects = run.Mode is RunMode.Scripted,
+        }, static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
 
     internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids)
         => IO.lift(() => ids.Choose(id => Optional(doc.Objects.FindId(id))).Bind(ArchObjects.Definition.ObjectIds).Strict())
             .Bind(parts => SelectionSet.OfObjects(parts).Select(doc, SelectionChange.Replace));
+
+    private static Fin<Seq<RhinoObject>> Members(RhinoDoc doc, RhinoObject owner, bool writable = false)
+        => ArchObjects.Definition.ObjectIds(owner).Traverse(id =>
+            from member in Conversions.Required(doc.Objects.FindId(id), subject: id)
+            from accepted in Fault.Unless(!writable || (member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
+                .Exists(static layer => layer.IsVisible && !layer.IsLocked)), RhinoReason.Unwritable, id)
+            select member).As();
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
@@ -136,13 +128,6 @@ internal static class ArchEditing {
 
     // --- [PLACING]
 
-    private static Seq<Command<ArchState>> Placing(CommandRun run, Seq<Guid> ids) => [
-        .. Seq(("Transform", false), ("Copy", true)).Map(choice => new Command<ArchState>.Run(state =>
-            ArchObjects.Definition.States(run.Document).Read.Map(rows => rows.Filter(row => ids.Exists(row.Owner.Id.Equals)).Map(static row => row.State).Strict())
-            .Bind(arches => Transformed(run.Document, ids, state.Arch.Span.Frame, ViewportTarget.Active, choice.Item1, choice.Item2, (transform, _) =>
-                Monoid.combine(arches.Map(arch => arch.Moved(transform).Map(static next => ArchPreview.Contour(next, ArchPreview.Previous)).IfFail(Widget.Empty)))))) { Name = choice.Item1, Shown = _ => run.Mode is RunMode.Interactive }),
-    ];
-
     internal static IO<Unit> Transformed(RhinoDoc doc, Seq<Guid> owners, Plane datum, ViewportTarget target, string name, bool copy, Func<Transform, RhinoViewport, Widget> preview) {
         GumballPlacement placement = new() { Basis = Some<GumballBasis>(datum), Viewport = target };
         return from subjects in IO.lift(() => owners.Traverse(id => Conversions.Required(doc.Objects.FindId(id), subject: id)
@@ -158,6 +143,13 @@ internal static class ArchEditing {
                        deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true)))).As()
                select unit;
     }
+
+    private static Seq<Command<ArchState>> Placing(CommandRun run, Seq<Guid> ids) => [
+        .. Seq(("Transform", false), ("Copy", true)).Map(choice => new Command<ArchState>.Run(state =>
+            ArchObjects.Definition.States(run.Document).Read.Map(rows => rows.Filter(row => ids.Exists(row.Owner.Id.Equals)).Map(static row => row.State).Strict())
+            .Bind(arches => Transformed(run.Document, ids, state.Arch.Span.Frame, ViewportTarget.Active, choice.Item1, choice.Item2, (transform, _) =>
+                Monoid.combine(arches.Map(arch => arch.Moved(transform).Map(static next => ArchPreview.Contour(next, ArchPreview.Previous)).IfFail(Widget.Empty)))))) { Name = choice.Item1, Shown = _ => run.Mode is RunMode.Interactive }),
+    ];
 
     // --- [THRUST]
 
@@ -211,15 +203,6 @@ internal static class ArchEditing {
     private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) => LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(unit.Kind.Is(UnitKind.Voussoir) ? "Stone" : unit.Kind.Name).Local, LocalText.Culture.Figure(count),
             measured(unit.Size.Length), measured(unit.Size.Height), measured(unit.Depth.IfNone(0d))).Local;
 
-    private static Fin<Seq<RhinoObject>> Members(RhinoDoc doc, RhinoObject owner, bool writable = false)
-        => ArchObjects.Definition.ObjectIds(owner).Traverse(id =>
-            from member in Conversions.Required(doc.Objects.FindId(id), subject: id)
-            from accepted in Fault.Unless(!writable || (member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
-                .Exists(static layer => layer.IsVisible && !layer.IsLocked)), RhinoReason.Unwritable, id)
-            select member).As();
-
-    private sealed record CutStones(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Loose, Seq<InstanceSeries> Blocks, Seq<MasonryUnit> Units);
-
     private static IO<CutStones> Cut(RhinoDoc doc, Tolerances tolerances, Guid id, StoneOutput output, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
@@ -260,4 +243,21 @@ internal static class ArchEditing {
             from measured in Calls.Accepted(() => attributes.SetUserString(nameof(VolumeMassProperties.Volume), volume))
             from placed in IO.lift(() => described(attributes))
             select attributes);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[Guid("19621927-ab9e-4357-9166-f36fd8b9a14e")]
+internal static class ArchPanel {
+    internal static PanelDefinition<ArchState> Definition { get; } = new(
+        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), new Group<ArchState> {
+            Name = "Order depths",
+            Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
+                .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),
+        })),
+        static doc => ArchState.Selected(doc)) {
+        Identity = typeof(ArchPanel),
+        Presentation = new(nameof(ArchPanel)) { Caption = nameof(Arches), Icon = ArchesPlugIn.Icon(nameof(ArchEditing.Edit)) },
+        Clock = TimeProvider.System,
+    };
 }

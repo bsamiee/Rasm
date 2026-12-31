@@ -7,6 +7,7 @@ import { Array, Effect, Function, Number, Option, Order, Predicate, Record, Sche
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Servers = Schema.Array(Schema.Union([Schema.Struct(Struct.Record(['project', 'target'], Schema.String)), Schema.String, Schema.Null]));
+
 const Reply = Schema.Struct({
     ...Struct.Record(['environment', 'routes', 'folders', 'reports', 'stdoutReporters', 'testProjects', 'packProjects'], Schema.Array(Schema.String)),
     workers: Schema.Int,
@@ -18,7 +19,7 @@ const Reply = Schema.Struct({
 
 const isUnder = (path: string, folder: string): boolean => NxWorkspace.isContained(posix.relative(folder, path));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

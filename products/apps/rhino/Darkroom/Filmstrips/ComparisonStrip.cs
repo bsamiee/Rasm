@@ -41,19 +41,28 @@ internal closed record StripSource {
 internal sealed record TestBand(Key Id, string Label, Fin<Option<EffectChain>> Grade, IO<Unit> Pick) {
     internal bool Current { get; init; }
     internal Option<Look.Stack> Look { get; init; }
+
     internal Option<EffectChain> Chain => Grade.ToOption().Flatten();
     internal Fin<IO<Unit>> Offered => Grade.Map(_ => Pick);
 }
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(Key Id, long Started)> Filling = default) {
     private const int BandCount = 5;
+
     private static readonly Property<Effect, float> s_exposure = Effect.Setting(static (SceneExposure exposure) => exposure.Stops);
     private static readonly Seq<float> s_shares = [0f, 0.25f, 0.5f, 0.75f, 1f];
 
     internal Guid Session { get; } = Guid.CreateVersion7();
     public int Page { get; init; }
     public Option<Guid> Target { get; init; }
+
     internal ComparisonPage Comparison => new(Session, Page);
+
+    internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
+        => workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source) {
+            Page = (source is StripSource.Looks ? look || live.WornLook : None).Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
+                .Map(static item => item.Index / ComparisonPage.Length).IfNone(0),
+        }))));
 
     internal int PageCount(Workspace workspace)
         => Source switch {
@@ -63,12 +72,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
             StripSource.Family or StripSource.Strengths => 1,
         };
 
-    internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
-        => workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source) {
-            Page = (source is StripSource.Looks ? look || live.WornLook : None).Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
-                .Map(static item => item.Index / ComparisonPage.Length).IfNone(0),
-        }))));
-
     // --- [STEPS]
 
     public Fin<TestStrip> Zoom(Scale scale, int shift) {
@@ -77,6 +80,9 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
             shift > 0 ? "Refusal.Strip.FullRange" : "Refusal.Strip.SmallestStep")) : next;
     }
 
+    internal static Option<Property<Effect>> Strength(Effect effect, Key setting)
+        => effect.Kind.Strength.Filter(main => main.Key == setting) || effect.Settings.Find(member => member.Key == setting);
+
     private double Step(Scale scale) {
         (double low, double high) = scale.Usual.IfNone((scale.Low.At, scale.High.At));
         double range = high - low;
@@ -84,9 +90,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         double initial = double.IsFinite(range) ? range / divisions : double.Max(scale.Step, 1d);
         return double.Min(double.Max(double.ScaleB(initial, StepZoom), double.Min(scale.Step, initial)), (scale.High.At - scale.Low.At) / (BandCount - 1));
     }
-
-    internal static Option<Property<Effect>> Strength(Effect effect, Key setting)
-        => effect.Kind.Strength.Filter(main => main.Key == setting) || effect.Settings.Find(member => member.Key == setting);
 
     // --- [BANDS]
 
@@ -108,11 +111,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         };
     }
 
-    private Seq<TestBand> LookBands(Workspace workspace, CultureInfo culture)
-        => new TestBand(new Key.Named(nameof(WorkspaceView.ModelReference)), Wording.Write(culture, "Strip.Model"), Option<EffectChain>.None, Referred(workspace, Some(workspace.Picture.SourceId))) {
-            Current = workspace.ShowingModel,
-        }.Cons(LooksFor(workspace, Target, ComparisonPage.Of(workspace.Looks.Stacks, Page), culture).Map(band => band with { Current = band.Current && !workspace.ShowingModel }));
-
     internal static Seq<TestBand> LooksFor(Workspace workspace, Option<Guid> view, Seq<Look.Stack> looks, CultureInfo culture) {
         EffectChain document = workspace.Grade.Stack;
         Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)) || workspace.Own.Filter(_ => !workspace.ShowsSheet);
@@ -131,6 +129,11 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
                 Look = Some(look), Current = worn == Some(look.Id),
             });
     }
+
+    private Seq<TestBand> LookBands(Workspace workspace, CultureInfo culture)
+        => new TestBand(new Key.Named(nameof(WorkspaceView.ModelReference)), Wording.Write(culture, "Strip.Model"), Option<EffectChain>.None, Referred(workspace, Some(workspace.Picture.SourceId))) {
+            Current = workspace.ShowingModel,
+        }.Cons(LooksFor(workspace, Target, ComparisonPage.Of(workspace.Looks.Stacks, Page), culture).Map(band => band with { Current = band.Current && !workspace.ShowingModel }));
 
     private static IO<Unit> Referred(Workspace workspace, Option<Guid> model) => Workspace.Write(workspace.Document, view => view with { ModelReference = model, Preview = None });
 
@@ -255,12 +258,6 @@ internal static class ComparisonStrip {
 
     // --- [BANDS]
 
-    internal static Option<EffectChain> Pointed(Workspace workspace, TestStrip strip, Option<Key> hovered) {
-        Key scope = Scope(strip.Comparison);
-        Seq<TestBand> bands = strip.Bands(workspace).Strict();
-        return (hovered.Bind(key => bands.Find(band => band.Id.Under(scope) == key)) || bands.Find(static band => band.Current)).Bind(static band => band.Chain);
-    }
-
     public static Option<Widget> Shown(WidgetState<Workspace> workspace, ViewportComparison styles)
         => from camera in workspace.Value.Picture.Viewer.Filter(_ => styles.Stands(workspace.Value)).Map(static viewer => viewer.Camera)
            from theme in workspace.Theme
@@ -269,6 +266,12 @@ internal static class ComparisonStrip {
 
     public static Option<Widget> Shown(WidgetState<Workspace> workspace, GradedFrame frame, TestStrip strip)
         => workspace.Theme.Bind(theme => Drawn(workspace, frame.Camera, Laid(workspace.Value, strip, strip.Bands(workspace.Value), theme.Motion, Some(frame.Camera)), strip.Filling));
+
+    internal static Option<EffectChain> Pointed(Workspace workspace, TestStrip strip, Option<Key> hovered) {
+        Key scope = Scope(strip.Comparison);
+        Seq<TestBand> bands = strip.Bands(workspace).Strict();
+        return (hovered.Bind(key => bands.Find(band => band.Id.Under(scope) == key)) || bands.Find(static band => band.Current)).Bind(static band => band.Chain);
+    }
 
     private static Option<Widget> Drawn(WidgetState<Workspace> workspace, CameraView camera, (Key Scope, Seq<PictureBand> Bands) laid, Option<(Key Id, long Started)> filling) {
         PictureReading picture = workspace.Value.Picture;

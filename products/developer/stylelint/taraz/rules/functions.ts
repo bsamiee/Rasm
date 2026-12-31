@@ -29,6 +29,7 @@ const expressions = (sheet: Stylesheet, names: readonly string[], boundary: Pred
 // --- [NO_INVALID_MATH]
 
 const isParseError = Schema.is(Schema.instanceOf(ParseError));
+
 const throwError = (error: ParseError): never => {
     throw error;
 };

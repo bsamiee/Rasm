@@ -68,5 +68,4 @@ fn derived(tcx: TyCtxt<'_>, item: DefId) -> bool {
 // --- [TEST_CONTEXTS]
 
 pub(crate) fn cargo_test_target(tcx: TyCtxt<'_>) -> bool { tcx.sess.opts.test && tcx.env_var_os(std::ffi::OsStr::new("CARGO_TARGET_TMPDIR")).is_some() }
-
 pub(crate) fn in_test(tcx: TyCtxt<'_>, node: HirId) -> bool { is_in_test_function(tcx, node) || is_in_cfg_test(tcx, node) }

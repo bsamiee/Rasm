@@ -4,7 +4,7 @@ Reports tracing events and spans recording values rendered to text in place of t
 
 ## [01]-[REASON]
 
-Values rendered into tracing text lose their type, so subscribers cannot filter, aggregate, or index them as fields.
+Values rendered into tracing text lose their type. Subscribers cannot filter, aggregate, or index them as fields.
 
 ## [02]-[REWRITE]
 

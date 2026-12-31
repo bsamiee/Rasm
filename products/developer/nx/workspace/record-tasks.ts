@@ -12,22 +12,24 @@ import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EXECUTED_OUTCOMES = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
-const COMPILER_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'rust', 'clippy', 'dylint', 'rustdoc', 'nextest', 'libtest']);
-const LINT_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'swift']);
 const COMPILER_TARGET = /^(?:bench|build|check--(?:clippy|cpp|dylint|rustdoc)|test)$/v;
+const COMPILER_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'rust', 'clippy', 'dylint', 'rustdoc', 'nextest', 'libtest']);
 const LINT_TARGET = /^(?:check|fix)(?:--(?:clang-tidy|cpp|swift)|:(?:xcode-)?lint)$/v;
-const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
-const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
+const LINT_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'swift']);
 
-const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
+const EXECUTED_OUTCOMES = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
+const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
+const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
+
 const compilations = Metric.gauge('compiler.cache.requests', { attributes: { unit: '{request}' } });
 const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes: { unit: '{request}' } });
+const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Counts = Schema.Record(Schema.String, Schema.Finite);
+
 const CompilerCache = Schema.fromJsonString(
     Schema.Struct({
         stats: Schema.Struct({
@@ -38,11 +40,22 @@ const CompilerCache = Schema.fromJsonString(
         }),
     }),
 );
+
 const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct(Struct.Record(['hit_count', 'miss_count'], Schema.optionalKey(Schema.Finite)))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
+const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
+    Array.match(Record.values(context.taskResults).map(classify), {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (rows) =>
+            measure(rows, context).pipe(
+                Effect.provide(exporter, { local: true }),
+                Effect.provideService(Metric.MetricRegistry, new Map()),
+                Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
+                Effect.andThen(handBack(context)),
+            ),
+    });
 
 const classify = ({ status, task }: TaskResult) => {
     const cacheable = status === 'success' && isCacheableTask(task);
@@ -58,10 +71,71 @@ const classify = ({ status, task }: TaskResult) => {
     };
 };
 
+const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, selection, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
+    const groups = Array.groupBy(rows, Struct.get('outcome'));
+    const runOutcome = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
+    const executedTasks = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).filter(({ interval }) => interval !== undefined));
+    yield* Effect.forEach(rows, ({ outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
+    yield* executedTasks.length === 0 ? Effect.void : recordCacheRequests(executedTasks, startTime, endTime);
+    const tracer = yield* Effect.tracer;
+    const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
+        const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
+        Record.toEntries(attributes).forEach(([key, value]) => span.attribute(key, value));
+        span.end(nanos(end), failure === undefined ? Exit.void : Exit.fail(failure));
+        return span;
+    };
+    const command = argv.slice(2);
+    const targets = new Set(rows.map(Struct.get('target')));
+    const requestedTargets = Array.dedupe(selection?.map(({ target }) => target.target) ?? command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
+    const run = record(['nx', ...requestedTargets].join(' '), [startTime, endTime], runOutcome === 'failure' ? runOutcome : undefined, { ...(yield* cpuTime), 'nx.run.outcome': runOutcome, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
+    yield* Effect.forEach(
+        rows,
+        ({ interval, ...row }) => {
+            const failure = row.outcome === 'failure' ? `${row.id} failed` : undefined;
+            const attributes = Record.filter({ ...row.inputs, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash }, Predicate.isNotUndefined);
+            const span = interval === undefined ? run : record(row.target, interval, failure, attributes, run);
+            return failure === undefined ? Effect.void : Effect.logError(failure).pipe(Effect.annotateLogs(attributes), Effect.withParentSpan(span));
+        },
+        { discard: true },
+    );
+});
+
 const cpuTime = Effect.sync(() => {
     const { user, system } = cpuUsage();
     return { 'process.cpu.time': (user + system) / 1e6 };
 });
+
+const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
+
+const recordCacheRequests = (executed: readonly Pick<Task['target'], 'project' | 'target'>[], startTime: number, endTime: number) =>
+    Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+        Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
+        Effect.andThen(
+            Effect.gen(function* () {
+                const nodes = yield* Effect.try({ try: () => readCachedProjectGraph().nodes, catch: () => new Cause.NoSuchElementError() }).pipe(Effect.orElseSucceed(Record.empty<string, ProjectGraphProjectNode>));
+                const touched = (technologies: ReadonlySet<string>, fallback: RegExp, variable: string, eligible = executed) =>
+                    eligible.some(({ project, target }) => {
+                        const declared = nodes[project]?.data.targets?.[target]?.metadata?.technologies ?? [];
+                        return declared.length > 0 ? declared.some((technology) => technologies.has(technology)) : fallback.test(target);
+                    })
+                        ? Effect.succeed(true)
+                        : Effect.map(modified(variable), (mtime) => Option.exists(mtime, (at) => Number.between(at.getTime(), { minimum: startTime, maximum: endTime })));
+                const [readCompiler, readLint] = yield* Effect.all([
+                    touched(COMPILER_TECHNOLOGIES, COMPILER_TARGET, 'SCCACHE_SERVER_UDS'),
+                    touched(
+                        LINT_TECHNOLOGIES,
+                        LINT_TARGET,
+                        'CTCACHE_DIR',
+                        executed.filter(({ target }) => /^(?:check|fix)/v.test(target)),
+                    ),
+                ]);
+                const tools = yield* Effect.all([...(readCompiler ? [compilerRows] : []), ...(readLint ? [lintRows] : [])]);
+                yield* Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true });
+            }),
+        ),
+        Effect.withTracerEnabled(false),
+        Effect.ignore,
+    );
 
 const modified = (variable: string) =>
     Config.String(variable).pipe(
@@ -98,65 +172,6 @@ const lintRows = Effect.flatMap(processModule, ({ runProcess }) => runProcess([c
     ),
     Effect.orElseSucceed(() => []),
 );
-
-const recordCacheRequests = (executed: readonly Pick<Task['target'], 'project' | 'target'>[], startTime: number, endTime: number) =>
-    Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
-        Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
-        Effect.andThen(
-            Effect.gen(function* () {
-                const nodes = yield* Effect.try({ try: () => readCachedProjectGraph().nodes, catch: () => new Cause.NoSuchElementError() }).pipe(Effect.orElseSucceed(Record.empty<string, ProjectGraphProjectNode>));
-                const touched = (technologies: ReadonlySet<string>, fallback: RegExp, variable: string, eligible = executed) =>
-                    eligible.some(({ project, target }) => {
-                        const declared = nodes[project]?.data.targets?.[target]?.metadata?.technologies ?? [];
-                        return declared.length > 0 ? declared.some((technology) => technologies.has(technology)) : fallback.test(target);
-                    })
-                        ? Effect.succeed(true)
-                        : Effect.map(modified(variable), (mtime) => Option.exists(mtime, (at) => Number.between(at.getTime(), { minimum: startTime, maximum: endTime })));
-                const [readCompiler, readLint] = yield* Effect.all([
-                    touched(COMPILER_TECHNOLOGIES, COMPILER_TARGET, 'SCCACHE_SERVER_UDS'),
-                    touched(
-                        LINT_TECHNOLOGIES,
-                        LINT_TARGET,
-                        'CTCACHE_DIR',
-                        executed.filter(({ target }) => /^(?:check|fix)/v.test(target)),
-                    ),
-                ]);
-                const tools = yield* Effect.all([...(readCompiler ? [compilerRows] : []), ...(readLint ? [lintRows] : [])]);
-                yield* Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true });
-            }),
-        ),
-        Effect.withTracerEnabled(false),
-        Effect.ignore,
-    );
-
-const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, selection, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
-    const groups = Array.groupBy(rows, Struct.get('outcome'));
-    const runOutcome = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
-    const executedTasks = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).filter(({ interval }) => interval !== undefined));
-    yield* Effect.forEach(rows, ({ outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
-    yield* executedTasks.length === 0 ? Effect.void : recordCacheRequests(executedTasks, startTime, endTime);
-    const tracer = yield* Effect.tracer;
-    const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
-        const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
-        Record.toEntries(attributes).forEach(([key, value]) => span.attribute(key, value));
-        span.end(nanos(end), failure === undefined ? Exit.void : Exit.fail(failure));
-        return span;
-    };
-    const command = argv.slice(2);
-    const targets = new Set(rows.map(Struct.get('target')));
-    const requestedTargets = Array.dedupe(selection?.map(({ target }) => target.target) ?? command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
-    const run = record(['nx', ...requestedTargets].join(' '), [startTime, endTime], runOutcome === 'failure' ? runOutcome : undefined, { ...(yield* cpuTime), 'nx.run.outcome': runOutcome, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
-    yield* Effect.forEach(
-        rows,
-        ({ interval, ...row }) => {
-            const failure = row.outcome === 'failure' ? `${row.id} failed` : undefined;
-            const attributes = Record.filter({ ...row.inputs, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash }, Predicate.isNotUndefined);
-            const span = interval === undefined ? run : record(row.target, interval, failure, attributes, run);
-            return failure === undefined ? Effect.void : Effect.logError(failure).pipe(Effect.annotateLogs(attributes), Effect.withParentSpan(span));
-        },
-        { discard: true },
-    );
-});
 
 const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const graph = readCachedProjectGraph();
@@ -243,23 +258,13 @@ const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, wo
     });
 });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const exporter = Telemetry.layer({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined }, loggers: [] }).pipe(
     Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set())),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })),
 );
-
-const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
-    Array.match(Record.values(context.taskResults).map(classify), {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (rows) =>
-            measure(rows, context).pipe(
-                Effect.provide(exporter, { local: true }),
-                Effect.provideService(Metric.MetricRegistry, new Map()),
-                Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
-                Effect.andThen(handBack(context)),
-            ),
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

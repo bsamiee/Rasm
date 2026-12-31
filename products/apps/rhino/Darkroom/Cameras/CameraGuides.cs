@@ -16,31 +16,6 @@ namespace Darkroom.Cameras;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CameraGuides {
-
-    // --- [PATHS]
-
-    private static Option<(AnimationSeries Series, MotionPath Path, CameraPath.FromPoints Points)> Drawn(QueuedRender entry, bool target)
-        => from series in entry.Series
-           from path in series.Path(target)
-           from points in Optional(path.Drawn() as CameraPath.FromPoints).Filter(static drawn => !drawn.Timed)
-           select (series, path, points);
-
-    private static Property<Workspace, Seq<Point3d>> Vertices(Guid entry, bool target) {
-        string name = target ? "Camera.TargetPath" : "Camera.EyePath";
-        return new(new Key.Named(name).Under(Item.KeyOf(entry)), Wording.Write(LocalText.Culture, name),
-            workspace => workspace.Chosen.Filter(held => held.Id == entry).Bind(held => Drawn(held, target)).Map(static drawn => drawn.Points.Vertices)) {
-            Write = Some<Func<Workspace, Seq<Point3d>, Fin<Workspace>>>((workspace, vertices) =>
-                from held in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone).ToFin(Fault.Of(FinishingReason.Missing, entry))
-                from drawn in Drawn(held, target).ToFin(Fault.Of(FinishingReason.NoAnimation, entry))
-                from points in drawn.Points.Moved(vertices, workspace.Document.ModelAbsoluteTolerance)
-                from valid in points.Rail(workspace.Document)
-                select workspace with {
-                    Queue = workspace.Queue.Replaced(held with { Series = Some(drawn.Series.With(drawn.Path.Redrawn(points))) }),
-                    View = workspace.View with { Pinned = None },
-                }),
-        };
-    }
-
     internal static Option<Bound<Seq<Point3d>>> Stations(Workspace workspace, Snapshot<Workspace> state)
         => from held in workspace.View.PlanPath
            from entry in workspace.Chosen.Filter(chosen => chosen.Id == held.Entry && workspace.View.CameraPlayback.IsNone)
@@ -59,4 +34,26 @@ internal static class CameraGuides {
             Tooltip = CameraRows.CueLabel(workspace, entry, cue.Stop),
             Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
         }));
+
+    private static Property<Workspace, Seq<Point3d>> Vertices(Guid entry, bool target) {
+        string name = target ? "Camera.TargetPath" : "Camera.EyePath";
+        return new(new Key.Named(name).Under(Item.KeyOf(entry)), Wording.Write(LocalText.Culture, name),
+            workspace => workspace.Chosen.Filter(held => held.Id == entry).Bind(held => Drawn(held, target)).Map(static drawn => drawn.Points.Vertices)) {
+            Write = Some<Func<Workspace, Seq<Point3d>, Fin<Workspace>>>((workspace, vertices) =>
+                from held in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone).ToFin(Fault.Of(FinishingReason.Missing, entry))
+                from drawn in Drawn(held, target).ToFin(Fault.Of(FinishingReason.NoAnimation, entry))
+                from points in drawn.Points.Moved(vertices, workspace.Document.ModelAbsoluteTolerance)
+                from valid in points.Rail(workspace.Document)
+                select workspace with {
+                    Queue = workspace.Queue.Replaced(held with { Series = Some(drawn.Series.With(drawn.Path.Redrawn(points))) }),
+                    View = workspace.View with { Pinned = None },
+                }),
+        };
+    }
+
+    private static Option<(AnimationSeries Series, MotionPath Path, CameraPath.FromPoints Points)> Drawn(QueuedRender entry, bool target)
+        => from series in entry.Series
+           from path in series.Path(target)
+           from points in Optional(path.Drawn() as CameraPath.FromPoints).Filter(static drawn => !drawn.Timed)
+           select (series, path, points);
 }

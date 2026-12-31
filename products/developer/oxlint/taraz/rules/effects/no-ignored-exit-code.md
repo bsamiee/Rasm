@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`string` and `lines` of `ChildProcessSpawner` return the output of a process that failed as if it succeeded. Spawning the command and reading `exitCode` beside its output keeps the failure.
+`string`, `lines`, `streamString`, and `streamLines` of `ChildProcessSpawner` return the output of a process that failed as if it succeeded. Spawning the command and reading `exitCode` beside its output keeps the failure.
 
 ## [02]-[REFUSED]
 

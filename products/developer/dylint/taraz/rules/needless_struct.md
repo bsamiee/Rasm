@@ -1,6 +1,6 @@
 # [NEEDLESS_STRUCT]
 
-Reports crate-private one-field records that every use builds or destructures whole. A derived `Debug` is the only implementation these records can carry.
+Reports crate-private one-field records that every use builds or destructures whole. Derived `Debug` is the only implementation these records can have.
 
 ## [01]-[REASON]
 
@@ -18,5 +18,5 @@ Range<u32>
 ```
 
 - Uses of the struct take its field type
-- Explicit type uses and call arguments may rely on nominal identity, including through type inference or a trait object
+- Explicit type uses and call arguments can rely on nominal identity, including through type inference or a trait object
 - Diagnostics state the rewrite in their help, with no automatic fix

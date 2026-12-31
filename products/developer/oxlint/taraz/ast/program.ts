@@ -16,13 +16,21 @@ const RACES = { Effect: ['race', 'raceFirst'] } satisfies Selector;
 const FAILS = { Effect: ['die', 'fail', 'failCause', 'interrupt'] } satisfies Selector;
 const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);
 
+const UNARY: Partial<Record<ESTree.UnaryOperator, (inner: Static | undefined) => Static | undefined>> = {
+    '-': (inner) => (typeof inner?.value === 'number' || typeof inner?.value === 'bigint' ? { value: -inner.value } : undefined),
+    '!': (inner) => {
+        const truth = Boolean(inner?.value);
+        return inner && { value: !truth };
+    },
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Member = { readonly module: string; readonly name: string; readonly source: string };
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
-type Named = { readonly node: ESTree.Node; readonly name: string };
-type Method = ESTree.CallExpression & { readonly callee: ESTree.MemberExpression };
 type Field = { readonly key?: string | undefined; readonly node: ESTree.Node; readonly value?: ESTree.Node; readonly isAccessor: boolean };
+type Member = { readonly module: string; readonly name: string; readonly source: string };
+type Method = ESTree.CallExpression & { readonly callee: ESTree.MemberExpression };
+type Named = { readonly node: ESTree.Node; readonly name: string };
 type Static = { readonly value: Exclude<Extract<ESTree.Node, { type: 'Literal' }>['value'], RegExp> | undefined };
 type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject?: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
 
@@ -424,24 +432,6 @@ class Program {
         return calls.getOrInsertComputed(name, () => (this.effects.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : [])));
     }
 
-    #apply(node: ESTree.Node, operation: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
-        const callee = this.origin(operation) ?? operation;
-        const partial = subject === undefined || subject.type === 'SpreadElement' || rest.length > 0 ? undefined : Node.as(callee, 'CallExpression');
-        return { node, callee: partial === undefined ? callee : (this.origin(partial.callee) ?? partial.callee), subject, rest: partial?.arguments ?? rest };
-    }
-
-    #callStep(node: ESTree.CallExpression): Step {
-        const { callee, arguments: inputs } = node;
-        const isChained = callee.type === 'MemberExpression' && Node.key(callee) !== 'pipe' && this.member(callee) === undefined;
-        return isChained ? { node, callee, subject: callee.object, rest: inputs } : this.#apply(node, callee, inputs[0], inputs.slice(1));
-    }
-
-    #pipeStep(node: Node): Step | undefined {
-        const stages = this.steps(node?.parent);
-        const subject = node === null || node === undefined ? undefined : stages[stages.indexOf(node) - 1];
-        return node === null || node === undefined || subject === undefined ? undefined : this.#apply(node, node, subject);
-    }
-
     construction(node: Node): Step | undefined {
         const origin = this.steps(node).at(-1) ?? this.origin(node);
         const own = Node.match<Step>(origin, { CallExpression: (call) => this.#callStep(call) }) ?? (origin && { node: origin, callee: origin, rest: [] });
@@ -494,6 +484,24 @@ class Program {
             (outer !== undefined && (TIMEOUTS.has(name) || races || COMPOSES_EFFECT.has(name)) && this.canCancel(outer))
         );
     }
+
+    #apply(node: ESTree.Node, operation: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
+        const callee = this.origin(operation) ?? operation;
+        const partial = subject === undefined || subject.type === 'SpreadElement' || rest.length > 0 ? undefined : Node.as(callee, 'CallExpression');
+        return { node, callee: partial === undefined ? callee : (this.origin(partial.callee) ?? partial.callee), subject, rest: partial?.arguments ?? rest };
+    }
+
+    #callStep(node: ESTree.CallExpression): Step {
+        const { callee, arguments: inputs } = node;
+        const isChained = callee.type === 'MemberExpression' && Node.key(callee) !== 'pipe' && this.member(callee) === undefined;
+        return isChained ? { node, callee, subject: callee.object, rest: inputs } : this.#apply(node, callee, inputs[0], inputs.slice(1));
+    }
+
+    #pipeStep(node: Node): Step | undefined {
+        const stages = this.steps(node?.parent);
+        const subject = node === null || node === undefined ? undefined : stages[stages.indexOf(node) - 1];
+        return node === null || node === undefined || subject === undefined ? undefined : this.#apply(node, node, subject);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -524,14 +532,6 @@ const readEffects = (sourceCode: SourceCode) => {
     );
     const imports = rows.filter(({ typeOnly }) => !typeOnly);
     return { imports, used: imports.some(({ variable }) => variable.references.length > 0), nodes, modules: Map.groupBy(nodes, ([, { module }]) => module) };
-};
-
-const UNARY: Partial<Record<ESTree.UnaryOperator, (inner: Static | undefined) => Static | undefined>> = {
-    '-': (inner) => (typeof inner?.value === 'number' || typeof inner?.value === 'bigint' ? { value: -inner.value } : undefined),
-    '!': (inner) => {
-        const truth = Boolean(inner?.value);
-        return inner && { value: !truth };
-    },
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

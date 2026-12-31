@@ -2,10 +2,14 @@
 
 from rasm.cli.application import application
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_COMMANDS = f"{__name__.rpartition('.')[0]}.commands"
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 app = application(__name__)
-_COMMANDS = f"{__name__.rpartition('.')[0]}.commands"
+
 app.command(f"{_COMMANDS}:build", help="Build every font whose drawings or proportions changed.")
 app.command(f"{_COMMANDS}:check", help="Build what changed and check it.")
 app.command(f"{_COMMANDS}:approve", help="Build what changed and record its shaping as approved.")

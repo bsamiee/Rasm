@@ -1,11 +1,13 @@
 import { expect, type Page } from '@playwright/test';
 import { SwitcherPage } from '#/switcher-page';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const accentOf = (page: Page) => page.getByLabel('Ring and caret');
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
-
-const accentOf = (page: Page) => page.getByLabel('Ring and caret');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

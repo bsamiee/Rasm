@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Schedule.recurs(Infinity)` allows unlimited recurrences. `Schedule.upTo` needs a finite attempt count or elapsed duration to stop its schedule. `Schedule.max` stops when any constituent schedule stops. `Schedule.min` continues while any constituent can recur, so a forever branch prevents retry exhaustion.
+`Schedule.recurs(Infinity)` allows unlimited recurrences. `Schedule.upTo` requires a finite attempt count or elapsed duration to stop its schedule. `Schedule.max` stops when any constituent schedule stops. `Schedule.min` continues while any constituent can recur; a forever branch prevents retry exhaustion.
 
 ## [02]-[REFUSED]
 

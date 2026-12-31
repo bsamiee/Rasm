@@ -24,6 +24,8 @@ internal sealed class Ownership(CompilationStart host) {
     private readonly ImmutableArray<ISymbol> _conditionalOwners = host.Members(MemberRole.ConditionalOwner);
     private readonly ImmutableArray<ISymbol> _nativeWrappers = host.Members("O:ObjCRuntime.Runtime.GetINativeObject");
     private readonly ImmutableArray<ISymbol> _files = host.Members("T:System.IO.File", "T:System.IO.FileInfo");
+    private readonly ImmutableArray<ISymbol> _ignores = host.Members("O:LanguageExt.Prelude.ignore");
+
     private readonly ImmutableArray<ISymbol> _closeMethods = host.Members([
         .. new[] {
             typeof(Stream), typeof(TextReader), typeof(TextWriter), typeof(BinaryReader), typeof(BinaryWriter), typeof(WaitHandle), typeof(SafeHandle),
@@ -31,14 +33,16 @@ internal sealed class Ownership(CompilationStart host) {
         }.Select(static type => $"O:{type.FullName}.{nameof(Stream.Close)}"),
         "O:System.Diagnostics.Process.Close",
     ]);
-    private readonly ImmutableArray<ISymbol> _ignores = host.Members("O:LanguageExt.Prelude.ignore");
+
     private readonly ImmutableArray<ISymbol> _optionalDisposals = [
         .. host.Members(MemberRole.OptionalDisposal),
         .. host.Members(
             $"T:{typeof(MemoryStream).FullName}", $"T:{typeof(StringReader).FullName}", $"T:{typeof(StringWriter).FullName}", "T:System.Windows.Forms.Form"),
     ];
+
     private readonly ImmutableArray<ISymbol> _tasks = host.Members(
         $"T:{typeof(Task).FullName}", $"T:{typeof(Task<>).FullName}", "T:System.Threading.Tasks.ValueTask", "T:System.Threading.Tasks.ValueTask`1");
+
     private readonly ImmutableArray<ISymbol> _wrappers = host.Members(
         "T:LanguageExt.Option`1", "T:LanguageExt.Fin`1", "T:LanguageExt.Either`2", "T:LanguageExt.Validation`2");
 
@@ -182,8 +186,6 @@ internal sealed class Ownership(CompilationStart host) {
 
     // --- [RESULT_TYPES]
 
-    private bool IsWrapper(ITypeSymbol? type) => IsOneOf(type, _wrappers) && ContainsDisposable(type);
-
     internal bool ContainsDisposable(ITypeSymbol? type)
         => type switch {
             null => false,
@@ -193,6 +195,7 @@ internal sealed class Ownership(CompilationStart host) {
             _ => false,
         };
 
+    private bool IsWrapper(ITypeSymbol? type) => IsOneOf(type, _wrappers) && ContainsDisposable(type);
     private bool IsPlainResult(ITypeSymbol? type) => IsPlainValue(type) || (type is INamedTypeSymbol task && IsOneOf(task, _tasks) && task.TypeArguments.All(IsPlainValue));
 
     private static bool IsPlainValue(ITypeSymbol? type)

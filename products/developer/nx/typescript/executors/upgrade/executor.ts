@@ -17,12 +17,9 @@ import { SupportedVersions } from '#/supported-versions';
 
 const KINDS: Record.ReadonlyRecord<string, 'catalog' | 'dependency' | 'override' | 'patch' | 'include'> = { catalog: 'catalog', dependencies: 'dependency', devDependencies: 'dependency', optionalDependencies: 'dependency', overrides: 'override', patchedDependencies: 'patch', include: 'include' };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodeReleases = Schema.decodeUnknownEffect(Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) }));
-const decodeRelease = Schema.decodeUnknownEffect(Schema.Struct({ deprecated: Schema.optionalKey(Schema.String), dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) }));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [YAML]
 
 const read = (map: CST.Token | undefined) => {
     const items: readonly CST.CollectionItem[] = CST.isCollection(map) ? map.items : [];
@@ -41,7 +38,7 @@ const pinRows = (token: CST.Token | undefined): readonly (ReturnType<typeof read
 
 const scalar = (token: CST.Token) => Option.fromNullishOr(CST.resolveAsScalar(token)).pipe(Option.map(({ value }) => value));
 
-const registryError = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
+// --- [SPECIFIERS]
 
 const parse = (name: string, spec: string) =>
     Option.gen(function* () {
@@ -53,9 +50,14 @@ const parse = (name: string, spec: string) =>
 
 const exact = (name: string, spec: string) => parse(name, spec).pipe(Option.flatMap(({ registry, range, aliasPrefix }) => Result.getSuccess(SemVer.parse(range)).pipe(Option.map((version) => ({ registry, version, aliasPrefix })))));
 
+// --- [RELEASES]
+
+const decodeRelease = Schema.decodeUnknownEffect(Schema.Struct({ deprecated: Schema.optionalKey(Schema.String), dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) }));
+const decodeReleases = Schema.decodeUnknownEffect(Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) }));
+const registryError = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
 const releaseOrder = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime.Order]), ({ version, published }: { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }) => [SemVer.release(version), !SemVer.isPrerelease(version), published] as const);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradeExecutor = executor(
     Schema.Struct({
@@ -71,6 +73,7 @@ const upgradeExecutor = executor(
         const fs = yield* FileSystem.FileSystem;
         const lookups = Semaphore.makeUnsafe(parallel);
         const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: registryError(name) }).pipe(lookups.withPermit, Effect.flatMap(decodeReleases)), { capacity: Infinity });
+
         const manifests = yield* Cache.makeWith(
             ([name, version]: readonly [string, string]) => {
                 const invalid = registryError(`${name}@${version}`);
@@ -82,7 +85,9 @@ const upgradeExecutor = executor(
             },
             { capacity: Infinity },
         );
+
         const dependencyPins = (dependencies: Record.ReadonlyRecord<string, string>) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec)));
+
         const isPublished = (dependencies: Record.ReadonlyRecord<string, string>, visited: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
             Effect.forEach(
                 dependencyPins(dependencies)
@@ -95,6 +100,7 @@ const upgradeExecutor = executor(
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Boolean.every));
+
         const open = (paths: Iterable<string>, outside: boolean) =>
             Effect.forEach(
                 paths,
@@ -104,12 +110,14 @@ const upgradeExecutor = executor(
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Array.flatten));
+
         const files = new Set([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => posix.join(project.root, 'package.json'))]);
         const primary = yield* open(files, false);
         const includedFiles = new Set(primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : []))).difference(files);
         const lockfiles = yield* Effect.promise(() => globWithWorkspaceContext(root, [`**/${getLockFileName('npm')}`]));
         const foreign = new Set(lockfiles.map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))).difference(files.union(includedFiles));
         const rows = [...primary, ...(yield* open(includedFiles, false)), ...(yield* open(foreign, true))];
+
         const exactPins = rows.flatMap((row) =>
             (row.kind === 'catalog' || row.kind === 'dependency') && !row.outside
                 ? scalar(row.token).pipe(
@@ -119,6 +127,7 @@ const upgradeExecutor = executor(
                   )
                 : [],
         );
+
         const advance = Effect.fnUntraced(function* (pins: typeof exactPins, bounds: Option.Option<Record.ReadonlyRecord<string, readonly string[]>>) {
             const [movesByPin, failures] = yield* Effect.partition(
                 Record.values(Array.groupBy(pins, ({ registry, version }) => `${registry}@${SemVer.format(version)}`)),
@@ -235,11 +244,14 @@ const upgradeExecutor = executor(
             );
             return { moves, outside: Array.dedupe(edits.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };
         });
+
         const registries = Array.dedupe(exactPins.map(Struct.get('registry')));
+
         const groups = Record.values(aligned).map((globs) => {
             const matches = (name: string) => globs.some((glob) => posix.matchesGlob(name, glob));
             return { members: registries.filter(matches), matches };
         });
+
         const versionsFrom = (base: string) =>
             UndefinedOr.match(supported, {
                 onUndefined: () => Effect.succeed(Record.empty<string, readonly string[]>()),
@@ -250,9 +262,11 @@ const upgradeExecutor = executor(
                         return { ...Record.fromEntries(inherited), ...versions };
                     }),
             });
+
         const components = yield* versionsFrom(root);
         const [limitedPins, free] = Array.partition(exactPins, (row) => (Record.has(components, row.registry) ? Result.succeed(row) : Result.fail(row)));
         const freeResult = yield* advance(free, Option.none());
+
         const limits = yield* Option.match(
             Array.findFirst(freeResult.moves, ([{ registry }]) => registry === supported?.package),
             {
@@ -264,6 +278,7 @@ const upgradeExecutor = executor(
                     ),
             },
         );
+
         const limitedResult = yield* advance(limitedPins, Option.some(limits));
         const relocks = !dryRun && (Array.isReadonlyArrayNonEmpty(freeResult.moves) || Array.isReadonlyArrayNonEmpty(limitedResult.moves));
         const outsideLocks = Array.dedupe([...freeResult.outside, ...limitedResult.outside]).map((folder) => ['npm', 'install', '--package-lock-only', '--prefix', folder] as const);

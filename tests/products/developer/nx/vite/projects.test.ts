@@ -8,9 +8,8 @@ import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const library = (options: UserConfig = {}) => Formatter.formatJson({ build: { lib: { entry: 'index.ts', name: 'lib' } }, ...options } satisfies UserConfig);
-
 const install = (workspace: Workspace) => workspace.install(import.meta.resolve('vite/package.json')).write({ 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}' });
+const library = (options: UserConfig = {}) => Formatter.formatJson({ build: { lib: { entry: 'index.ts', name: 'lib' } }, ...options } satisfies UserConfig);
 
 const CONFIGS = [
     { config: 'a server block and nothing to build', files: { 'vite.config.ts': 'export default { server: { port: 4300 } };\n' }, targets: ['serve'], type: 'lib' },

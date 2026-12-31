@@ -9,12 +9,14 @@ namespace Arches.Placement;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Arcade(int Bays = 1) {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public Seq<double> Piers { get; init; }
     public Option<ArcadeRail> Rail { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Seq<double> Piers { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SharesSpringers { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Seq<Option<Arch>> Own { get; init; }
 
@@ -64,14 +66,14 @@ internal sealed partial class ArcadeRail {
         => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
             Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
 
-    internal Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
-        using CommonObject? decoded = CommonObject.FromJSON(_value);
-        return decoded is Curve { IsValid: true } curve ? read(curve) : Fault.Of(RhinoReason.Unreadable, nameof(ArcadeRail));
-    }
-
     public Fin<ArcadeRail> Moved(Transform motion)
         => Read(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
 
     internal Fin<Seq<Line>> Bays(Seq<Option<double>> widths, Seq<double> piers)
         => Read(curve => new CurveBays(widths, piers).On(curve).MapFail(inner => Fault.Of(ArchReason.CurveShort, widths.Count, inner: inner)));
+
+    internal Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
+        using CommonObject? decoded = CommonObject.FromJSON(_value);
+        return decoded is Curve { IsValid: true } curve ? read(curve) : Fault.Of(RhinoReason.Unreadable, nameof(ArcadeRail));
+    }
 }

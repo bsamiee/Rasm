@@ -9,7 +9,7 @@ using Rasm.RhinoCommon;
 
 namespace RhinoEntry;
 
-// --- [ENTRY] ---------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #if RHINO_SHELL
 public sealed class Components : Plugin {
@@ -20,6 +20,7 @@ public sealed class Components : Plugin {
     public override string LicenceAgreement => _body.Get(this, GrasshopperEntry.Attach).Agreement ?? base.LicenceAgreement;
     public override string DocumentationFolder => _body.Get(this, GrasshopperEntry.Attach).Documentation ?? base.DocumentationFolder;
     protected override Assembly[] SatelliteAssemblies => _body.Get(this, GrasshopperEntry.Attach).Satellites();
+
     public override void OnLoaded() => _body.Get(this, GrasshopperEntry.Attach).Loaded();
 }
 #else

@@ -8,6 +8,8 @@ import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const LINT = { presets: { lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' } } };
+
 const TREE = {
     '.gitignore': '.cache\nbuild\n',
     '.clangd': 'CompileFlags: { Add: [-Icore, -Wall] }\n',
@@ -17,7 +19,6 @@ const TREE = {
     'core/apart.cpp': '#include <cstddef>\n\nstd::size_t apart() { return 2; }\n',
     'core/cstddef/note.h': '#pragma once\n',
 };
-const LINT = { presets: { lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' } } };
 
 const it = test.extend('reading', ({ workspace, graphed }) => {
     vi.stubEnv('XDG_CACHE_HOME', join(workspace.root, '.cache', 'store'));
@@ -47,12 +48,15 @@ printf '%s\\n' "$@" >> scan.log
 printf '%s\\n' '{"modules":[],"translation-units":[{"commands":[{"file-deps":["reader.cpp","count.h"]}]}]}'
 `,
     });
+
     const database = 'build/compile_commands.json';
     const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
+
     const read = (entry: { readonly command: string; readonly arguments?: readonly string[] }) => {
         workspace.write({ [database]: Formatter.formatJson([{ directory: '../core', file: 'reader.cpp', ...entry }]) });
         return workspace.execute(clangdExecutor, { graph, project: 'kit', target: 'check--cpp-clangd' }, { database, __unparsed__: ['core/reader.cpp'] });
     };
+
     const command = 'clang++ -DNAME="left && right" @options.rsp -c reader.cpp';
     await read({ command });
     await read({ command: 'clang++ -DOTHER -c reader.cpp', arguments: ['clang++', '-DNAME=left && right', '@options.rsp', '-c', 'reader.cpp'] });

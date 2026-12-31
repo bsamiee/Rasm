@@ -1,13 +1,3 @@
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod acquire;
-mod errors;
-pub(crate) mod lease;
-mod provision;
-pub(crate) mod starts;
-pub(crate) mod supply;
-pub(crate) mod wait;
-
 use core::num::NonZero;
 use core::time::Duration;
 
@@ -24,11 +14,22 @@ use crate::runs::{self, Removal, Removed};
 use crate::state::{BringingUp, Lease, Member, PendingDeletion, ProjectState, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod acquire;
+mod errors;
+pub(crate) mod lease;
+mod provision;
+pub(crate) mod starts;
+pub(crate) mod supply;
+pub(crate) mod wait;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const LABEL_PROJECT: &str = namespaced!("project");
 pub(crate) const LABEL_ROLE: &str = namespaced!("use");
 pub(crate) const LABEL_SNAPSHOT: &str = namespaced!("snapshot");
+
 const START_LIMIT: Duration = Duration::from_mins(5);
 const DELETION_LIMIT: Duration = Duration::from_mins(5);
 
@@ -138,6 +139,18 @@ impl<'host> Pool<'host> {
         })
     }
 
+    pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
+        let workspace = self.workspace.key();
+        let pool = self.store.load()?;
+        let found = key.map_or_else(|| pool.working_member(&workspace), |key| pool.find(key));
+        found.cloned().ok_or_else(|| match key {
+            Some(key) => PoolError::NoMember { project: self.project.name.clone(), key: key.to_owned() },
+            None => PoolError::NoWorkspaceMember { project: self.project.name.clone(), workspace },
+        })
+    }
+
+    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(ProjectState::drop_own_leases).map_err(PoolError::from) }
+
     fn change_deletion<T>(&self, member: &Member, change: impl FnOnce(&mut BringingUp) -> T) -> Result<Option<T>, StateError> {
         self.store.update(|state| state.claim_mut(member)?.bringing_up.as_mut().filter(|claim| claim.step == Step::Deleting).map(change))
     }
@@ -153,18 +166,6 @@ impl<'host> Pool<'host> {
         removed.iter().for_each(telemetry::emit_removal);
         Ok(())
     }
-
-    pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
-        let workspace = self.workspace.key();
-        let pool = self.store.load()?;
-        let found = key.map_or_else(|| pool.working_member(&workspace), |key| pool.find(key));
-        found.cloned().ok_or_else(|| match key {
-            Some(key) => PoolError::NoMember { project: self.project.name.clone(), key: key.to_owned() },
-            None => PoolError::NoWorkspaceMember { project: self.project.name.clone(), workspace },
-        })
-    }
-
-    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(ProjectState::drop_own_leases).map_err(PoolError::from) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -172,6 +173,8 @@ impl<'host> Pool<'host> {
 pub(crate) fn stale_start(sandbox: &Sandbox, now: u64) -> bool { sandbox.created_at.is_some_and(|at| now.saturating_sub(system::milliseconds(at)) >= millis(START_LIMIT)) }
 
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 pub(crate) use acquire::{OVERLOADED_PERCENT, Taken, Want, check_idle, release_workspace};
 pub(crate) use errors::PoolError;

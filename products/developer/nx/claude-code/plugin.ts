@@ -6,7 +6,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema } from 'effect';
 import { ClaudeCodeManifest } from '#/manifest';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

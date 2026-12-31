@@ -19,14 +19,7 @@ const PHASES = {
     timed: { benchmarkMode: 'timed', traits: [], flags: [] },
     stacks: { benchmarkMode: 'counted', traits: ['AllocationCounting'], flags: ['--allocation-stacks'] },
 } as const satisfies Record<string, { readonly benchmarkMode: string; readonly traits: readonly string[]; readonly flags: readonly string[] }>;
-const REFUSAL = /^refused: (?<reason>.+)$/v;
-const EXPORT_FLAGS = ['--format', 'histogramSamples', '--time-units', 'nanoseconds', '--no-progress', '--quiet'] as const;
-const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/v;
-const UNIT_LABEL = / \((?<label>[^\(\)]+)\)$/v;
-const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/v;
-const FAILED_ENTRY = /^(?<target>[^\/]+)\/(?<name>.+)$/v;
-const EXPORT_FAILURE = /^(?:Failed to (?:close fd for|open file|write to file)|Lacking permissions to write to) /v;
-const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
+
 const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly phase: keyof typeof PHASES }> = {
     wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', phase: 'timed' },
     cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency', phase: 'timed' },
@@ -38,20 +31,23 @@ const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly u
     retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', phase: 'counted' },
     instructions: { name: 'instructions', budget: 'instructions', phase: 'instructions' },
 };
-const BUILT_IN_METRICS = Record.map(PHASES, (_, phase) => Record.values(METRICS).flatMap((metric) => (metric.phase === phase ? [metric.name] : [])));
 
-// --- [TYPES] ---------------------------------------------------------------------------
+const BUILT_IN_METRICS = Record.map(PHASES, (_, phase) => Record.values(METRICS).flatMap((metric) => (metric.phase === phase ? [metric.name] : [])));
+const EXPORT_FLAGS = ['--format', 'histogramSamples', '--time-units', 'nanoseconds', '--no-progress', '--quiet'] as const;
+const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
+
+const EXPORT_FAILURE = /^(?:Failed to (?:close fd for|open file|write to file)|Lacking permissions to write to) /v;
+const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/v;
+const FAILED_ENTRY = /^(?<target>[^\/]+)\/(?<name>.+)$/v;
+const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/v;
+const REFUSAL = /^refused: (?<reason>.+)$/v;
+const UNIT_LABEL = / \((?<label>[^\(\)]+)\)$/v;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeDisplays = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schema.NonEmptyArray(Schema.Struct({ sppci_model: Schema.NonEmptyString, sppci_cores: Schema.NonEmptyString })) })));
 const decodeExportName = Schema.decodeUnknownEffect(Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString }));
 const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const gpuIdentity = runProcess(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
-    Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
-    Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
-);
 
 const decodeExport = Effect.fnUntraced(
     function* (folder: string, file: string) {
@@ -103,7 +99,12 @@ const joinPhases = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>
     };
 };
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+const gpuIdentity = runProcess(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
+    Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
+    Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchExecutor = benchmarkExecutor(
     {

@@ -4,7 +4,7 @@ Reports `as_str`, `as_slice`, `as_deref`, or `&*` scrutinees that deref a value 
 
 ## [01]-[REASON]
 
-Deref patterns let a literal or slice pattern match through a `String`, `Vec`, `Option` or smart pointer. Named constants keep their declared type during pattern matching. A command declared as an associated `&str` constant still needs an `&str` scrutinee.
+Deref patterns let literal or slice patterns match through `String`, `Vec`, `Option`, or smart pointers. Named constants keep their declared type during pattern matching. Commands declared as associated `&str` constants still need an `&str` scrutinee.
 
 ## [02]-[REWRITE]
 

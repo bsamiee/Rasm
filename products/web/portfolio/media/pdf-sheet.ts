@@ -10,7 +10,6 @@ import { Asset } from '#/model/asset';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, RenderFailed: {}, Failed: { reason: WebMediaError.fields.reason } });
-
 const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: PdfReader.Events }, ClickedRetry: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

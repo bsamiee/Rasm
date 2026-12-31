@@ -83,8 +83,6 @@ pub(super) fn of(ctx: &Context, workspace: &Workspace, project: &Definition, inv
     })
 }
 
-fn option(word: &str) -> &str { word.split_once('=').map_or(word, |(name, _)| name) }
-
 pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
     let (started, began, lists) = (Timestamp::now(), Instant::now(), &split.lists);
     let since = runs::rfc3339(system::milliseconds(started));
@@ -132,6 +130,8 @@ pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
     }
     Ok(exit_code)
 }
+
+fn option(word: &str) -> &str { word.split_once('=').map_or(word, |(name, _)| name) }
 
 async fn execute(shard: &str, mode: Output, interrupts: &Interrupts, start: impl Fn() -> io::Result<Group>) -> io::Result<Option<u8>> {
     let mut group = start().or_else(|error| match interrupts.exit_status() {

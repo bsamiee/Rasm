@@ -136,36 +136,6 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
 
     // --- [CELLS]
 
-    private (Complex Middle, Complex Outward, double Across, double Through) Cell(LaidUnit unit) {
-        LayoutRing own = Zone.Rings[unit.Ring];
-        (double count, double headers) = (own.Voussoirs.IfNone(1), own.Headers.IfNone(1));
-        double share = (unit.Voussoir + 0.5d) / count;
-        double below = Zone.Rings.Take(unit.Ring).Sum(ring => Thick(ring, share));
-        double pitch = Thick(own, share) / headers;
-        (double low, double high) = (below + unit.From * pitch, below + unit.To * pitch);
-        (Complex from, Complex start) = Raised(unit.Voussoir / count, low);
-        (Complex to, Complex end) = Raised((unit.Voussoir + 1d) / count, low);
-        (Complex back, Complex step) = Raised(share, high);
-        Complex outward = step / Complex.Abs(step);
-        Complex across = to - from + (end - start) * ((high - low) / 2d);
-        return ((from + to) / 4d + back / 2d, outward, double.Abs(outward.Cross(across)), (high - low) * Complex.Abs(step));
-
-        (Complex Place, Complex Step) Raised(double at, double height) {
-            (Complex point, Complex tangent, _) = Zone.Soffit.Locate(at);
-            (Complex normal, Complex chord) = (Complex.ImaginaryOne * tangent, Zone.Soffit.End - Zone.Soffit.Start);
-            Complex way = Zone.Aim.Match(
-                Some: depth => point - (Zone.Soffit.Start + Zone.Soffit.End) / 2d + new Complex(-Zone.AimAlong.Map(static shift => shift.Meters.ToDouble()).IfNone(0d), depth.Meters.ToDouble()) * chord / Complex.Abs(chord),
-                None: () => normal);
-            Complex up = way / way.Dot(normal);
-            return (point + height * up, up);
-        }
-
-        static double Thick(LayoutRing ring, double at) {
-            double crown = ring.Crown.Map(static thick => thick.Meters.ToDouble()).IfNone(0d);
-            return double.Lerp(crown, ring.Springing.Map(static thick => thick.Meters.ToDouble()).IfNone(crown), double.Abs(2d * at - 1d));
-        }
-    }
-
     internal Option<WallSetting> Around(Placed<MasonryOpening> opening, MasonryUnit stone, MasonryUnit shape, double joint)
         => Units.Find(unit => ReferenceEquals(unit.Unit, stone)).Map(unit => {
             LayoutRing own = Zone.Rings[unit.Ring];
@@ -197,7 +167,6 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             }
 
             Point3d At(Complex place) => opening.Origin + Way(place);
-
             Vector3d Way(Complex way) => way.Real * opening.X + way.Imaginary * opening.Y;
         });
 
@@ -206,11 +175,43 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
         double floor = double.Min(outline.Bounds.Min.Y, soffit.Map(static corner => corner.Position.Imaginary).Min(double.PositiveInfinity)) - Zone.Soffit.Length;
         return outline.Difference(new ArcPolygon((soffit + Seq(new ArcVertex(new Complex(soffit[^1].Position.Real, floor)), new ArcVertex(new Complex(soffit[0].Position.Real, floor)))).Strict()), Fit);
     }
+
+    private (Complex Middle, Complex Outward, double Across, double Through) Cell(LaidUnit unit) {
+        LayoutRing own = Zone.Rings[unit.Ring];
+        (double count, double headers) = (own.Voussoirs.IfNone(1), own.Headers.IfNone(1));
+        double share = (unit.Voussoir + 0.5d) / count;
+        double below = Zone.Rings.Take(unit.Ring).Sum(ring => Thick(ring, share));
+        double pitch = Thick(own, share) / headers;
+        (double low, double high) = (below + unit.From * pitch, below + unit.To * pitch);
+        (Complex from, Complex start) = Raised(unit.Voussoir / count, low);
+        (Complex to, Complex end) = Raised((unit.Voussoir + 1d) / count, low);
+        (Complex back, Complex step) = Raised(share, high);
+        Complex outward = step / Complex.Abs(step);
+        Complex across = to - from + (end - start) * ((high - low) / 2d);
+        return ((from + to) / 4d + back / 2d, outward, double.Abs(outward.Cross(across)), (high - low) * Complex.Abs(step));
+
+        (Complex Place, Complex Step) Raised(double at, double height) {
+            (Complex point, Complex tangent, _) = Zone.Soffit.Locate(at);
+            (Complex normal, Complex chord) = (Complex.ImaginaryOne * tangent, Zone.Soffit.End - Zone.Soffit.Start);
+            Complex way = Zone.Aim.Match(
+                Some: depth => point - (Zone.Soffit.Start + Zone.Soffit.End) / 2d + new Complex(-Zone.AimAlong.Map(static shift => shift.Meters.ToDouble()).IfNone(0d), depth.Meters.ToDouble()) * chord / Complex.Abs(chord),
+                None: () => normal);
+            Complex up = way / way.Dot(normal);
+            return (point + height * up, up);
+        }
+
+        static double Thick(LayoutRing ring, double at) {
+            double crown = ring.Crown.Map(static thick => thick.Meters.ToDouble()).IfNone(0d);
+            return double.Lerp(crown, ring.Springing.Map(static thick => thick.Meters.ToDouble()).IfNone(crown), double.Abs(2d * at - 1d));
+        }
+    }
 }
 
 internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Opening, MasonryUnit Unit, Seq<Placed<MasonryOpening>> Beside, Func<double, Seq<LaidLine>> Lines) {
     private const double Joined = 1.25;
     private const double Slack = 1e-6;
+
+    private Rhino.Geometry.Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
 
     internal Option<WallSetting> Setting(RhinoObject found, double joint)
         => (Unit.Kind.Is(UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, Shape(found.Geometry), joint)).Head).Map(setting => setting with {
@@ -231,8 +232,6 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
             };
         });
     }
-
-    private Rhino.Geometry.Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
 
     private MasonryUnit Shape(GeometryBase solid) {
         double meters = 1d / Opening.X.Length;
@@ -275,7 +274,6 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
 
 internal static class WallArches {
     private static readonly DictionaryCodec<Seq<Placed<MasonryOpening>>> s_openings = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
-
     private static readonly ConditionalWeakTable<RhinoObject, Lazy<int>> s_ringed = [];
 
     internal static Fin<Seq<Placed<MasonryOpening>>> Openings(RhinoObject wall) => s_openings.Read(wall).Map(static held => held.IfNone([]));
@@ -340,10 +338,7 @@ internal static class WallArches {
         }).OnMainThread;
     }
 
-    // --- [ROWS]
-
-    private static int Count(StudioState state)
-        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall => s_ringed.GetValue(wall.Placed.Object, static held => new(() => Openings(held).Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0))).Value);
+    // --- [CONTROLS]
 
     internal static Group<StudioState> Rows { get; } = new(
         StudioTools.Note("Rings", static state => Some(LocalText.Write(
@@ -369,4 +364,7 @@ internal static class WallArches {
         Name = "Arches",
         Shown = static state => Count(state) > 0,
     };
+
+    private static int Count(StudioState state)
+        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall => s_ringed.GetValue(wall.Placed.Object, static held => new(() => Openings(held).Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0))).Value);
 }

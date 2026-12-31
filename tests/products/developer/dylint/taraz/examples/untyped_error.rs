@@ -42,7 +42,6 @@ use validated::Validated;
 // --- [ALIASES]
 
 type Boxed<T> = Result<T, Box<dyn Error + Send + Sync>>; //~ untyped_error
-
 type Fallible<T, E = String> = Result<T, E>;
 
 // --- [CONTRACTS]
@@ -197,14 +196,6 @@ enum Unserved {
     Unlisted { name: String },
 }
 
-impl From<Unserved> for ErrorData {
-    fn from(value: Unserved) -> Self { Self::invalid_params(Report::new(value).to_string(), None) }
-}
-
-impl From<Unserved> for io::Error {
-    fn from(value: Unserved) -> Self { Self::other(value) }
-}
-
 #[derive(Debug, thiserror::Error)]
 enum WrappedError {
     #[error(transparent)]
@@ -212,6 +203,14 @@ enum WrappedError {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl From<Unserved> for ErrorData {
+    fn from(value: Unserved) -> Self { Self::invalid_params(Report::new(value).to_string(), None) }
+}
+
+impl From<Unserved> for io::Error {
+    fn from(value: Unserved) -> Self { Self::other(value) }
+}
 
 // --- [PORT_RESULTS]
 

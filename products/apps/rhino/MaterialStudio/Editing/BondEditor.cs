@@ -39,27 +39,24 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
 
-    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref units) => ref units.bond);
-
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
         design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
 
+    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref units) => ref units.bond);
+
     internal bool IsTurned => Units.Read(Design).Exists(static units => units.angle is not 0f);
+    private Option<material_division> Outer => _bond.Rows(static (ref bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
 
     // --- [SIZES]
-
-    private Option<material_division> Outer => _bond.Rows(static (ref bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
 
     private Option<int> Bed
         => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
     internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, Units.Control(static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).X));
-
     internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, Units.Control(static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).Y));
-
     internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).X);
-
     internal Field<MaterialDesign, double> Above => Jointed("Bed joint", Bed, static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).Y);
+    internal Seq<Field<MaterialDesign, double>> Sizes => [Length, Height, Beside, Above];
 
     internal Field<MaterialDesign, double> Least {
         get {
@@ -150,8 +147,6 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     // --- [BONDS]
 
-    internal Seq<Field<MaterialDesign, double>> Sizes => [Length, Height, Beside, Above];
-
     internal Field<MaterialDesign, MaterialPreset> Pattern {
         get {
             (double Length, double Height, double Beside, double Above) numbers = Numbers;
@@ -212,6 +207,8 @@ internal static class BondEditor {
 
     private static Seq<UnitLayout> Layouts(StudioState state) => state.Finish.ToSeq().Bind(static finish => UnitLayout.Of(finish.Design));
 
+    // --- [REPEAT]
+
     internal static IO<StudioState> Closed(StudioState before, StudioState after)
         => (from prior in before.Finish
             from finish in after.Finish
@@ -235,6 +232,18 @@ internal static class BondEditor {
                 Placed = Some(side * finish.Scale),
                 MappedScale = finish.IsMapped ? finish.MappedScale * (side / finish.Formed).ToDouble() : finish.MappedScale,
             }).IfNone(finish)).Bracket().OffMainThread;
+
+    // --- [ROWS]
+
+    internal static Group<StudioState> Bond { get; } = new() {
+        Name = nameof(Bond),
+        Help = "Select a wall, then click a brick, a board or a tile on it to drag its sides and its joints.",
+        Shown = static state => !Layouts(state).IsEmpty,
+        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => (Layouts(state) switch {
+            [var only] => Rows(only),
+            var several => several.Map(static Row<StudioState> (layout) => new Group<StudioState>(Rows(layout)) { Name = layout.Units.Property.Name, Key = layout.Units.Property.Key }),
+        }).Add(StudioTools.Note(nameof(StudioState.Unformed), static state => state.Unformed))),
+    };
 
     private static Seq<Row<StudioState>> Rows(UnitLayout layout)
         => [layout.Pattern.Under(s_bonded), .. Drawing(layout).ToSeq(), .. layout.Sizes.Map(static Row<StudioState> (size) => size.Under(StudioState.Designed))];
@@ -264,18 +273,6 @@ internal static class BondEditor {
 
     private static Fin<StudioState> Drawn(StudioState state, Property<MaterialDesign, CellGrid<string>> member, CellGrid<string> squares)
         => state.Finish.Bind(finish => member.Read(finish.Design)) == Some(squares) ? state : s_bonded.Changed(state, design => member.Written(design, squares));
-
-    // --- [ROWS]
-
-    internal static Group<StudioState> Bond { get; } = new() {
-        Name = nameof(Bond),
-        Help = "Select a wall, then click a brick, a board or a tile on it to drag its sides and its joints.",
-        Shown = static state => !Layouts(state).IsEmpty,
-        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => (Layouts(state) switch {
-            [var only] => Rows(only),
-            var several => several.Map(static Row<StudioState> (layout) => new Group<StudioState>(Rows(layout)) { Name = layout.Units.Property.Name, Key = layout.Units.Property.Key }),
-        }).Add(StudioTools.Note(nameof(StudioState.Unformed), static state => state.Unformed))),
-    };
 
     // --- [WALL]
 

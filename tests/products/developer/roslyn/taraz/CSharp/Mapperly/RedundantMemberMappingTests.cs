@@ -8,6 +8,12 @@ namespace Taraz.Tests.CSharp.Mapperly;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarationRule> {
+    public static TheoryData<PropertyNameMappingStrategy, string, string, string, string> Strategies
+        => new() {
+            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure", "width" },
+            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE", "WIDTH" },
+        };
+
     [Fact]
     public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
         => VerifyGeneratedAsync(
@@ -82,12 +88,6 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
                 internal static partial CounterRow Map(Counter source);
             }
             """);
-
-    public static TheoryData<PropertyNameMappingStrategy, string, string, string, string> Strategies
-        => new() {
-            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure", "width" },
-            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE", "WIDTH" },
-        };
 
     [Theory]
     [MemberData(nameof(Strategies))]
