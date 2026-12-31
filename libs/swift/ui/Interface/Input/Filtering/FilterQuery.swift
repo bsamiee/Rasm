@@ -95,6 +95,13 @@ public import Search
     }
 }
 
+extension FilterCondition.Choice {
+    fileprivate var predicate: Predicate<String> {
+        let (options, included) = (options, !excludes)
+        return #Predicate<String> { options.isEmpty || options.contains($0) == included }
+    }
+}
+
 public enum DatePeriod: Codable, Hashable, Sendable {
     public enum Unit: String, CaseIterable, Codable, Sendable {
         case day, week, month, year
@@ -175,7 +182,32 @@ private struct TextMatch: StandardPredicateExpression {
 
 public protocol FilterValue: Codable, Sendable {
     static var filterKind: FilterCondition.Kind { get }
+
     static func predicate(for condition: FilterCondition, in calendar: Calendar, locale: Locale, at now: Date) -> Predicate<Self>?
+}
+
+extension FilterValue where Self: BinaryFloatingPoint {
+    public static var filterKind: FilterCondition.Kind { .number() }
+
+    public static func predicate(for condition: FilterCondition, in _: Calendar, locale _: Locale, at _: Date) -> Predicate<Self>? {
+        condition.number.map { $0.relation.predicate(from: Self($0.value), through: Self($0.upperValue)) }
+    }
+}
+
+extension FilterValue where Self: FixedWidthInteger {
+    public static var filterKind: FilterCondition.Kind { .number() }
+
+    public static func predicate(for condition: FilterCondition, in _: Calendar, locale _: Locale, at _: Date) -> Predicate<Self>? {
+        condition.number.map { number in
+            let (lower, upper) = (number.value.rounded(.up), number.upperValue.rounded(.down))
+            let (first, last) = (Self(exactly: lower), Self(exactly: upper))
+            return switch (first, last) {
+            case (nil, _) where lower > 0: number.relation.admitted.below ? .true : .false
+            case (_, nil) where upper < 0: number.relation.admitted.above ? .true : .false
+            default: number.relation.predicate(from: first ?? .min, through: last ?? .max)
+            }
+        }
+    }
 }
 
 public struct FilterField<Record, ID: Hashable & Sendable>: Identifiable, Sendable {
@@ -216,12 +248,12 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
         (self.searchText, self.conjunction, self.criteria) = (searchText, conjunction, IdentifiedArray(criteria, uniquingIDsWith: { first, _ in first }))
     }
 
+    public var isEmpty: Bool { searchText.allSatisfy(\.isWhitespace) && criteria.allSatisfy(\.isLocked) }
+
     subscript(criterion: Criterion) -> Criterion {
         get { criteria[id: criterion.id] ?? criterion }
         set { criteria[id: criterion.id] = criteria[id: criterion.id].map { _ in newValue } }
     }
-
-    public var isEmpty: Bool { searchText.allSatisfy(\.isWhitespace) && criteria.allSatisfy(\.isLocked) }
 
     public mutating func clear() { self = Self(conjunction: conjunction, criteria: criteria.filter(\.isLocked)) }
 
@@ -281,30 +313,6 @@ extension Date: FilterValue {
     }
 }
 
-extension FilterValue where Self: BinaryFloatingPoint {
-    public static var filterKind: FilterCondition.Kind { .number() }
-
-    public static func predicate(for condition: FilterCondition, in _: Calendar, locale _: Locale, at _: Date) -> Predicate<Self>? {
-        condition.number.map { $0.relation.predicate(from: Self($0.value), through: Self($0.upperValue)) }
-    }
-}
-
-extension FilterValue where Self: FixedWidthInteger {
-    public static var filterKind: FilterCondition.Kind { .number() }
-
-    public static func predicate(for condition: FilterCondition, in _: Calendar, locale _: Locale, at _: Date) -> Predicate<Self>? {
-        condition.number.map { number in
-            let (lower, upper) = (number.value.rounded(.up), number.upperValue.rounded(.down))
-            let (first, last) = (Self(exactly: lower), Self(exactly: upper))
-            return switch (first, last) {
-            case (nil, _) where lower > 0: number.relation.admitted.below ? .true : .false
-            case (_, nil) where upper < 0: number.relation.admitted.above ? .true : .false
-            default: number.relation.predicate(from: first ?? .min, through: last ?? .max)
-            }
-        }
-    }
-}
-
 extension Double: FilterValue {}
 extension Int: FilterValue {}
 
@@ -330,12 +338,5 @@ extension Optional: FilterValue where Wrapped: FilterValue {
                     rhs: PredicateExpressions.build_Arg(condition.acceptsMissingValue))
             }
         }
-    }
-}
-
-extension FilterCondition.Choice {
-    fileprivate var predicate: Predicate<String> {
-        let (options, included) = (options, !excludes)
-        return #Predicate<String> { options.isEmpty || options.contains($0) == included }
     }
 }

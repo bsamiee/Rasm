@@ -4,13 +4,6 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Ring: BitwiseCopyable, Sendable {
-    let radius: Float
-    let color: SIMD4<Float>
-
-    var diameter: Float { 2 * radius }
-}
-
 public struct Halo: DrawnEffect {
     private enum CodingKeys: String, CodingKey { case radius, color }
 
@@ -23,7 +16,9 @@ public struct Halo: DrawnEffect {
     }
 
     public static let shaders = ShaderBundle(.module, digest: shaderInterfaceDigest)
+
     private let storage: RecordStorage<Ring>
+
     public var radius: EffectLength
     public var color: EffectColor
 
@@ -50,4 +45,11 @@ public struct Halo: DrawnEffect {
         let members = distance.members(at: \Ring.radius, storage: storage)
         return EffectDraw(record, in: Self.shaders, storage: storage, members: members)
     }
+}
+
+private struct Ring: BitwiseCopyable, Sendable {
+    let radius: Float
+    let color: SIMD4<Float>
+
+    var diameter: Float { 2 * radius }
 }

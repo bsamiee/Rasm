@@ -95,8 +95,6 @@ public struct BitmapLayout: Hashable, Sendable {
         return CGColorSpace(name: name) ?? (isGray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB())
     }
 
-    func holdsHighlights(in space: CGColorSpace) -> Bool { isFloating || CGColorSpaceUsesITUR_2100TF(space) }
-
     public func covering(_ range: DynamicRangeMode?) -> Self {
         switch (range, depth) {
         case (.edr?, .byte): Self(.half, isGray: isGray, isOpaque: isOpaque)
@@ -105,6 +103,8 @@ public struct BitmapLayout: Hashable, Sendable {
         case (nil, _), (.sdr?, .byte), (.sdr?, .short), (.edr?, .half), (.edr?, .float): self
         }
     }
+
+    func holdsHighlights(in space: CGColorSpace) -> Bool { isFloating || CGColorSpaceUsesITUR_2100TF(space) }
 
     // --- [BITMAPS]
 

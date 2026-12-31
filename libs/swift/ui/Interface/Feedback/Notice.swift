@@ -105,7 +105,9 @@ public struct NoticeBanner: View {
 
     @State private var mount = UUID()
     @State private var isExpanded = false
+
     @FocusState private var keyboardFocus: ReadingTarget?
+
     @AccessibilityFocusState private var accessibilityFocus: ReadingTarget?
 
     public var body: some View {

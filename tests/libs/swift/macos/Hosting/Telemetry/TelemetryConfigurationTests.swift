@@ -13,8 +13,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func setting(_ key: String..., to content: ConfigContent) -> [AbsoluteConfigKey: ConfigValue] { [AbsoluteConfigKey(key): ConfigValue(content, isSecret: false)] }
-
 private let endpoint = ["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost"]
 
 private let requests: [(environment: [String: String], signals: [ExportSignal], console: Logger.Level?)] = [
@@ -33,6 +31,8 @@ private let refusals: [(signal: ExportSignal, key: String, value: String)] = [
 private let resources: [(stated: String, expected: [String])] = [
     ("host.name=studio, service.version=2", ["os.type"]), ("os.type=custom", ["host.name", "service.version"]), ("bad-entry", ["host.name", "os.type", "service.version"])
 ]
+
+private func setting(_ key: String..., to content: ConfigContent) -> [AbsoluteConfigKey: ConfigValue] { [AbsoluteConfigKey(key): ConfigValue(content, isSecret: false)] }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

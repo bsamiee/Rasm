@@ -24,18 +24,11 @@ internal import MemberwiseInit
     public var reason: Reason = .missing
     public var query: String? = nil
     public var candidates: [String] = []
+
     public var nearestLimit = 8
     public var candidateLimit = 100
 
     public static var errorDomain: String { "SearchError" }
-
-    public static func single<Match>(_ matches: some Collection<Match>, subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
-        switch matches.first {
-        case nil: .failure(Self(subject: subject, query: query, candidates: candidates()))
-        case let match? where matches.dropFirst().isEmpty: .success(match)
-        case .some: .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
-        }
-    }
 
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")
@@ -60,6 +53,24 @@ internal import MemberwiseInit
         }
     }
 
+    public static func single<Match>(_ matches: some Collection<Match>, subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
+        switch matches.first {
+        case nil: .failure(Self(subject: subject, query: query, candidates: candidates()))
+        case let match? where matches.dropFirst().isEmpty: .success(match)
+        case .some: .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Self.errorDomain, forKey: .tag)
+        try fields.encode(reason, forKey: .reason)
+        try fields.encode(subject, forKey: .subject)
+        try fields.encodeIfPresent(query, forKey: .query)
+        try fields.encode(candidates, forKey: .candidates)
+        try fields.encode(errorDescription, forKey: .message)
+    }
+
     private func suggestions(for text: String, locale: Locale) -> (entries: [String], count: Int) {
         let matcher = SearchMatcher(text, locale: locale)
         let breaker = WordBreaker(locale: matcher.folding.locale)
@@ -75,15 +86,5 @@ internal import MemberwiseInit
             let edits = abs(candidate.count - count) <= budget ? text.difference(from: candidate).count : .max
             return edits <= budget ? Double(edits) : nil
         }
-    }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(Self.errorDomain, forKey: .tag)
-        try fields.encode(reason, forKey: .reason)
-        try fields.encode(subject, forKey: .subject)
-        try fields.encodeIfPresent(query, forKey: .query)
-        try fields.encode(candidates, forKey: .candidates)
-        try fields.encode(errorDescription, forKey: .message)
     }
 }

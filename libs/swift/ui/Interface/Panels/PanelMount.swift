@@ -29,8 +29,6 @@ internal import SwiftUI
         observer.synchronize()
     }
 
-    func observe(_ receive: @escaping @MainActor (WindowEvent) -> Void) { observation = WindowObservation(observer) { event, _ in receive(event) } }
-
     // --- [MEASURING]
 
     var idealSize: CGSize { hosting.intrinsicContentSize }
@@ -79,6 +77,8 @@ internal import SwiftUI
         shell.addSubview(current, positioned: .above, relativeTo: nil)
         current.install(handling, for: types)
     }
+
+    func observe(_ receive: @escaping @MainActor (WindowEvent) -> Void) { observation = WindowObservation(observer) { event, _ in receive(event) } }
 
     // --- [POINTER]
 

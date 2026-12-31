@@ -14,9 +14,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CanvasViewportTests {
-    // --- [PROJECTION]
-
     private static func panned(_ x: CGFloat) throws -> CanvasViewport { try #require(CanvasViewport(offset: CGPoint(x: x, y: 0), viewportSize: CGSize(width: 200, height: 150))) }
+
+    // --- [PROJECTION]
 
     @MainActor @Test func contentStandsWhereASurfaceShowsItOnlyWhileTheSurfaceLeads() throws {
         let (live, drawn, projection) = (CanvasViewport(), try Self.panned(40), CanvasProjection())
@@ -46,24 +46,7 @@ struct CanvasViewportTests {
         expectNoDifference(projection.displayed(CanvasViewport()), CanvasViewport())
     }
 
-    // --- [ZOOM]
-
-    @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {
-        let content = CGRect(x: 0, y: 0, width: 300, height: 200)
-        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -75, y: -50), viewportSize: CGSize(width: 200, height: 150)))
-        let bounded = CanvasZoomAction.zoomOut.applying(to: viewport, within: CanvasExtent(content: content), step: 2)
-        expectNoDifference(bounded.offset, CGPoint(x: 25, y: 25))
-        let free = CanvasZoomAction.zoomOut.applying(to: viewport, step: 2)
-        expectNoDifference(free.offset, CGPoint(x: 12.5, y: 12.5))
-        let translated = CanvasZoomAction.zoomOut.applying(to: viewport, in: viewport.bounds.offsetBy(dx: 30, dy: -30), within: CanvasExtent(content: content), step: 2)
-        expectNoDifference(translated.offset, CGPoint(x: 55, y: -5))
-    }
-
-    @Test(arguments: [CGFloat.zero, 0.5, .infinity]) func invalidStepCannotReverseZoomDirection(_ step: CGFloat) {
-        let viewport = CanvasViewport()
-        expectNoDifference(CanvasZoomAction.zoomIn.applying(to: viewport, step: step), viewport)
-        expectNoDifference(CanvasZoomAction.zoomOut.applying(to: viewport, step: step), viewport)
-    }
+    // --- [VIEWPORT]
 
     @Test(arguments: [(1, 1, 1, 0, true), (0, 1, 1, 0, false), (1, .nan, 1, 0, false), (1, 1, 0, 0, false), (1, 1, 1, -1, false)] as [(CGFloat, CGFloat, CGFloat, CGFloat, Bool)])
     func aViewportNothingCanBeDrawnInIsRefused(smallestScale: CGFloat, scale: CGFloat, backingScale: CGFloat, width: CGFloat, isUsable: Bool) {
@@ -77,39 +60,9 @@ struct CanvasViewportTests {
         expectNoDifference(CanvasViewport(scale: requested, scaleRange: 0.5...4)?.scale, reached)
     }
 
-    @Test(arguments: [(9.9, false), (10, true), (.nan, false)] as [(CGFloat, Bool)]) func pixelsAndTheirGridAppearAtTheZoomTheCallerSets(scale: CGFloat, showsUnits: Bool) {
-        expectNoDifference(CanvasGridPolicy(unitMinimumZoom: 10).showsUnits(at: scale), showsUnits)
-    }
-
-    @Test func anInterruptedHoldRefusesLaterMovesAndFinishesUntilANewGestureBegins() throws {
-        enum State: Equatable {
-            case idle
-            case holding(CGFloat)
-            case interrupted
-        }
-        func state(_ hold: CanvasHold<CGFloat>) -> State {
-            switch hold {
-            case .idle: .idle
-            case .holding(let value): .holding(value)
-            case .interrupted: .interrupted
-            }
-        }
-        var drag = Drag(configuration: Drag.Configuration(minimumDistance: 0))
-        let received = [
-            drag.receive(.began(location: CGPoint(x: 10, y: 0), timestamp: 0)), drag.receive(.changed(location: CGPoint(x: 25, y: 0), timestamp: 1)),
-            drag.receive(.ended(location: CGPoint(x: 40, y: 0), timestamp: 2))
-        ]
-        let (began, moved, ended) = try (#require(received[0]), #require(received[1]), #require(received[2]))
-        let start: (Drag.Sample) -> CGFloat? = { sample in sample.location.x }
-        let follow: (CGFloat, Drag.Sample) -> CGFloat? = { _, sample in sample.location.x }
-
-        let started = CanvasHold<CGFloat>.idle.receiving(began, start: start, follow: follow)
-        let afterMove = started.next.cancelled.receiving(moved, start: start, follow: follow)
-        let afterEnd = afterMove.next.receiving(ended, start: start, follow: follow)
-        let restarted = afterEnd.next.receiving(began, start: start, follow: follow)
-        let landed = restarted.next.receiving(ended, start: start, follow: follow)
-        expectNoDifference([state(started.next), state(afterMove.next), state(afterEnd.next), state(restarted.next), state(landed.next)], [.holding(10), .interrupted, .idle, .holding(10), .idle])
-        expectNoDifference([started.landed, afterMove.landed, afterEnd.landed, restarted.landed, landed.landed], [nil, nil, nil, nil, 40])
+    @Test(arguments: [(90, 90), (190, -170), (-190, 170), (450, 90)] as [(Double, Double)]) func aTurnReadsAsTheShorterWayRound(degrees: Double, read: Double) throws {
+        let viewport = try #require(CanvasViewport(rotation: .degrees(degrees)))
+        #expect(abs(viewport.rotation.degrees - read) < 1e-9)
     }
 
     @Test(arguments: [0.4, 3, 10] as [CGFloat], [0, 45, 200] as [Double]) func zoomingAndTurningKeepThePointUnderThePointer(scale: CGFloat, degrees: Double) throws {
@@ -120,11 +73,6 @@ struct CanvasViewportTests {
         #expect(hypot(landed.x - pointer.x, landed.y - pointer.y) < 1e-6)
         let edge = CGVector(dx: turned.worldToViewport.a, dy: turned.worldToViewport.b)
         #expect(hypot(edge.dx - scale * cos(degrees * .pi / 180), edge.dy - scale * sin(degrees * .pi / 180)) < 1e-6)
-    }
-
-    @Test(arguments: [(90, 90), (190, -170), (-190, 170), (450, 90)] as [(Double, Double)]) func aTurnReadsAsTheShorterWayRound(degrees: Double, read: Double) throws {
-        let viewport = try #require(CanvasViewport(rotation: .degrees(degrees)))
-        #expect(abs(viewport.rotation.degrees - read) < 1e-9)
     }
 
     @Test func resizingPastContentExtentsCentersOnlyTheBoundedAxes() throws {
@@ -151,19 +99,29 @@ struct CanvasViewportTests {
         expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
     }
 
-    @Test func decelerationCurveClosedForm() throws {
-        let curve = CanvasCoast(initialVelocity: CGVector(dx: 1200, dy: -600))
-        #expect(curve.duration > 0)
-        expectNoDifference(curve.displacement(at: 0), .zero)
-        expectNoDifference(curve.displacement(at: curve.duration * 2), curve.displacement(at: curve.duration))
-        let total = curve.displacement(at: curve.duration)
-        let horizontal = try #require(curve.arrival(at: total.width / 2, along: .horizontal))
-        let vertical = try #require(curve.arrival(at: total.height / 2, along: .vertical))
-        #expect(horizontal.time > 0 && horizontal.time < curve.duration)
-        #expect(vertical.time > 0 && vertical.time < curve.duration)
-        expectNoDifference(curve.arrival(at: total.width, along: .horizontal)?.time, nil)
-        expectNoDifference(curve.arrival(at: -10, along: .horizontal)?.time, nil)
-        expectNoDifference(curve.arrival(at: 10, along: .vertical)?.time, nil)
+    @Test(arguments: [(9.9, false), (10, true), (.nan, false)] as [(CGFloat, Bool)]) func pixelsAndTheirGridAppearAtTheZoomTheCallerSets(scale: CGFloat, showsUnits: Bool) {
+        expectNoDifference(CanvasGridPolicy(unitMinimumZoom: 10).showsUnits(at: scale), showsUnits)
+    }
+
+    @Test func aRegionHoldsStillForAShortPanAndHoldsAllThatIsVisible() throws {
+        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -10, y: -10), scale: 0.7, rotation: .degrees(20), viewportSize: CGSize(width: 200, height: 100)))
+        let near = viewport.translated(by: CGSize(width: -0.5, height: -0.25))
+        let pans = stride(from: 0, through: 900, by: 45).map { distance in viewport.translated(by: CGSize(width: distance, height: -distance)) }
+        expectNoDifference(near.region, viewport.region)
+        expectNoDifference(pans.filter { pan in !pan.region.world(margin: 0.001).contains(pan.visibleWorldBounds()) }, [])
+        #expect(Set(pans.map(\.region.world)).count < pans.count)
+        #expect(CanvasViewport().region.world.isNull)
+    }
+
+    @Test func aPictureDrawsAgainOnlyThePixelsThatChanged() throws {
+        let viewport = try #require(CanvasViewport(scale: 2, backingScale: 2, viewportSize: CGSize(width: 100, height: 50)))
+        let whole = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let world = CGRect(x: 5, y: 5, width: 10, height: 5)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport), CGRect(x: 20, y: 20, width: 40, height: 20))
+        expectNoDifference(viewport.drawablePixels(changing: .null, since: viewport), .null)
+        expectNoDifference(viewport.drawablePixels(changing: nil, since: viewport), whole)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport.translated(by: CGSize(width: 1, height: 0))), whole)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: nil), whole)
     }
 
     // --- [FLIGHT]
@@ -209,20 +167,22 @@ struct CanvasViewportTests {
         expectNoDifference(flying.translated(by: CGSize(width: 1, height: 0)).heading, nil)
     }
 
-    @Test(arguments: [(1, 2), (2, 1), (1.04, 2)] as [(CGFloat, CGFloat)]) func aSmartZoomGoesCloserAndBackToTheWhole(scale: CGFloat, expected: CGFloat) throws {
-        let content = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let viewport = try #require(CanvasViewport(scale: scale, viewportSize: content.size))
-        let zoomed = viewport.magnifying(at: CGPoint(x: 20, y: 20), onto: nil, within: CanvasExtent(content: content), style: .standard)
-        expectNoDifference(zoomed.scale, expected)
+    @Test func decelerationCurveClosedForm() throws {
+        let curve = CanvasCoast(initialVelocity: CGVector(dx: 1200, dy: -600))
+        #expect(curve.duration > 0)
+        expectNoDifference(curve.displacement(at: 0), .zero)
+        expectNoDifference(curve.displacement(at: curve.duration * 2), curve.displacement(at: curve.duration))
+        let total = curve.displacement(at: curve.duration)
+        let horizontal = try #require(curve.arrival(at: total.width / 2, along: .horizontal))
+        let vertical = try #require(curve.arrival(at: total.height / 2, along: .vertical))
+        #expect(horizontal.time > 0 && horizontal.time < curve.duration)
+        #expect(vertical.time > 0 && vertical.time < curve.duration)
+        expectNoDifference(curve.arrival(at: total.width, along: .horizontal)?.time, nil)
+        expectNoDifference(curve.arrival(at: -10, along: .horizontal)?.time, nil)
+        expectNoDifference(curve.arrival(at: 10, along: .vertical)?.time, nil)
     }
 
     // --- [NAVIGATION]
-
-    private static func navigator(_ viewport: CanvasViewport, motion: CanvasMotion? = nil) -> CanvasNavigator {
-        CanvasNavigator(viewport: viewport, motion: motion, displaced: [], time: 0, extent: CanvasExtent(), navigation: .standard, snapping: .free, style: .standard, spring: .smooth)
-    }
-
-    private static func dragged() throws -> CanvasNavigator { try #require(navigator(panned(0)).beginning(.pan(.pointer, CGSize(width: 20, height: 0), .zero, 0))) }
 
     @Test func aPinchTakesThePanOverUntilThePointerLetsGo() throws {
         let pinched = try #require(Self.dragged().beginning(.transform(2, nil, CGPoint(x: 100, y: 50))))
@@ -257,27 +217,35 @@ struct CanvasViewportTests {
         #expect(nudged.motion?.scrolling != nil)
     }
 
-    // --- [REGION]
+    @Test func anInterruptedHoldRefusesLaterMovesAndFinishesUntilANewGestureBegins() throws {
+        enum State: Equatable {
+            case idle
+            case holding(CGFloat)
+            case interrupted
+        }
+        func state(_ hold: CanvasHold<CGFloat>) -> State {
+            switch hold {
+            case .idle: .idle
+            case .holding(let value): .holding(value)
+            case .interrupted: .interrupted
+            }
+        }
+        var drag = Drag(configuration: Drag.Configuration(minimumDistance: 0))
+        let received = [
+            drag.receive(.began(location: CGPoint(x: 10, y: 0), timestamp: 0)), drag.receive(.changed(location: CGPoint(x: 25, y: 0), timestamp: 1)),
+            drag.receive(.ended(location: CGPoint(x: 40, y: 0), timestamp: 2))
+        ]
+        let (began, moved, ended) = try (#require(received[0]), #require(received[1]), #require(received[2]))
+        let start: (Drag.Sample) -> CGFloat? = { sample in sample.location.x }
+        let follow: (CGFloat, Drag.Sample) -> CGFloat? = { _, sample in sample.location.x }
 
-    @Test func aRegionHoldsStillForAShortPanAndHoldsAllThatIsVisible() throws {
-        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -10, y: -10), scale: 0.7, rotation: .degrees(20), viewportSize: CGSize(width: 200, height: 100)))
-        let near = viewport.translated(by: CGSize(width: -0.5, height: -0.25))
-        let pans = stride(from: 0, through: 900, by: 45).map { distance in viewport.translated(by: CGSize(width: distance, height: -distance)) }
-        expectNoDifference(near.region, viewport.region)
-        expectNoDifference(pans.filter { pan in !pan.region.world(margin: 0.001).contains(pan.visibleWorldBounds()) }, [])
-        #expect(Set(pans.map(\.region.world)).count < pans.count)
-        #expect(CanvasViewport().region.world.isNull)
-    }
-
-    @Test func aPictureDrawsAgainOnlyThePixelsThatChanged() throws {
-        let viewport = try #require(CanvasViewport(scale: 2, backingScale: 2, viewportSize: CGSize(width: 100, height: 50)))
-        let whole = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let world = CGRect(x: 5, y: 5, width: 10, height: 5)
-        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport), CGRect(x: 20, y: 20, width: 40, height: 20))
-        expectNoDifference(viewport.drawablePixels(changing: .null, since: viewport), .null)
-        expectNoDifference(viewport.drawablePixels(changing: nil, since: viewport), whole)
-        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport.translated(by: CGSize(width: 1, height: 0))), whole)
-        expectNoDifference(viewport.drawablePixels(changing: world, since: nil), whole)
+        let started = CanvasHold<CGFloat>.idle.receiving(began, start: start, follow: follow)
+        let afterMove = started.next.cancelled.receiving(moved, start: start, follow: follow)
+        let afterEnd = afterMove.next.receiving(ended, start: start, follow: follow)
+        let restarted = afterEnd.next.receiving(began, start: start, follow: follow)
+        let landed = restarted.next.receiving(ended, start: start, follow: follow)
+        expectNoDifference([state(started.next), state(afterMove.next), state(afterEnd.next), state(restarted.next), state(landed.next)], [.holding(10), .interrupted, .idle, .holding(10), .idle])
+        expectNoDifference([started.landed, afterMove.landed, afterEnd.landed, restarted.landed, landed.landed], [nil, nil, nil, nil, 40])
     }
 
     @Test func commandZoomsAtThePointerAndMomentumLeavesTheScaleAlone() {
@@ -301,6 +269,38 @@ struct CanvasViewportTests {
         let visits: [(x: CGFloat, held: String?)] = [(0, nil), (105, nil), (110, nil), (109, "near"), (113, "near")]
         let caught = visits.map { x, held in snapping.target(near: CGPoint(x: x, y: x == 0 ? 0 : 100), in: .identity, retaining: held)?.key }
         expectNoDifference(caught, [nil, "near", "next", "near", "next"])
+    }
+
+    private static func navigator(_ viewport: CanvasViewport, motion: CanvasMotion? = nil) -> CanvasNavigator {
+        CanvasNavigator(viewport: viewport, motion: motion, displaced: [], time: 0, extent: CanvasExtent(), navigation: .standard, snapping: .free, style: .standard, spring: .smooth)
+    }
+
+    private static func dragged() throws -> CanvasNavigator { try #require(navigator(panned(0)).beginning(.pan(.pointer, CGSize(width: 20, height: 0), .zero, 0))) }
+
+    // --- [ZOOM]
+
+    @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {
+        let content = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -75, y: -50), viewportSize: CGSize(width: 200, height: 150)))
+        let bounded = CanvasZoomAction.zoomOut.applying(to: viewport, within: CanvasExtent(content: content), step: 2)
+        expectNoDifference(bounded.offset, CGPoint(x: 25, y: 25))
+        let free = CanvasZoomAction.zoomOut.applying(to: viewport, step: 2)
+        expectNoDifference(free.offset, CGPoint(x: 12.5, y: 12.5))
+        let translated = CanvasZoomAction.zoomOut.applying(to: viewport, in: viewport.bounds.offsetBy(dx: 30, dy: -30), within: CanvasExtent(content: content), step: 2)
+        expectNoDifference(translated.offset, CGPoint(x: 55, y: -5))
+    }
+
+    @Test(arguments: [CGFloat.zero, 0.5, .infinity]) func invalidStepCannotReverseZoomDirection(_ step: CGFloat) {
+        let viewport = CanvasViewport()
+        expectNoDifference(CanvasZoomAction.zoomIn.applying(to: viewport, step: step), viewport)
+        expectNoDifference(CanvasZoomAction.zoomOut.applying(to: viewport, step: step), viewport)
+    }
+
+    @Test(arguments: [(1, 2), (2, 1), (1.04, 2)] as [(CGFloat, CGFloat)]) func aSmartZoomGoesCloserAndBackToTheWhole(scale: CGFloat, expected: CGFloat) throws {
+        let content = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let viewport = try #require(CanvasViewport(scale: scale, viewportSize: content.size))
+        let zoomed = viewport.magnifying(at: CGPoint(x: 20, y: 20), onto: nil, within: CanvasExtent(content: content), style: .standard)
+        expectNoDifference(zoomed.scale, expected)
     }
 
     @Test(

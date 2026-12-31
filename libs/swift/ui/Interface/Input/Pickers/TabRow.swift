@@ -40,11 +40,14 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
+
     @State private var frames: [Item.ID: CGRect] = [:]
     @State private var hovered: Item.ID?
     @State private var previewed: Item.ID?
     @State private var sliding: (origin: Item.ID?, end: TimeInterval?) = (nil, nil)
+
     @Namespace private var track
+
     @FocusState private var focused: Item.ID?
 
     fileprivate init(
@@ -52,18 +55,9 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         mark: @escaping (Item) -> Mark
     ) { (self.title, self.items, self.selection, self.position, self.option, drawMark) = (title, items, selection, position, option, mark) }
 
-    public func tabMark<Drawing: View>(@ContentBuilder _ mark: @escaping (Item) -> Drawing) -> TabRow<Item, Content, Drawing> {
-        TabRow<Item, Content, Drawing>(title, items, selection: selection, position: position, option: option, mark: mark)
-    }
-
-    public func following(_ position: PagePosition?) -> Self { Self(title, items, selection: selection, position: position, option: option, mark: drawMark) }
-
     private var inset: CGFloat { style.inset ?? theme.spacing.xxs }
-
     private var height: CGFloat { style.height ?? metrics.minimumDimension }
-
     private var glyphSize: CGFloat { style.glyphSize ?? theme.typography.font(for: style.font).resolve(in: fontContext).pointSize + theme.spacing.xxs }
-
     private var eligible: [Item.ID] { items.compactMap { item in option(item).isOffered && selection.canSelect(item.id) ? item.id : nil } }
 
     public var body: some View {
@@ -79,6 +73,12 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             }.onChange(of: Set(items.lazy.map(\.id))) { _, ids in frames = frames.filter { entry in ids.contains(entry.key) } }.onDisappear { (previewed, sliding) = (nil, (nil, nil)) }
             .accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
     }
+
+    public func tabMark<Drawing: View>(@ContentBuilder _ mark: @escaping (Item) -> Drawing) -> TabRow<Item, Content, Drawing> {
+        TabRow<Item, Content, Drawing>(title, items, selection: selection, position: position, option: option, mark: mark)
+    }
+
+    public func following(_ position: PagePosition?) -> Self { Self(title, items, selection: selection, position: position, option: option, mark: drawMark) }
 
     private func row(offering available: Set<Item.ID>) -> some View {
         let layout = sizing == .fitted ? AnyLayout(HStackLayout(spacing: theme.spacing.xxs)) : AnyLayout(EqualWidthLayout())

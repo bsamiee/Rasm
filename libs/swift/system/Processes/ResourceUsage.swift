@@ -36,7 +36,6 @@ public import System
         }
 
         public func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 { Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0)) }
-
         public func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { end.timebase.duration(forTicks: Int128(count(counter))) }
 
         public func encode(to encoder: any Encoder) throws(any Error) {
@@ -139,8 +138,8 @@ public import System
     public let at: SuspendingClock.Instant
     package let timebase: mach_timebase_info_data_t
 
-    var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: timebase.duration(forTicks: Int128(usage.ri_proc_start_abstime))) }
     public var lifetime: Interval { Interval(start: nil, end: self) }
+    var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: timebase.duration(forTicks: Int128(usage.ri_proc_start_abstime))) }
 
     public static func == (left: Self, right: Self) -> Bool {
         (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at) && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)

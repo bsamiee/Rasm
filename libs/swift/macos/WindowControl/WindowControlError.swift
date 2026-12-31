@@ -43,8 +43,6 @@ public import WindowServer
     case stalePreview
     case aggregate([Self])
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
-
     public init(classifying error: any Error) {
         self =
             switch error {
@@ -61,6 +59,8 @@ public import WindowServer
             default: .foundation(error as NSError)
             }
     }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
     static func replacing(_ path: FilePath, _ operation: () throws(FileError) -> Void) throws(Self) -> Self? {
         do throws(FileError) {

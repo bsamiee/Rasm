@@ -2,12 +2,16 @@ public import CoatLayout
 
 #if HAS_RENDERING
     internal import Rendering
+#endif
 
-    // --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-    public func grainSizeInMillimeters(_ coat: studio_coat = .lime) -> Double? { studio_coat.parameter(\.grain.size)?.shown(Double(coat.grain.size)) }
-#else
-    // --- [VALUES] --------------------------------------------------------------------------
-
+#if !HAS_RENDERING
     public let limeCoat = studio_coat.lime
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#if HAS_RENDERING
+    public func grainSizeInMillimeters(_ coat: studio_coat = .lime) -> Double? { studio_coat.parameter(\.grain.size)?.shown(Double(coat.grain.size)) }
 #endif

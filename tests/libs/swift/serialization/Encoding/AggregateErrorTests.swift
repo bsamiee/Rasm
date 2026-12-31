@@ -8,6 +8,13 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let rows = zip(Gen.frequency((2, Gen.always([Int]())), (1, Gen.int(in: 0...9).array(of: 1...3))), Gen.int(in: -99...99))
+
+private let cleanupCases: [(Result<Int, FormError>, Result<Void, FormError>, Result<Int, FormError>)] = [
+    (.success(7), .success(()), .success(7)), (.failure(.refused(field: 1)), .success(()), .failure(.refused(field: 1))), (.success(7), .failure(.unreleased), .failure(.unreleased)),
+    (.failure(.refused(field: 1)), .failure(.unreleased), .failure(.aggregate([.refused(field: 1), .unreleased])))
+]
+
 private final class ReleaseCounter: Sendable { let count = Atomic(0) }
 
 private struct OwnedValue: ~Copyable {
@@ -23,14 +30,7 @@ private struct OwnedValue: ~Copyable {
     case aggregate([Self])
 }
 
-private let rows = zip(Gen.frequency((2, Gen.always([Int]())), (1, Gen.int(in: 0...9).array(of: 1...3))), Gen.int(in: -99...99))
-
 private func outcome(_ row: (refused: [Int], value: Int)) -> Result<Int, FormError> { FormError(row.refused.map(FormError.refused)).map(Result.failure) ?? .success(row.value) }
-
-private let cleanupCases: [(Result<Int, FormError>, Result<Void, FormError>, Result<Int, FormError>)] = [
-    (.success(7), .success(()), .success(7)), (.failure(.refused(field: 1)), .success(()), .failure(.refused(field: 1))), (.success(7), .failure(.unreleased), .failure(.unreleased)),
-    (.failure(.refused(field: 1)), .failure(.unreleased), .failure(.aggregate([.refused(field: 1), .unreleased])))
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

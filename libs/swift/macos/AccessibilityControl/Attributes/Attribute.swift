@@ -89,6 +89,12 @@ public struct Attribute<Value: Sendable, Access: Sendable>: Sendable {
 
     public init(_ name: NSAccessibility.Attribute) where Value: RawRepresentable<String>, Access == ReadOnly { self.init(name) { $0.text.flatMap(Value.init(rawValue:)) } }
 
+    func value(_ value: AttributeValue<AXElementHandle>, in client: AccessibilityClient) throws(AccessibilityError) -> Value { try decode(client.bind(value)).required() }
+
+    func decoded(_ reply: Result<AttributeValue<Element>, AccessibilityError>?, file: StaticString, line: UInt) -> Result<Value, AccessibilityError> {
+        (reply ?? .failure(.missing.located(file: file, line: line))).flatMap { value in decode(value).map(Result.success) ?? .failure(.malformed.located(file: file, line: line)) }
+    }
+
     private static func collectionDecoder<Item: Sendable>(_ decode: @escaping @Sendable (AttributeValue<Element>) -> Item?) -> @Sendable (AttributeValue<Element>) -> [Item]? {
         { value in
             value.list.flatMap { values in
@@ -96,12 +102,6 @@ public struct Attribute<Value: Sendable, Access: Sendable>: Sendable {
                 return items.count == values.count ? items : nil
             }
         }
-    }
-
-    func value(_ value: AttributeValue<AXElementHandle>, in client: AccessibilityClient) throws(AccessibilityError) -> Value { try decode(client.bind(value)).required() }
-
-    func decoded(_ reply: Result<AttributeValue<Element>, AccessibilityError>?, file: StaticString, line: UInt) -> Result<Value, AccessibilityError> {
-        (reply ?? .failure(.missing.located(file: file, line: line))).flatMap { value in decode(value).map(Result.success) ?? .failure(.malformed.located(file: file, line: line)) }
     }
 }
 
@@ -125,6 +125,7 @@ extension Element {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Element {
+
     // --- [BINDINGS]
 
     public subscript<Value, Access>(dynamicMember name: KeyPath<Names, Attribute<Value, Access>>) -> Attribute<Value, Access>.Binding { attribute(Self.names[keyPath: name]) }

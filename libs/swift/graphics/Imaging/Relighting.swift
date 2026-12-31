@@ -48,21 +48,6 @@ extension shading_light_rig {
 
 extension imaging_present_light { public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self { Self(reach: reach, likeness: likeness, taps: taps) } }
 
-extension RenderingError {
-    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self {
-        switch self {
-        case .refused(let refusal): .refused(refusal.inLamp(index, at: place))
-        default: self
-        }
-    }
-}
-
-extension RenderingError.Refusal {
-    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self { Self(reason, at: "lamps[\(index)].\(place)\(self.place ?? "")", row: row, value: value, stating: description) }
-}
-
-// --- [RELIGHTING]
-
 extension imaging_relighting {
     public func plan(
         of scene: any MTLTexture, reading measures: [imaging_relighting_role: any MTLTexture], estimating present: imaging_present_light = .init(), under lamps: [imaging_relighting_lamp] = [],
@@ -101,4 +86,17 @@ extension imaging_relighting {
             unsafe imaging_relit_scene(relighting: record, present: present, lamps: arena.buffer(lamps))
         }
     }
+}
+
+extension RenderingError {
+    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self {
+        switch self {
+        case .refused(let refusal): .refused(refusal.inLamp(index, at: place))
+        default: self
+        }
+    }
+}
+
+extension RenderingError.Refusal {
+    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self { Self(reason, at: "lamps[\(index)].\(place)\(self.place ?? "")", row: row, value: value, stating: description) }
 }

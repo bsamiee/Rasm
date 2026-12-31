@@ -43,13 +43,13 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     public var bypass: EventModifiers = .option
     public var reset: EventModifiers = .option
 
-    private var modifiers: [Int] { [coarse, fine, bypass, reset].map(\.rawValue) }
-
     var centered: Self {
         var bar = self
         (bar.coarse, bar.fine, bar.bypass) = modifiers == Self().modifiers ? ([], .shift, .command) : (coarse, fine, bypass)
         return bar
     }
+
+    private var modifiers: [Int] { [coarse, fine, bypass, reset].map(\.rawValue) }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(distance)
@@ -80,6 +80,10 @@ public struct AdjustableAxis: ~Sendable {
     package let admitted: NumericScale
     let describe: (Double, Locale) -> Text
 
+    public init(
+        _ title: LocalizedStringResource, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil
+    ) { self.init(Text(title), on: scale, limits: limits, format: format, unit: unit) }
+
     init(_ title: Text, on scale: NumericScale, admitted: NumericScale? = nil, describe: @escaping (Double, Locale) -> Text) {
         (self.title, self.scale, self.admitted, self.describe) = (title, scale, admitted ?? scale, describe)
     }
@@ -94,10 +98,6 @@ public struct AdjustableAxis: ~Sendable {
             return unit.map { Text("\(number) \($0)", bundle: .module) } ?? number
         }
     }
-
-    public init(
-        _ title: LocalizedStringResource, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil
-    ) { self.init(Text(title), on: scale, limits: limits, format: format, unit: unit) }
 
     package func along(_ axis: Axis) -> Self {
         var part = self
@@ -155,10 +155,6 @@ struct AdjustmentTrack: Equatable {
 
     // --- [HOLDING]
 
-    private func separation(from point: CGPoint, toThumb part: Int, values: SIMD2<Double>) -> CGFloat {
-        abs(track(of: part).position(at: parts[part].scale.fraction(of: values[part])) - point[parts[part].axis])
-    }
-
     func thumb(near point: CGPoint, values: SIMD2<Double>) -> Int? {
         let near = parts.indices.map { part in (part: part, distance: separation(from: point, toThumb: part, values: values)) }.filter { $0.distance <= thumbRadius }
         return near.min { left, right in left.distance < right.distance }?.part
@@ -176,6 +172,10 @@ struct AdjustmentTrack: Equatable {
         let cursor = held.reduce(values) { cursor, part in cursor.replacing(part, with: isRelative ? cursor[part] : parts[part].scale.value(at: track(of: part).fraction(at: point[parts[part].axis])))
         }
         return Hold(parts: held, cursor: cursor, isRelative: isRelative)
+    }
+
+    private func separation(from point: CGPoint, toThumb part: Int, values: SIMD2<Double>) -> CGFloat {
+        abs(track(of: part).position(at: parts[part].scale.fraction(of: values[part])) - point[parts[part].axis])
     }
 
     private func rangePart(at point: CGPoint, values: SIMD2<Double>, thumb: Int?) -> Int? {

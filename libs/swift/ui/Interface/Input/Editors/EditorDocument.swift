@@ -6,57 +6,6 @@ internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum CodeEditingCommand: Hashable, Sendable {
-    case moveLinesUp
-    case moveLinesDown
-    case indentLines
-    case outdentLines
-    case toggleFold
-    case unfoldAll
-    case nextProblem
-    case previousProblem
-
-    var editsText: Bool {
-        switch self {
-        case .moveLinesUp, .moveLinesDown, .indentLines, .outdentLines: true
-        case .toggleFold, .unfoldAll, .nextProblem, .previousProblem: false
-        }
-    }
-}
-
-public enum Indentation: Hashable, Sendable {
-    case automatic
-    case tabs
-    case spaces(Int)
-
-    func unit(in text: String) -> String {
-        switch self {
-        case .tabs: "\t"
-        case .spaces(let count): String(repeating: " ", count: max(1, count))
-        case .automatic: text.range(of: #"(?m)^(\t| {2,8})(?=\S)"#, options: .regularExpression).map { range in String(text[range]) } ?? "\t"
-        }
-    }
-
-    func newline(after line: String, in text: String) -> String {
-        let deepens = line.last { character in !character.isWhitespace }.map("{[(".contains) ?? false
-        return "\n" + line.prefix { character in character == " " || character == "\t" } + (deepens ? unit(in: text) : "")
-    }
-}
-
-@MemberwiseInit(.public) public struct EditorDocumentVersion: Hashable, Sendable {
-    public let documentID: UUID
-    public let lineage: UInt64
-    public let revision: Int
-
-    public func isSameLineage(as other: Self) -> Bool { documentID == other.documentID && lineage == other.lineage }
-}
-
-struct EditorChange {
-    let edit: EditorSourceEdit
-    let text: String
-    let lines: CodeLineIndex
-}
-
 @Observable @MainActor public final class EditorDocument: Identifiable {
     @MainActor private final class UndoStep {
         weak var session: EditorSession?
@@ -86,6 +35,7 @@ struct EditorChange {
     public private(set) var revision = 0
 
     private(set) var problems = CodeDiagnosticIndex()
+
     @ObservationIgnored private(set) var lineIndex: CodeLineIndex
     @ObservationIgnored private(set) var lastDelta: (from: EditorDocumentVersion, edit: EditorSourceEdit)?
     @ObservationIgnored private weak var typing: UndoStep?
@@ -98,18 +48,13 @@ struct EditorChange {
     }
 
     public var version: EditorDocumentVersion { EditorDocumentVersion(documentID: id, lineage: lineage, revision: revision) }
-    var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
     public var diagnostics: [CodeDiagnostic] {
         get { problems.ordered }
         set { problems = CodeDiagnosticIndex(newValue, in: lineIndex.utf16Length) }
     }
 
-    func attach(_ session: EditorSession) { sessions.add(session) }
-
-    func endTyping() { typing = nil }
-
-    // --- [EDITS]
+    var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
     public func replace(with next: String) {
         switch next {
@@ -124,6 +69,9 @@ struct EditorChange {
             sessions.allObjects.forEach { session in session.restart() }
         }
     }
+
+    func attach(_ session: EditorSession) { sessions.add(session) }
+    func endTyping() { typing = nil }
 
     func change(_ edit: EditorSourceEdit) -> EditorChange {
         let next = edit.applying(to: text)
@@ -295,6 +243,11 @@ struct EditorChange {
         position = position.selecting(ranges.map { range in held[[range]] ?? Selection(ranges: [range]) }, in: document.text)
     }
 
+    public func scroll(to target: ScrollTarget, motion: Motion.Timing = .instant) {
+        position = target == .selection ? position.revealed : position
+        request = ScrollRequest(target: target, motion: motion)
+    }
+
     func move(to next: Position) {
         switch next {
         case position: ()
@@ -304,13 +257,7 @@ struct EditorChange {
         }
     }
 
-    public func scroll(to target: ScrollTarget, motion: Motion.Timing = .instant) {
-        position = target == .selection ? position.revealed : position
-        request = ScrollRequest(target: target, motion: motion)
-    }
-
     func takeScroll() -> ScrollRequest? { exchange(&answered, with: request?.id) == request?.id ? nil : request }
-
     func unfold(_ range: Range<Int>) { position.folds.remove(range) }
 
     fileprivate func restart() {
@@ -319,18 +266,6 @@ struct EditorChange {
     }
 
     // --- [EDITING]
-
-    @discardableResult func replace(
-        _ edit: EditorSourceEdit, at version: EditorDocumentVersion, selecting ranges: [NSRange]? = nil, selectionStart: EditorSourceEdit.InsertionAffinity = .after, actionName: String
-    ) -> String? {
-        let change = document.version == version && !document.hasActiveInput && !edit.isEmpty ? document.change(edit) : nil
-        return change.map { change in
-            let moved = position.translated(by: change, selectionStart: selectionStart)
-            let stated = ranges.map { ranges in moved.selecting(ranges.map { range in Selection(ranges: [range]) }, in: change.text) }
-            document.commit(change, at: version, selecting: stated ?? moved, in: self, actionName: actionName)
-            return change.text
-        }
-    }
 
     public func perform(_ command: CodeEditingCommand, indentation: Indentation = .automatic, tabWidth: Int = 4) {
         switch command {
@@ -348,6 +283,18 @@ struct EditorChange {
         case .unfoldAll: position.folds = []
         case .nextProblem: selectProblem { ranges, caret in ranges.first { range in range.location > caret } ?? ranges.first }
         case .previousProblem: selectProblem { ranges, caret in ranges.last { range in range.location < caret } ?? ranges.last }
+        }
+    }
+
+    @discardableResult func replace(
+        _ edit: EditorSourceEdit, at version: EditorDocumentVersion, selecting ranges: [NSRange]? = nil, selectionStart: EditorSourceEdit.InsertionAffinity = .after, actionName: String
+    ) -> String? {
+        let change = document.version == version && !document.hasActiveInput && !edit.isEmpty ? document.change(edit) : nil
+        return change.map { change in
+            let moved = position.translated(by: change, selectionStart: selectionStart)
+            let stated = ranges.map { ranges in moved.selecting(ranges.map { range in Selection(ranges: [range]) }, in: change.text) }
+            document.commit(change, at: version, selecting: stated ?? moved, in: self, actionName: actionName)
+            return change.text
         }
     }
 
@@ -387,6 +334,57 @@ struct EditorChange {
             scroll(to: .selection)
         }
     }
+}
+
+@MemberwiseInit(.public) public struct EditorDocumentVersion: Hashable, Sendable {
+    public let documentID: UUID
+    public let lineage: UInt64
+    public let revision: Int
+
+    public func isSameLineage(as other: Self) -> Bool { documentID == other.documentID && lineage == other.lineage }
+}
+
+public enum CodeEditingCommand: Hashable, Sendable {
+    case moveLinesUp
+    case moveLinesDown
+    case indentLines
+    case outdentLines
+    case toggleFold
+    case unfoldAll
+    case nextProblem
+    case previousProblem
+
+    var editsText: Bool {
+        switch self {
+        case .moveLinesUp, .moveLinesDown, .indentLines, .outdentLines: true
+        case .toggleFold, .unfoldAll, .nextProblem, .previousProblem: false
+        }
+    }
+}
+
+public enum Indentation: Hashable, Sendable {
+    case automatic
+    case tabs
+    case spaces(Int)
+
+    func unit(in text: String) -> String {
+        switch self {
+        case .tabs: "\t"
+        case .spaces(let count): String(repeating: " ", count: max(1, count))
+        case .automatic: text.range(of: #"(?m)^(\t| {2,8})(?=\S)"#, options: .regularExpression).map { range in String(text[range]) } ?? "\t"
+        }
+    }
+
+    func newline(after line: String, in text: String) -> String {
+        let deepens = line.last { character in !character.isWhitespace }.map("{[(".contains) ?? false
+        return "\n" + line.prefix { character in character == " " || character == "\t" } + (deepens ? unit(in: text) : "")
+    }
+}
+
+struct EditorChange {
+    let edit: EditorSourceEdit
+    let text: String
+    let lines: CodeLineIndex
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

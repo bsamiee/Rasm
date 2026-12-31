@@ -118,33 +118,7 @@ internal import simd
     public var samples: UInt32 = 0
     public var part: imaging_part = .init()
 
-    // --- [LIMITS]
-
     private var tallyBytes: Int { scopes.lazy.map(\.bins).reduce(0, +) * MemoryLayout<UInt32>.stride }
-
-    private func requireStated(on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require((1...Self.mostRows).contains(rows.count), .capacity(rows.count, limit: Self.mostRows))
-        try RenderingError.require(ranks.map { ranks in (1...Int(imaging_ranks_limit)).contains(ranks.shares.count) } ?? true, .capacity(ranks?.shares.count ?? 0, limit: Int(imaging_ranks_limit)))
-        try RenderingError.require(scopes.count <= Int(imaging_scope_limit), .capacity(scopes.count, limit: Int(imaging_scope_limit)))
-        let (sides, marks) = (1...imaging_scope_most_bins, scopes.lazy.map(\.marks.count).max() ?? 0)
-        let isStated = scopes.allSatisfy { scope in
-            let held = scope.drawing.scope
-            return sides.contains(held.columns) && sides.contains(held.rows) && (1...imaging_scope_planes).contains(held.planes) && scope.size.min() >= 0 && scope.size.max() <= Int(UInt32.max)
-        }
-        try RenderingError.require(isStated, .parameters)
-        try RenderingError.require(marks <= Int(imaging_scope_most_marks), .capacity(marks, limit: Int(imaging_scope_most_marks)))
-        try RenderingError.require(tallyBytes <= device.maxBufferLength, .capacity(tallyBytes, limit: device.maxBufferLength))
-    }
-
-    private func tallies(in resource: Pass.Plan.Resource) throws(RenderingError) -> (buffer: (any MTLBuffer)?, offset: Int, length: Int, bytes: [UInt8]) {
-        switch resource {
-        case .buffer(let buffer, let offset, let length, _, _): (buffer, offset, offset < 0 ? 0 : min(length ?? .max, buffer.length - offset), [])
-        case .bytes(let bytes, _, _): (nil, 0, bytes.count, bytes)
-        case .texture, .destination, .expected: throw .unmet(.requiredInput)
-        }
-    }
-
-    // --- [PLANS]
 
     public func plan(
         of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], writing: [imaging_measurement_role: Pass.Plan.Resource] = [:],
@@ -166,8 +140,6 @@ internal import simd
                 part: part)
         }
     }
-
-    // --- [ANSWERS]
 
     public func answers(
         of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], following stream: Pass.Plan.Stream? = nil, using renderer: Renderer
@@ -201,6 +173,28 @@ internal import simd
         let plan = try Self(rows: [.init()]).plan(of: picture, writing: [.digest: .buffer(words)])
         _ = try await renderer.run([.plan(plan)])
         return withExtendedLifetime(words) { words in unsafe words.contents().load(as: SIMD4<UInt32>.self) }
+    }
+
+    private func requireStated(on device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require((1...Self.mostRows).contains(rows.count), .capacity(rows.count, limit: Self.mostRows))
+        try RenderingError.require(ranks.map { ranks in (1...Int(imaging_ranks_limit)).contains(ranks.shares.count) } ?? true, .capacity(ranks?.shares.count ?? 0, limit: Int(imaging_ranks_limit)))
+        try RenderingError.require(scopes.count <= Int(imaging_scope_limit), .capacity(scopes.count, limit: Int(imaging_scope_limit)))
+        let (sides, marks) = (1...imaging_scope_most_bins, scopes.lazy.map(\.marks.count).max() ?? 0)
+        let isStated = scopes.allSatisfy { scope in
+            let held = scope.drawing.scope
+            return sides.contains(held.columns) && sides.contains(held.rows) && (1...imaging_scope_planes).contains(held.planes) && scope.size.min() >= 0 && scope.size.max() <= Int(UInt32.max)
+        }
+        try RenderingError.require(isStated, .parameters)
+        try RenderingError.require(marks <= Int(imaging_scope_most_marks), .capacity(marks, limit: Int(imaging_scope_most_marks)))
+        try RenderingError.require(tallyBytes <= device.maxBufferLength, .capacity(tallyBytes, limit: device.maxBufferLength))
+    }
+
+    private func tallies(in resource: Pass.Plan.Resource) throws(RenderingError) -> (buffer: (any MTLBuffer)?, offset: Int, length: Int, bytes: [UInt8]) {
+        switch resource {
+        case .buffer(let buffer, let offset, let length, _, _): (buffer, offset, offset < 0 ? 0 : min(length ?? .max, buffer.length - offset), [])
+        case .bytes(let bytes, _, _): (nil, 0, bytes.count, bytes)
+        case .texture, .destination, .expected: throw .unmet(.requiredInput)
+        }
     }
 }
 

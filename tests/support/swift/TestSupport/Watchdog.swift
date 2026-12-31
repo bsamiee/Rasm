@@ -21,6 +21,7 @@ public final class Watchdog: Sendable {
 
     private static let start = SuspendingClock.now
     private static let unfinished = Atomic(0)
+
     private static let refusesEarlyExit: Void = {
         atexit {
             alarm(3)

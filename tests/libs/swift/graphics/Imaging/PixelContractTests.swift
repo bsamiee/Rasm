@@ -22,11 +22,6 @@ struct PixelContractTests {
         return image.settingContentHeadroom(headroom)
     }
 
-    private func drawn(_ image: CIImage, for role: ColorRole, under contract: PixelContract) async throws -> [Float] {
-        try await context.samples(SIMD4<Float>.self, of: image, in: image.extent, format: .RGBAf) { destination throws(RenderingError) in try contract.configureDestination(destination, for: role) }
-            .map(\.x)
-    }
-
     // --- [DESTINATIONS]
 
     @Test(arguments: ColorRole.allCases) func everyRoleIsDrawnFromItsTopRow(role: ColorRole) async throws {
@@ -37,6 +32,11 @@ struct PixelContractTests {
     @Test(arguments: [(.sdr, 1), (edr, 8)] as [(PixelContract, Float)]) func onlyADisplayOfExtendedRangeIsGivenMoreThanWhite(contract: PixelContract, brightest: Float) async throws {
         let levels = try await drawn(column([8]), for: .drawable, under: contract)
         #expect(abs(levels[0] - brightest) < 0.05)
+    }
+
+    private func drawn(_ image: CIImage, for role: ColorRole, under contract: PixelContract) async throws -> [Float] {
+        try await context.samples(SIMD4<Float>.self, of: image, in: image.extent, format: .RGBAf) { destination throws(RenderingError) in try contract.configureDestination(destination, for: role) }
+            .map(\.x)
     }
 
     // --- [HIGHLIGHTS]

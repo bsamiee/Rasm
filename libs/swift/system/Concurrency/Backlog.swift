@@ -3,6 +3,47 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
+    private struct State: Sendable {
+        var pending: Pending<Key, Element>
+        var space: Deferred<Void, Never>?
+    }
+
+    private let limit: Int
+    private let state: Mutex<State>
+
+    init(capacity: Int = .max, limit: Int = .max) {
+        self.limit = limit
+        state = Mutex(State(pending: Pending(capacity: capacity)))
+    }
+
+    @discardableResult func append(_ element: Element, for key: Key?) -> Deferred<Void, Never>? {
+        let (displaced, space) = state.withLock { held in
+            let displaced = held.pending.append(element, for: key)
+            held.space = key == nil && held.pending.unkeyed >= limit ? Deferred() : nil
+            return (displaced, held.space)
+        }
+        extendLifetime(displaced)
+        return space
+    }
+
+    func next<Arrivals: AsyncIteratorProtocol>(after arrivals: inout Arrivals, isolation actor: isolated (any Actor)? = #isolation) async throws(Arrivals.Failure) -> (missed: Int, element: Element)? {
+        switch take() {
+        case let ready?: ready
+        case nil: try await arrivals.next(isolation: actor) == nil ? nil : next(after: &arrivals, isolation: actor)
+        }
+    }
+
+    private func take() -> (missed: Int, element: Element)? {
+        let (next, space) = state.withLock { held -> ((missed: Int, key: Key?, element: Element)?, Deferred<Void, Never>?) in
+            let next = Task.isCancelled ? nil : held.pending.popFirst()
+            return (next, next.flatMap { next in next.key == nil ? held.space.take() : nil })
+        }
+        space?.resolve()
+        return next.map { missed, _, element in (missed, element) }
+    }
+}
+
 private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     private let capacity: Int
     private var head = 0
@@ -59,46 +100,5 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
                 case nil: folded.missed += slot.missed
                 }
             }.dense
-    }
-}
-
-final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
-    private struct State: Sendable {
-        var pending: Pending<Key, Element>
-        var space: Deferred<Void, Never>?
-    }
-
-    private let limit: Int
-    private let state: Mutex<State>
-
-    init(capacity: Int = .max, limit: Int = .max) {
-        self.limit = limit
-        state = Mutex(State(pending: Pending(capacity: capacity)))
-    }
-
-    @discardableResult func append(_ element: Element, for key: Key?) -> Deferred<Void, Never>? {
-        let (displaced, space) = state.withLock { held in
-            let displaced = held.pending.append(element, for: key)
-            held.space = key == nil && held.pending.unkeyed >= limit ? Deferred() : nil
-            return (displaced, held.space)
-        }
-        extendLifetime(displaced)
-        return space
-    }
-
-    func next<Arrivals: AsyncIteratorProtocol>(after arrivals: inout Arrivals, isolation actor: isolated (any Actor)? = #isolation) async throws(Arrivals.Failure) -> (missed: Int, element: Element)? {
-        switch take() {
-        case let ready?: ready
-        case nil: try await arrivals.next(isolation: actor) == nil ? nil : next(after: &arrivals, isolation: actor)
-        }
-    }
-
-    private func take() -> (missed: Int, element: Element)? {
-        let (next, space) = state.withLock { held -> ((missed: Int, key: Key?, element: Element)?, Deferred<Void, Never>?) in
-            let next = Task.isCancelled ? nil : held.pending.popFirst()
-            return (next, next.flatMap { next in next.key == nil ? held.space.take() : nil })
-        }
-        space?.resolve()
-        return next.map { missed, _, element in (missed, element) }
     }
 }

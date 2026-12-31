@@ -68,6 +68,7 @@ private struct RecordDeclaration: Decodable {
 
     struct Member: Decodable {
         enum Role: String, Decodable { case gpu, rows, picture }
+
         struct Alternative: Decodable {
             let path: String
             let value: String
@@ -190,11 +191,12 @@ extension RecordLayout {
     fileprivate static func matrix<Column: SIMD & BitwiseCopyable>(_ count: Int, of column: Column.Type) -> Self { Self(repeating: Self(of: column), count: count) }
 }
 
-// --- [VALUES]
+// --- [CONFORMANCES]
 
 extension InlineArray: MeasuredRecord where Element: Copyable {
     package static var measuredLayout: RecordLayout { RecordLayout(repeating: RecordLayout(measuring: Element.self), count: count, stride: MemoryLayout<Element>.stride) }
 }
+
 extension MTLResourceID: MeasuredRecord { package static var measuredLayout: RecordLayout { RecordLayout(.allocation, width: MemoryLayout<Self>.size) } }
 extension packed_float3: MeasuredRecord { package static var measuredLayout: RecordLayout { RecordLayout(.real, width: MemoryLayout<Float>.size, count: 3) } }
 extension simd_float2x2: MeasuredRecord { package static var measuredLayout: RecordLayout { .matrix(2, of: SIMD2<Float>.self) } }

@@ -21,8 +21,6 @@ public struct ElementNotification<Reference: Hashable & Sendable>: Sendable {
 extension ElementNotification where Reference == Element { public var element: Element { get throws(AccessibilityError) { try binding.get() } } }
 
 extension ElementNotification where Reference == AXElementHandle {
-    package var element: AXElementHandle { AXElementHandle(rawValue) }
-
     init(_ element: AXUIElement, name: CFString, info: CFDictionary, target: AXUIElement) {
         let fields = (info as NSDictionary).compactMap { key, value in
             (key as? String).map { (NSAccessibility.NotificationUserInfoKey(rawValue: $0), AttributeValue<AXElementHandle>.decode(value as CFTypeRef) ?? .malformed) }
@@ -31,6 +29,8 @@ extension ElementNotification where Reference == AXElementHandle {
             name: .init(rawValue: name as String), rawValue: element, binding: .success(AXElementHandle(element)), target: AXElementHandle(target),
             fields: Dictionary(fields, uniquingKeysWith: { _, latest in latest }))
     }
+
+    package var element: AXElementHandle { AXElementHandle(rawValue) }
 
     func delivered(to source: Element) throws(AccessibilityError) -> ElementNotification<Element> {
         func bind(_ handle: AXElementHandle) -> Result<Element, AccessibilityError> {

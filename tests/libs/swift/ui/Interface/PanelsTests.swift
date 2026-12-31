@@ -8,7 +8,9 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let place = CGRect(x: 100, y: 100, width: 200, height: 120)
 
 @MainActor private final class Desk {
     let screen: WindowState
@@ -48,13 +50,12 @@ internal import Testing
 
     func slideDraggedImage(to _: NSPoint) {}
     func resetSpringLoading() {}
+
     func enumerateDraggingItems(
         options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
         using _: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
     ) {}
 }
-
-private let place = CGRect(x: 100, y: 100, width: 200, height: 120)
 
 private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool = false) -> LoginSession { LoginSession(onConsole: onConsole, locked: locked, asleep: asleep) }
 

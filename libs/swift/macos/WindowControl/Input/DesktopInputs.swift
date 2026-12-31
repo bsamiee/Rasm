@@ -48,7 +48,6 @@ struct DesktopInputs {
     private var revision: UInt64 = 0
 
     var awaitsTap: Bool { tap?.isRunning != true || requested != nil }
-
     var opening: Opening? { tap.flatMap { tap in isInstalled && tap.isAdmitted ? Opening(tap: tap.id, revision: revision) : nil } }
 
     func availability(of shortcuts: BindingStore<SystemShortcut>) -> DesktopInputAvailability {
@@ -66,8 +65,6 @@ struct DesktopInputs {
         }
         tap?.followPointer(state.readsPointer)
     }
-
-    // --- [CHANGES]
 
     mutating func request(_ policy: EventTapPolicy) {
         requested = policy
@@ -248,21 +245,11 @@ extension WindowController {
 
     // --- [INSTALLATION]
 
-    @discardableResult private func access(to permission: Permission) async -> PrivacyError? {
-        let missing = requesting.contains(permission) ? await Permission.request([permission]).first : permission.missing
-        do throws(PrivacyError) { try missing?.raise() } catch { logger.warning("\(error)") }
-        return missing
-    }
-
-    private func installInputs() async throws(WindowControlError) {
-        await inputs.keyboards?.caughtUp()
-        try await withDesktop { () async throws(WindowControlError) in
-            do throws(WindowControlError) { state.bindings = try await configureHotKeys(state.settings) ?? state.bindings } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
-            await access(to: .listenEvent)
-            try WindowControlError.checkCancellation()
-            inputs.isInstalled = true
-            await configureEventTap(state.settings.input.eventTap)
-            refreshTrackpads(policy: state.settings.input.multitouch)
+    public func setShortcutsSuspended(_ suspended: Bool) async {
+        await observe {
+            await inputs.registrar?.setSuspended(suspended)
+            inputs.registrations = await inputs.registrar?.registrationAvailability ?? [:]
+            inputs.tap?.cancelSwitcher()
         }
     }
 
@@ -280,12 +267,22 @@ extension WindowController {
         }
     }
 
-    public func setShortcutsSuspended(_ suspended: Bool) async {
-        await observe {
-            await inputs.registrar?.setSuspended(suspended)
-            inputs.registrations = await inputs.registrar?.registrationAvailability ?? [:]
-            inputs.tap?.cancelSwitcher()
+    private func installInputs() async throws(WindowControlError) {
+        await inputs.keyboards?.caughtUp()
+        try await withDesktop { () async throws(WindowControlError) in
+            do throws(WindowControlError) { state.bindings = try await configureHotKeys(state.settings) ?? state.bindings } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
+            await access(to: .listenEvent)
+            try WindowControlError.checkCancellation()
+            inputs.isInstalled = true
+            await configureEventTap(state.settings.input.eventTap)
+            refreshTrackpads(policy: state.settings.input.multitouch)
         }
+    }
+
+    @discardableResult private func access(to permission: Permission) async -> PrivacyError? {
+        let missing = requesting.contains(permission) ? await Permission.request([permission]).first : permission.missing
+        do throws(PrivacyError) { try missing?.raise() } catch { logger.warning("\(error)") }
+        return missing
     }
 
     // --- [EVENT_TAP]

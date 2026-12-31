@@ -23,8 +23,6 @@ struct SurfaceRetentionTests {
         permitted: Bool, rest: Duration?, next: SurfaceRetention
     ) { expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next) }
 
-    // --- [WAIT]
-
     @MainActor @Test(.timeLimit(.minutes(1))) func pressureDuringARestEmptiesTheSurfaceAtOnce() async {
         let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
         [MemoryPressure.normal, .critical, .normal].forEach { level in report.yield(level) }

@@ -13,6 +13,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct WindowSettingsFileTests {
+    private static let partlyRead = Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8)
+
     private func file() throws -> WindowSettingsFile { try WindowSettingsFile(path: TemporaryFolder.current.path.appending("window-settings.json"), defaults: WindowSettings()) }
 
     private func stored(in file: WindowSettingsFile) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file.path.url)) }
@@ -74,8 +76,6 @@ internal import Testing
         expectNoDifference(settings.input.eventTap.holdLimit, .milliseconds(10))
         expectNoDifference(settings.overlays.proxy.pixelBlockSize, 1)
     }
-
-    private static let partlyRead = Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8)
 
     @Test func aSettingThisVersionCannotReadIsReportedAndLeavesTheOthersInForce() throws {
         let file = try file()

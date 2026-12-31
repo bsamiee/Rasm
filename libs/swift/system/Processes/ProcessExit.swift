@@ -43,49 +43,6 @@ public enum ProcessExit: Equatable, Sendable {
     }
 }
 
-extension ProcessInstance {
-    public func waitForExit() async throws(Errno) -> ProcessExit {
-        try Errno.require(!Task.isCancelled, .canceled)
-        try Errno.require(pid > 0, .noSuchProcess)
-        do throws(Errno) {
-            let watch = try ProcessExit.openWatch(of: pid)
-            switch try presence() {
-            case .replaced, .gone: return .unobserved(nil)
-            case .zombie:
-                return switch try ProcessExit.readEvent(from: watch.descriptor) {
-                case let exit?: exit
-                case nil: try await unobservedExit()
-                }
-            case .living:
-                let queue = watch.relinquish()
-                let exit = Deferred<ProcessExit, Errno>()
-                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
-                source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
-                let end = monitor(source) { _ = Darwin.close(queue.rawValue) }
-                defer { await end() }
-                return try await (exit.outcome() ?? .failure(.canceled)).get()
-            }
-        } catch where error == .noSuchProcess { return try await unobservedExit() }
-    }
-
-    private func unobservedExit() async throws(Errno) -> ProcessExit {
-        let exit = Deferred<ProcessExit, Errno>()
-        DispatchQueue.global(qos: .utility).async { exit.resolve(with: Result(catching: self.terminationStatus).map(ProcessExit.unobserved)) }
-        return try await (exit.outcome() ?? .failure(.canceled)).get()
-    }
-
-    private func terminationStatus() throws(Errno) -> TerminationStatus? {
-        do throws(Errno) {
-            switch try presence() {
-            case .gone, .replaced, .living: return nil
-            case .zombie:
-                let status = try TerminationStatus.unreaped(pid)
-                return try presence() == .zombie ? status : nil
-            }
-        } catch where error == .noChildProcess { return nil }
-    }
-}
-
 extension ProcessExit {
     init(reaping pid: pid_t, seenBy watch: FileDescriptor?) {
         var status: Int32 = 0
@@ -127,6 +84,51 @@ extension ProcessExit {
         case (_, _, 1..., let data): .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data))
         case (_, _, _, let data): .statusWithheld(detail: Detail.all(in: data))
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ProcessInstance {
+    public func waitForExit() async throws(Errno) -> ProcessExit {
+        try Errno.require(!Task.isCancelled, .canceled)
+        try Errno.require(pid > 0, .noSuchProcess)
+        do throws(Errno) {
+            let watch = try ProcessExit.openWatch(of: pid)
+            switch try presence() {
+            case .replaced, .gone: return .unobserved(nil)
+            case .zombie:
+                return switch try ProcessExit.readEvent(from: watch.descriptor) {
+                case let exit?: exit
+                case nil: try await unobservedExit()
+                }
+            case .living:
+                let queue = watch.relinquish()
+                let exit = Deferred<ProcessExit, Errno>()
+                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
+                source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
+                let end = monitor(source) { _ = Darwin.close(queue.rawValue) }
+                defer { await end() }
+                return try await (exit.outcome() ?? .failure(.canceled)).get()
+            }
+        } catch where error == .noSuchProcess { return try await unobservedExit() }
+    }
+
+    private func unobservedExit() async throws(Errno) -> ProcessExit {
+        let exit = Deferred<ProcessExit, Errno>()
+        DispatchQueue.global(qos: .utility).async { exit.resolve(with: Result(catching: self.terminationStatus).map(ProcessExit.unobserved)) }
+        return try await (exit.outcome() ?? .failure(.canceled)).get()
+    }
+
+    private func terminationStatus() throws(Errno) -> TerminationStatus? {
+        do throws(Errno) {
+            switch try presence() {
+            case .gone, .replaced, .living: return nil
+            case .zombie:
+                let status = try TerminationStatus.unreaped(pid)
+                return try presence() == .zombie ? status : nil
+            }
+        } catch where error == .noChildProcess { return nil }
     }
 }
 

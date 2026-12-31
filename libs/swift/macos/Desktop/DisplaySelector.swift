@@ -7,15 +7,15 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @TaggedCodable(tag: "action") public enum DisplaySelector: Hashable, Sendable {
-    case next
-    case previous
-    case direction(direction: Direction)
-    case index(slot: Int)
-
     public enum Order: String, Codable, Sendable {
         case rows
         case clockwise
     }
+
+    case next
+    case previous
+    case direction(direction: Direction)
+    case index(slot: Int)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,7 +24,6 @@ extension Collection<Display> {
     private var usable: [Display] { filter(\.isUsable) }
 
     public subscript(id id: Display.ID) -> Display? { first { display in display.id == id } }
-
     public subscript(uuid uuid: UUID) -> Display? { first { display in display.uuid == uuid } }
 
     // --- [HOLDING]

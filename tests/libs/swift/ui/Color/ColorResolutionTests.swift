@@ -34,6 +34,7 @@ private func expect(_ color: PerceptualColor, is want: SIMD4<Float>, at location
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ColorResolutionTests {
+
     // --- [ENVIRONMENT]
 
     @Test(arguments: [ColorScheme.light, .dark], [ColorSchemeContrast.standard, .increased]) func aSemanticColorIsTheOneSwiftUIDraws(scheme: ColorScheme, contrast: ColorSchemeContrast) {

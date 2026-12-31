@@ -22,8 +22,6 @@ private struct UsdScene {
         (stage.upAxis, stage.metersPerUnit) = ("Y", 1)
     }
 
-    // --- [LAYOUT]
-
     func lay(_ preview: SurfaceGraph, beside network: SurfaceGraph, on vertices: ShapeVertices?) throws(any Error) {
         let root = USDLayer.Path("/\(name)")
         switch vertices {
@@ -53,8 +51,6 @@ private struct UsdScene {
         mesh.makeRelationship(named: "material:binding", custom: false).targets = [material.path]
     }
 
-    // --- [MATERIAL]
-
     private func material(_ preview: SurfaceGraph, beside network: SurfaceGraph, at path: USDLayer.Path) throws(any Error) -> USDPrim {
         let material = stage.definePrim(at: path, type: "Material")
         network.statement.map { text in material.setCustomDataByKey("material", value: USDValue(text)) }
@@ -74,8 +70,6 @@ private struct UsdScene {
         try shaders.forEach { shader, node in try node.inputs.forEach { name, value in try state(value, as: name, of: node, on: shader, in: scope) } }
         [("surface", graph.surface), ("displacement", graph.displacement)].forEach { name, value in value?.link.map { link in _ = connect(material, "\(outputs)\(name)", to: link, in: scope) } }
     }
-
-    // --- [VALUES]
 
     @discardableResult private func connect(_ prim: USDPrim, _ name: String, to link: SurfaceGraph.Link, in scope: USDLayer.Path) -> USDPrim.Attribute {
         let (output, kind) = (USDToken("outputs:\(link.outlet ?? "out")"), Self.kinds[link.type] ?? .token)
@@ -113,17 +107,32 @@ private struct UsdScene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension USDPrim {
-    @discardableResult fileprivate func state(
-        _ name: String, _ value: some USDPrim.Attribute.Value, as type: USDPrim.Attribute.ValueType, _ variability: USDPrim.Property.Variability = .varying
-    ) -> USDPrim.Attribute {
-        let attribute = makeAttribute(named: USDToken(name), as: type, custom: false, variability: variability)
-        attribute.setValue(value)
-        return attribute
+extension MaterialBake {
+    func writeUsd(to url: URL, on shape: MaterialShape?, from found: MaterialFindings, reporting report: (@Sendable (Double) -> Void)?) async throws(RenderingError) -> [URL] {
+        let isTinted = found.mattering.contains { channel in channel.property == .specular }
+        let isSplit = isTinted || found.range(.coat, lane: 3).upperBound > 0 || found.meets(.mixed, .base) || found.varies(.specular_ior)
+        let shown = try await measured(ExchangePicture.usd(index: found.range(.specular_ior).upperBound, isSplit: isSplit), within: found)
+        let stem = url.stem
+        let (network, pictures, lower) = try await openPbr(named: stem, from: found, isEmbedded: true)
+        let maps = shown.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix }
+        let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) }
+        try RenderingError.require(vertices.map { vertices in vertices.positions.count <= Int(Int32.max) } ?? true, .parameters)
+        let isPacked = url.pathExtension.lowercased() == "usdz"
+        func half(from start: Double) -> (@Sendable (Double) -> Void)? { report.map { report -> @Sendable (Double) -> Void in { (share: Double) -> Void in report(start + share / 2) } } }
+        return try await delivered(to: url) { staging async throws(RenderingError) in
+            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0), library.exchanged)
+            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0.5), lower)
+            try RenderingError.bridging(as: RenderingError.unwritten) {
+                let scene = UsdScene(stem)
+                try scene.lay(SurfaceGraph(preview: shown, named: stem, found: found, over: domain), beside: network.inCentimeters, on: vertices)
+                let file = staging.appending(component: isPacked ? "\(stem).usdc" : url.lastPathComponent)
+                try scene.stage.rootLayer.export(to: file)
+                try (isPacked ? [file] : []).forEach { file in try USDStage.open(file).exportPackage(to: staging.appending(component: url.lastPathComponent)) }
+            }
+            return isPacked ? [] : maps.map { map in map.file(of: stem).name } + pictures.map(\.file.name)
+        }
     }
 }
-
-// --- [GRAPHS]
 
 extension SurfaceGraph {
     fileprivate init(preview pictures: [String: MeasuredPicture], named stem: String, found: MaterialFindings, over domain: MaterialProgram.Domain) {
@@ -178,8 +187,6 @@ extension SurfaceGraph {
     }
 }
 
-// --- [PICTURES]
-
 extension ExchangePicture {
     fileprivate static func usd(index: Float, isSplit: Bool) -> [Self] {
         let parted: [Self] = [
@@ -199,29 +206,12 @@ extension ExchangePicture {
     }
 }
 
-extension MaterialBake {
-    func writeUsd(to url: URL, on shape: MaterialShape?, from found: MaterialFindings, reporting report: (@Sendable (Double) -> Void)?) async throws(RenderingError) -> [URL] {
-        let isTinted = found.mattering.contains { channel in channel.property == .specular }
-        let isSplit = isTinted || found.range(.coat, lane: 3).upperBound > 0 || found.meets(.mixed, .base) || found.varies(.specular_ior)
-        let shown = try await measured(ExchangePicture.usd(index: found.range(.specular_ior).upperBound, isSplit: isSplit), within: found)
-        let stem = url.stem
-        let (network, pictures, lower) = try await openPbr(named: stem, from: found, isEmbedded: true)
-        let maps = shown.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix }
-        let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) }
-        try RenderingError.require(vertices.map { vertices in vertices.positions.count <= Int(Int32.max) } ?? true, .parameters)
-        let isPacked = url.pathExtension.lowercased() == "usdz"
-        func half(from start: Double) -> (@Sendable (Double) -> Void)? { report.map { report -> @Sendable (Double) -> Void in { (share: Double) -> Void in report(start + share / 2) } } }
-        return try await delivered(to: url) { staging async throws(RenderingError) in
-            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0), library.exchanged)
-            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0.5), lower)
-            try RenderingError.bridging(as: RenderingError.unwritten) {
-                let scene = UsdScene(stem)
-                try scene.lay(SurfaceGraph(preview: shown, named: stem, found: found, over: domain), beside: network.inCentimeters, on: vertices)
-                let file = staging.appending(component: isPacked ? "\(stem).usdc" : url.lastPathComponent)
-                try scene.stage.rootLayer.export(to: file)
-                try (isPacked ? [file] : []).forEach { file in try USDStage.open(file).exportPackage(to: staging.appending(component: url.lastPathComponent)) }
-            }
-            return isPacked ? [] : maps.map { map in map.file(of: stem).name } + pictures.map(\.file.name)
-        }
+extension USDPrim {
+    @discardableResult fileprivate func state(
+        _ name: String, _ value: some USDPrim.Attribute.Value, as type: USDPrim.Attribute.ValueType, _ variability: USDPrim.Property.Variability = .varying
+    ) -> USDPrim.Attribute {
+        let attribute = makeAttribute(named: USDToken(name), as: type, custom: false, variability: variability)
+        attribute.setValue(value)
+        return attribute
     }
 }

@@ -22,7 +22,6 @@ private final class HeldWork: Sendable {
     }
 
     func start() async { _ = await started.stream.first { _ in true } }
-
     func end() { ended.signal() }
 }
 
@@ -37,6 +36,11 @@ private final class Capture: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FrameScheduleTests {
+    enum Ending: CaseIterable {
+        case afterTheAttempt
+        case duringTheAttempt
+        case whileItsMemoryReturns
+    }
 
     // --- [SLOTS]
 
@@ -276,12 +280,6 @@ struct FrameScheduleTests {
     }
 
     // --- [MEMORY]
-
-    enum Ending: CaseIterable {
-        case afterTheAttempt
-        case duringTheAttempt
-        case whileItsMemoryReturns
-    }
 
     @Test(arguments: Ending.allCases) func triesAgainWheneverTheFrameHoldingItsMemoryEnds(_ ending: Ending) async throws {
         let schedule = FrameSchedule(depth: 2, limit: .seconds(3), access: GPUAccess(scheduler: Time().scheduler))

@@ -3,6 +3,9 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGDirectDisplay.h>
 #include <CoreGraphics/CGError.h>
+
+#include "weak_symbol.h"
+
 #ifdef __OBJC__
 #import <Foundation/NSArray.h>
 #import <Foundation/NSObjCRuntime.h>
@@ -10,8 +13,6 @@
 #import <Foundation/NSValue.h>
 #include <stdint.h>
 #endif
-
-#include "weak_symbol.h"
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
@@ -28,7 +29,11 @@ __attribute__((objc_runtime_visible))
 - (BOOL)setBrightness:(float)brightness forKeyboard:(uint64_t)keyboard NS_SWIFT_NAME(setBrightness(_:of:));
 @end
 
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __OBJC__
 
 [[gnu::nothrow]] CF_SWIFT_NAME(isKeyboardBrightnessAvailable()) static inline bool keyboard_brightness_client_is_available(void) {
     const Class client = KeyboardBrightnessClient.class;

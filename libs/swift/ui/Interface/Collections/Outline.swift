@@ -36,16 +36,14 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
         isFlat = !entries.values.contains(where: \.isBranch)
     }
 
-    // --- [ROWS]
+    // --- [QUERIES]
 
     public var rows: [Row] { entries.values.elements }
-
     var ids: OrderedSet<Item.ID> { entries.keys }
 
     public subscript(id: Item.ID) -> Row? { entries[id] }
 
     public func children(of parent: Item.ID?) -> [Item.ID] { branches[parent]?.elements ?? [] }
-
     public func ancestors(of id: Item.ID) -> some Sequence<Item.ID> { sequence(first: id) { entries[$0]?.parent }.dropFirst() }
 
     public func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> {

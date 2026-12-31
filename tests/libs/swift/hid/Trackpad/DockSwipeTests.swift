@@ -35,6 +35,8 @@ struct DockSwipeTests {
         expectNoDifference(DockSwipe(try Packet(motion: motion, phase: phase).event(), senderID: 7), DockSwipe(senderID: 7, motion: expected, phase: edge))
     }
 
+    @Test(arguments: [nil, 0] as [UInt64?]) func refusesASwipeWithoutItsSender(sender: UInt64?) throws { expectNoDifference(DockSwipe(try Packet().event(), senderID: sender), nil) }
+
     @Test(arguments: refused) private func refusesWhatIsNoHardwareSwipeWithoutLookingUpItsSender(packet: Packet) throws {
         func sender() -> UInt64? {
             Issue.record("The sender of a refused event was looked up")
@@ -42,6 +44,4 @@ struct DockSwipeTests {
         }
         expectNoDifference(DockSwipe(try packet.event(), senderID: sender()), nil)
     }
-
-    @Test(arguments: [nil, 0] as [UInt64?]) func refusesASwipeWithoutItsSender(sender: UInt64?) throws { expectNoDifference(DockSwipe(try Packet().event(), senderID: sender), nil) }
 }

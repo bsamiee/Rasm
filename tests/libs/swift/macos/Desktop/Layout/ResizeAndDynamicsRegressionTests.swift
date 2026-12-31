@@ -8,6 +8,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ResizeAndDynamicsRegressionTests {
+
+    // --- [RESIZING]
+
     @Test func windowsMeetingAtACornerFollowItAndKeepTheirGaps() {
         let frames = [
             1: CGRect(x: 0, y: 0, width: 300, height: 250), 2: CGRect(x: 304, y: 0, width: 300, height: 250), 3: CGRect(x: 0, y: 253, width: 300, height: 300),
@@ -52,6 +55,8 @@ struct ResizeAndDynamicsRegressionTests {
         expectNoDifference(resized[4], CGRect(x: 545, y: 180, width: 120, height: 320))
         expectNoDifference(resized[5], CGRect(x: 545, y: 180, width: 255, height: 320))
     }
+
+    // --- [DYNAMICS]
 
     @Test(arguments: [0.35, 1.0, 2.5, 25.0]) func springReportsTheDerivativeOfItsDisplacement(dampingRatio: Double) {
         let spring = StripDynamicsPolicy(response: 0.8, dampingRatio: dampingRatio).spring

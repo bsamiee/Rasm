@@ -11,129 +11,6 @@ internal import Trackpad
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum TapRouting: Sendable {
-    case passThrough
-    case swallow
-}
-
-private struct HoldMeter: Sendable {
-    private static let negligible = Duration.milliseconds(5)
-
-    private var holds = Deque<(at: Duration, length: Duration)>()
-    private var total = Duration.zero
-    private var trips = 0
-    private var calmSince = Duration.zero
-    private(set) var recovery: Duration?
-
-    mutating func record(_ length: Duration, at now: Duration, policy: EventTapPolicy, penalty: Bool = false) -> Duration? {
-        let isSignificant = recovery == nil && (penalty || length >= Self.negligible)
-        let expired = holds.prefix { held in now - held.at >= policy.holdWindow }
-        total += (isSignificant ? length : .zero) - expired.reduce(.zero) { total, held in total + held.length }
-        holds.removeFirst(expired.count)
-        holds.append(contentsOf: isSignificant ? [(now, length)] : [])
-        trips = isSignificant && now - calmSince >= policy.holdWindow ? 0 : trips
-        calmSince = isSignificant ? now : calmSince
-        let isSpent = isSignificant && total >= policy.holdLimit
-        let pause = (0..<trips).reduce(policy.recoveryDelay) { pause, _ in min(policy.maximumRecoveryDelay, min(pause, policy.maximumRecoveryDelay / 2) * 2) }
-        (recovery, trips) = isSpent ? (now + pause, trips + 1) : (recovery, trips)
-        (holds, total) = isSpent ? ([], .zero) : (holds, total)
-        return isSpent ? recovery : nil
-    }
-
-    mutating func recover(at now: Duration) -> Bool {
-        let isDue = recovery.map { $0 <= now } == true
-        (recovery, calmSince) = isDue ? (nil, now) : (recovery, calmSince)
-        return isDue
-    }
-}
-
-private struct SystemGestureHandoff: Sendable {
-    private enum Stream: Sendable {
-        case held(UUID, DockSwipe.Motion, onset: Duration, isTerminal: Bool)
-        case awaiting(UUID, DockSwipe.Motion, onset: Duration)
-        case owned(UUID?, DockSwipe.Motion)
-        case spent(ClosedRange<Duration>)
-
-        var receipt: UUID? {
-            switch self {
-            case .held(let id, _, _, _): id
-            case .awaiting, .owned, .spent: nil
-            }
-        }
-    }
-
-    let interval: Duration
-    private var streams: [UInt64: (stream: Stream, deadline: Duration?)] = [:]
-
-    init(holding interval: Duration) { self.interval = interval }
-
-    var deadline: Duration? { streams.values.lazy.compactMap(\.deadline).min() }
-
-    mutating func interrupt(submitting submits: Bool, replay: inout TapReplay) {
-        streams.values.compactMap(\.stream.receipt).forEach { id in replay.decide(id, submits: submits) }
-        streams.removeAll()
-    }
-
-    mutating func expire(at now: Duration, replay: inout TapReplay) {
-        let (live, due) = streams.partitioned { _, held in held.deadline.map { $0 <= now } == true }
-        due.forEach { _, held in replay.decide(held.stream.receipt) }
-        let spent = due.compactMap { sender, held -> (UInt64, (Stream, Duration?))? in
-            switch (held.stream, held.deadline) {
-            case (.awaiting(_, _, let onset), let end?): (sender, (.spent(onset...max(onset, end)), end + interval))
-            default: nil
-            }
-        }
-        streams = due.isEmpty ? streams : Dictionary(live.map { ($0.key, $0.value) } + spent) { first, _ in first }
-    }
-
-    mutating func record(_ gesture: TrackpadGestureEvent, from sender: UInt64?, at now: Duration, replay: inout TapReplay) {
-        let session = gesture.session
-        let (limit, tail) = (session.threshold + interval, gesture.receivedAt + interval)
-        let opened: (stream: Stream, deadline: Duration?)?
-        switch (gesture.phase, gesture.kind.binding?.dockMotion, streams[sender ?? 0]?.stream) {
-        case (.began, let motion?, .held(let id, let held, let onset, let isTerminal)) where held == motion && session.onset <= onset && now < limit:
-            replay.decide(id, submits: false)
-            opened = isTerminal ? nil : (.owned(session.id, motion), nil)
-        case (.began, let motion?, nil) where now < limit: opened = (.awaiting(session.id, motion, onset: session.onset), limit)
-        case (.ended, _, .owned(session.id, let motion)) where now < tail: opened = (.owned(session.id, motion), tail)
-        case (.ended, _, .owned(session.id, _)), (.cancelled, _, .owned(session.id, _)): opened = nil
-        case (.ended, _, .awaiting(session.id, _, let onset)), (.cancelled, _, .awaiting(session.id, _, let onset)): opened = (.spent(onset...max(onset, min(limit, gesture.receivedAt))), tail)
-        default: opened = streams[sender ?? 0]
-        }
-        streams[sender ?? 0] = opened
-    }
-
-    mutating func route(_ swipe: DockSwipe, at stamp: Duration, decidingAt now: Duration, isClaimable: Bool, replay: inout TapReplay, copying: () -> Data?) -> TapRouting {
-        let sender = swipe.senderID
-        let (current, limit) = (streams[sender], stamp + interval)
-        let isTerminal = swipe.phase.isTerminal
-        switch (swipe.phase, current?.stream) {
-        case (.began, .spent(let interval)) where interval.contains(stamp): return .passThrough
-        case (_, .awaiting) where !isClaimable, (_, .owned) where !isClaimable:
-            streams[sender] = nil
-            return .passThrough
-        case (.began, .awaiting(let session, swipe.motion, let onset)) where onset <= stamp && now < limit:
-            streams[sender] = (.owned(session, swipe.motion), nil)
-            return .swallow
-        case (.began, _):
-            replay.decide(current?.stream.receipt)
-            let copy = isClaimable && now < limit ? copying() : nil
-            streams[sender] = copy.map { copy -> (stream: Stream, deadline: Duration?) in (.held(replay.hold(copy), swipe.motion, onset: stamp, isTerminal: false), limit) }
-            return copy == nil ? TapRouting.passThrough : .swallow
-        case (_, .owned(_, swipe.motion)):
-            streams[sender] = isTerminal ? nil : current
-            return .swallow
-        case (_, .held(let id, swipe.motion, let onset, false)) where onset <= stamp:
-            let copy = copying()
-            replay.decide(copy == nil ? id : nil)
-            replay.append(copy, to: id)
-            streams[sender] = copy.map { _ -> (stream: Stream, deadline: Duration?) in (.held(id, swipe.motion, onset: onset, isTerminal: isTerminal), current?.deadline) }
-            return copy == nil ? TapRouting.passThrough : .swallow
-        default: return .passThrough
-        }
-    }
-}
-
 struct TapRouterState: Sendable {
     private struct Trigger: Sendable {
         enum Phase: Equatable, Sendable {
@@ -256,10 +133,6 @@ struct TapRouterState: Sendable {
         let recovery = context.secureInputActive ? nil : holds.recovery
         return [triggered, switcher?.releaseCheck, systemGestures.deadline, policy.drag.flatMap(dragMonitor.restDeadline), recovery, replay.deadline].compactMap(\.self).min()
     }
-
-    func capturedKey(_ code: CGKeyCode) -> Bool { claim(on: physical.hardwareKey(for: code)) != nil }
-
-    private func claim(on key: CGKeyCode?) -> KeyClaim? { key.flatMap { key in capturedKeys[key] } }
 
     // --- [ADMISSION]
 
@@ -478,6 +351,10 @@ struct TapRouterState: Sendable {
 
     // --- [KEYS]
 
+    func capturedKey(_ code: CGKeyCode) -> Bool { claim(on: physical.hardwareKey(for: code)) != nil }
+
+    private func claim(on key: CGKeyCode?) -> KeyClaim? { key.flatMap { key in capturedKeys[key] } }
+
     private mutating func suspendKeyboard(in sample: TapEventSample) -> [InputEvent] {
         let isHeld = policy.triggerModifier.map(sample.modifiers.contains) == true
         isBlocked = sample.reportsChange(of: policy.triggerModifier) ? isHeld : isBlocked
@@ -669,6 +546,129 @@ struct TapRouterState: Sendable {
         let active = trigger.take()
         isBlocked = isBlocked || active.map { active in active.button == nil && !active.isLatched } == true
         return active.map { active in active.isPending ? [] : [active.event(.cancel, at: location)] } ?? []
+    }
+}
+
+enum TapRouting: Sendable {
+    case passThrough
+    case swallow
+}
+
+private struct HoldMeter: Sendable {
+    private static let negligible = Duration.milliseconds(5)
+
+    private var holds = Deque<(at: Duration, length: Duration)>()
+    private var total = Duration.zero
+    private var trips = 0
+    private var calmSince = Duration.zero
+    private(set) var recovery: Duration?
+
+    mutating func record(_ length: Duration, at now: Duration, policy: EventTapPolicy, penalty: Bool = false) -> Duration? {
+        let isSignificant = recovery == nil && (penalty || length >= Self.negligible)
+        let expired = holds.prefix { held in now - held.at >= policy.holdWindow }
+        total += (isSignificant ? length : .zero) - expired.reduce(.zero) { total, held in total + held.length }
+        holds.removeFirst(expired.count)
+        holds.append(contentsOf: isSignificant ? [(now, length)] : [])
+        trips = isSignificant && now - calmSince >= policy.holdWindow ? 0 : trips
+        calmSince = isSignificant ? now : calmSince
+        let isSpent = isSignificant && total >= policy.holdLimit
+        let pause = (0..<trips).reduce(policy.recoveryDelay) { pause, _ in min(policy.maximumRecoveryDelay, min(pause, policy.maximumRecoveryDelay / 2) * 2) }
+        (recovery, trips) = isSpent ? (now + pause, trips + 1) : (recovery, trips)
+        (holds, total) = isSpent ? ([], .zero) : (holds, total)
+        return isSpent ? recovery : nil
+    }
+
+    mutating func recover(at now: Duration) -> Bool {
+        let isDue = recovery.map { $0 <= now } == true
+        (recovery, calmSince) = isDue ? (nil, now) : (recovery, calmSince)
+        return isDue
+    }
+}
+
+private struct SystemGestureHandoff: Sendable {
+    private enum Stream: Sendable {
+        case held(UUID, DockSwipe.Motion, onset: Duration, isTerminal: Bool)
+        case awaiting(UUID, DockSwipe.Motion, onset: Duration)
+        case owned(UUID?, DockSwipe.Motion)
+        case spent(ClosedRange<Duration>)
+
+        var receipt: UUID? {
+            switch self {
+            case .held(let id, _, _, _): id
+            case .awaiting, .owned, .spent: nil
+            }
+        }
+    }
+
+    let interval: Duration
+    private var streams: [UInt64: (stream: Stream, deadline: Duration?)] = [:]
+
+    init(holding interval: Duration) { self.interval = interval }
+
+    var deadline: Duration? { streams.values.lazy.compactMap(\.deadline).min() }
+
+    mutating func interrupt(submitting submits: Bool, replay: inout TapReplay) {
+        streams.values.compactMap(\.stream.receipt).forEach { id in replay.decide(id, submits: submits) }
+        streams.removeAll()
+    }
+
+    mutating func expire(at now: Duration, replay: inout TapReplay) {
+        let (live, due) = streams.partitioned { _, held in held.deadline.map { $0 <= now } == true }
+        due.forEach { _, held in replay.decide(held.stream.receipt) }
+        let spent = due.compactMap { sender, held -> (UInt64, (Stream, Duration?))? in
+            switch (held.stream, held.deadline) {
+            case (.awaiting(_, _, let onset), let end?): (sender, (.spent(onset...max(onset, end)), end + interval))
+            default: nil
+            }
+        }
+        streams = due.isEmpty ? streams : Dictionary(live.map { ($0.key, $0.value) } + spent) { first, _ in first }
+    }
+
+    mutating func record(_ gesture: TrackpadGestureEvent, from sender: UInt64?, at now: Duration, replay: inout TapReplay) {
+        let session = gesture.session
+        let (limit, tail) = (session.threshold + interval, gesture.receivedAt + interval)
+        let opened: (stream: Stream, deadline: Duration?)?
+        switch (gesture.phase, gesture.kind.binding?.dockMotion, streams[sender ?? 0]?.stream) {
+        case (.began, let motion?, .held(let id, let held, let onset, let isTerminal)) where held == motion && session.onset <= onset && now < limit:
+            replay.decide(id, submits: false)
+            opened = isTerminal ? nil : (.owned(session.id, motion), nil)
+        case (.began, let motion?, nil) where now < limit: opened = (.awaiting(session.id, motion, onset: session.onset), limit)
+        case (.ended, _, .owned(session.id, let motion)) where now < tail: opened = (.owned(session.id, motion), tail)
+        case (.ended, _, .owned(session.id, _)), (.cancelled, _, .owned(session.id, _)): opened = nil
+        case (.ended, _, .awaiting(session.id, _, let onset)), (.cancelled, _, .awaiting(session.id, _, let onset)): opened = (.spent(onset...max(onset, min(limit, gesture.receivedAt))), tail)
+        default: opened = streams[sender ?? 0]
+        }
+        streams[sender ?? 0] = opened
+    }
+
+    mutating func route(_ swipe: DockSwipe, at stamp: Duration, decidingAt now: Duration, isClaimable: Bool, replay: inout TapReplay, copying: () -> Data?) -> TapRouting {
+        let sender = swipe.senderID
+        let (current, limit) = (streams[sender], stamp + interval)
+        let isTerminal = swipe.phase.isTerminal
+        switch (swipe.phase, current?.stream) {
+        case (.began, .spent(let interval)) where interval.contains(stamp): return .passThrough
+        case (_, .awaiting) where !isClaimable, (_, .owned) where !isClaimable:
+            streams[sender] = nil
+            return .passThrough
+        case (.began, .awaiting(let session, swipe.motion, let onset)) where onset <= stamp && now < limit:
+            streams[sender] = (.owned(session, swipe.motion), nil)
+            return .swallow
+        case (.began, _):
+            replay.decide(current?.stream.receipt)
+            let copy = isClaimable && now < limit ? copying() : nil
+            streams[sender] = copy.map { copy -> (stream: Stream, deadline: Duration?) in (.held(replay.hold(copy), swipe.motion, onset: stamp, isTerminal: false), limit) }
+            return copy == nil ? TapRouting.passThrough : .swallow
+        case (_, .owned(_, swipe.motion)):
+            streams[sender] = isTerminal ? nil : current
+            return .swallow
+        case (_, .held(let id, swipe.motion, let onset, false)) where onset <= stamp:
+            let copy = copying()
+            replay.decide(copy == nil ? id : nil)
+            replay.append(copy, to: id)
+            streams[sender] = copy.map { _ -> (stream: Stream, deadline: Duration?) in (.held(id, swipe.motion, onset: onset, isTerminal: isTerminal), current?.deadline) }
+            return copy == nil ? TapRouting.passThrough : .swallow
+        default: return .passThrough
+        }
     }
 }
 

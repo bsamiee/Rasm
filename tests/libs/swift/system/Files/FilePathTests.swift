@@ -10,6 +10,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct FilePathTests {
+
+    // --- [COPYING]
+
     @Test func leavesOutTheExtendedAttributesItsFilterNames() async throws {
         let folder = try TemporaryFolder.current.path
         let (source, copy) = (folder.appending("source"), folder.appending("copy"))
@@ -30,51 +33,6 @@ internal import Testing
         try await source.copy(to: copy, options: [.data, .recursive])
         try await source.copy(to: copy, options: [.data, .recursive])
         expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: copy.string).sorted(), ["inner", "inner/file"])
-    }
-
-    @Test(arguments: ["source", "source/inner", "source/absent/copy", "link/copy", "."]) func refusesToCopyATreeIntoItselfOrTheFolderHoldingIt(destination: String) async throws {
-        let folder = try TemporaryFolder.current.path
-        let source = folder.appending("source")
-        try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(atPath: folder.appending("link").string, withDestinationPath: "source/inner")
-        let before = try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted()
-        let failure = await #expect(throws: FileError.self) { try await source.copy(to: folder.appending(destination), options: [.data, .recursive]) }
-        expectNoDifference(failure?[case: \.system]?.0, .invalidArgument)
-        expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted(), before)
-    }
-
-    @Test(arguments: [(FilePath.CopyOptions.data, 8), ([.data, .noFollowSource], 4), ([.data, .clone], 4), (.stat, 0)] as [(FilePath.CopyOptions, UInt64)])
-    func countsWhatATreeCopiesWithoutTheFoldersInIt(options: FilePath.CopyOptions, bytes: UInt64) async throws {
-        let folder = try TemporaryFolder.current.path
-        let source = folder.appending("source")
-        try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
-        try Data("text".utf8).write(to: source.appending("inner/file").url)
-        try Data().write(to: source.appending("empty").url)
-        try FileManager.default.createSymbolicLink(atPath: source.appending("link").string, withDestinationPath: "inner/file")
-        let progress = ProgressManager(totalCount: 1)
-        try await source.copy(to: folder.appending("copy"), options: options.union(.recursive), subprogress: progress.subprogress(assigningCount: 1))
-        expectNoDifference(progress.summary(of: \.totalByteCount), bytes)
-        expectNoDifference(progress.summary(of: \.totalFileCount), 3)
-        expectNoDifference(progress.fractionCompleted, 1)
-    }
-
-    @Test func movesItsProgressOverATreeOfEmptyFiles() async throws {
-        let folder = try TemporaryFolder.current.path
-        let source = folder.appending("source")
-        try FileManager.default.createDirectory(at: source.url, withIntermediateDirectories: false)
-        try ["first", "second"].forEach { name in
-            let file = OwnedFileDescriptor(try FileDescriptor.open(source.appending(name), .readWrite, options: .create, permissions: .ownerReadWrite))
-            try file.descriptor.setExtendedAttribute("user.note", to: Data("value".utf8))
-        }
-        let progress = ProgressManager(totalCount: 1)
-        let seen = Recorded<Double>()
-        try await source.copy(
-            to: folder.appending("copy"), options: [.data, .extendedAttributes, .recursive],
-            ignoringExtendedAttributes: { name in
-                (name == "user.note" ? seen : nil)?.append(progress.fractionCompleted)
-                return false
-            }, subprogress: progress.subprogress(assigningCount: 1))
-        expectNoDifference(seen.elements, [0, 0.5])
     }
 
     @Test func aCopyCancelledOnItsWayNamesTheEntryItLeft() async throws {
@@ -117,6 +75,42 @@ internal import Testing
         expectNoDifference(failure?[case: \.system]?.0, .invalidArgument)
     }
 
+    // --- [PROGRESS]
+
+    @Test(arguments: [(FilePath.CopyOptions.data, 8), ([.data, .noFollowSource], 4), ([.data, .clone], 4), (.stat, 0)] as [(FilePath.CopyOptions, UInt64)])
+    func countsWhatATreeCopiesWithoutTheFoldersInIt(options: FilePath.CopyOptions, bytes: UInt64) async throws {
+        let folder = try TemporaryFolder.current.path
+        let source = folder.appending("source")
+        try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
+        try Data("text".utf8).write(to: source.appending("inner/file").url)
+        try Data().write(to: source.appending("empty").url)
+        try FileManager.default.createSymbolicLink(atPath: source.appending("link").string, withDestinationPath: "inner/file")
+        let progress = ProgressManager(totalCount: 1)
+        try await source.copy(to: folder.appending("copy"), options: options.union(.recursive), subprogress: progress.subprogress(assigningCount: 1))
+        expectNoDifference(progress.summary(of: \.totalByteCount), bytes)
+        expectNoDifference(progress.summary(of: \.totalFileCount), 3)
+        expectNoDifference(progress.fractionCompleted, 1)
+    }
+
+    @Test func movesItsProgressOverATreeOfEmptyFiles() async throws {
+        let folder = try TemporaryFolder.current.path
+        let source = folder.appending("source")
+        try FileManager.default.createDirectory(at: source.url, withIntermediateDirectories: false)
+        try ["first", "second"].forEach { name in
+            let file = OwnedFileDescriptor(try FileDescriptor.open(source.appending(name), .readWrite, options: .create, permissions: .ownerReadWrite))
+            try file.descriptor.setExtendedAttribute("user.note", to: Data("value".utf8))
+        }
+        let progress = ProgressManager(totalCount: 1)
+        let seen = Recorded<Double>()
+        try await source.copy(
+            to: folder.appending("copy"), options: [.data, .extendedAttributes, .recursive],
+            ignoringExtendedAttributes: { name in
+                (name == "user.note" ? seen : nil)?.append(progress.fractionCompleted)
+                return false
+            }, subprogress: progress.subprogress(assigningCount: 1))
+        expectNoDifference(seen.elements, [0, 0.5])
+    }
+
     @Test func progressFollowsTheLargestSampleOfAFileAndEndsOnSuccessAlone() {
         let manager = ProgressManager(totalCount: nil)
         let progress = CopyProgress(manager, bytes: 7, files: 1) { .zero }
@@ -142,6 +136,17 @@ internal import Testing
     }
 
     // --- [OVERLAP]
+
+    @Test(arguments: ["source", "source/inner", "source/absent/copy", "link/copy", "."]) func refusesToCopyATreeIntoItselfOrTheFolderHoldingIt(destination: String) async throws {
+        let folder = try TemporaryFolder.current.path
+        let source = folder.appending("source")
+        try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: folder.appending("link").string, withDestinationPath: "source/inner")
+        let before = try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted()
+        let failure = await #expect(throws: FileError.self) { try await source.copy(to: folder.appending(destination), options: [.data, .recursive]) }
+        expectNoDifference(failure?[case: \.system]?.0, .invalidArgument)
+        expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted(), before)
+    }
 
     @Test(
         arguments: [("file", "file", .data), ("file", "hard", .data), ("first", "second", [.data, .noFollow]), ("file", "hard", [.data, .move, .recursive])] as [(String, String, FilePath.CopyOptions)]

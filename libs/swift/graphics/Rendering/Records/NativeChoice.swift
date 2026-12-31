@@ -12,6 +12,26 @@ private let known = Mutex(BoundedCache<ObjectIdentifier, [RecordParameter.Case]>
 public protocol NativeChoice: RawRepresentable, Codable, Sendable where RawValue: FixedWidthInteger { static var listing: String { get } }
 
 extension NativeChoice {
+    public init?(codingKey key: some CodingKey) {
+        func plain(_ name: String) -> String { name.filter { letter in letter != "_" }.lowercased() }
+        let name = plain(key.stringValue)
+        self.init(Self.cases.first { choice in plain(choice.name) == name }.map { choice in Int128(choice.value) })
+    }
+
+    init(stated: JSONValue) throws(RenderingError) {
+        let names = Self.cases.map(\.name).joined(separator: ", ")
+        self = try RenderingError.require(
+            Self(Self.cases.number(stated, isCombined: Self.isCombined)),
+            or: .refused(.init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(Self.self), which is one of \(names)")))
+    }
+
+    private init?(_ number: Int128?) {
+        switch number.flatMap({ number in RawValue(exactly: number) }).flatMap({ raw in Self(rawValue: raw) }) {
+        case let choice?: self = choice
+        case nil: return nil
+        }
+    }
+
     public static var cases: [RecordParameter.Case] {
         known.value(forKey: ObjectIdentifier(Self.self)) {
             switch Result(catching: { () throws(any Error) in try JSONDecoder().decode([RecordParameter.Case].self, from: Data(listing.utf8)) }) {
@@ -22,40 +42,14 @@ extension NativeChoice {
     }
 
     private static var isCombined: Bool { Self.self is any OptionSet.Type }
-
     private var listed: RecordParameter.Case? { Self.cases.first { choice in choice.value == Int64(exactly: rawValue) } }
-
     public var name: String? { listed?.name }
-
     package var meaning: String? { listed?.meaning }
-
-    public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder)) }
-
-    public func write(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
-
     public var codingKey: any CodingKey { StringCodingKey(stringValue: name ?? "\(rawValue)") }
-
-    public init?(codingKey key: some CodingKey) {
-        func plain(_ name: String) -> String { name.filter { letter in letter != "_" }.lowercased() }
-        let name = plain(key.stringValue)
-        self.init(Self.cases.first { choice in plain(choice.name) == name }.map { choice in Int128(choice.value) })
-    }
-
-    private init?(_ number: Int128?) {
-        switch number.flatMap({ number in RawValue(exactly: number) }).flatMap({ raw in Self(rawValue: raw) }) {
-        case let choice?: self = choice
-        case nil: return nil
-        }
-    }
-
     package var stated: JSONValue { Self.cases.stated(Int128(rawValue), isCombined: Self.isCombined) }
 
-    init(stated: JSONValue) throws(RenderingError) {
-        let names = Self.cases.map(\.name).joined(separator: ", ")
-        self = try RenderingError.require(
-            Self(Self.cases.number(stated, isCombined: Self.isCombined)),
-            or: .refused(.init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(Self.self), which is one of \(names)")))
-    }
+    public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder)) }
+    public func write(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

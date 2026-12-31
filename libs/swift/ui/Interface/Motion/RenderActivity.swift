@@ -46,15 +46,6 @@ public enum RenderActivity: Hashable, Sendable {
     }
 }
 
-struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
-    let base: Base
-    let isPaused: Bool
-
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
-}
-
-extension PausedTimelineSchedule: Sendable where Base: Sendable {}
-
 public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: View {
     @Environment(\.renderActivity) private var renderActivity
 
@@ -65,6 +56,15 @@ public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: V
 
     public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
 }
+
+struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
+    let base: Base
+    let isPaused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
+}
+
+extension PausedTimelineSchedule: Sendable where Base: Sendable {}
 
 struct AmbientCycle<Content: View, Still: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
@@ -95,6 +95,7 @@ private struct RenderActivityModifier: ViewModifier {
     @Environment(\.powerMonitor) private var monitor
     @Environment(\.renderActivityPolicy) private var policy
     @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedUsage
+
     let activity: RenderActivity
 
     func body(content: Content) -> some View {

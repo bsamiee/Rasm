@@ -98,15 +98,6 @@ internal import simd
         }
     }
 
-    fileprivate func moved(to place: LayerPosition) -> Self {
-        with { lamp in
-            switch placement {
-            case .distant: break
-            case .near(let shape, _, let height, let facing, let turn): lamp.placement = .near(shape, at: place, height: height, facing: facing, turn: turn)
-            }
-        }
-    }
-
     func record(in frame: EffectFrame) -> shading_light {
         let (light, gain) = (color.sRGB(in: frame.context), max(intensity, 0))
         var lamp = shading_light()
@@ -138,10 +129,25 @@ internal import simd
         return (SIMD4(toward, radius), gain * SIMD4(light.x, light.y, light.z, 0))
     }
 
+    fileprivate func moved(to place: LayerPosition) -> Self {
+        with { lamp in
+            switch placement {
+            case .distant: break
+            case .near(let shape, _, let height, let facing, let turn): lamp.placement = .near(shape, at: place, height: height, facing: facing, turn: turn)
+            }
+        }
+    }
+
     fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
         let length = simd_length(direction)
         return length.isFinite && length > 0 ? SIMD3(direction.x, -direction.y, direction.z) / length : SIMD3(0, 0, 1)
     }
+}
+
+extension LayerLamp: SharedPart {
+    package static var section: String { "lamps" }
+
+    package var stem: String { self == .key ? "key" : self == .fill ? "fill" : "lamp" }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
@@ -160,14 +166,17 @@ internal import simd
 }
 
 @MemberwiseInit(.public) public struct LayerLighting: Editable, Equatable, Sendable {
-    public var lamps: [LayerLamp] = [.key, .fill]
-    public var room: LayerRoom = LayerRoom()
-    public var white: Float = 100
-
     public static let afternoonSun = falling(SIMD3(0.835, 0.755, 0.604), from: .sun(toward: SIMD3(-0.689, -0.578, 0.438)), room: SIMD3(0.165, 0.245, 0.396))
     public static let highSun = falling(SIMD3(0.901, 0.855, 0.764), from: .sun(toward: SIMD3(-0.250, -0.360, 0.899)), room: SIMD3(0.099, 0.145, 0.236))
     public static let softRoom = falling(SIMD3(repeating: 2 / 3), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(repeating: 1 / 3))
     public static let hardSpot = falling(SIMD3(repeating: 7 / 8), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(repeating: 1 / 8))
+
+    public var lamps: [LayerLamp] = [.key, .fill]
+    public var room: LayerRoom = LayerRoom()
+    public var white: Float = 100
+
+    var drivers: EffectDriver { EffectDriver(lamps.map(\.drivers)) }
+    var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
         let ground = shading_light_studio.photographic.ground
@@ -181,9 +190,14 @@ internal import simd
             room: LayerRoom(sky: .light(SIMD4(room, 1)), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
     }
 
-    var drivers: EffectDriver { EffectDriver(lamps.map(\.drivers)) }
-
-    var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
+    func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
+        let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
+        let lit = lamps.filter { lamp in lamp.intensity > 0 }.map { lamp in lamp.record(in: scene) }
+        let light = effect_layer_light(
+            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
+            lamps: 0)
+        return (light, lit)
+    }
 
     fileprivate func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
         with { scene in scene.lamps = lamps.map { lamp in lamp.position.map { place in lamp.moved(to: .at(place.point(in: size, following: interaction))) } ?? lamp } }
@@ -195,23 +209,6 @@ internal import simd
         }
         return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
     }
-
-    func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
-        let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
-        let lit = lamps.filter { lamp in lamp.intensity > 0 }.map { lamp in lamp.record(in: scene) }
-        let light = effect_layer_light(
-            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
-            lamps: 0)
-        return (light, lit)
-    }
-}
-
-// --- [DOCUMENTS]
-
-extension LayerLamp: SharedPart {
-    package static var section: String { "lamps" }
-
-    package var stem: String { self == .key ? "key" : self == .fill ? "fill" : "lamp" }
 }
 
 extension LayerLighting: Codable {
@@ -235,19 +232,20 @@ extension LayerLighting: Codable {
     }
 }
 
-// --- [SCENES]
-
 private struct SurfaceLighting: ViewModifier {
     private struct Grab { let lamp: (index: Int, last: LayerLamp)? }
 
     @Binding var lighting: LayerLighting
+
     let reach: CGFloat?
     let interaction: SurfaceInteraction
 
     @Environment(\.accessibilityReduceHighlightingEffects) private var reducesHighlights
+
     @State private var space = UUID()
     @State private var size = CGSize.zero
     @State private var grab: Grab?
+
     @GestureState private var isHeld = false
 
     func body(content: Content) -> some View {

@@ -15,20 +15,13 @@ private final class Batch: Sendable {
     let fixture = DeviceFixture()
     private let log: Mutex<(steps: [String], budgets: [Duration], answers: ArraySlice<Result<HIDConnection.Outcome, DeviceError>>)>
 
-    var steps: [String] { log.withLock(\.steps) }
-    var budgets: [Duration] { log.withLock(\.budgets) }
-
     init(_ elements: [HIDConnection.Element], answering answers: Result<HIDConnection.Outcome, DeviceError>...) {
         self.elements = elements
         log = Mutex(([], [], answers[...]))
     }
 
-    private func text(_ step: HIDConnection.Update) -> String {
-        switch step {
-        case .read(let ids, let poll): "\(poll ? "poll" : "read") \(elements.indices.filter { index in ids.contains(elements[index].id) })"
-        case .write(let values): "write \(elements.indices.compactMap { index in values[elements[index].id].map { bytes in [index] + bytes.map(Int.init) } })"
-        }
-    }
+    var steps: [String] { log.withLock(\.steps) }
+    var budgets: [Duration] { log.withLock(\.budgets) }
 
     var transport: HIDConnection.Transport {
         HIDConnection.Transport(
@@ -47,6 +40,13 @@ private final class Batch: Sendable {
 
     func update(object: UInt64? = nil, _ steps: [HIDConnection.Update]) async throws -> [HIDConnection.Outcome] {
         try await fixture.open(object: object, elements: elements, transport: { [transport] _ in transport }, { connection in await connection.update(steps, until: deadline) })
+    }
+
+    private func text(_ step: HIDConnection.Update) -> String {
+        switch step {
+        case .read(let ids, let poll): "\(poll ? "poll" : "read") \(elements.indices.filter { index in ids.contains(elements[index].id) })"
+        case .write(let values): "write \(elements.indices.compactMap { index in values[elements[index].id].map { bytes in [index] + bytes.map(Int.init) } })"
+        }
     }
 }
 

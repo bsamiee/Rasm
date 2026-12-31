@@ -106,12 +106,12 @@ __attribute__((objc_non_runtime_protocol))
 - (nullable instancetype)initWithSpaces:(NSArray<NSNumber*>*)spaces;
 @end
 
-@interface SLSBridgedCopySpacesForWindowsOperation : NSObject
-- (nullable instancetype)initWithOptions:(std::uint32_t)options windows:(NSArray<NSNumber*>*)windows;
-@end
-
 @interface SLSBridgedCopySpacesOperation : NSObject
 - (nullable instancetype)initWithOptions:(std::uint32_t)options;
+@end
+
+@interface SLSBridgedCopySpacesForWindowsOperation : NSObject
+- (nullable instancetype)initWithOptions:(std::uint32_t)options windows:(NSArray<NSNumber*>*)windows;
 @end
 
 @interface SLSBridgedCopyWindowsWithOptionsAndTagsOperation : NSObject
@@ -123,10 +123,6 @@ __attribute__((objc_non_runtime_protocol))
 @end
 
 #pragma clang attribute pop
-
-@interface NSCursor (MacOSSPI)
-- (NSInteger)_coreCursorType;
-@end
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -145,6 +141,7 @@ extern "C" {
 [[clang::weak_import]] void SLSHideSpaces(std::int32_t connection, NSArray<NSNumber*>* spaces);
 [[clang::weak_import]] NSArray<NSNumber*>* _Nullable SLSCopySpaces(std::int32_t connection, std::uint32_t options) NS_RETURNS_RETAINED;
 [[clang::weak_import]] NSArray<NSNumber*>* _Nullable SLSCopySpacesForWindows(std::int32_t connection, std::uint32_t options, NSArray<NSNumber*>* windows) NS_RETURNS_RETAINED;
+
 [[clang::weak_import]] NSArray<NSNumber*>* _Nullable SLSCopyWindowsWithOptionsAndTags(
     std::int32_t connection, std::uint32_t owner, NSArray<NSNumber*>* spaces, std::uint32_t options, std::uint64_t* set_tags, std::uint64_t* clear_tags) NS_RETURNS_RETAINED;
 }
@@ -189,6 +186,10 @@ extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t 
 }
 
 // --- [CURSORS]
+
+@interface NSCursor (MacOSSPI)
+- (NSInteger)_coreCursorType;
+@end
 
 extern "C" NSNumber* _Nullable core_cursor_type(NSCursor* const cursor) noexcept {
     return contain(nil, [&] { return [cursor respondsToSelector:@selector(_coreCursorType)] ? @([cursor _coreCursorType]) : nil; });

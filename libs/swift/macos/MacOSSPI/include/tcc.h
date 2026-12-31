@@ -48,6 +48,8 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SERVICES]
+
 [[gnu::nothrow]] SPI_PROPERTY(tcc_service_identifier, name) static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
 #define TCC_SERVICE_SYMBOL(identifier, symbol) [[clang::weak_import]] extern const CFStringRef _Nullable kTCCService##symbol;
     TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL)
@@ -63,16 +65,20 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 
 #undef TCC_SERVICE_IDENTIFIERS
 
-[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflight(CFStringRef service, CFDictionaryRef _Nullable options);
-[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
-[[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
 SPI_WEAK_SYMBOL(tcc_service_ref _Nullable, tcc_service_singleton_for_cf_name, tcc_service_singleton_for_CF_name, CFStringRef name);
+
 SPI_WEAK_SYMBOL(int32_t,
     tcc_authorization_changed_for_service_notification_name,
     tcc_authorization_changed_for_service_notification_name,
     tcc_service_ref service,
     char* __counted_by_or_null(size) _Nullable CF_NOESCAPE name,
     size_t size);
+
+// --- [ACCESS]
+
+[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflight(CFStringRef service, CFDictionaryRef _Nullable options);
+[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
+[[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

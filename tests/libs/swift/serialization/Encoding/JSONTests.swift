@@ -8,6 +8,17 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let objects: Generator<[String: JSONValue], some SendableSequenceType> = {
+    let scalar = Gen.frequency(
+        (1, Gen.always(JSONValue.null)), (2, Gen.bool.map(JSONValue.bool)), (4, Gen<Int64>.value().map { JSONValue.integer(Int128($0)) }),
+        (4, Gen.lowercaseLetter.string(of: 0...6).map(JSONValue.string)))
+    let name = Gen.oneOf(Gen.element(of: ["login", "overflow", "accessToken", "expiresAt"]).map { name in "other_\(name ?? "")" }, Gen.lowercaseLetter.string(of: 1...4).map { name in "x\(name)" })
+    let nested = zip(name, scalar.array(of: 0...3)).map { name, values in JSONValue.object([name: .array(values)]) }
+    return zip(name, Gen.oneOf(scalar, nested)).array(of: 0...5).map { fields in Dictionary(fields) { first, _ in first } }
+}()
+
+// --- [MODELS]
+
 private struct Token: Codable, Equatable {
     var accessToken: String
     var expiresAt: Double?
@@ -21,6 +32,12 @@ private struct Item: Codable, Equatable {
 @TaggedCodable private enum Login: Equatable {
     case key(value: String)
     case account(id: Int)
+}
+
+private struct EnvelopeDocument: Codable, Equatable {
+    var inner: JSONDocument<Token>
+    var login: Login
+    var dropped: Int?
 }
 
 private enum Side: String, Codable { case left, right }
@@ -67,10 +84,21 @@ private struct KeyedProbe: Codable, Equatable {
     func encode(to encoder: any Encoder) throws { _ = encoder.container(keyedBy: CodingKeys.self) }
 }
 
-private struct ConfiguredModel: Codable, Equatable {
-    static let markerKey = CodingUserInfoKey(rawValue: "ConfiguredModel.marker")
+private struct Extensions: Codable, Equatable {
+    var values: [String: Int]
 
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        values = try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { key in key.stringValue.hasPrefix("x_") }.map { key in (key.stringValue, try fields.decode(Int.self, forKey: key)) })
+    }
+
+    func encode(to encoder: any Encoder) throws { try values.encode(to: encoder) }
+}
+
+private struct ConfiguredModel: Codable, Equatable {
     private enum CodingKeys: CodingKey { case fieldName }
+
+    static let markerKey = CodingUserInfoKey(rawValue: "ConfiguredModel.marker")
 
     var fieldName: Double
 
@@ -97,31 +125,7 @@ private struct FailingModel: Encodable {
     func encode(to _: any Encoder) throws { throw failure }
 }
 
-private struct EnvelopeDocument: Codable, Equatable {
-    var inner: JSONDocument<Token>
-    var login: Login
-    var dropped: Int?
-}
-
-private struct Extensions: Codable, Equatable {
-    var values: [String: Int]
-
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        values = try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { key in key.stringValue.hasPrefix("x_") }.map { key in (key.stringValue, try fields.decode(Int.self, forKey: key)) })
-    }
-
-    func encode(to encoder: any Encoder) throws { try values.encode(to: encoder) }
-}
-
-private let objects: Generator<[String: JSONValue], some SendableSequenceType> = {
-    let scalar = Gen.frequency(
-        (1, Gen.always(JSONValue.null)), (2, Gen.bool.map(JSONValue.bool)), (4, Gen<Int64>.value().map { JSONValue.integer(Int128($0)) }),
-        (4, Gen.lowercaseLetter.string(of: 0...6).map(JSONValue.string)))
-    let name = Gen.oneOf(Gen.element(of: ["login", "overflow", "accessToken", "expiresAt"]).map { name in "other_\(name ?? "")" }, Gen.lowercaseLetter.string(of: 1...4).map { name in "x\(name)" })
-    let nested = zip(name, scalar.array(of: 0...3)).map { name, values in JSONValue.object([name: .array(values)]) }
-    return zip(name, Gen.oneOf(scalar, nested)).array(of: 0...5).map { fields in Dictionary(fields) { first, _ in first } }
-}()
+// --- [CODEC]
 
 func json(_ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])) throws -> String {
     String(decoding: try encoder.encode(value), as: UTF8.self)

@@ -24,16 +24,17 @@ public struct PlotArea: View {
         let size: CGSize?
     }
 
-    @Environment(\.effectFailures) private var failures
-    @State private var sample: SurfacePresentation<Shown>?
-    @State private var failure: RenderingError?
-    @State private var tapped: Tap?
-    @State private var pointed: CGPoint?
-
     private static let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
         let (shown, page) = (drawing.state, drawing.frame)
         try shown.frame.encode(shown.layers, into: drawing.target, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
     }
+
+    @Environment(\.effectFailures) private var failures
+
+    @State private var sample: SurfacePresentation<Shown>?
+    @State private var failure: RenderingError?
+    @State private var tapped: Tap?
+    @State private var pointed: CGPoint?
 
     private nonisolated let shown: Shown
     private let configuration: MetalSurfaceConfiguration
@@ -60,7 +61,6 @@ public struct PlotArea: View {
     }
 
     private var content: MetalSurfaceContent<Shown> { MetalSurfaceContent(state: shown, program: Self.program, cadence: .demand, device: device) }
-
     private var observer: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? { onSelection == nil && onPointing == nil && onPresentation == nil ? nil : present }
 
     private func report(_ status: MetalSurfaceStatus) {

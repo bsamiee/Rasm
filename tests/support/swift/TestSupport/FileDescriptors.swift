@@ -32,9 +32,9 @@ package final class OwnedPipe: Sendable {
         }
     }
 
-    package func closeWriter() throws(Errno) { try writeEnd.withLock { held in held.take() }?.close() }
-
     package func send(_ text: String) throws { _ = try writer.writeAll(text.utf8) }
+
+    package func closeWriter() throws(Errno) { try writeEnd.withLock { held in held.take() }?.close() }
 
     package func close() {
         _ = readEnd.withLock { held in held.take() }

@@ -28,6 +28,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     @Binding private var board: Board<ColumnID, Card>
+
     private let selection: Binding<Set<Card.ID>>?
     private let actions: BoardActions<ColumnID, Card>
     private let content: (Card) -> CardContent
@@ -39,7 +40,9 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
+
     @FocusState private var focused: Card.ID?
+
     @State private var position = ScrollPosition(idType: ColumnID.self)
     @State private var awaited: Card.ID?
     @State private var anchor: Card.ID?
@@ -60,6 +63,8 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     public init(
         _ board: Binding<Board<ColumnID, Card>>, selection: Binding<Set<Card.ID>>? = nil, actions: BoardActions<ColumnID, Card> = .init(), @ContentBuilder card: @escaping (Card) -> CardContent
     ) where Footer == EmptyView, Accessory == EmptyView { self.init(board, selection: selection, actions: actions, card: card, footer: { _ in EmptyView() }, accessory: { _ in EmptyView() }) }
+
+    // --- [RENDERING]
 
     public var body: some View {
         let selectAll: (() -> Void)? = selection.map { selection in { selection.commit(Set(cardIDs)) } }
@@ -150,13 +155,12 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     // --- [SELECTION]
 
     private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.map(\.id) } }
+    private var model: Binding<SelectionModel<Card.ID>>? { selection?.model(in: cardIDs, anchor: $anchor, focus: .constant(focused)) }
 
     private func chosen(with card: Card.ID) -> Set<Card.ID> {
         let selected = selection?.wrappedValue ?? []
         return selected.contains(card) ? selected : [card]
     }
-
-    private var model: Binding<SelectionModel<Card.ID>>? { selection?.model(in: cardIDs, anchor: $anchor, focus: .constant(focused)) }
 
     @discardableResult private func open(_ card: Card.ID) -> Bool {
         let opening = actions.open.flatMap { open in board[card].map { card in { open(card) } } }

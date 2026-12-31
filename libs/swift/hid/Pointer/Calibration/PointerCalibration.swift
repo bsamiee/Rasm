@@ -69,13 +69,13 @@ public struct PointerCalibration: Equatable, Sendable {
 
     // --- [MEASUREMENT]
 
+    public var countSpeed: Double { get throws(PointerError) { try PointerError.require(reportRate, or: .missingInterval) * Self.millimetersPerInch / Double(10 * dpi) } }
+
     public static func measure(_ counts: SIMD2<Int64>, horizontal: Self, vertical: Self, elapsed: Duration?) throws(PointerError) -> (millimeters: SIMD2<Double>, centimetersPerSecond: Double?) {
         let travel = SIMD2<Double>(counts) * millimetersPerInch / SIMD2(Double(horizontal.dpi), Double(vertical.dpi))
         let seconds = try elapsed?.forward.secondCount
         return (travel, seconds.flatMap { seconds in seconds > 0 ? hypot(travel.x, travel.y) / (10 * seconds) : nil })
     }
-
-    public var countSpeed: Double { get throws(PointerError) { try PointerError.require(reportRate, or: .missingInterval) * Self.millimetersPerInch / Double(10 * dpi) } }
 
     public func resolution(forCountSpeed speed: Double) throws(PointerError) -> Double {
         try Range.positive.check(speed)
@@ -83,7 +83,6 @@ public struct PointerCalibration: Equatable, Sendable {
     }
 
     public func gain(pointsPerCount: Double) -> Double? { pointsPerMillimeter.map { density in pointsPerCount * Double(dpi) / (Self.millimetersPerInch * density) } }
-
     public func pointsPerCount(forGain gain: Double) -> Double? { pointsPerMillimeter.map { density in gain * Self.millimetersPerInch * density / Double(dpi) } }
 
     // --- [READINGS]

@@ -35,8 +35,6 @@ internal import Synchronization
 
     public var drivers: EffectDriver { EffectDriver(drives.map(\.drivers) + [.clock, [later, tile, wall].compactMap(\.self).drivers]) }
 
-    private var steadied: Self { with { video in video.view = (view ?? imaging_display_view(display)).unshuttered } }
-
     public var withoutFlashes: Self {
         let recipe = changes.map { changes in
             EffectChanges<Self> { video, time in
@@ -47,20 +45,13 @@ internal import Synchronization
         return steadied.with { video in video.changes = recipe }
     }
 
-    private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] video in changes?(&video, at: context.looped(time)) } }
+    private var steadied: Self { with { video in video.view = (view ?? imaging_display_view(display)).unshuttered } }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let video = moved(at: frame.context.time, in: frame.context)
         let crowded = RenderingError.Refusal.count(video.drives.count, within: 0...Self.driving.count, at: "drives")
         let parts: [[RenderingError.Refusal]] = [[crowded].compactMap(\.self), video.path.refusals, video.display.refusals, video.view?.refusals ?? []]
         return Array(parts.joined())
-    }
-
-    private func frames() throws(RenderingError) -> SimulationClock {
-        let raster = path.standard.raster
-        let period = raster.lines > 0 ? Double(raster.line) * Double(raster.lines) : 1001.0 / 60_000
-        try RenderingError.require(clock != nil || period.isFinite && period > 0, .unfit, at: "path.standard.raster", stating: "Lines of a raster take a finite time above 0")
-        return clock ?? SimulationClock(stepsPerSecond: 1 / period)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -97,6 +88,15 @@ internal import Synchronization
             step, picture, stream, read, _ throws(RenderingError) in try stated(read, step, picture, stream)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
+    }
+
+    private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] video in changes?(&video, at: context.looped(time)) } }
+
+    private func frames() throws(RenderingError) -> SimulationClock {
+        let raster = path.standard.raster
+        let period = raster.lines > 0 ? Double(raster.line) * Double(raster.lines) : 1001.0 / 60_000
+        try RenderingError.require(clock != nil || period.isFinite && period > 0, .unfit, at: "path.standard.raster", stating: "Lines of a raster take a finite time above 0")
+        return clock ?? SimulationClock(stepsPerSecond: 1 / period)
     }
 
     private func record(over light: any MTLTexture, at time: Double, _ step: SimulationStep) -> imaging_video {

@@ -69,17 +69,6 @@ extension scheduling_plan {
 
     init() async throws { kernels = try await PipelineLibrary.compiled(from: shaders, on: GPU.current.device) }
 
-    private var number: UInt32? { get throws(AllocationError) { try stream.submitted.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first } }
-
-    private func appending(_ digit: UInt32, at step: Int? = nil, identity: UInt64 = 1) -> Pass.Plan {
-        Pass.Plan(reading: [Role.digit: .array([digit])], stream: stream, step: step, library: .pipeline(kernels)) { request, storage, _, _ in
-            let isKept = unsafe request.pointee.kept & 1 == 1
-            let begun = unsafe [(scheduling_resource(.buffer, .caller, .digit), scheduling_access.read), (scheduling_resource(.buffer, .next, .number, identity: identity), .written)]
-            return unsafe scheduling_plan.write(
-                isKept ? "appended" : "begun", binding: begun + (isKept ? [(scheduling_resource(.buffer, .previous, .number, identity: identity), .read)] : []), at: storage)
-        }
-    }
-
     // --- [STREAMS]
 
     @Test func theStatesOfAStreamAreReadInTheGraphThatTakesItsSteps() async throws {
@@ -171,13 +160,18 @@ extension scheduling_plan {
         #expect(held() == 8)
     }
 
-    // --- [DESTINATIONS]
+    private var number: UInt32? { get throws(AllocationError) { try stream.submitted.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first } }
 
-    private func painting(_ picture: Pass.Plan.Resource, as kind: scheduling_resource_kind = .plane, in format: scheduling_format = scheduling_format_any) -> Pass.Plan {
-        Pass.Plan(size: SIMD2(4, 4), writing: [Role.number: picture], library: .pipeline(kernels)) { _, storage, _, _ in
-            unsafe scheduling_plan.write("painted", over: 4, binding: [(scheduling_resource(kind, .caller, .number, format: format, side: 4), .written)], at: storage)
+    private func appending(_ digit: UInt32, at step: Int? = nil, identity: UInt64 = 1) -> Pass.Plan {
+        Pass.Plan(reading: [Role.digit: .array([digit])], stream: stream, step: step, library: .pipeline(kernels)) { request, storage, _, _ in
+            let isKept = unsafe request.pointee.kept & 1 == 1
+            let begun = unsafe [(scheduling_resource(.buffer, .caller, .digit), scheduling_access.read), (scheduling_resource(.buffer, .next, .number, identity: identity), .written)]
+            return unsafe scheduling_plan.write(
+                isKept ? "appended" : "begun", binding: begun + (isKept ? [(scheduling_resource(.buffer, .previous, .number, identity: identity), .read)] : []), at: storage)
         }
     }
+
+    // --- [DESTINATIONS]
 
     @Test func aPictureNobodySuppliedIsMadeInTheFormatItsCallerNames() async throws {
         let results = try await painting(.destination(format: .rgba16Float)).run(label: "Painted", on: .alone(on: kernels.device))
@@ -194,6 +188,12 @@ extension scheduling_plan {
     {
         let ring = try FrameRing.alone(on: kernels.device)
         await #expect(throws: RenderingError.unmet(.pixelFormat(format))) { try await painting(.destination(format: format), as: kind, in: stated).run(label: "Painted", on: ring) }
+    }
+
+    private func painting(_ picture: Pass.Plan.Resource, as kind: scheduling_resource_kind = .plane, in format: scheduling_format = scheduling_format_any) -> Pass.Plan {
+        Pass.Plan(size: SIMD2(4, 4), writing: [Role.number: picture], library: .pipeline(kernels)) { _, storage, _, _ in
+            unsafe scheduling_plan.write("painted", over: 4, binding: [(scheduling_resource(kind, .caller, .number, format: format, side: 4), .written)], at: storage)
+        }
     }
 
     // --- [RESULTS]

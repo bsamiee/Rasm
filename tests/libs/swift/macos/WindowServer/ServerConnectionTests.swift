@@ -15,6 +15,13 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let payloads: [(kind: WindowServerNotification, payload: [UInt8], event: WindowServerEvent?)] = [
+    (.secureInputEnabled, [], .secureInputChanged(enabled: true)), (.secureInputDisabled, [], .secureInputChanged(enabled: false)), (.activeSpaceChanged, [], .activeSpaceChanged),
+    (.windowMoved, [77, 0, 0], nil), (.windowMoved, [77, 0, 0, 0], .window(77, .moved)), (.windowAddedToSpace, [9, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0], nil),
+    (.windowAddedToSpace, [9, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0, 0], .window(77, .addedToSpace(9))), (.frontmostApplicationChanged, Array(repeating: 7, count: 12) + [50, 0, 0], nil),
+    (.frontmostApplicationChanged, Array(repeating: 7, count: 12) + [50, 0, 0, 0], .frontmostApplicationChanged(pid: 50))
+]
+
 private final class Server: Sendable {
     struct Submission: Sendable {
         let connection: Int32
@@ -73,17 +80,12 @@ private final class Server: Sendable {
     func emit(_ event: WindowServerEvent) { state.withLock { Array($0.subscribers.values) }.forEach { deliver in deliver(event) } }
 }
 
-private let payloads: [(kind: WindowServerNotification, payload: [UInt8], event: WindowServerEvent?)] = [
-    (.secureInputEnabled, [], .secureInputChanged(enabled: true)), (.secureInputDisabled, [], .secureInputChanged(enabled: false)), (.activeSpaceChanged, [], .activeSpaceChanged),
-    (.windowMoved, [77, 0, 0], nil), (.windowMoved, [77, 0, 0, 0], .window(77, .moved)), (.windowAddedToSpace, [9, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0], nil),
-    (.windowAddedToSpace, [9, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0, 0], .window(77, .addedToSpace(9))), (.frontmostApplicationChanged, Array(repeating: 7, count: 12) + [50, 0, 0], nil),
-    (.frontmostApplicationChanged, Array(repeating: 7, count: 12) + [50, 0, 0, 0], .frontmostApplicationChanged(pid: 50))
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ServerConnectionTests {
     private let server = Server()
+
+    // --- [CONNECTIONS]
 
     @Test func aClosedConnectionRetiresOnlyTheClientItCreated() async throws {
         let client = AccessibilityClient()

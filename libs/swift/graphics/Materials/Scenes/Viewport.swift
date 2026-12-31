@@ -51,18 +51,17 @@ public final class MaterialViewport: Sendable {
     }
 
     public struct Picture: Equatable, Sendable {
-        public var texture: any MTLTexture { canvas.picture.radiance }
-        public var depths: (any MTLTexture)? { canvas.picture.depths }
-        public var identities: (any MTLTexture)? { canvas.picture.identities }
         public let isFinished: Bool
         package let pose: CameraPose?
         fileprivate let canvas: Canvas
         private let id = UUID()
 
+        public var texture: any MTLTexture { canvas.picture.radiance }
+        public var depths: (any MTLTexture)? { canvas.picture.depths }
+        public var identities: (any MTLTexture)? { canvas.picture.identities }
+
         public static func == (one: Self, other: Self) -> Bool { one.id == other.id }
     }
-
-    // --- [CANVASES]
 
     fileprivate final class Canvas: Sendable {
         struct Form: Equatable {
@@ -122,8 +121,6 @@ public final class MaterialViewport: Sendable {
     private let turns = AsyncLock()
 
     public init() {}
-
-    // --- [DRAWING]
 
     @concurrent public func draw(
         _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), through focus: imaging_lens_focus = imaging_lens_focus(),

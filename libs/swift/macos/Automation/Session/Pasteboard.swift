@@ -43,8 +43,6 @@ public struct Pasteboard: Encodable, Sendable {
         let access: NSPasteboard.AccessBehavior
     }
 
-    private static let outstanding = Mutex<[Change: Deferred<Content?, Never>]>([:])
-
     private enum CodingKeys: CodingKey {
         case locator
         case types
@@ -53,6 +51,8 @@ public struct Pasteboard: Encodable, Sendable {
         case contentType
         case content
     }
+
+    private static let outstanding = Mutex<[Change: Deferred<Content?, Never>]>([:])
 
     public let name: NSPasteboard.Name
     public let changeCount: Int
@@ -183,6 +183,8 @@ extension Pasteboard {
         return board.changeCount == written ? nil : board.string(forType: .string)
     }
 
+    static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
+
     private static func image(_ data: Data) async throws(AutomationError) -> (png: Data, original: NSPasteboard.PasteboardType?) {
         let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { type in NSPasteboard.PasteboardType(type as String) }
         return switch type {
@@ -195,9 +197,9 @@ extension Pasteboard {
             }
         }
     }
-
-    static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSPasteboardItem {
     fileprivate convenience init(_ data: Data, converted: (png: Data, original: NSPasteboard.PasteboardType?)) throws(AutomationError) {
@@ -217,16 +219,6 @@ extension NSPasteboard {
             ?? picture.map(Pasteboard.Content.image(data:))
     }
 
-    func replaceContents(
-        with objects: [any NSPasteboardWriting], preparing prepare: (NSPasteboard) -> Int = { board in board.prepareForNewContents(with: .currentHostOnly) },
-        writing write: (NSPasteboard, [any NSPasteboardWriting]) -> Bool = { board, objects in board.writeObjects(objects) }
-    ) throws(AutomationError) -> Int {
-        try AutomationError.checkCancellation()
-        let preparation = prepare(self)
-        try AutomationError.require(write(self, objects), .pasteboardWriteRefused(preparation: preparation))
-        return preparation
-    }
-
     private var html: String? {
         string(forType: .html)
             ?? data(forType: .rtf).flatMap { data in unsafe NSAttributedString(rtf: data, documentAttributes: nil) }.flatMap { styled in
@@ -241,5 +233,15 @@ extension NSPasteboard {
         let readable = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
         return data(forType: .png)
             ?? types?.lazy.filter { type in readable.contains(type.rawValue) && UTType(type.rawValue)?.conforms(to: .image) == true }.firstNonNil { type in self.data(forType: type) }
+    }
+
+    func replaceContents(
+        with objects: [any NSPasteboardWriting], preparing prepare: (NSPasteboard) -> Int = { board in board.prepareForNewContents(with: .currentHostOnly) },
+        writing write: (NSPasteboard, [any NSPasteboardWriting]) -> Bool = { board, objects in board.writeObjects(objects) }
+    ) throws(AutomationError) -> Int {
+        try AutomationError.checkCancellation()
+        let preparation = prepare(self)
+        try AutomationError.require(write(self, objects), .pasteboardWriteRefused(preparation: preparation))
+        return preparation
     }
 }

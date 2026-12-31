@@ -12,6 +12,13 @@ internal import WindowServer
 private let toolbar = CGRect(x: 100, y: 228, width: 800, height: 40)
 private let closeButton = CGRect(x: 480, y: 218, width: 14, height: 16)
 
+private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
+    (window(at: 500, 227), true), (window(at: 500, 228), false), (window(at: 500, 228, bars: [toolbar]), true), (window(at: 500, 268, bars: [toolbar]), false),
+    (window(at: 500, 210, bars: [toolbar], responsive: true), false), (window(at: 500, 240, bars: [toolbar], responsive: true), false), (window(at: 500, 200, titled: 0), false),
+    (window(at: 103, 500, resizable: true, responsive: true), true), (window(at: 104, 500, resizable: true, responsive: true), false), (window(at: 896, 500, resizable: true), true),
+    (window(at: 895, 500, resizable: true), false), (window(at: 103, 500), false), (panel(at: 210), true), (panel(at: 253), true), (panel(at: 254), false)
+]
+
 private func window(at x: Double, _ y: Double, titled: CGFloat = 28, bars: [CGRect] = [], resizable: Bool = false, responsive: Bool = false) -> ActionStep.PressSurface {
     .init(point: CGPoint(x: x, y: y), window: CGRect(x: 100, y: 200, width: 800, height: 600), titled: titled, parts: [], bars: bars, resizable: resizable, responsive: responsive)
 }
@@ -19,13 +26,6 @@ private func window(at x: Double, _ y: Double, titled: CGFloat = 28, bars: [CGRe
 private func panel(at y: Double) -> ActionStep.PressSurface {
     .init(point: CGPoint(x: 900, y: y), window: CGRect(x: 460, y: 198, width: 880, height: 448), titled: 28, parts: [closeButton], bars: [], resizable: true, responsive: false)
 }
-
-private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
-    (window(at: 500, 227), true), (window(at: 500, 228), false), (window(at: 500, 228, bars: [toolbar]), true), (window(at: 500, 268, bars: [toolbar]), false),
-    (window(at: 500, 210, bars: [toolbar], responsive: true), false), (window(at: 500, 240, bars: [toolbar], responsive: true), false), (window(at: 500, 200, titled: 0), false),
-    (window(at: 103, 500, resizable: true, responsive: true), true), (window(at: 104, 500, resizable: true, responsive: true), false), (window(at: 896, 500, resizable: true), true),
-    (window(at: 895, 500, resizable: true), false), (window(at: 103, 500), false), (panel(at: 210), true), (panel(at: 253), true), (panel(at: 254), false)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

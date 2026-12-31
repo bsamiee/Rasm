@@ -94,35 +94,6 @@ extension ApplicationSession {
         var opened: [CGWindowID] = []
         var interrupted = false
 
-        fileprivate func stops(_ batch: ActionPolicy.Batch) -> Bool {
-            switch (outcome, batch) {
-            case _ where interrupted: true
-            case (.failure(let failure), _) where failure.errors.first == .system(.noSuchProcess) || failure.errors.first == .cancelled: true
-            case (.success(let evidence), _) where evidence.proof == .exit: true
-            case (.failure, .sequential): true
-            case (.success(let evidence), .sequential): evidence.isUnanswered
-            case (_, .independent): false
-            }
-        }
-
-        private func ended(by reason: AutomationError) -> Self {
-            let ended: Result<ActionStep.StepOutcome, AutomationError> =
-                switch (reason, outcome) {
-                case (.system(.noSuchProcess), .success(let outcome)):
-                    .success(
-                        outcome.with { observed in
-                            observed.proof = .exit
-                            observed.observationFailure = reason.adding([observed.observationFailure])
-                        })
-                case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
-                case (.cancelled, .success(let outcome)) where interrupted: .success(outcome.with { $0.observationFailure = AutomationError([$0.observationFailure, reason]) })
-                case (.cancelled, .success): outcome
-                case (.cancelled, .failure(let failure)) where failure != .cancelled: outcome
-                default: .failure(reason)
-                }
-            return Self(outcome: ended, opened: opened, interrupted: true)
-        }
-
         static func perform(
             _ steps: [ActionStep], batch: ActionPolicy.Batch, stepping: (Int) -> Void, attempting attempt: (Int, ActionStep) async -> Self, closed: () async -> Bool,
             draining drain: () -> [AutomationError], listing popUps: () throws(AutomationError) -> [CGWindowID]
@@ -172,6 +143,35 @@ extension ApplicationSession {
                 case nil: return Self(outcome: .failure(.cancelled), interrupted: true)
                 }
             }
+        }
+
+        fileprivate func stops(_ batch: ActionPolicy.Batch) -> Bool {
+            switch (outcome, batch) {
+            case _ where interrupted: true
+            case (.failure(let failure), _) where failure.errors.first == .system(.noSuchProcess) || failure.errors.first == .cancelled: true
+            case (.success(let evidence), _) where evidence.proof == .exit: true
+            case (.failure, .sequential): true
+            case (.success(let evidence), .sequential): evidence.isUnanswered
+            case (_, .independent): false
+            }
+        }
+
+        private func ended(by reason: AutomationError) -> Self {
+            let ended: Result<ActionStep.StepOutcome, AutomationError> =
+                switch (reason, outcome) {
+                case (.system(.noSuchProcess), .success(let outcome)):
+                    .success(
+                        outcome.with { observed in
+                            observed.proof = .exit
+                            observed.observationFailure = reason.adding([observed.observationFailure])
+                        })
+                case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
+                case (.cancelled, .success(let outcome)) where interrupted: .success(outcome.with { $0.observationFailure = AutomationError([$0.observationFailure, reason]) })
+                case (.cancelled, .success): outcome
+                case (.cancelled, .failure(let failure)) where failure != .cancelled: outcome
+                default: .failure(reason)
+                }
+            return Self(outcome: ended, opened: opened, interrupted: true)
         }
     }
 

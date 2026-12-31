@@ -30,14 +30,6 @@ internal import System
     public let documentURL: URL?
 }
 
-private struct WindowReads: Sendable {
-    var attributes: [CGWindowID: AXUIElement.Attributes] = [:]
-    var shown: [Set<CGWindowID>] = []
-    var separate: Set<CGWindowID> = []
-    var invalidated: Set<CGWindowID> = []
-    var failure: WindowServerError?
-}
-
 struct TabGroups<Element: Hashable & Sendable>: Sendable {
     enum Bar: Equatable, Sendable {
         case absent
@@ -199,22 +191,15 @@ final class ProcessWindows: Sendable {
 
     // --- [WINDOW_REFERENCES]
 
-    private func resolving<Value>(_ ids: Set<CGWindowID>, _ operation: (UUID) throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Value {
-        let lookup = UUID()
-        try state.withLock { held throws(AccessibilityError) in
-            try AccessibilityError.require(held != nil, .cancelled)
-            held?.lookups[lookup] = ids
+    func read<Value>(_ id: CGWindowID, _ operation: (AXUIElement) throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Value? {
+        try resolving([id]) { lookup throws(AccessibilityError) in
+            let target = try element(id, during: lookup)
+            try state.withLock { held throws(AccessibilityError) in try held.required(or: .cancelled).requireLookup(lookup, of: id) }
+            do throws(AccessibilityError) { return try target.map(operation) } catch where error.cause == .notOpen {
+                state.withLock { held in held?.windows.peek(id).flatMap { $0.handle.element == target ? held?.invalidate(id) : nil } }?.cancel()
+                throw error
+            }
         }
-        defer { state.withLock { $0?.lookups[lookup] = nil } }
-        return try operation(lookup)
-    }
-
-    private func isCurrent(_ entry: Entry, for id: CGWindowID) throws(AccessibilityError) -> Bool {
-        do throws(AccessibilityError) {
-            try AccessibilityError.require(entry.observer?.receives(.uiElementDestroyed) == true, .notOpen)
-            let window = try entry.handle.element.associatedWindow(for: process.pid)
-            return window == id && entry.observer?.receives(.uiElementDestroyed) == true
-        } catch where error.cause == .notOpen { return false }
     }
 
     private func element(_ id: CGWindowID, during lookup: UUID) throws(AccessibilityError) -> AXUIElement? {
@@ -244,15 +229,22 @@ final class ProcessWindows: Sendable {
         }
     }
 
-    func read<Value>(_ id: CGWindowID, _ operation: (AXUIElement) throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Value? {
-        try resolving([id]) { lookup throws(AccessibilityError) in
-            let target = try element(id, during: lookup)
-            try state.withLock { held throws(AccessibilityError) in try held.required(or: .cancelled).requireLookup(lookup, of: id) }
-            do throws(AccessibilityError) { return try target.map(operation) } catch where error.cause == .notOpen {
-                state.withLock { held in held?.windows.peek(id).flatMap { $0.handle.element == target ? held?.invalidate(id) : nil } }?.cancel()
-                throw error
-            }
+    private func isCurrent(_ entry: Entry, for id: CGWindowID) throws(AccessibilityError) -> Bool {
+        do throws(AccessibilityError) {
+            try AccessibilityError.require(entry.observer?.receives(.uiElementDestroyed) == true, .notOpen)
+            let window = try entry.handle.element.associatedWindow(for: process.pid)
+            return window == id && entry.observer?.receives(.uiElementDestroyed) == true
+        } catch where error.cause == .notOpen { return false }
+    }
+
+    private func resolving<Value>(_ ids: Set<CGWindowID>, _ operation: (UUID) throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Value {
+        let lookup = UUID()
+        try state.withLock { held throws(AccessibilityError) in
+            try AccessibilityError.require(held != nil, .cancelled)
+            held?.lookups[lookup] = ids
         }
+        defer { state.withLock { $0?.lookups[lookup] = nil } }
+        return try operation(lookup)
     }
 
     // --- [HIDDEN_WINDOWS]
@@ -334,9 +326,15 @@ final class ProcessWindows: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+private struct WindowReads: Sendable {
+    var attributes: [CGWindowID: AXUIElement.Attributes] = [:]
+    var shown: [Set<CGWindowID>] = []
+    var separate: Set<CGWindowID> = []
+    var invalidated: Set<CGWindowID> = []
+    var failure: WindowServerError?
+}
 
-// --- [IDENTITY_LOOKUP]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
     public func identities(
@@ -384,11 +382,7 @@ extension ServerConnection {
         }
         return (Dictionary(uniqueKeysWithValues: identities), reads.failure)
     }
-}
 
-// --- [ACCESSIBILITY_REFERENCES]
-
-extension ServerConnection {
     public func window(for element: Element, reading fields: WindowRecord.Fields = .standard) async throws(WindowServerError) -> WindowRecord? {
         try await projectedWindow(for: element, reading: fields, priority: .medium)
     }
@@ -430,8 +424,6 @@ extension ServerConnection {
     }
 }
 
-// --- [DRAWING_WINDOWS]
-
 extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
     package func projected(_ id: CGWindowID, receiver: pid_t, owner: pid_t) -> WindowRecord? {
         switch self[id: id] {
@@ -444,22 +436,22 @@ extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
     }
 }
 
+extension AXUIElement {
+    package func drawingWindow(using rows: IdentifiedArrayOf<WindowRecord>) throws(AccessibilityError) -> CGWindowID? {
+        try associatedWindow().flatMap { id in process.flatMap { owner in rows.projected(id, receiver: actualProcess ?? owner, owner: owner)?.id } }
+    }
+
+    func associatedWindow(for receiver: pid_t? = nil) throws(AccessibilityError) -> CGWindowID? {
+        try AccessibilityError.require(receiver == nil || receiver == (actualProcess ?? process), .incomplete(.unavailable))
+        do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent && error.cause != .accessibility(AccessibilityStatus(.notImplemented)) { return nil }
+    }
+}
+
 extension AccessibilityError {
     fileprivate var endsSearch: Bool {
         switch cause {
         case .cancelled, .system(.timedOut), .circuitOpen, .unanswered, .unresponsive: true
         default: false
         }
-    }
-}
-
-extension AXUIElement {
-    func associatedWindow(for receiver: pid_t? = nil) throws(AccessibilityError) -> CGWindowID? {
-        try AccessibilityError.require(receiver == nil || receiver == (actualProcess ?? process), .incomplete(.unavailable))
-        do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent && error.cause != .accessibility(AccessibilityStatus(.notImplemented)) { return nil }
-    }
-
-    package func drawingWindow(using rows: IdentifiedArrayOf<WindowRecord>) throws(AccessibilityError) -> CGWindowID? {
-        try associatedWindow().flatMap { id in process.flatMap { owner in rows.projected(id, receiver: actualProcess ?? owner, owner: owner)?.id } }
     }
 }

@@ -5,7 +5,7 @@ internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [FUNCTIONS]
+// --- [SPECIALIZATION]
 
 public struct FunctionConstantValue: Hashable, Sendable {
     let type: MTLDataType
@@ -134,31 +134,6 @@ public struct FunctionConstantValue: Hashable, Sendable {
     }
 }
 
-public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
-    case disabled
-    case premultipliedAlpha
-    case additive
-    case multiplied
-    case max
-    case unspecialized
-
-    fileprivate func apply(to attachment: MTL4RenderPipelineColorAttachmentDescriptor) {
-        let (state, source, destination, operation): (MTL4BlendState, MTLBlendFactor, MTLBlendFactor, MTLBlendOperation) =
-            switch self {
-            case .disabled: (.disabled, .one, .zero, .add)
-            case .unspecialized: (.unspecialized, .one, .zero, .add)
-            case .premultipliedAlpha: (.enabled, .one, .oneMinusSourceAlpha, .add)
-            case .additive: (.enabled, .one, .one, .add)
-            case .multiplied: (.enabled, .zero, .sourceColor, .add)
-            case .max: (.enabled, .one, .one, .max)
-            }
-        attachment.blendingState = state
-        (attachment.sourceRGBBlendFactor, attachment.sourceAlphaBlendFactor) = (source, source)
-        (attachment.destinationRGBBlendFactor, attachment.destinationAlphaBlendFactor) = (destination, destination)
-        (attachment.rgbBlendOperation, attachment.alphaBlendOperation) = (operation, operation)
-    }
-}
-
 @MemberwiseInit(.public) public struct RenderRequest: Hashable, Sendable {
     public enum Stages: Hashable, Sendable {
         case vertex(String)
@@ -278,6 +253,31 @@ public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
         pipeline.label = label
         pipeline.options = MTL4PipelineOptions(reflects: reflects)
         return pipeline
+    }
+}
+
+public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
+    case disabled
+    case premultipliedAlpha
+    case additive
+    case multiplied
+    case max
+    case unspecialized
+
+    fileprivate func apply(to attachment: MTL4RenderPipelineColorAttachmentDescriptor) {
+        let (state, source, destination, operation): (MTL4BlendState, MTLBlendFactor, MTLBlendFactor, MTLBlendOperation) =
+            switch self {
+            case .disabled: (.disabled, .one, .zero, .add)
+            case .unspecialized: (.unspecialized, .one, .zero, .add)
+            case .premultipliedAlpha: (.enabled, .one, .oneMinusSourceAlpha, .add)
+            case .additive: (.enabled, .one, .one, .add)
+            case .multiplied: (.enabled, .zero, .sourceColor, .add)
+            case .max: (.enabled, .one, .one, .max)
+            }
+        attachment.blendingState = state
+        (attachment.sourceRGBBlendFactor, attachment.sourceAlphaBlendFactor) = (source, source)
+        (attachment.destinationRGBBlendFactor, attachment.destinationAlphaBlendFactor) = (destination, destination)
+        (attachment.rgbBlendOperation, attachment.alphaBlendOperation) = (operation, operation)
     }
 }
 

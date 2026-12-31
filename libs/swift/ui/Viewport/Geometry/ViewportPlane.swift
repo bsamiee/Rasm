@@ -15,8 +15,6 @@ public struct ViewportPlane: Equatable, Sendable {
     public let across: SIMD3<Double>
     public let up: SIMD3<Double>
 
-    private init(at origin: SIMD3<Double>, across: SIMD3<Double>, up: SIMD3<Double>) { (self.origin, self.across, self.up) = (origin, across, up) }
-
     public init?(origin: SIMD3<Double>, normal: SIMD3<Double>, across axis: SIMD3<Double>) {
         func unit(_ way: SIMD3<Double>) -> SIMD3<Double> { simd_normalize(way / simd_reduce_max(simd_abs(way))) }
         let facing = unit(normal)
@@ -26,6 +24,8 @@ public struct ViewportPlane: Equatable, Sendable {
         default: return nil
         }
     }
+
+    private init(at origin: SIMD3<Double>, across: SIMD3<Double>, up: SIMD3<Double>) { (self.origin, self.across, self.up) = (origin, across, up) }
 
     public var normal: SIMD3<Double> { simd_cross(across, up) }
 

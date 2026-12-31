@@ -16,9 +16,6 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep.Delivery {
-
-    // --- [WINDOW_FOCUS]
-
     func activateAndPromote(_ activation: InputRoute.WindowActivation, opened: Bool) async throws(AutomationError) {
         let application = try AutomationError.catching { try session.accessibility.application(activation.process) }
         let changes = session.channels.notices(of: .focusedWindowChanged).map { _ in Result<Void, AutomationError>.success(()) }
@@ -40,24 +37,6 @@ extension ActionStep.Delivery {
             try await promote(activation, application: application, opened: opened)
         }
     }
-
-    private func promote(_ activation: InputRoute.WindowActivation, application: Element, opened: Bool) async throws(AutomationError) {
-        let (number, posted) = (activation.window.id, opened ? [] : [activation])
-        try AutomationError.catching { try posted.forEach { target in try target.serial.postWindowActivation(windowID: number, receiver: target.pid, active: true) } }
-        do throws(AccessibilityError) {
-            let target = try await execution.isAccessible ? application.window(seeking: [number]) : nil
-            try await target?.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
-                switch try raw.value(.main).map({ value throws(AccessibilityError) in try value.flag.required() }) {
-                case .some(true): ()
-                case .some, nil:
-                    try AccessibilityError.require(raw.isSettable(.main), .unsupported)
-                    try raw.set(.main, to: .bool(value: true))
-                }
-            }
-        } catch where error.unsupportedWrite {} catch { throw AutomationError(error) }
-    }
-
-    // --- [KEYBOARD_FOCUS]
 
     func requireKeyboardWindow(_ host: WindowRecord, receiving drawing: WindowRecord, through kind: InputRoute.Kind) async throws(AutomationError) {
         let process = session.instance.process
@@ -86,6 +65,22 @@ extension ActionStep.Delivery {
             after: changes, within: session.policy.timing.messaging, failure: .readBack(nil), reading: { () async throws(AutomationError) in try await element.acceptsKeyboardFocus(within: budget) })
     }
 
+    private func promote(_ activation: InputRoute.WindowActivation, application: Element, opened: Bool) async throws(AutomationError) {
+        let (number, posted) = (activation.window.id, opened ? [] : [activation])
+        try AutomationError.catching { try posted.forEach { target in try target.serial.postWindowActivation(windowID: number, receiver: target.pid, active: true) } }
+        do throws(AccessibilityError) {
+            let target = try await execution.isAccessible ? application.window(seeking: [number]) : nil
+            try await target?.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
+                switch try raw.value(.main).map({ value throws(AccessibilityError) in try value.flag.required() }) {
+                case .some(true): ()
+                case .some, nil:
+                    try AccessibilityError.require(raw.isSettable(.main), .unsupported)
+                    try raw.set(.main, to: .bool(value: true))
+                }
+            }
+        } catch where error.unsupportedWrite {} catch { throw AutomationError(error) }
+    }
+
     private func requireFocus(
         after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError,
         reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool, promoting promote: () async throws(AutomationError) -> Void = {}
@@ -110,6 +105,17 @@ extension ActionStep.Delivery {
 }
 
 extension Element {
+    func window(seeking numbers: Set<CGWindowID>) async throws(AccessibilityError) -> Element? {
+        let listed = try await snapshot(.init(attributes: [.windows, .focusedWindow, .mainWindow], retryingOmissions: true)).windowCandidates
+        let reads = await client.snapshots(listed.elements.map { ($0, ElementSnapshotRequest(attributes: [], details: [.window])) })
+        let found = reads.lazy.compactMap { $0.success }.first { read in read.window.map(numbers.contains) == true }?.id
+        let failure = reads.lazy.compactMap { $0.failure ?? $0.success?.metadata.window?.failure }.first ?? listed.failures.first
+        switch (found, failure) {
+        case (nil, let failure?): throw failure
+        default: return found
+        }
+    }
+
     func requestKeyboardFocus(within budget: Int) async throws(AutomationError) -> Bool {
         do throws(AccessibilityError) {
             switch owner {
@@ -127,17 +133,6 @@ extension Element {
             try AutomationError.require(isAccepted, .unansweredMayHaveRun)
             return isAccepted
         } catch { throw AutomationError(error) }
-    }
-
-    func window(seeking numbers: Set<CGWindowID>) async throws(AccessibilityError) -> Element? {
-        let listed = try await snapshot(.init(attributes: [.windows, .focusedWindow, .mainWindow], retryingOmissions: true)).windowCandidates
-        let reads = await client.snapshots(listed.elements.map { ($0, ElementSnapshotRequest(attributes: [], details: [.window])) })
-        let found = reads.lazy.compactMap { $0.success }.first { read in read.window.map(numbers.contains) == true }?.id
-        let failure = reads.lazy.compactMap { $0.failure ?? $0.success?.metadata.window?.failure }.first ?? listed.failures.first
-        switch (found, failure) {
-        case (nil, let failure?): throw failure
-        default: return found
-        }
     }
 
     func acceptsKeyboardFocus(within budget: Int) async throws(AutomationError) -> Bool {

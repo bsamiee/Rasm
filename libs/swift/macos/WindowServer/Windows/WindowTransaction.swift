@@ -65,8 +65,6 @@ final class WindowTransaction: Sendable {
 
     func close() -> Batch? { staged.withLock { $0.take() }.flatMap { operations, synchronous in Batch(operations, synchronous: synchronous) } }
 
-    // --- [SUBMISSION]
-
     static func region(_ bounds: CGRect) throws(WindowServerError) -> CGSRegion {
         var region: Unmanaged<CGSRegion>?
         let status = withUnsafePointer(to: bounds) { rect in unsafe CGSNewRegionWithRect?(rect, &region) } ?? .notImplemented
@@ -94,6 +92,13 @@ final class WindowTransaction: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension ServerConnection {
+    public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
+        try WindowServerError.require((0...1).contains(alpha), .invalidValue(.number(Double(alpha))))
+        try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
+    }
+}
+
 extension [WindowTransactionOperation] {
     fileprivate var fadedWindows: [CGWindowID] {
         reversed().compactMap { operation -> (window: CGWindowID, alpha: Float)? in
@@ -112,12 +117,5 @@ extension WindowServerError {
         case (_, 0): Self(status)
         default: Self.unansweredMayHaveRun.adding([Self(status)])
         }
-    }
-}
-
-extension ServerConnection {
-    public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
-        try WindowServerError.require((0...1).contains(alpha), .invalidValue(.number(Double(alpha))))
-        try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
     }
 }

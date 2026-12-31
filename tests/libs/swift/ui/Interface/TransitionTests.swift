@@ -11,6 +11,13 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TransitionTests {
+    private func point(on edge: Edge, of size: CGSize) -> CGPoint {
+        let outward = edge.outwardNormal
+        return CGPoint(x: size.width * (1 + outward.dx) / 2, y: size.height * (1 + outward.dy) / 2)
+    }
+
+    private func distance(_ first: CGPoint, _ second: CGPoint) -> CGFloat { hypot(first.x - second.x, first.y - second.y) }
+
     @Test(arguments: Edge.allCases, [-0.05, -1, -40] as [CGFloat]) func aViewThatArrivesTooFastIsPressedAgainstTheFarSide(edge: Edge, travel: CGFloat) {
         let size = CGSize(width: 100, height: 60)
         let pressed = Rebound(edge: edge, limit: 0.25, travel: travel).effectValue(size: size)
@@ -34,11 +41,4 @@ struct TransitionTests {
         }
         expectNoDifference(drawn, [isSeen, isSeen, isSeen, isSeen])
     }
-
-    private func point(on edge: Edge, of size: CGSize) -> CGPoint {
-        let outward = edge.outwardNormal
-        return CGPoint(x: size.width * (1 + outward.dx) / 2, y: size.height * (1 + outward.dy) / 2)
-    }
-
-    private func distance(_ first: CGPoint, _ second: CGPoint) -> CGFloat { hypot(first.x - second.x, first.y - second.y) }
 }

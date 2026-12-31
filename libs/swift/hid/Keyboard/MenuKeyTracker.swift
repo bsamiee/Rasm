@@ -9,6 +9,8 @@ internal import AppKit
         let shortcut: SystemShortcut
     }
 
+    var isTracking = false { didSet { settle() } }
+
     private let operations: HotKeyDispatcher.Operations
     private let accepts: @MainActor (SystemShortcut) -> Bool
     private let send: @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void
@@ -16,7 +18,6 @@ internal import AppKit
     private var claims: [CGKeyCode: SystemShortcut] = [:] { didSet { settle() } }
     private var isWatching = false
     private var stop: (@MainActor () -> Void)?
-    var isTracking = false { didSet { settle() } }
 
     init(operations: HotKeyDispatcher.Operations, accepts: @escaping @MainActor (SystemShortcut) -> Bool, send: @escaping @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void) {
         (self.operations, self.accepts, self.send) = (operations, accepts, send)
@@ -55,7 +56,6 @@ internal import AppKit
     }
 
     private func takes(_ event: NSEvent) -> Bool { claim(on: event).map(take) != nil }
-
     private func drain() { sequence(state: ()) { [self] _ in operations.nextEvent(false).flatMap(claim(on:)).flatMap { claim in operations.nextEvent(true).map { _ in claim } } }.forEach(take) }
 
     // --- [CLAIMS]
@@ -79,6 +79,8 @@ internal import AppKit
         claims[claim.key] = claim.phase == .released ? nil : claim.shortcut
         send(claim.phase, claim.shortcut)
     }
+
+    // --- [CLEANUP]
 
     func cancel() {
         keys.releaseAll()

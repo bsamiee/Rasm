@@ -47,17 +47,10 @@ public struct AccelerationCurve: Equatable, Sendable {
         isTabulated = false
     }
 
-    public static func table(_ table: AccelerationTable, index: Double) throws(PointerError) -> Self { Self(through: try table.points(at: index)) }
-
-    public static func parametric(_ parameters: ParametricCurve) -> Self { Self(parameters.terms) }
-
     var tangentSlope: Double? { segments.dropFirst().first { segment in !segment.isRoot }?.coefficients.x }
 
-    func callAsFunction(_ x: Double) -> Double {
-        let segment = segments[max(segments.partitioningIndex { segment in segment.origin.x > x } - 1, 0)]
-        let value = segment.reading(at: x).value
-        return segment.isRoot ? value.squareRoot() : value
-    }
+    public static func table(_ table: AccelerationTable, index: Double) throws(PointerError) -> Self { Self(through: try table.points(at: index)) }
+    public static func parametric(_ parameters: ParametricCurve) -> Self { Self(parameters.terms) }
 
     public static func selection(
         among indices: some Sequence<Double>, nearest target: Double, current: Double, by metric: Selection.Metric = .ratio, reading: (Double) throws(PointerError) -> Double
@@ -68,5 +61,11 @@ public struct AccelerationCurve: Equatable, Sendable {
             return (selection: selection, rank: (abs(error), abs(index - current), index))
         }.filter { candidate in candidate.rank.0.isFinite }
         return try PointerError.require(ranked.min { left, right in left.rank < right.rank }?.selection, or: .infeasible)
+    }
+
+    func callAsFunction(_ x: Double) -> Double {
+        let segment = segments[max(segments.partitioningIndex { segment in segment.origin.x > x } - 1, 0)]
+        let value = segment.reading(at: x).value
+        return segment.isRoot ? value.squareRoot() : value
     }
 }

@@ -55,8 +55,6 @@ struct NotchScene: Equatable, Sendable {
 
     private var margin: CGFloat { max(flare, spacing) }
 
-    private func width(of slot: NotchSlot) -> CGFloat { sizes[slot].map { $0.width > 0 ? $0.width + spacing : 0 } ?? 0 }
-
     private var widths: (left: CGFloat, right: CGFloat) {
         let (leading, trailing) = (width(of: .leading), width(of: .trailing))
         return isRightToLeft ? (trailing, leading) : (leading, trailing)
@@ -70,6 +68,11 @@ struct NotchScene: Equatable, Sendable {
     }
 
     private var arrangement: NotchArrangement { NotchArrangement(left: widths.left, right: widths.right, leftRoom: rooms.left, rightRoom: rooms.right) }
+
+    private var strip: (minX: CGFloat, maxX: CGFloat)? {
+        let spans = [NotchSlot.leading, .trailing].filter { width(of: $0) > 0 }.map(span)
+        return spans.isEmpty ? nil : (min(housing.start, spans.map(\.minX).min() ?? .infinity) - margin, max(housing.end, spans.map { $0.minX + $0.width }.max() ?? -.infinity) + margin)
+    }
 
     func span(of slot: NotchSlot) -> (minX: CGFloat, width: CGFloat) {
         let ((left, right), (start, end)) = (widths, housing)
@@ -86,12 +89,19 @@ struct NotchScene: Equatable, Sendable {
         return (minX, max(0, width - spacing))
     }
 
-    private var strip: (minX: CGFloat, maxX: CGFloat)? {
-        let spans = [NotchSlot.leading, .trailing].filter { width(of: $0) > 0 }.map(span)
-        return spans.isEmpty ? nil : (min(housing.start, spans.map(\.minX).min() ?? .infinity) - margin, max(housing.end, spans.map { $0.minX + $0.width }.max() ?? -.infinity) + margin)
-    }
+    private func width(of slot: NotchSlot) -> CGFloat { sizes[slot].map { $0.width > 0 ? $0.width + spacing : 0 } ?? 0 }
 
     // --- [FRAMES]
+
+    var envelope: CGRect {
+        let stages: [NotchStage] = peek == nil ? [.closed, .open] : [.closed, .peeking, .open]
+        let reach = style.exteriorShadow.reach
+        let whole = stages.reduce(CGRect.null) { bounds, stage in
+            let region = frame(in: stage)
+            return companions(in: stage, around: region).reduce(bounds.union(region)) { envelope, companion in envelope.union(companion) }
+        }
+        return whole.insetBy(dx: -reach.width, dy: -reach.height).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
+    }
 
     func frame(in stage: NotchStage) -> CGRect {
         lazy var closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.collapsedFrame()
@@ -123,16 +133,6 @@ struct NotchScene: Equatable, Sendable {
     func companions(in stage: NotchStage, around region: CGRect? = nil) -> [CGRect] {
         let region = region ?? frame(in: stage)
         return NotchSlot.companions.compactMap { frame(of: $0, in: stage, around: region) }
-    }
-
-    var envelope: CGRect {
-        let stages: [NotchStage] = peek == nil ? [.closed, .open] : [.closed, .peeking, .open]
-        let reach = style.exteriorShadow.reach
-        let whole = stages.reduce(CGRect.null) { bounds, stage in
-            let region = frame(in: stage)
-            return companions(in: stage, around: region).reduce(bounds.union(region)) { envelope, companion in envelope.union(companion) }
-        }
-        return whole.insetBy(dx: -reach.width, dy: -reach.height).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
     }
 
     func shape(in stage: NotchStage) -> NotchIslandShape {

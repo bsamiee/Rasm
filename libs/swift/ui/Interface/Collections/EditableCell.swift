@@ -40,12 +40,15 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
     private let title: Text
     private let format: Format
     private let rule: FieldRule<Format.FormatInput>?
+
     @Binding private var value: Format.FormatInput
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.fieldValidation) private var inherited
+
     @FocusState private var isFocused: Bool
+
     @State private var edit = CellEdit<Format.FormatInput>()
 
     public init(_ title: Text, value: Binding<Format.FormatInput>, format: Format, rule: FieldRule<Format.FormatInput>? = nil) {

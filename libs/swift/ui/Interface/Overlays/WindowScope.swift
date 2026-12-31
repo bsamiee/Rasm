@@ -13,8 +13,6 @@ public import SwiftUI
 
     private var contributions: [PartialKeyPath<EnvironmentValues>: OrderedDictionary<UUID, Contribution>] = [:]
 
-    private func captured<Value>(_ key: KeyPath<EnvironmentValues, Value>) -> Value? { contributions[key]?.values.last?.value as? Value }
-
     var theme: Theme { captured(\.configuredTheme) ?? .system }
     var locale: Locale { captured(\.locale) ?? .current }
     var layoutDirection: LayoutDirection { captured(\.layoutDirection) ?? .leftToRight }
@@ -27,8 +25,9 @@ public import SwiftUI
     }
 
     fileprivate func release(_ key: PartialKeyPath<EnvironmentValues>, by owner: UUID) { contributions[key]?.removeValue(forKey: owner) }
-
     fileprivate func apply(to environment: inout EnvironmentValues) { contributions.values.compactMap(\.values.last).forEach { contribution in contribution.write(&environment) } }
+
+    private func captured<Value>(_ key: KeyPath<EnvironmentValues, Value>) -> Value? { contributions[key]?.values.last?.value as? Value }
 }
 
 private struct PanelInheritance<Value: Equatable>: ViewModifier {
@@ -44,6 +43,7 @@ private struct PanelInheritance<Value: Equatable>: ViewModifier {
 
     @Environment private var value: Value
     @Environment(WindowScope.self) private var scope: WindowScope?
+
     @State private var owner = UUID()
 
     init(_ key: WritableKeyPath<EnvironmentValues, Value>) {
@@ -65,11 +65,11 @@ private struct PanelInheritance<Value: Equatable>: ViewModifier {
 extension View {
     public func inheritedByPanels(_ key: WritableKeyPath<EnvironmentValues, some Equatable>) -> some View { modifier(PanelInheritance(key)) }
 
+    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }
+
     func captureWindowScope(_ scope: WindowScope) -> some View {
         inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\._colorSchemeContrast).inheritedByPanels(\.motionLimit).inheritedByPanels(\.fieldChrome)
             .inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight).inheritedByPanels(\.controlSize).environment(
                 scope)
     }
-
-    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }
 }

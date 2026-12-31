@@ -84,71 +84,6 @@ public struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-struct UnmanagedSpaceClient: Sendable {
-    struct Window: Sendable {
-        let identity: ParkedWindowEntry.Identity
-        let frame: CGRect
-        var isSticky: Bool? = false
-    }
-
-    var session: @Sendable () throws(WindowServerError) -> Int32
-    var hasExited: @Sendable (ParkedWindowEntry.Identity) -> Bool
-    var window: @Sendable (CGWindowID) throws(WindowServerError) -> Window?
-    var membership: @Sendable (CGWindowID, skylight_space_backend) -> [SpaceRecord.ID]?
-    var spaceExists: @Sendable (SpaceRecord.ID, skylight_space_backend) -> Bool?
-    var owns: @Sendable (ParkedWindowEntry.ParkingSpace) -> Bool
-    var create: @Sendable (Int32) throws(WindowServerError) -> ParkedWindowEntry.ParkingSpace
-    var destroy: @Sendable (ParkedWindowEntry.ParkingSpace) throws(WindowServerError) -> Void
-    var change: @Sendable (CGWindowID, SpaceRecord.ID, skylight_space_membership) throws(WindowServerError) -> Void
-    var frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
-    var write: @Sendable (CGWindowID, pid_t, CGRect) throws(WindowServerError) -> CGRect
-    var displays: @Sendable () throws(WindowServerError) -> [CGRect] = { [] }
-    var now: @Sendable () -> Date = Date.init
-    var isManaged: @Sendable (SpaceRecord.ID) throws(WindowServerError) -> Bool = { _ throws(WindowServerError) in false }
-
-    static func live(_ connection: ServerConnection) -> Self {
-        let session = Result { () throws(WindowServerError) -> Int32 in try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) } }
-        let (transport, shared) = (connection.transport, connection.sharedConnectionID)
-        @Sendable func submit(_ operation: () -> CGError) throws(WindowServerError) {
-            try connection.requireOpen()
-            try WindowServerError.checkSubmission(operation())
-        }
-        return Self(
-            session: { () throws(WindowServerError) in try session.get() }, hasExited: { identity in identity.process.hasExited },
-            window: { windowID throws(WindowServerError) in
-                try connection.window(id: windowID, reading: []).map { record throws(WindowServerError) -> Window in
-                    try WindowServerError.require(record.ownerConnection > 0 && record.ownerPID > 0, .unanswered)
-                    let identity = try ParkedWindowEntry.Identity(session: session.get(), process: transport.processInstance(record.ownerPID), connection: record.ownerConnection)
-                    return Window(identity: identity, frame: record.bounds, isSticky: record.isSticky)
-                }
-            }, membership: { windowID, backend in SpaceRecord.membership(of: windowID, on: shared, backend: backend) },
-            spaceExists: { id, backend in SpaceRecord.presence(of: id, on: shared, backend: backend) },
-            owns: { space in copySkyLightSpaceName(connection: shared, space: space.id.rawValue, backend: space.backend) as String? == space.token.uuidString },
-            create: { level throws(WindowServerError) in
-                try connection.requireOpen()
-                let token = UUID()
-                let created = try OwnedSpace(on: shared, kind: .unmanaged(level: level), recoveryName: token.uuidString)
-                let creation = created.creation
-                try ContinuousClock().wait(until: creation.isConfirmed)
-                return ParkedWindowEntry.ParkingSpace(id: created.persist().id, token: token, bridged: creation.backend == .fallback)
-            },
-            destroy: { space throws(WindowServerError) in
-                try submit { removeSkyLightSpace(connection: shared, space: space.id.rawValue, backend: space.backend, recoveryName: space.token.uuidString as CFString) }
-            }, change: { windowID, spaceID, membership throws(WindowServerError) in try submit { transport.changeMembership(shared, [windowID], [spaceID], membership) } },
-            frame: connection.windowAccess.frame, write: { windowID, pid, frame throws(WindowServerError) in try connection.frameWriter.write(frame, to: windowID, pid: pid) },
-            displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map(\.bounds) } },
-            isManaged: { id throws(WindowServerError) in
-                let kind = try connection.withQueryConnection { query throws(WindowServerError) in try transport.spacesForChange([id], on: query)[id]?.kind }
-                switch kind {
-                case .unmanaged?: return false
-                case .desktop?, .fullscreen?: return true
-                case nil: throw .unanswered
-                case .system?, .tiled?, .unknown?: throw .refused
-                }
-            })
-    }
-}
-
 public actor UnmanagedSpaceRegistry {
     private let client: UnmanagedSpaceClient
     private let policy: ParkPolicy
@@ -160,6 +95,10 @@ public actor UnmanagedSpaceRegistry {
     private var journalLoaded = false
     private var pendingDestruction: Set<ParkedWindowEntry.ParkingSpace> = []
 
+    public init(connection: ServerConnection, policy: ParkPolicy = .automatic(), stateDirectory: FilePath? = nil) {
+        self.init(client: .live(connection), policy: policy, stateDirectory: stateDirectory)
+    }
+
     init(client: UnmanagedSpaceClient, policy: ParkPolicy = .automatic(), stateDirectory: FilePath? = nil) {
         self.client = client
         self.policy = policy
@@ -168,10 +107,6 @@ public actor UnmanagedSpaceRegistry {
                 directory.appending("spaces-journal.json").url, encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601),
                 decoder: JSONDecoder(dateDecodingStrategy: .iso8601))
         }
-    }
-
-    public init(connection: ServerConnection, policy: ParkPolicy = .automatic(), stateDirectory: FilePath? = nil) {
-        self.init(client: .live(connection), policy: policy, stateDirectory: stateDirectory)
     }
 
     isolated deinit { try? shutdown() }
@@ -422,7 +357,7 @@ public actor UnmanagedSpaceRegistry {
         try requireMembership(of: entry.id, to: target, excluding: space.id, backend: space.backend)
     }
 
-    // --- [RELEASE]
+    // --- [REMOVAL]
 
     private func release(_ candidates: Set<ParkedWindowEntry.ParkingSpace>) throws(WindowServerError) {
         let session = try entries.contains { $0.placement.space != nil } ? client.session() : nil
@@ -477,7 +412,6 @@ public actor UnmanagedSpaceRegistry {
     }
 
     private func isForeign(_ entry: ParkedWindowEntry, to session: Int32?) -> Bool { entry.identity.session != session && !client.hasExited(entry.identity) }
-
     private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) { try WindowServerError.require(client.window(entry.id)?.identity == entry.identity, .absent) }
 
     private func requireMembership(of id: CGWindowID, to destination: SpaceRecord.ID?, excluding source: SpaceRecord.ID?, backend: skylight_space_backend) throws(WindowServerError) {
@@ -521,6 +455,71 @@ public actor UnmanagedSpaceRegistry {
             }
         entries = isCommitted ? updated : entries
         try failure.map(WindowServerError.init(classifying:))?.raise()
+    }
+}
+
+struct UnmanagedSpaceClient: Sendable {
+    struct Window: Sendable {
+        let identity: ParkedWindowEntry.Identity
+        let frame: CGRect
+        var isSticky: Bool? = false
+    }
+
+    var session: @Sendable () throws(WindowServerError) -> Int32
+    var hasExited: @Sendable (ParkedWindowEntry.Identity) -> Bool
+    var window: @Sendable (CGWindowID) throws(WindowServerError) -> Window?
+    var membership: @Sendable (CGWindowID, skylight_space_backend) -> [SpaceRecord.ID]?
+    var spaceExists: @Sendable (SpaceRecord.ID, skylight_space_backend) -> Bool?
+    var owns: @Sendable (ParkedWindowEntry.ParkingSpace) -> Bool
+    var create: @Sendable (Int32) throws(WindowServerError) -> ParkedWindowEntry.ParkingSpace
+    var destroy: @Sendable (ParkedWindowEntry.ParkingSpace) throws(WindowServerError) -> Void
+    var change: @Sendable (CGWindowID, SpaceRecord.ID, skylight_space_membership) throws(WindowServerError) -> Void
+    var frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
+    var write: @Sendable (CGWindowID, pid_t, CGRect) throws(WindowServerError) -> CGRect
+    var displays: @Sendable () throws(WindowServerError) -> [CGRect] = { [] }
+    var now: @Sendable () -> Date = Date.init
+    var isManaged: @Sendable (SpaceRecord.ID) throws(WindowServerError) -> Bool = { _ throws(WindowServerError) in false }
+
+    static func live(_ connection: ServerConnection) -> Self {
+        let session = Result { () throws(WindowServerError) -> Int32 in try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) } }
+        let (transport, shared) = (connection.transport, connection.sharedConnectionID)
+        @Sendable func submit(_ operation: () -> CGError) throws(WindowServerError) {
+            try connection.requireOpen()
+            try WindowServerError.checkSubmission(operation())
+        }
+        return Self(
+            session: { () throws(WindowServerError) in try session.get() }, hasExited: { identity in identity.process.hasExited },
+            window: { windowID throws(WindowServerError) in
+                try connection.window(id: windowID, reading: []).map { record throws(WindowServerError) -> Window in
+                    try WindowServerError.require(record.ownerConnection > 0 && record.ownerPID > 0, .unanswered)
+                    let identity = try ParkedWindowEntry.Identity(session: session.get(), process: transport.processInstance(record.ownerPID), connection: record.ownerConnection)
+                    return Window(identity: identity, frame: record.bounds, isSticky: record.isSticky)
+                }
+            }, membership: { windowID, backend in SpaceRecord.membership(of: windowID, on: shared, backend: backend) },
+            spaceExists: { id, backend in SpaceRecord.presence(of: id, on: shared, backend: backend) },
+            owns: { space in copySkyLightSpaceName(connection: shared, space: space.id.rawValue, backend: space.backend) as String? == space.token.uuidString },
+            create: { level throws(WindowServerError) in
+                try connection.requireOpen()
+                let token = UUID()
+                let created = try OwnedSpace(on: shared, kind: .unmanaged(level: level), recoveryName: token.uuidString)
+                let creation = created.creation
+                try ContinuousClock().wait(until: creation.isConfirmed)
+                return ParkedWindowEntry.ParkingSpace(id: created.persist().id, token: token, bridged: creation.backend == .fallback)
+            },
+            destroy: { space throws(WindowServerError) in
+                try submit { removeSkyLightSpace(connection: shared, space: space.id.rawValue, backend: space.backend, recoveryName: space.token.uuidString as CFString) }
+            }, change: { windowID, spaceID, membership throws(WindowServerError) in try submit { transport.changeMembership(shared, [windowID], [spaceID], membership) } },
+            frame: connection.windowAccess.frame, write: { windowID, pid, frame throws(WindowServerError) in try connection.frameWriter.write(frame, to: windowID, pid: pid) },
+            displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map(\.bounds) } },
+            isManaged: { id throws(WindowServerError) in
+                let kind = try connection.withQueryConnection { query throws(WindowServerError) in try transport.spacesForChange([id], on: query)[id]?.kind }
+                switch kind {
+                case .unmanaged?: return false
+                case .desktop?, .fullscreen?: return true
+                case nil: throw .unanswered
+                case .system?, .tiled?, .unknown?: throw .refused
+                }
+            })
     }
 }
 

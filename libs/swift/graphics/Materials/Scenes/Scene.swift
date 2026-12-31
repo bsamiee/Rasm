@@ -65,8 +65,6 @@ extension MaterialSurface: Equatable {
     }
 }
 
-// --- [SCENES]
-
 @safe public final class MaterialScene: Sendable {
     @MemberwiseInit(.public) public struct Strands: Sendable {
         @Init(label: "_") public var points: [material_strand_point]
@@ -222,10 +220,52 @@ extension MaterialSurface: Equatable {
         extendLifetime(library)
     }
 
+    public var bounds: BoundingBox {
+        let bounds = unsafe library.runtime.scene_bounds_read(handle)
+        extendLifetime(self)
+        return BoundingBox(minimum: SIMD3<Double>(SIMD3(bounds.least)), maximum: SIMD3<Double>(SIMD3(bounds.most)))
+    }
+
     @concurrent public func edit(_ shapes: [Shape]) async throws(RenderingError) {
         try await turns.withLock { () async throws(RenderingError) in
             try await Self.lending(shapes, in: library) { first, count, signal throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, first, count, signal, error) }
+            }
+        }
+    }
+
+    public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
+    public func samples(in radiance: any MTLTexture) -> UInt32 { withExtendedLifetime(self) { unsafe library.runtime.scene_samples_read(handle, radiance) } }
+
+    @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
+        let cleaning = try picture.cleaning(on: library.requiredDevice)
+        let drawings = [(shots: shots, picture: picture)] + (cleaning.map { cleaning in [(shots: shots.map(\.guiding), picture: cleaning.guides)] } ?? [])
+        try await withLighting(studio) { () async throws(RenderingError) in
+            try await drawings.async.forEach { drawing async throws(RenderingError) in try await draw(drawing.shots, by: studio, into: drawing.picture, pace: pace) }
+        }
+        try await cleaning?.run()
+    }
+
+    func withLighting<Value>(_ studio: Studio?, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try studio?.library.require(library)
+        return try await turns.withLock { () async throws(RenderingError) in
+            switch studio {
+            case let studio?: try await studio.turns.withLock(body)
+            case nil: try await body()
+            }
+        }
+    }
+
+    func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, settled: (scheduling_status) -> Void = { _ in }) async throws(RenderingError) {
+        try await AtomicCell.stopping { signal throws(RenderingError) in
+            defer { extendLifetime((self, studio, picture)) }
+            let record = try unsafe picture.record(in: library)
+            try withUnsafePointer(to: record) { record throws(RenderingError) in
+                try unsafe library.runtime.settled { error in
+                    let status = unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error)
+                    settled(status)
+                    return status
+                }
             }
         }
     }
@@ -239,51 +279,6 @@ extension MaterialSurface: Equatable {
                 let records = try unsafe arena.lowered(shapes, in: library)
                 try RenderingError.checkCancellation()
                 return try unsafe body(records.first, records.count, signal)
-            }
-        }
-    }
-
-    public var bounds: BoundingBox {
-        let bounds = unsafe library.runtime.scene_bounds_read(handle)
-        extendLifetime(self)
-        return BoundingBox(minimum: SIMD3<Double>(SIMD3(bounds.least)), maximum: SIMD3<Double>(SIMD3(bounds.most)))
-    }
-
-    public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
-
-    public func samples(in radiance: any MTLTexture) -> UInt32 { withExtendedLifetime(self) { unsafe library.runtime.scene_samples_read(handle, radiance) } }
-
-    // --- [DRAWING]
-
-    func withLighting<Value>(_ studio: Studio?, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try studio?.library.require(library)
-        return try await turns.withLock { () async throws(RenderingError) in
-            switch studio {
-            case let studio?: try await studio.turns.withLock(body)
-            case nil: try await body()
-            }
-        }
-    }
-
-    @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
-        let cleaning = try picture.cleaning(on: library.requiredDevice)
-        let drawings = [(shots: shots, picture: picture)] + (cleaning.map { cleaning in [(shots: shots.map(\.guiding), picture: cleaning.guides)] } ?? [])
-        try await withLighting(studio) { () async throws(RenderingError) in
-            try await drawings.async.forEach { drawing async throws(RenderingError) in try await draw(drawing.shots, by: studio, into: drawing.picture, pace: pace) }
-        }
-        try await cleaning?.run()
-    }
-
-    func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, settled: (scheduling_status) -> Void = { _ in }) async throws(RenderingError) {
-        try await AtomicCell.stopping { signal throws(RenderingError) in
-            defer { extendLifetime((self, studio, picture)) }
-            let record = try unsafe picture.record(in: library)
-            try withUnsafePointer(to: record) { record throws(RenderingError) in
-                try unsafe library.runtime.settled { error in
-                    let status = unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error)
-                    settled(status)
-                    return status
-                }
             }
         }
     }

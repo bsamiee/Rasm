@@ -65,22 +65,19 @@ public import ShadingLayout
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     @Init(label: "drawn") public var view: effect_volume_view
 
-    private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
-
-    private var standing: [FieldPicture] { volumes.flatMap(\.stated.pictures) + pictures.compactMap(\.self) + shades.map(\.depth) }
-
     public var drivers: EffectDriver {
         let moves = volumes.contains { volume in volume.wind != .zero || volume.turning != 0 }
         return [standing.drivers, scene.drivers, moves ? .clock : []]
     }
+
+    private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
+    private var standing: [FieldPicture] { volumes.flatMap(\.stated.pictures) + pictures.compactMap(\.self) + shades.map(\.depth) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let shaded = shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
         let parts: [[RenderingError.Refusal]] = [volumes.flatMap(\.stated.refusals), view.refusals, lamps.flatMap(\.record.refusals), masks.flatMap(\.record.refusals), shaded]
         return Array(parts.joined())
     }
-
-    // --- [PASSES]
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)

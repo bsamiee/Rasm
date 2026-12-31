@@ -25,8 +25,6 @@ struct RenderCommand: Sendable {
     private let holdsTileData: Bool
     private var memory: [ReflectedArguments.Memory]
 
-    // --- [PREPARATION]
-
     init(_ command: Pass.RenderCommand, attachments: RenderAttachments, renderer: Renderer, library: Pass.Library) throws(RenderingError) {
         try attachments.validate(command.state)
         let device = renderer.device

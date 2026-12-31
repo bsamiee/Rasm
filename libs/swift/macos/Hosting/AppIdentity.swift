@@ -71,6 +71,11 @@ public struct AppIdentity: Sendable {
             replace(.entries(key), of: key, with: Array(entries.uniqued()), accepting: accepted)
         }
 
+        func log(to logger: Logging.Logger) {
+            let pending = state.withLock { held in exchange(&held.pending, with: []) }
+            pending.forEach { rejection in logger.warning("Setting value unrecognized, default stands", metadata: rejection) }
+        }
+
         private func replace(_ reading: Reading, of key: AbsoluteConfigKey, with values: [String], accepting accepted: [String], provider: String? = nil) {
             let fields: [String: String?] = ["variable": key.description, "accepted": accepted.joined(separator: ", "), "provider": provider]
             let shared: Logging.Logger.Metadata = fields.compactMapValues { text in text.map(Logging.Logger.MetadataValue.string) }
@@ -79,11 +84,6 @@ public struct AppIdentity: Sendable {
                 let standing = held.standing.updateValue(rejections, forKey: reading) ?? []
                 held.pending += rejections.filter { rejection in !standing.contains(rejection) }
             }
-        }
-
-        func log(to logger: Logging.Logger) {
-            let pending = state.withLock { held in exchange(&held.pending, with: []) }
-            pending.forEach { rejection in logger.warning("Setting value unrecognized, default stands", metadata: rejection) }
         }
     }
 

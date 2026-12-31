@@ -1,11 +1,5 @@
 public import Foundation
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-extension Date { public static let testEpoch = Date(timeIntervalSince1970: 1_735_689_600) }
-
-extension Locale { public static let testPOSIX = Locale(identifier: "en_US_POSIX") }
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SeededGenerator: RandomNumberGenerator, Sendable {
@@ -20,3 +14,8 @@ public struct SeededGenerator: RandomNumberGenerator, Sendable {
         return spread ^ (spread >> 31)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Date { public static let testEpoch = Date(timeIntervalSince1970: 1_735_689_600) }
+extension Locale { public static let testPOSIX = Locale(identifier: "en_US_POSIX") }

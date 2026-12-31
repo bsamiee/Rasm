@@ -13,18 +13,10 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RecordingTests {
-
-    // --- [SOURCE]
-
     private static let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
     private static let beside = display.offsetBy(dx: display.width, dy: 0)
 
-    private func framing(_ wanted: Set<CGWindowID>, among stack: [(number: CGWindowID, frame: CGRect, onScreen: Bool)], on displays: [CGRect] = [display, beside]) -> Recording.Framing {
-        let area = stack.filter { row in wanted.contains(row.number) }.reduce(CGRect.null) { joint, row in joint.union(row.frame) }
-        return Recording.Framing(
-            wanted, over: area, on: displays,
-            among: stack.map { row in InstanceState.Window(owner: 501, number: row.number, frame: row.frame, layer: 0, onScreen: row.onScreen, presented: row.onScreen) })
-    }
+    // --- [SOURCE]
 
     @Test(arguments: [([(1, true)], Recording.Framing.application), ([(1, true), (2, true)], .application), ([(2, true), (1, true)], .windows), ([(2, false), (1, true)], .application)])
     func recordsTheApplicationUnlessAnotherOfItsWindowsCoversTheOneAsked(stack: [(CGWindowID, Bool)], expected: Recording.Framing) {
@@ -42,13 +34,14 @@ struct RecordingTests {
     @Test(arguments: [(CGRect(x: 100, y: 100, width: 300, height: 200), false), (CGRect(x: 900, y: 0, width: 200, height: 100), true), (CGRect(x: 0, y: 2000, width: 200, height: 100), true)])
     func recordsAWindowByItselfWhereNoOneDisplayShowsIt(frame: CGRect, onScreen: Bool) { #expect(framing([1], among: [(1, frame, onScreen)]) == .window(1)) }
 
-    // --- [FRAMES]
-
-    private func selection(keeping kept: [RecordedFrame] = [], markers: [(shown: Date, marker: Recording.KeyFrame.Marker)] = []) -> KeyFrameSelection {
-        KeyFrameSelection(
-            windows: [1], document: nil, limit: 3, time: RecordingClock(date: .testEpoch, host: { .zero }), viewport: nil, longestSide: nil, context: CIContext(options: [.useSoftwareRenderer: true]),
-            kept: kept, markers: markers)
+    private func framing(_ wanted: Set<CGWindowID>, among stack: [(number: CGWindowID, frame: CGRect, onScreen: Bool)], on displays: [CGRect] = [display, beside]) -> Recording.Framing {
+        let area = stack.filter { row in wanted.contains(row.number) }.reduce(CGRect.null) { joint, row in joint.union(row.frame) }
+        return Recording.Framing(
+            wanted, over: area, on: displays,
+            among: stack.map { row in InstanceState.Window(owner: 501, number: row.number, frame: row.frame, layer: 0, onScreen: row.onScreen, presented: row.onScreen) })
     }
+
+    // --- [FRAMES]
 
     @Test func aMarkerGoesToTheLastFrameShownBeforeItAndOnlyTheLastFrameIsWhole() throws {
         func date(_ milliseconds: Double) -> Date { Date.testEpoch.addingTimeInterval(milliseconds / 1000) }
@@ -80,5 +73,11 @@ struct RecordingTests {
                 })
         }
         expectNoDifference(ran.elements, [])
+    }
+
+    private func selection(keeping kept: [RecordedFrame] = [], markers: [(shown: Date, marker: Recording.KeyFrame.Marker)] = []) -> KeyFrameSelection {
+        KeyFrameSelection(
+            windows: [1], document: nil, limit: 3, time: RecordingClock(date: .testEpoch, host: { .zero }), viewport: nil, longestSide: nil, context: CIContext(options: [.useSoftwareRenderer: true]),
+            kept: kept, markers: markers)
     }
 }

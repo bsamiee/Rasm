@@ -22,40 +22,23 @@ extension Playback {
         public let script: URL
         public let framework: URL
         public var options: Options = Options() { didSet { writer = options == oldValue ? writer : Writer() } }
+
         @Init(.ignore) private var writer = Writer()
     }
 }
 
 extension Playback.Adapter {
-    public func states() -> some AsyncSequence<Playback?, ProcessError> & Sendable {
-        [()].async.mapError(ProcessError.init(_:)).flatMap { [self] _ in await writer.subscribe(to: self) }.compactMap(\.self).removeDuplicates()
-    }
-
-    public func seek(to seconds: TimeInterval, within timeout: Duration = .seconds(5)) async throws(ProcessError) {
-        let isAccepted = try await writer.seek(within: timeout, through: self) { _ in seconds.flooredAtZero }
-        try ProcessError.require(isAccepted, .cancelled)
-    }
-
-    public func seek(by offset: Duration, within timeout: Duration = .seconds(5)) async throws(ProcessError) -> Bool {
-        try await writer.seek(within: timeout, through: self) { playback in
-            let now = Date.now
-            let target = playback?.seekTarget(by: offset, at: now)
-            return target == playback?.elapsed(at: now) ? nil : target
-        }
-    }
-
-    private func command(_ arguments: [String]) -> Configuration {
-        Configuration(executable: .path(options.interpreter), arguments: Arguments([script, framework].map { file in file.path(percentEncoded: false) } + arguments))
-    }
-}
-
-extension Playback.Adapter {
     private actor Writer {
+        private let turns = AsyncLock()
         private var states = ThrowingStream<Playback??, ProcessError>.Broadcast()
         private var reading: Task<Void, Never>?
         private var report: Playback.Report?
         private var lastSeek: UInt64 = 0
-        private let turns = AsyncLock()
+
+        private func apply(_ event: Playback.Report.Event) {
+            report = report?.applying(event, at: Playback.Report.Moment())
+            states.yield(report.map(\.playback))
+        }
 
         // --- [OBSERVATION]
 
@@ -96,11 +79,6 @@ extension Playback.Adapter {
             apply(.message(message))
         }
 
-        private func apply(_ event: Playback.Report.Event) {
-            report = report?.applying(event, at: Playback.Report.Moment())
-            states.yield(report.map(\.playback))
-        }
-
         // --- [SEEKING]
 
         func seek(within timeout: Duration, through adapter: Playback.Adapter, to destination: @Sendable (Playback?) -> TimeInterval?) async throws(ProcessError) -> Bool {
@@ -128,5 +106,28 @@ extension Playback.Adapter {
             try await command.output(.discarded, within: timeout)
             return true
         }
+    }
+}
+
+extension Playback.Adapter {
+    public func states() -> some AsyncSequence<Playback?, ProcessError> & Sendable {
+        [()].async.mapError(ProcessError.init(_:)).flatMap { [self] _ in await writer.subscribe(to: self) }.compactMap(\.self).removeDuplicates()
+    }
+
+    public func seek(to seconds: TimeInterval, within timeout: Duration = .seconds(5)) async throws(ProcessError) {
+        let isAccepted = try await writer.seek(within: timeout, through: self) { _ in seconds.flooredAtZero }
+        try ProcessError.require(isAccepted, .cancelled)
+    }
+
+    public func seek(by offset: Duration, within timeout: Duration = .seconds(5)) async throws(ProcessError) -> Bool {
+        try await writer.seek(within: timeout, through: self) { playback in
+            let now = Date.now
+            let target = playback?.seekTarget(by: offset, at: now)
+            return target == playback?.elapsed(at: now) ? nil : target
+        }
+    }
+
+    private func command(_ arguments: [String]) -> Configuration {
+        Configuration(executable: .path(options.interpreter), arguments: Arguments([script, framework].map { file in file.path(percentEncoded: false) } + arguments))
     }
 }

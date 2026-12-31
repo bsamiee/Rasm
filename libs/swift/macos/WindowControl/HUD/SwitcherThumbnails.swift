@@ -39,7 +39,6 @@ struct SwitcherThumbnail: Hashable, Sendable {
         }
 
         var bounds: CGRect { window.frame }
-
         var isCurrent: Bool { display?.isRetired != true }
     }
 
@@ -52,8 +51,6 @@ struct SwitcherThumbnail: Hashable, Sendable {
     let longestSide: Int
     let quality: Quality
 
-    var slot: Slot { Slot(target: source.target, quality: quality) }
-
     init?(source: Source, box: CGSize, at displayScale: CGFloat, quality: Quality, configuration: SwitcherConfiguration) {
         let fit = min(box.width / source.bounds.width, box.height / source.bounds.height)
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
@@ -65,6 +62,8 @@ struct SwitcherThumbnail: Hashable, Sendable {
         default: return nil
         }
     }
+
+    var slot: Slot { Slot(target: source.target, quality: quality) }
 
     fileprivate func accepts(_ image: CGImage, bounds: CGRect, children: [CGWindowID]) -> Bool {
         let tolerance = 1 / max(1, source.scale)
@@ -99,8 +98,6 @@ struct SwitcherThumbnailDemand: Equatable {
 
     private(set) var missing: PrivacyError?
 
-    var isDenied: Bool { missing?.isRefusal == true }
-
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var pictures: [SwitcherThumbnail.Slot: Picture] = [:]
     @ObservationIgnored private var held = BoundedCache<SwitcherThumbnail.Slot, (request: SwitcherThumbnail, bytes: Int)>()
@@ -111,6 +108,8 @@ struct SwitcherThumbnailDemand: Equatable {
     @ObservationIgnored private var asked: UInt64?
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
+
+    var isDenied: Bool { missing?.isRefusal == true }
 
     func picture(of target: SwitcherCandidate.Target, _ quality: SwitcherThumbnail.Quality) -> Picture {
         let slot = SwitcherThumbnail.Slot(target: target, quality: quality)
@@ -257,17 +256,6 @@ struct SwitcherThumbnailDemand: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PrivacyError {
-    fileprivate var isRefusal: Bool {
-        switch self {
-        case .denied, .restricted: true
-        default: false
-        }
-    }
-}
-
-extension Permission { @concurrent fileprivate func reading() async -> PrivacyError? { missing } }
-
 extension CaptureService {
     func thumbnails() async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> SwitcherThumbnails.Outcome {
         let catalog = await Result { () async throws(WindowServerError) in try await catalog() }
@@ -289,6 +277,17 @@ extension CaptureService {
             case .failure(.privacy(let missing)): throw missing
             case .success, .failure: .noFrame
             }
+        }
+    }
+}
+
+extension Permission { @concurrent fileprivate func reading() async -> PrivacyError? { missing } }
+
+extension PrivacyError {
+    fileprivate var isRefusal: Bool {
+        switch self {
+        case .denied, .restricted: true
+        default: false
         }
     }
 }

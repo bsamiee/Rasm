@@ -15,6 +15,12 @@ public struct UserActivity: ~Copyable, Sendable {
     private let declare: @Sendable (inout IOPMAssertionID) -> IOReturn
     private var assertion: PowerAssertion
 
+    public init(reason: String, remote: Bool = false) throws(HostError) {
+        try self.init(
+            reason: reason, declare: { id in unsafe IOPMAssertionDeclareUserActivity(reason as CFString, remote ? kIOPMUserActiveRemote : kIOPMUserActiveLocal, &id) },
+            releaseID: { id in IOPMAssertionRelease(id) })
+    }
+
     init(reason: String, declare: @escaping @Sendable (inout IOPMAssertionID) -> IOReturn, releaseID: @escaping @Sendable (IOPMAssertionID) -> IOReturn) throws(HostError) {
         try HostError.require(reason.count <= 128, .outOfRange(.sleepAssertion(reason), Double(reason.count)))
         var assertion = PowerAssertion(reason: reason, releaseID: releaseID)
@@ -23,13 +29,6 @@ public struct UserActivity: ~Copyable, Sendable {
         self.assertion = assertion
     }
 
-    public init(reason: String, remote: Bool = false) throws(HostError) {
-        try self.init(
-            reason: reason, declare: { id in unsafe IOPMAssertionDeclareUserActivity(reason as CFString, remote ? kIOPMUserActiveRemote : kIOPMUserActiveLocal, &id) },
-            releaseID: { id in IOPMAssertionRelease(id) })
-    }
-
     public mutating func renew() throws(HostError) { try assertion.acquire(declare) }
-
     public consuming func release() throws(HostError) { try assertion.release() }
 }

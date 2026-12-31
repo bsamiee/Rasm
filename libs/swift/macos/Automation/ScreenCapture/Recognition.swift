@@ -12,52 +12,6 @@ internal import VisionRecognition
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RecognizedText: Encodable, Hashable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case text
-        case frame
-        case imageFrame
-        case enabled
-    }
-
-    public let text: String
-    public let frame: CGRect
-    public let imageFrame: CGRect
-    public let enabled: Bool
-    let trailing: Bool
-}
-
-public struct RecognizedBarcode: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case payload
-        case symbology
-        case frame
-    }
-
-    public let payload: String?
-    public let symbology: BarcodeSymbology
-    public let frame: CGRect
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(payload, forKey: .payload)
-        try fields.encode(symbology.wireName, forKey: .symbology)
-        try fields.encode(frame, forKey: .frame)
-    }
-}
-
-public struct RecognizedTable: Encodable, Sendable {
-    public struct Cell: Encodable, Sendable {
-        public let text: String
-        public let frame: CGRect
-        public let rowRange: ClosedRange<Int>
-        public let columnRange: ClosedRange<Int>
-    }
-
-    public let rows: [[Cell]]
-    public let frame: CGRect
-}
-
 public struct Recognition: Sendable {
     @MemberwiseInit(.public) public struct Policy: Equatable, Sendable {
         public static let standard = Self()
@@ -173,4 +127,50 @@ extension Recognition {
                     }, frame: try placed(table.boundingRegion.boundingBox))
             })
     }
+}
+
+public struct RecognizedText: Encodable, Hashable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case text
+        case frame
+        case imageFrame
+        case enabled
+    }
+
+    public let text: String
+    public let frame: CGRect
+    public let imageFrame: CGRect
+    public let enabled: Bool
+    let trailing: Bool
+}
+
+public struct RecognizedBarcode: Encodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case payload
+        case symbology
+        case frame
+    }
+
+    public let payload: String?
+    public let symbology: BarcodeSymbology
+    public let frame: CGRect
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(payload, forKey: .payload)
+        try fields.encode(symbology.wireName, forKey: .symbology)
+        try fields.encode(frame, forKey: .frame)
+    }
+}
+
+public struct RecognizedTable: Encodable, Sendable {
+    public struct Cell: Encodable, Sendable {
+        public let text: String
+        public let frame: CGRect
+        public let rowRange: ClosedRange<Int>
+        public let columnRange: ClosedRange<Int>
+    }
+
+    public let rows: [[Cell]]
+    public let frame: CGRect
 }

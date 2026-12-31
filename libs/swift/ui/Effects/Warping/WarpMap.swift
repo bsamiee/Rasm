@@ -49,25 +49,6 @@ public struct WarpMap: Sendable {
 }
 
 extension WarpMap {
-    private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: imaging_warp_map_kind, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, picture: FieldPicture? = nil,
-        at plane: (any WritableKeyPath<Record, shading_texture_table> & Sendable)? = nil, needsTexture: Bool = false, measures: PictureWindows.Reach? = nil, refusals: [RenderingError.Refusal] = [],
-        leading payload: @escaping @Sendable (_ head: AuthoredRecord, _ isHeld: Bool) -> AuthoredRecord = { head, _ in head }
-    ) {
-        self.init(
-            record: String(describing: Record.self), layout: RecordLayout(of: Record.self),
-            authored: { share, border, driven, held in
-                let shares: [FieldMember<imaging_warp_map>] = share.members(at: \.share)
-                let followed = driven + shares.map(\.part)
-                var stated = plane.map { plane in Pass.attach(record, [(plane, held)]) } ?? record
-                withUnsafeMutableBytes(of: &stated) { bytes in
-                    let map = imaging_warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: members.isEmpty && followed.isEmpty ? 0 : 1)
-                    unsafe bytes.storeBytes(of: map, as: imaging_warp_map.self)
-                }
-                return payload(followed.reduce(AuthoredRecord(stated, members)) { record, member in record.adding(member) }, held != nil)
-            }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, measures: measures, refusals: refusals)
-    }
-
     public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = [], refusals: [RenderingError.Refusal] = []) {
         self.init(Record.kind, record, members: members, refusals: refusals)
     }
@@ -79,14 +60,6 @@ extension WarpMap {
 
     public init(_ motion: imaging_warp_motion, in picture: FieldPicture, members: [FieldMember<imaging_warp_motion>] = []) {
         self.init(.motion, motion, members: members, picture: picture, at: \imaging_warp_motion.plane, needsTexture: true, measures: picture.source == .content ? PictureWindows.Reach.whole : nil)
-    }
-
-    init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
-        let share = frame.pixelSize.extent / frame.bounds.size.extent.min()
-        let record = imaging_warp_picture(.offsets, gain: .moving(by: share), farthest: farthest * share, sampling: .nearest)
-        self.init(.picture, record, picture: moves.map { moves in .texture(moves) }, at: \imaging_warp_picture.plane, needsTexture: true, measures: measures, refusals: refusals) { head, _ in
-            head.followed(by: RecordRows([effect_plane(width: 0, height: 0, source: .drawn, level: 0)]))
-        }
     }
 
     public init(
@@ -116,6 +89,33 @@ extension WarpMap {
             let size = cells(texel)
             self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
         }
+    }
+
+    init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
+        let share = frame.pixelSize.extent / frame.bounds.size.extent.min()
+        let record = imaging_warp_picture(.offsets, gain: .moving(by: share), farthest: farthest * share, sampling: .nearest)
+        self.init(.picture, record, picture: moves.map { moves in .texture(moves) }, at: \imaging_warp_picture.plane, needsTexture: true, measures: measures, refusals: refusals) { head, _ in
+            head.followed(by: RecordRows([effect_plane(width: 0, height: 0, source: .drawn, level: 0)]))
+        }
+    }
+
+    private init<Record: BitwiseCopyable & Sendable>(
+        _ kind: imaging_warp_map_kind, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, picture: FieldPicture? = nil,
+        at plane: (any WritableKeyPath<Record, shading_texture_table> & Sendable)? = nil, needsTexture: Bool = false, measures: PictureWindows.Reach? = nil, refusals: [RenderingError.Refusal] = [],
+        leading payload: @escaping @Sendable (_ head: AuthoredRecord, _ isHeld: Bool) -> AuthoredRecord = { head, _ in head }
+    ) {
+        self.init(
+            record: String(describing: Record.self), layout: RecordLayout(of: Record.self),
+            authored: { share, border, driven, held in
+                let shares: [FieldMember<imaging_warp_map>] = share.members(at: \.share)
+                let followed = driven + shares.map(\.part)
+                var stated = plane.map { plane in Pass.attach(record, [(plane, held)]) } ?? record
+                withUnsafeMutableBytes(of: &stated) { bytes in
+                    let map = imaging_warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: members.isEmpty && followed.isEmpty ? 0 : 1)
+                    unsafe bytes.storeBytes(of: map, as: imaging_warp_map.self)
+                }
+                return payload(followed.reduce(AuthoredRecord(stated, members)) { record, member in record.adding(member) }, held != nil)
+            }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, measures: measures, refusals: refusals)
     }
 
     func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border, followed, held)]) }

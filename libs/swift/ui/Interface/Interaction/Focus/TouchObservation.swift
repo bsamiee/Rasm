@@ -17,15 +17,15 @@ internal import AppKit
 
     isolated deinit { attach(to: nil) }
 
-    private func attach(to view: NSView?) {
-        recognizer.view?.removeGestureRecognizer(recognizer)
-        view?.addGestureRecognizer(recognizer)
-    }
-
     func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith _: NSEvent) -> Bool { false }
 
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldReceive touch: NSTouch) -> Bool {
         recognizer.view.map { view in began(view.convert(touch.location(in: view), to: nil)) }
         return false
+    }
+
+    private func attach(to view: NSView?) {
+        recognizer.view?.removeGestureRecognizer(recognizer)
+        view?.addGestureRecognizer(recognizer)
     }
 }

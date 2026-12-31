@@ -57,17 +57,6 @@ internal import MemberwiseInit
     @Init(default: false) public let isBuiltIn: Bool
     @Init(default: false) public let supportsForce: Bool
 
-    // --- [DISCOVERY]
-
-    package static func discovery() async -> HIDDiscovery { await HIDDiscovery(matching: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])]) }
-
-    public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable { await discovery().map { _ in () } }
-
-    public static func attached() throws(TrackpadError) -> [Self] {
-        try TrackpadError.require(MTDevice.canList(), .unavailable)
-        return try TrackpadError.require(MTDevice.copyList() as? [MTDevice], or: .listingFailed).compactMap(Self.init)
-    }
-
     private init?(_ device: MTDevice) {
         var id: UInt64 = 0
         switch unsafe (device.getDeviceID(&id), id) {
@@ -78,7 +67,23 @@ internal import MemberwiseInit
         }
     }
 
+    // --- [DISCOVERY]
+
+    public static func attached() throws(TrackpadError) -> [Self] {
+        try TrackpadError.require(MTDevice.canList(), .unavailable)
+        return try TrackpadError.require(MTDevice.copyList() as? [MTDevice], or: .listingFailed).compactMap(Self.init)
+    }
+
+    public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable { await discovery().map { _ in () } }
+    package static func discovery() async -> HIDDiscovery { await HIDDiscovery(matching: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])]) }
+
     // --- [ACCESS]
+
+    public func surfaceDimensions() throws(TrackpadError) -> (widthMillimeters: Double?, heightMillimeters: Double?) {
+        let spans = try opened().device.surfaceDimensions
+        func millimeters(_ key: String) -> Double? { (spans?[key] as? Int32).flatMap { word in word > 0 ? Double(word) / 65_536 : nil } }
+        return (millimeters(kIOHIDWidthKey), millimeters(kIOHIDHeightKey))
+    }
 
     func opened() throws(TrackpadError) -> (device: MTDevice, senderID: UInt64?) {
         try TrackpadError.require(MTDevice.canOpen() && (registryID == nil || MTDevice.canReadService()), .unavailable)
@@ -86,12 +91,6 @@ internal import MemberwiseInit
         let identifiers = device.identifiers
         try TrackpadError.require(registryID == nil || registryID == identifiers.registryID, .deviceNotFound(id))
         return (device, identifiers.senderID)
-    }
-
-    public func surfaceDimensions() throws(TrackpadError) -> (widthMillimeters: Double?, heightMillimeters: Double?) {
-        let spans = try opened().device.surfaceDimensions
-        func millimeters(_ key: String) -> Double? { (spans?[key] as? Int32).flatMap { word in word > 0 ? Double(word) / 65_536 : nil } }
-        return (millimeters(kIOHIDWidthKey), millimeters(kIOHIDHeightKey))
     }
 
     // --- [HAPTICS]
@@ -119,8 +118,6 @@ internal import MemberwiseInit
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTDevice {
-    private var registryEntry: RegistryEntry { RegistryEntry(MTDevice.canReadService() ? service : IO_OBJECT_NULL) }
-
     fileprivate var identifiers: (registryID: UInt64?, senderID: UInt64?) {
         withExtendedLifetime(self) { device in
             let entry = device.registryEntry
@@ -129,6 +126,8 @@ extension MTDevice {
     }
 
     fileprivate var surfaceDimensions: [String: Any]? { withExtendedLifetime(self) { device in device.registryEntry.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] } }
+
+    private var registryEntry: RegistryEntry { RegistryEntry(MTDevice.canReadService() ? service : IO_OBJECT_NULL) }
 }
 
 extension RegistryEntry { fileprivate var senderID: UInt64? { conforms(to: "IOHIDEventService") ? id : parents { parent in parent.senderID }?.firstNonNil(\.self) } }

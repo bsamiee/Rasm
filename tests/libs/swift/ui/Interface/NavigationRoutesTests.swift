@@ -5,6 +5,8 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 extension Result<Void, NavigationError> {
     var refusal: NavigationError? {
         switch self {

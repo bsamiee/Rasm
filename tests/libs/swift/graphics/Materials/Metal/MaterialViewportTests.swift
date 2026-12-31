@@ -22,6 +22,8 @@ internal import simd
         return try #require(latest.elements.last)
     }
 
+    // --- [POSES]
+
     @Test(arguments: [false, true]) func anObliqueViewIsHandedOnAsThePoseThatDrewIt(isTilted: Bool) async throws {
         var view = material_view.corner
         (view.distance, view.share, view.up.x) = (0, 0.75, isTilted ? 1 : 0)

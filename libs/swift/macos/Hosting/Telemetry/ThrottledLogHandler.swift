@@ -6,11 +6,6 @@ internal import struct os.OSAllocatedUnfairLock
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum Diagnostic: Hashable, Sendable {
-    case error(Logger.Level, [ErrorCause.Identity])
-    case message(Logger.Level, String, metadata: [String: String])
-}
-
 public struct ThrottledLogHandler: LogHandler {
     private var handler: any LogHandler
     private let counts: OSAllocatedUnfairLock<BoundedCache<Diagnostic, Int>>
@@ -66,4 +61,9 @@ public struct ThrottledLogHandler: LogHandler {
             return next
         }
     }
+}
+
+private enum Diagnostic: Hashable, Sendable {
+    case error(Logger.Level, [ErrorCause.Identity])
+    case message(Logger.Level, String, metadata: [String: String])
 }

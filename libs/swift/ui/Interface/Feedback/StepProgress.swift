@@ -5,39 +5,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum StepStatus: Hashable, CaseIterable, Sendable {
-    case upcoming
-    case current
-    case complete
-    case error
-
-    var traits: (symbol: String, role: SolvedColorScheme.Role, label: LocalizedStringResource) {
-        switch self {
-        case .upcoming: ("circle", .secondary, .upcoming)
-        case .current: ("circle.inset.filled", .accent, .current)
-        case .complete: ("checkmark.circle.fill", .success, .complete)
-        case .error: ("exclamationmark.circle.fill", .destructive, .error)
-        }
-    }
-}
-
-public enum StepProgressLayout: Hashable, Sendable {
-    public enum TimePlacement: Hashable, Sendable {
-        case below
-        case inline
-        case leading(width: CGFloat)
-    }
-
-    case vertical(timePlacement: TimePlacement = .below)
-    case horizontal
-}
-
-@MemberwiseInit(.public) public struct StepProgressMetrics: Hashable, Sendable {
-    public var markSize: CGFloat? = nil
-    public var connectorWidth: CGFloat? = nil
-    public var connectorGap: CGFloat? = nil
-}
-
 public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: View where Steps.Element: Identifiable {
     private let steps: Steps
     private let layout: StepProgressLayout
@@ -65,11 +32,6 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         self.content = content
     }
 
-    private var markSize: CGFloat { theme.steps.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
-
-    private var connectorThickness: CGFloat { theme.steps.connectorWidth ?? hairline }
-    private var connectorGap: CGFloat { theme.steps.connectorGap ?? theme.spacing.xs }
-
     public var body: some View {
         Group {
             switch prefersStackedText ? StepProgressLayout.vertical() : layout {
@@ -83,6 +45,10 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
             }
         }.accessibilityElement(children: .contain)
     }
+
+    private var markSize: CGFloat { theme.steps.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
+    private var connectorThickness: CGFloat { theme.steps.connectorWidth ?? hairline }
+    private var connectorGap: CGFloat { theme.steps.connectorGap ?? theme.spacing.xs }
 
     private var markers: some View {
         VStack(spacing: theme.spacing.xs) {
@@ -163,4 +129,37 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         let position = Text("\(Text(offset + 1, format: .number)) of \(Text(steps.count, format: .number))", bundle: .module)
         return Text("\(position): \(Text(status.traits.label))", bundle: .module)
     }
+}
+
+public enum StepStatus: Hashable, CaseIterable, Sendable {
+    case upcoming
+    case current
+    case complete
+    case error
+
+    var traits: (symbol: String, role: SolvedColorScheme.Role, label: LocalizedStringResource) {
+        switch self {
+        case .upcoming: ("circle", .secondary, .upcoming)
+        case .current: ("circle.inset.filled", .accent, .current)
+        case .complete: ("checkmark.circle.fill", .success, .complete)
+        case .error: ("exclamationmark.circle.fill", .destructive, .error)
+        }
+    }
+}
+
+public enum StepProgressLayout: Hashable, Sendable {
+    public enum TimePlacement: Hashable, Sendable {
+        case below
+        case inline
+        case leading(width: CGFloat)
+    }
+
+    case vertical(timePlacement: TimePlacement = .below)
+    case horizontal
+}
+
+@MemberwiseInit(.public) public struct StepProgressMetrics: Hashable, Sendable {
+    public var markSize: CGFloat? = nil
+    public var connectorWidth: CGFloat? = nil
+    public var connectorGap: CGFloat? = nil
 }

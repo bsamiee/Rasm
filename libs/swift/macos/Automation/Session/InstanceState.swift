@@ -15,30 +15,6 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SpaceSnapshot: Encodable, Hashable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case id
-        case type
-        case shown
-        case display
-    }
-
-    public let id: UInt64
-    public let type: SpaceRecord.TypeCode?
-    public let shown: Bool
-    public let display: UUID?
-
-    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.type, record.isOrderedIn, display) }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(AttributeInteger(id), forKey: .id)
-        try fields.encodeIfPresent(type, forKey: .type)
-        try fields.encode(shown, forKey: .shown)
-        try fields.encodeIfPresent(display, forKey: .display)
-    }
-}
-
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
     public struct Activity: Equatable, Sendable {
         @CasePathable @dynamicMemberLookup @TaggedEncodable public enum Status: Equatable, Sendable {
@@ -263,6 +239,17 @@ extension InstanceState.Window {
         }
     }
 
+    consuming func described(by held: [Container], blocked: Bool) -> Self {
+        let container = held.first { container in container.parent == nil } ?? held.first
+        minimized = container?.minimized ?? minimized
+        self.container = container?.ref
+        kind = container?.kind
+        document = container?.document
+        prompting = held.contains(where: \.prompting)
+        presented = onScreen && !(blocked && layer == CGWindowLevelForKey(.modalPanelWindow))
+        return self
+    }
+
     private static func projected(_ records: IdentifiedArrayOf<WindowRecord>, in connection: ServerConnection) -> [Self] {
         let windows = records.filter { record in record.level >= 0 && !record.bounds.isEmpty }
         let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] =
@@ -278,17 +265,6 @@ extension InstanceState.Window {
                 parent: record.parentID, spaces: placed, minimized: record.tags.contains(.minimized), shared: !record.tags.contains(.avoidsCapture), desktop: record.tags.contains(.desktopPicture),
                 isTransientSurface: record.isTransientSurface, presented: shown)
         }
-    }
-
-    consuming func described(by held: [Container], blocked: Bool) -> Self {
-        let container = held.first { container in container.parent == nil } ?? held.first
-        minimized = container?.minimized ?? minimized
-        self.container = container?.ref
-        kind = container?.kind
-        document = container?.document
-        prompting = held.contains(where: \.prompting)
-        presented = onScreen && !(blocked && layer == CGWindowLevelForKey(.modalPanelWindow))
-        return self
     }
 }
 
@@ -322,5 +298,29 @@ extension InstanceState.Termination: Encodable {
         case .pending: try fields.encode(true, forKey: .reportPending)
         case .completed(let found): try fields.encodeIfPresent(found, forKey: .report)
         }
+    }
+}
+
+public struct SpaceSnapshot: Encodable, Hashable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case id
+        case type
+        case shown
+        case display
+    }
+
+    public let id: UInt64
+    public let type: SpaceRecord.TypeCode?
+    public let shown: Bool
+    public let display: UUID?
+
+    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.type, record.isOrderedIn, display) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(AttributeInteger(id), forKey: .id)
+        try fields.encodeIfPresent(type, forKey: .type)
+        try fields.encode(shown, forKey: .shown)
+        try fields.encodeIfPresent(display, forKey: .display)
     }
 }

@@ -11,6 +11,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct RotatingFileTests {
+
+    // --- [ROTATION]
+
     @Test(arguments: [(7, ["1111\n22"]), (8, ["1111\n222"]), (9, ["1111\n", "2222"])]) func movesAFullFileAsideBeforeTheRecordPassingItsSize(size: Int, contents: [String]) throws {
         let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(size: 8, backups: 1))
         try ["1111\n", String(repeating: "2", count: size - 5)].forEach { record in try file.append(Data(record.utf8)) }
@@ -22,6 +25,17 @@ internal import Testing
         try ["1111\n", "2222\n", "3333\n", "4444\n"].forEach { line in try file.append(Data(line.utf8)) }
         expectNoDifference(try file.urls.map { url in try String(contentsOf: url, encoding: .utf8) }, ["2222\n", "3333\n", "4444\n"])
     }
+
+    @Test(arguments: [(59.0, "stale\ncurrent\n"), (60, "current\n")]) func removesAFileLastWrittenAtTheAge(age: TimeInterval, contents: String) throws {
+        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(age: .seconds(60)))
+        try file.append(Data("stale\n".utf8), at: .testEpoch)
+        try FileManager.default.setAttributes([.creationDate: Date.testEpoch, .modificationDate: Date.testEpoch], ofItemAtPath: file.url.path(percentEncoded: false))
+        try file.append(Data("current\n".utf8), at: .testEpoch.addingTimeInterval(age))
+        expectNoDifference(try file.urls.filter { url in try url.status() != nil }, [file.url])
+        expectNoDifference(try String(contentsOf: file.url, encoding: .utf8), contents)
+    }
+
+    // --- [WRITING]
 
     @Test(arguments: [(UInt16(1), ["first\nlate\n", "fresh\n"]), (0, ["first\n", "late\nfresh\n"])]) func followsThePathWithinItsRefreshAndAtOnceWhereARotationDeletes(
         backups: UInt16, contents: [String]
@@ -66,15 +80,6 @@ internal import Testing
         }
         let written = try writers[0].urls.compactMap { url in try url.contents() }.flatMap { data in String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init) }
         expectNoDifference(written.sorted(), records.flatMap(\.self).sorted())
-    }
-
-    @Test(arguments: [(59.0, "stale\ncurrent\n"), (60, "current\n")]) func removesAFileLastWrittenAtTheAge(age: TimeInterval, contents: String) throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(age: .seconds(60)))
-        try file.append(Data("stale\n".utf8), at: .testEpoch)
-        try FileManager.default.setAttributes([.creationDate: Date.testEpoch, .modificationDate: Date.testEpoch], ofItemAtPath: file.url.path(percentEncoded: false))
-        try file.append(Data("current\n".utf8), at: .testEpoch.addingTimeInterval(age))
-        expectNoDifference(try file.urls.filter { url in try url.status() != nil }, [file.url])
-        expectNoDifference(try String(contentsOf: file.url, encoding: .utf8), contents)
     }
 
     @Test func aDeletedFileIsCreatedAgainForTheNextRecord() throws {

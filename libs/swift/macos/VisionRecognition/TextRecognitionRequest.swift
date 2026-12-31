@@ -39,8 +39,6 @@ extension RecognizeDocumentsRequest: TextRecognitionRequest {
     }
 }
 
-extension RecognizedTextObservation { package static func candidateCount(_ requested: Int) -> Int { min(10, max(1, requested)) } }
-
 extension Locale.Language {
     public func bestMatch(among supported: [Self]) -> Self? {
         supported.first(where: { $0 == self }) ?? supported.first(where: isEquivalent(to:))
@@ -52,3 +50,5 @@ extension Locale.Language {
             }
     }
 }
+
+extension RecognizedTextObservation { package static func candidateCount(_ requested: Int) -> Int { min(10, max(1, requested)) } }

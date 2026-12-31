@@ -19,6 +19,60 @@ internal import Tagged
 internal import WindowServer
 internal import os
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+extension WindowSnapshot {
+    struct Owner {
+        let name: String?
+        let bundleID: String?
+        let isHidden: Bool
+    }
+}
+
+private struct HitPath {
+    private let start = ContinuousClock.now
+    private let budget: Duration
+
+    init(within budget: Duration) { self.budget = budget }
+
+    func remaining() throws(WindowServerError) -> Duration? {
+        try WindowServerError.checkCancellation()
+        let remaining = budget - start.duration(to: .now)
+        try WindowServerError.require(budget <= .zero || remaining > .zero, .unanswered)
+        return budget > .zero ? remaining : nil
+    }
+
+    func resolve(
+        _ element: Element, owner: ProcessInstance, window: WindowSnapshot?, visited: Set<Element> = [], isControl: Bool = false
+    ) async throws(WindowServerError) -> (hit: WindowController.Hit?, dockURL: URL?) {
+        let ancestors = visited.union([element])
+        let role = visited.contains(element) || element.applicationProcess != owner ? .application : try await value(element.role)
+        switch (role, window) {
+        case (.menuBar?, _), (.menuBarItem?, _): return (.menuBar, nil)
+        case (.some(NSAccessibility.Role(rawValue: kAXDockItemRole)), _) where owner == Dock.process:
+            let isApplication = try await value(element.subrole) == NSAccessibility.Subrole(rawValue: kAXApplicationDockItemSubrole)
+            return (.dockItem(application: nil, windows: []), isApplication ? try await value(element.url) : nil)
+        case (.window?, let window?) where isControl: return (.control(window), nil)
+        case (.window?, let window?):
+            let isTitle = try await value(element.titleUIElement).map(ancestors.contains) == true
+            let isContent = isTitle ? false : try await value(element.contents)?.contains(where: ancestors.contains) == true
+            return (isTitle ? .titleBar(window, application: try? RunningApplication(owner)) : isContent ? .content(window) : .window(window), nil)
+        case (.window?, nil), (.application?, _): return (window.map(WindowController.Hit.window), nil)
+        default:
+            let controls: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .toolbar, .comboBox, .textArea, .textField, .slider, .link]
+            switch try await value(element.parent) {
+            case let parent?: return try await resolve(parent, owner: owner, window: window, visited: ancestors, isControl: isControl || role.map(controls.contains) == true)
+            case nil: return (window.map(WindowController.Hit.window), nil)
+            }
+        }
+    }
+
+    private func value<Value, Access>(_ binding: Attribute<Value, Access>.Binding) async throws(WindowServerError) -> Value? {
+        let timeout = try remaining()
+        do throws(AccessibilityError) { return try await binding(priority: .high, timeout: timeout) } catch where error.isAbsent { return nil } catch { throw WindowServerError(error) }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [APPLICATIONS]
@@ -58,50 +112,6 @@ extension WindowServerSession {
 }
 
 // --- [HITS]
-
-private struct HitPath {
-    private let start = ContinuousClock.now
-    private let budget: Duration
-
-    init(within budget: Duration) { self.budget = budget }
-
-    func remaining() throws(WindowServerError) -> Duration? {
-        try WindowServerError.checkCancellation()
-        let remaining = budget - start.duration(to: .now)
-        try WindowServerError.require(budget <= .zero || remaining > .zero, .unanswered)
-        return budget > .zero ? remaining : nil
-    }
-
-    private func value<Value, Access>(_ binding: Attribute<Value, Access>.Binding) async throws(WindowServerError) -> Value? {
-        let timeout = try remaining()
-        do throws(AccessibilityError) { return try await binding(priority: .high, timeout: timeout) } catch where error.isAbsent { return nil } catch { throw WindowServerError(error) }
-    }
-
-    func resolve(
-        _ element: Element, owner: ProcessInstance, window: WindowSnapshot?, visited: Set<Element> = [], isControl: Bool = false
-    ) async throws(WindowServerError) -> (hit: WindowController.Hit?, dockURL: URL?) {
-        let ancestors = visited.union([element])
-        let role = visited.contains(element) || element.applicationProcess != owner ? .application : try await value(element.role)
-        switch (role, window) {
-        case (.menuBar?, _), (.menuBarItem?, _): return (.menuBar, nil)
-        case (.some(NSAccessibility.Role(rawValue: kAXDockItemRole)), _) where owner == Dock.process:
-            let isApplication = try await value(element.subrole) == NSAccessibility.Subrole(rawValue: kAXApplicationDockItemSubrole)
-            return (.dockItem(application: nil, windows: []), isApplication ? try await value(element.url) : nil)
-        case (.window?, let window?) where isControl: return (.control(window), nil)
-        case (.window?, let window?):
-            let isTitle = try await value(element.titleUIElement).map(ancestors.contains) == true
-            let isContent = isTitle ? false : try await value(element.contents)?.contains(where: ancestors.contains) == true
-            return (isTitle ? .titleBar(window, application: try? RunningApplication(owner)) : isContent ? .content(window) : .window(window), nil)
-        case (.window?, nil), (.application?, _): return (window.map(WindowController.Hit.window), nil)
-        default:
-            let controls: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .toolbar, .comboBox, .textArea, .textField, .slider, .link]
-            switch try await value(element.parent) {
-            case let parent?: return try await resolve(parent, owner: owner, window: window, visited: ancestors, isControl: isControl || role.map(controls.contains) == true)
-            case nil: return (window.map(WindowController.Hit.window), nil)
-            }
-        }
-    }
-}
 
 extension WindowServerSession {
     func hit(at point: CGPoint, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit? {
@@ -282,10 +292,6 @@ extension DesktopState {
         return [activeSpaceByDisplay[display.uuid], prior].compactMap(\.self).first(where: known.contains) ?? known.first
     }
 
-    private func isManaged(_ space: SpaceRecord.ID, on display: Display) -> Bool {
-        activeSpaceByDisplay[display.uuid] == space || managedSurfaces.contains(ZoneSurfaceKey(displayUUID: display.uuid, spaceID: space))
-    }
-
     func previousWindow(for record: WindowRecord, known identity: WindowIdentity? = nil) -> WindowSnapshot? {
         windows[.init(rawValue: record.id)].flatMap { prior in
             let isSameOwner = record.ownerConnectionID == nil ? prior.pid == record.ownerPID : prior.matches(record)
@@ -293,15 +299,13 @@ extension DesktopState {
             return isSameOwner && isSameProcess ? prior : nil
         }
     }
+
+    private func isManaged(_ space: SpaceRecord.ID, on display: Display) -> Bool {
+        activeSpaceByDisplay[display.uuid] == space || managedSurfaces.contains(ZoneSurfaceKey(displayUUID: display.uuid, spaceID: space))
+    }
 }
 
 extension WindowSnapshot {
-    struct Owner {
-        let name: String?
-        let bundleID: String?
-        let isHidden: Bool
-    }
-
     init(_ record: WindowRecord, owned application: Owner, known identity: WindowIdentity?, on display: Display, at rank: Int? = nil, in state: DesktopState) {
         let prior = state.previousWindow(for: record, known: identity)
         let tabGroupID = identity.map(\.tabGroupID) ?? prior?.tabGroupID

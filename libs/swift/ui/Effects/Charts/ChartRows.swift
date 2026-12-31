@@ -26,6 +26,19 @@ internal import SwiftUI
     }
 }
 
+extension ChartChannel {
+    var refusals: [RenderingError.Refusal] { scale.refusals + (scale?.scale.transfer == .ranked ? [RenderingError.Refusal(.unsupported, stating: "Ranked chart colors require a picture")] : []) }
+
+    func sliced(to rows: Range<Int>) -> Self { Self(column.sliced(to: rows), on: scale) }
+}
+
+extension ChartChannel {
+    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> SIMD4<Float>? {
+        let (number, answer) = (try await column.reader(using: pointer.ring), scale?.answer(in: pointer.context))
+        return { row in number(row).flatMap { value in answer.map { answer in answer(Float(value)) } ?? SIMD4(repeating: Float(value)) } }
+    }
+}
+
 @MemberwiseInit(.public) public struct ChartRows: Equatable, Sendable {
     public var across: ChartColumn = .rows
     public var up: ChartColumn
@@ -39,28 +52,14 @@ internal import SwiftUI
     public var count: Int? = nil
 }
 
-struct ChartTable {
-    let rows: [chart_rows]
-    let channels: [chart_channel]
-    let knots: Pass.Plan.Resource
-    let buffers: [any MTLBuffer]
-
-    var isEmpty: Bool { rows.allSatisfy { row in row.count == 0 } }
-    var reads: [PassResourceUsage] { buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) } }
-}
-
-// --- [ROWS]
-
 extension ChartRows: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { channels.flatMap(\.refusals) } }
 
 extension ChartRows {
-    fileprivate var channels: [ChartChannel] { [radius, turn, color, opacity] }
-
-    fileprivate var columns: [ChartColumn] { [across, up, acrossEnd, upEnd, shape].compactMap(\.self) }
-
     var authoredColors: [EffectColor] { channels.compactMap(\.scale).flatMap(\.authoredColors) }
-
     var range: Range<Int> { across.firstRow..<(across.firstRow + (count ?? 0)) }
+
+    fileprivate var channels: [ChartChannel] { [radius, turn, color, opacity] }
+    fileprivate var columns: [ChartColumn] { [across, up, acrossEnd, upEnd, shape].compactMap(\.self) }
 
     func joined(by others: ChartColumn...) -> Self {
         let read: [ChartColumn] = columns + channels.map(\.column) + others
@@ -85,21 +84,6 @@ extension ChartRows {
     }
 }
 
-extension ChartChannel {
-    var refusals: [RenderingError.Refusal] { scale.refusals + (scale?.scale.transfer == .ranked ? [RenderingError.Refusal(.unsupported, stating: "Ranked chart colors require a picture")] : []) }
-
-    func sliced(to rows: Range<Int>) -> Self { Self(column.sliced(to: rows), on: scale) }
-}
-
-// --- [READING]
-
-extension ChartChannel {
-    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> SIMD4<Float>? {
-        let (number, answer) = (try await column.reader(using: pointer.ring), scale?.answer(in: pointer.context))
-        return { row in number(row).flatMap { value in answer.map { answer in answer(Float(value)) } ?? SIMD4(repeating: Float(value)) } }
-    }
-}
-
 extension ChartRows {
     func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
         let (ring, origin) = (pointer.ring, pointer.frame.origin)
@@ -112,6 +96,16 @@ extension ChartRows {
             }
         }
     }
+}
+
+struct ChartTable {
+    let rows: [chart_rows]
+    let channels: [chart_channel]
+    let knots: Pass.Plan.Resource
+    let buffers: [any MTLBuffer]
+
+    var isEmpty: Bool { rows.allSatisfy { row in row.count == 0 } }
+    var reads: [PassResourceUsage] { buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

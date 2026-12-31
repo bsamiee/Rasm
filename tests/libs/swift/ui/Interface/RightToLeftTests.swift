@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 @MainActor private func expectMirrored(_ mark: some View, size: CGSize, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
     let original = try Offscreen().raster(of: mark, size: size)

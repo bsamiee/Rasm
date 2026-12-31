@@ -52,11 +52,15 @@ struct MaterialResponse: View {
     }
 
     @Environment(\.theme) private var theme
+
     @Edited private var draft: Draft
+
     @State private var pinned: Double?
     @State private var active: Handle?
     @State private var hovered: Handle?
+
     @FocusState private var focused: Handle?
+
     private let place: String
     private let parameter: MaterialLibrary.Parameter
     private let lanes: Range<Int>
@@ -121,7 +125,6 @@ struct MaterialResponse: View {
     }
 
     private var unit: String? { draft.measure == .value ? parameter.input?.code : nil }
-
     private var output: NumericScale { parameter.scale(keeping: Float.significandBitCount + 1) }
 
     private func title(of lane: Int) -> LocalizedStringResource {
@@ -179,6 +182,7 @@ struct MaterialResponse: View {
 
 struct MaterialChoice<Value: NativeChoice & Hashable>: View {
     @Binding private var selection: Value
+
     private let title: LocalizedStringResource
 
     init(_ title: LocalizedStringResource, selection: Binding<Value>) { (_selection, self.title) = (selection, title) }

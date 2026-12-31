@@ -25,9 +25,7 @@ internal import SwiftUI
     // --- [READING]
 
     func panel(_ id: Overlay.Presentation.ID) -> SurfacePanel<OverlayPanelContent>? { members[id].flatMap { $0.panel.isPresented ? $0.panel : nil } }
-
     func owns(_ target: NSWindow) -> Bool { members.values.contains { member in member.panel.panelWindow.map { $0.owns(target) || member.panel.overlays.owns(target, from: $0) } == true } }
-
     func reportCards() { members.values.forEach { $0.panel.overlays.onCardsMoved?() } }
 
     // --- [PRESENTING]
@@ -119,6 +117,7 @@ struct OverlayPanelContent: View {
 
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.renderActivity) private var renderActivity
+
     @State private var focusStack = FocusRestoreStack()
 
     private weak var controller: OverlayController?

@@ -42,26 +42,6 @@ public struct SwitcherConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-private struct SwitcherTileLayout: Equatable {
-    let columns: Int
-    let width: CGFloat
-    let imageSize: CGSize
-
-    init(size: CGSize, columns requested: Int, theme: Theme, configuration: SwitcherConfiguration) {
-        let gap = theme.spacing.item
-        let minimum = Self.naturalTileWidth(in: theme, configuration: configuration)
-        let fitting = Int(exactly: ((size.width + gap) / (minimum + gap)).rounded(.down)) ?? 1
-        columns = max(1, min(requested, fitting))
-        width = max(0, (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
-        let imageWidth = max(0, width - 2 * theme.spacing.sm)
-        imageSize = CGSize(width: imageWidth, height: min(size.height / 3, imageWidth / configuration.imageAspect))
-    }
-
-    static func naturalTileWidth(in theme: Theme, configuration: SwitcherConfiguration) -> CGFloat {
-        configuration.tileWidthMultiplier * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm
-    }
-}
-
 struct SwitcherPanelView: View {
     private enum FocusField: Hashable {
         case selection
@@ -82,6 +62,7 @@ struct SwitcherPanelView: View {
     @Environment(\.windowObserver) private var window
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.openURL) private var openURL
+
     @FocusState private var field: FocusField?
     @State private var hovered: SwitcherCandidate.Target?
     @State private var visible: Set<SwitcherCandidate.Target> = []
@@ -89,11 +70,18 @@ struct SwitcherPanelView: View {
     @State private var edit: (session: UInt64, text: String, ordinal: UInt64, submits: Bool)?
     @State private var scroll = ScrollPosition(idType: SwitcherCandidate.Target.self)
 
+    static var profile: PanelProfile {
+        var profile = PanelProfile.popover
+        (profile.level, profile.chrome) = (.floating, PanelProfile.launcher.chrome)
+        return profile
+    }
+
     private var selected: SwitcherCandidate? { state.selectedCandidate }
     private var defaultField: FocusField { state.input.hold == nil ? .search : .selection }
     private var profiles: [SwitcherProfile] { policy.switcherProfiles.uniqued(on: \.slot) }
     private var capturesAreVisible: Bool { window.map { $0.isVisible && !$0.isOccluded } ?? false }
     private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window?.windowNumber ?? 0)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
+
     private var query: Binding<String> {
         Binding(
             get: { edit.flatMap { draft in draft.session == state.id ? draft.text : nil } ?? state.query },
@@ -102,12 +90,6 @@ struct SwitcherPanelView: View {
                 edit = (state.id, text, ordinal, false)
                 dispatch(.query(text, ordinal: ordinal))
             })
-    }
-
-    static var profile: PanelProfile {
-        var profile = PanelProfile.popover
-        (profile.level, profile.chrome) = (.floating, PanelProfile.launcher.chrome)
-        return profile
     }
 
     static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration = SwitcherConfiguration()) -> CGSize {
@@ -343,6 +325,26 @@ struct SwitcherPanelView: View {
     }
 }
 
+private struct SwitcherTileLayout: Equatable {
+    let columns: Int
+    let width: CGFloat
+    let imageSize: CGSize
+
+    init(size: CGSize, columns requested: Int, theme: Theme, configuration: SwitcherConfiguration) {
+        let gap = theme.spacing.item
+        let minimum = Self.naturalTileWidth(in: theme, configuration: configuration)
+        let fitting = Int(exactly: ((size.width + gap) / (minimum + gap)).rounded(.down)) ?? 1
+        columns = max(1, min(requested, fitting))
+        width = max(0, (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+        let imageWidth = max(0, width - 2 * theme.spacing.sm)
+        imageSize = CGSize(width: imageWidth, height: min(size.height / 3, imageWidth / configuration.imageAspect))
+    }
+
+    static func naturalTileWidth(in theme: Theme, configuration: SwitcherConfiguration) -> CGFloat {
+        configuration.tileWidthMultiplier * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm
+    }
+}
+
 private struct SwitcherTile: View {
     let candidate: SwitcherCandidate
     let count: Int
@@ -418,6 +420,7 @@ private struct SwitcherPicture: View {
     let quality: SwitcherThumbnail.Quality
 
     @Environment(\.theme) private var theme
+
     @State private var icon: NSImage?
 
     var body: some View {

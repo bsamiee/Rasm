@@ -9,6 +9,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct CaseResourceTests {
+
+    // --- [FOLDERS]
+
     @Test(arguments: ["first", "second"]) func eachCaseOwnsItsFolder(name: String) throws {
         let folder = try TemporaryFolder.current.url
         try Data().write(to: folder.appending(component: name))

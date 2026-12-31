@@ -9,6 +9,111 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct ZoomableImage: View {
+    private enum Source {
+        case display(Image, CGSize)
+        case raster(RasterRevision, ImageInteractions?)
+
+        var pixelSize: CGSize? {
+            let size =
+                switch self {
+                case .display(_, let size): size
+                case .raster(let revision, _): revision.bounds.size
+                }
+            return size.isPositiveFinite ? size : nil
+        }
+    }
+
+    @Environment(\.canvasStyle) private var canvasStyle
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+
+    @Binding private var scale: CGFloat
+
+    @State private var viewport: CanvasViewport
+    @State private var appliedGeometry: ImageGeometry?
+
+    private let source: Source
+    private let shortcuts: CanvasZoomShortcuts
+
+    public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) { self.init(source: .display(image, size), scale: scale, shortcuts: shortcuts) }
+
+    public init(_ raster: RasterRevision, scale: Binding<CGFloat>, interactions: ImageInteractions? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
+        self.init(source: .raster(raster, interactions), scale: scale, shortcuts: shortcuts)
+    }
+
+    private init(source: Source, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts) {
+        self.source = source
+        self.shortcuts = shortcuts
+        _scale = scale
+        let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
+        _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
+    }
+
+    private var imageBounds: CGRect { appliedGeometry?.imageBounds ?? .zero }
+
+    // --- [PRESENTATION]
+
+    public var body: some View {
+        let geometry = geometry(of: viewport)
+        let input = ImageLayoutInput(geometry: geometry, requestedScale: scale.isFinite ? scale : nil, viewportScale: viewport.scale)
+        let extent = CanvasExtent(content: imageBounds, fit: geometry.fit, rubberBand: .standard)
+        let isClose = viewport.scale > geometry.fit.maximumScale * canvasStyle.smartZoomTolerance
+        InfiniteCanvas(
+            viewport: Binding(get: { viewport }, set: receiveCanvasViewport), within: extent, shortcuts: shortcuts, content: imageContent,
+            background: { _ in
+                Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]) { location in
+                    let target = viewport.settled.magnifying(at: location, onto: nil, within: extent, style: canvasStyle)
+                    $viewport.commit(isEnabled && location.isFinite ? viewport.flying(to: target) : viewport)
+                }.pointerStyle(isEnabled && !suppressesPointerHover ? (isClose ? .zoomOut : .zoomIn) : nil)
+            }
+        ).environment(\.canvasStyle.zoomStepFactor, canvasStyle.image.stepFactor).onChange(of: input, initial: true, reconcile)
+    }
+
+    @ContentBuilder private func imageContent(_ region: CanvasRegion) -> some View {
+        let style = canvasStyle.image
+        let pixelScale = source.pixelSize.map { size in region.scale * imageBounds.width / size.width } ?? region.scale
+        let interpolation: Image.Interpolation = pixelScale * region.backingScale >= style.nearestSamplingMinimumZoom ? .none : .high
+        let grid = style.pixelGrid.flatMap { grid in grid.showsUnits(at: pixelScale) ? grid : nil }
+        let pixels = CanvasViewport(scale: pixelScale, backingScale: region.backingScale, scaleRange: pixelScale...pixelScale)
+        switch source {
+        case .display(let image, _): image.interpolation(interpolation).resizable().scaledToFit().allowsHitTesting(false).canvasPlacement(.bounds(imageBounds))
+        case .raster(let revision, let interactions):
+            let limit = max(1, style.maximumPreviewPixelDimension)
+            let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)
+            let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
+            let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
+            let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: imageBounds, pixelsPerPoint: region.effectiveBackingScale) : []
+            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).allowsHitTesting(
+                false
+            ).imageInteractions(interactions, in: ThumbnailRequest(raster: revision, maximumPixelDimension: limit)).canvasPlacement(.bounds(imageBounds))
+        }
+        grid.flatMap { grid in pixels.map { pixels in CanvasGrid(viewport: pixels, grid: grid).canvasPlacement(.bounds(imageBounds)) } }
+    }
+
+    // --- [LAYOUT]
+
+    private func geometry(of viewport: CanvasViewport) -> ImageGeometry {
+        ImageGeometry(pixelSize: source.pixelSize, style: canvasStyle.image, size: viewport.viewportSize, displayScale: viewport.backingScale)
+    }
+
+    private func reconcile(_ previous: ImageLayoutInput, _ next: ImageLayoutInput) {
+        let requested = next.requestedScale == previous.requestedScale || next.requestedScale == next.viewportScale ? nil : next.requestedScale
+        let configured = appliedGeometry == next.geometry ? viewport : next.geometry.placing(viewport, from: imageBounds)
+        let placed = requested.map { configured.settled.transformed(to: $0, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
+        appliedGeometry = next.geometry
+        $viewport.commit(placed)
+        $scale.commit(placed.scale)
+    }
+
+    private func receiveCanvasViewport(_ proposed: CanvasViewport) {
+        let isResized = proposed.viewportSize != viewport.viewportSize || proposed.backingScale != viewport.backingScale
+        let geometry = geometry(of: proposed)
+        viewport = isResized ? geometry.placing(viewport, from: imageBounds) : proposed
+        appliedGeometry = isResized ? geometry : appliedGeometry
+    }
+}
+
 private struct ImageGeometry: Equatable {
     let pixelSize: CGSize?
     let style: CanvasStyle.Image
@@ -126,108 +231,5 @@ private struct TiledRaster: View {
                 ForEach(tiles) { tile in RasterCell(tile: tile, preview: preview, bounds: bounds, scale: scale, interpolation: interpolation) }
             }.frame(width: bounds.width * scale, height: bounds.height * scale, alignment: .topLeading)
         }.id(revision).environment(\.layoutDirection, .leftToRight)
-    }
-}
-
-public struct ZoomableImage: View {
-    private enum Source {
-        case display(Image, CGSize)
-        case raster(RasterRevision, ImageInteractions?)
-
-        var pixelSize: CGSize? {
-            let size =
-                switch self {
-                case .display(_, let size): size
-                case .raster(let revision, _): revision.bounds.size
-                }
-            return size.isPositiveFinite ? size : nil
-        }
-    }
-
-    @Environment(\.canvasStyle) private var canvasStyle
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
-    @Binding private var scale: CGFloat
-    @State private var viewport: CanvasViewport
-    @State private var appliedGeometry: ImageGeometry?
-
-    private let source: Source
-    private let shortcuts: CanvasZoomShortcuts
-
-    public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) { self.init(source: .display(image, size), scale: scale, shortcuts: shortcuts) }
-
-    public init(_ raster: RasterRevision, scale: Binding<CGFloat>, interactions: ImageInteractions? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .raster(raster, interactions), scale: scale, shortcuts: shortcuts)
-    }
-
-    private init(source: Source, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts) {
-        self.source = source
-        self.shortcuts = shortcuts
-        _scale = scale
-        let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
-        _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
-    }
-
-    private var imageBounds: CGRect { appliedGeometry?.imageBounds ?? .zero }
-
-    private func geometry(of viewport: CanvasViewport) -> ImageGeometry {
-        ImageGeometry(pixelSize: source.pixelSize, style: canvasStyle.image, size: viewport.viewportSize, displayScale: viewport.backingScale)
-    }
-
-    // --- [PRESENTATION]
-
-    public var body: some View {
-        let geometry = geometry(of: viewport)
-        let input = ImageLayoutInput(geometry: geometry, requestedScale: scale.isFinite ? scale : nil, viewportScale: viewport.scale)
-        let extent = CanvasExtent(content: imageBounds, fit: geometry.fit, rubberBand: .standard)
-        let isClose = viewport.scale > geometry.fit.maximumScale * canvasStyle.smartZoomTolerance
-        InfiniteCanvas(
-            viewport: Binding(get: { viewport }, set: receiveCanvasViewport), within: extent, shortcuts: shortcuts, content: imageContent,
-            background: { _ in
-                Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]) { location in
-                    let target = viewport.settled.magnifying(at: location, onto: nil, within: extent, style: canvasStyle)
-                    $viewport.commit(isEnabled && location.isFinite ? viewport.flying(to: target) : viewport)
-                }.pointerStyle(isEnabled && !suppressesPointerHover ? (isClose ? .zoomOut : .zoomIn) : nil)
-            }
-        ).environment(\.canvasStyle.zoomStepFactor, canvasStyle.image.stepFactor).onChange(of: input, initial: true, reconcile)
-    }
-
-    @ContentBuilder private func imageContent(_ region: CanvasRegion) -> some View {
-        let style = canvasStyle.image
-        let pixelScale = source.pixelSize.map { size in region.scale * imageBounds.width / size.width } ?? region.scale
-        let interpolation: Image.Interpolation = pixelScale * region.backingScale >= style.nearestSamplingMinimumZoom ? .none : .high
-        let grid = style.pixelGrid.flatMap { grid in grid.showsUnits(at: pixelScale) ? grid : nil }
-        let pixels = CanvasViewport(scale: pixelScale, backingScale: region.backingScale, scaleRange: pixelScale...pixelScale)
-        switch source {
-        case .display(let image, _): image.interpolation(interpolation).resizable().scaledToFit().allowsHitTesting(false).canvasPlacement(.bounds(imageBounds))
-        case .raster(let revision, let interactions):
-            let limit = max(1, style.maximumPreviewPixelDimension)
-            let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)
-            let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
-            let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
-            let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: imageBounds, pixelsPerPoint: region.effectiveBackingScale) : []
-            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).allowsHitTesting(
-                false
-            ).imageInteractions(interactions, in: ThumbnailRequest(raster: revision, maximumPixelDimension: limit)).canvasPlacement(.bounds(imageBounds))
-        }
-        grid.flatMap { grid in pixels.map { pixels in CanvasGrid(viewport: pixels, grid: grid).canvasPlacement(.bounds(imageBounds)) } }
-    }
-
-    // --- [LAYOUT]
-
-    private func reconcile(_ previous: ImageLayoutInput, _ next: ImageLayoutInput) {
-        let requested = next.requestedScale == previous.requestedScale || next.requestedScale == next.viewportScale ? nil : next.requestedScale
-        let configured = appliedGeometry == next.geometry ? viewport : next.geometry.placing(viewport, from: imageBounds)
-        let placed = requested.map { configured.settled.transformed(to: $0, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
-        appliedGeometry = next.geometry
-        $viewport.commit(placed)
-        $scale.commit(placed.scale)
-    }
-
-    private func receiveCanvasViewport(_ proposed: CanvasViewport) {
-        let isResized = proposed.viewportSize != viewport.viewportSize || proposed.backingScale != viewport.backingScale
-        let geometry = geometry(of: proposed)
-        viewport = isResized ? geometry.placing(viewport, from: imageBounds) : proposed
-        appliedGeometry = isResized ? geometry : appliedGeometry
     }
 }

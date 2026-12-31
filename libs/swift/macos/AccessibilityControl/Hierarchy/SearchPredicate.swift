@@ -97,6 +97,16 @@ extension AXUIElement {
         }
     }
 
+    fileprivate func searchAnswer(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CFTypeRef {
+        switch try answer(to: attribute, passing: parameter) {
+        case (.success, let value?) where CFGetTypeID(value) != CFNullGetTypeID(): value
+        case (.success, .some): throw .null
+        case (.success, nil): throw .missing
+        case (.notImplemented, _), (.parameterizedAttributeUnsupported, _): throw .unsupported
+        case (let answer, _): throw AccessibilityError(answer)
+        }
+    }
+
     private func results(for predicate: SearchPredicate, attribute: NSAccessibility.ParameterizedAttribute) throws(AccessibilityError) -> ArraySlice<AnyObject> {
         switch (predicate.keys.isEmpty, predicate.limit) {
         case (true, _), (_, 0?): return []
@@ -110,16 +120,6 @@ extension AXUIElement {
                 default: throw .malformed
                 }
             return values.prefix(predicate.limit ?? values.count)
-        }
-    }
-
-    fileprivate func searchAnswer(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CFTypeRef {
-        switch try answer(to: attribute, passing: parameter) {
-        case (.success, let value?) where CFGetTypeID(value) != CFNullGetTypeID(): value
-        case (.success, .some): throw .null
-        case (.success, nil): throw .missing
-        case (.notImplemented, _), (.parameterizedAttributeUnsupported, _): throw .unsupported
-        case (let answer, _): throw AccessibilityError(answer)
         }
     }
 }

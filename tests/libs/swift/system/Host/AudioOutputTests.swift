@@ -13,6 +13,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let headphones = AudioSystem.Scope.device(AudioSystem.Target(uid: "A", objectID: 1))
+
 private final class FakeAudio: Sendable {
     private struct State: Sendable {
         var uids: [AudioObjectID: String]
@@ -22,8 +24,8 @@ private final class FakeAudio: Sendable {
         var writes: [(objectID: AudioObjectID, word: UInt32)] = []
     }
 
-    static let modes = AudioHardware.Address(0x6C73_6D73, of: 1)
     static let mode = AudioDevice.ListeningMode.address(on: 1)
+    static let modes = AudioHardware.Address(0x6C73_6D73, of: 1)
 
     let removed: AsyncStream<AudioHardware.Address>
     private let removal: AsyncStream<AudioHardware.Address>.Continuation
@@ -36,25 +38,14 @@ private final class FakeAudio: Sendable {
         (removed, removal) = AsyncStream<AudioHardware.Address>.makeStream()
     }
 
-    static func volume(of objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(kAudioDevicePropertyVolumeScalar, of: objectID, .output) }
-
-    static func mute(of objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(kAudioDevicePropertyMute, of: objectID, .output) }
-
     var writes: [[UInt32]] { state.withLock { held in held.writes.map { write in [write.objectID, write.word] } } }
-
     var listening: Set<AudioHardware.Address> { state.withLock { held in Set(held.listeners.values.map(\.address)) } }
 
+    static func volume(of objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(kAudioDevicePropertyVolumeScalar, of: objectID, .output) }
+    static func mute(of objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(kAudioDevicePropertyMute, of: objectID, .output) }
+
     func set(_ word: UInt32, at address: AudioHardware.Address) { change(address) { held in held.words[address] = word } }
-
     func connect(_ uid: String, as objectID: AudioObjectID) { change(.devices) { held in held.uids[objectID] = uid } }
-
-    private func change(_ address: AudioHardware.Address, _ edit: (inout State) -> Void) {
-        let everything = AudioHardware.Address(everythingOn: address.objectID)
-        state.withLock { held in
-            edit(&held)
-            return held.listeners.values.filter { listener in [address, everything].contains(listener.address) }
-        }.forEach { listener in listener.changed() }
-    }
 
     func system(applying apply: @escaping @Sendable (AudioHardware.Address, UInt32) async throws -> UInt32 = { _, word in word }) -> AudioSystem {
         AudioSystem(
@@ -87,6 +78,14 @@ private final class FakeAudio: Sendable {
                 }))
     }
 
+    private func change(_ address: AudioHardware.Address, _ edit: (inout State) -> Void) {
+        let everything = AudioHardware.Address(everythingOn: address.objectID)
+        state.withLock { held in
+            edit(&held)
+            return held.listeners.values.filter { listener in [address, everything].contains(listener.address) }
+        }.forEach { listener in listener.changed() }
+    }
+
     private func isClass(_ address: AudioHardware.Address, in held: State) -> Bool { held.uids.keys.contains { objectID in address == AudioHardware.Address(kAudioObjectPropertyClass, of: objectID) } }
 
     private func uid(of objectID: AudioObjectID) throws(HostError) -> String {
@@ -106,14 +105,12 @@ extension AudioSystem {
 }
 
 private func output(_ volume: Float?, muted isMuted: Bool?) -> AudioOutput { AudioOutput(id: 1, uid: "A", name: "Headphones", volume: volume, isMuted: isMuted) }
-
-private let headphones = AudioSystem.Scope.device(AudioSystem.Target(uid: "A", objectID: 1))
-
 private func failure<Value>(of work: () async throws(HostError) -> Value) async -> HostError? { await HostError.failure { () async throws(HostError) in _ = try await work() } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct AudioOutputTests {
+
     // --- [REQUESTS]
 
     @Test(
@@ -311,7 +308,7 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
         #expect(unconfirmed.cause.is(\.superseded))
     }
 
-    // --- [OBSERVATION]
+    // --- [READINGS]
 
     @Test func followsTheOutputInUseAndRemovesEveryListenerWithItsReader() async throws {
         let audio = FakeAudio([1: "A", 2: "B"])

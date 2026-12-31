@@ -9,6 +9,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DrawerTests {
+
     // --- [LENGTHS]
 
     @Test(arguments: [(Extent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100), (.content, 260)]) func aLengthStaysWithinItsLimit(extent: Extent, expected: CGFloat) {

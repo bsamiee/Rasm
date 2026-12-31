@@ -5,6 +5,22 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct InlineOverlay: View {
+    private let presentation: Overlay.Presentation
+    private let isVisible: Bool
+
+    public init(_ presentation: Overlay.Presentation) { self.init(presentation, isVisible: true) }
+    init(_ presentation: Overlay.Presentation, isVisible: Bool) { (self.presentation, self.isVisible) = (presentation, isVisible) }
+
+    public var body: some View {
+        let (id, controller) = (presentation.id, presentation.controller)
+        let acceptsInput = presentation.overlay.interaction.acceptsInput
+        let isInteractive = isVisible && acceptsInput && presentation.phase.isLive
+        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityElement(children: .contain).accessibilityAction(.escape)
+        { controller?.escape(id) }.onHoverIntent { controller?.hover($0 && isInteractive, over: id) }
+    }
+}
+
 struct OverlayBody: View {
     @Environment(\.theme) private var theme
 
@@ -57,23 +73,6 @@ private struct SwipeModifier: ViewModifier {
                 return false
             }
         }.onChange(of: isEnabled) { wheel.sequence = .idle }
-    }
-}
-
-public struct InlineOverlay: View {
-    private let presentation: Overlay.Presentation
-    private let isVisible: Bool
-
-    public init(_ presentation: Overlay.Presentation) { self.init(presentation, isVisible: true) }
-
-    init(_ presentation: Overlay.Presentation, isVisible: Bool) { (self.presentation, self.isVisible) = (presentation, isVisible) }
-
-    public var body: some View {
-        let (id, controller) = (presentation.id, presentation.controller)
-        let acceptsInput = presentation.overlay.interaction.acceptsInput
-        let isInteractive = isVisible && acceptsInput && presentation.phase.isLive
-        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityElement(children: .contain).accessibilityAction(.escape)
-        { controller?.escape(id) }.onHoverIntent { controller?.hover($0 && isInteractive, over: id) }
     }
 }
 

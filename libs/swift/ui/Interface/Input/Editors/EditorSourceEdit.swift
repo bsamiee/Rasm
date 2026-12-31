@@ -21,16 +21,16 @@ struct EditorSourceEdit {
         breaksLine = replacements.contains { replacement in replacement.text.utf8.contains(where: \.isLineBreak) }
     }
 
+    var isEmpty: Bool { changes.isEmpty }
+    var lengthChange: Int { shift(before: changes.endIndex) }
+    var span: NSRange { changes.first.flatMap { first in changes.last.map { last in NSUnionRange(first.replacement.range, last.replacement.range) } } ?? NSRange() }
+
     static func proposed(_ ranges: [NSRange], _ texts: [String], in length: Int) -> Self? {
         let ordered = zip(ranges, texts).map { range, text in Replacement(range: range, text: text) }.sorted { left, right in left.range.location < right.range.location }
         let isDisjoint =
             ordered.allSatisfy { change in change.range.clamped(in: length) == change.range } && ordered.adjacentPairs().allSatisfy { left, right in left.range.upperBound <= right.range.location }
         return ranges.count == texts.count && isDisjoint ? Self(ordered) : nil
     }
-
-    var isEmpty: Bool { changes.isEmpty }
-    var lengthChange: Int { shift(before: changes.endIndex) }
-    var span: NSRange { changes.first.flatMap { first in changes.last.map { last in NSUnionRange(first.replacement.range, last.replacement.range) } } ?? NSRange() }
 
     private func shift(before index: Int) -> Int { changes[..<index].last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0 }
 
@@ -64,6 +64,15 @@ struct EditorSourceEdit {
 
     func followed(by next: Self) -> Self { isEmpty ? next : next.changes.reversed().reduce(self) { whole, change in whole.adding(change.replacement) } }
 
+    func isOneCharacter(over inverse: Self) -> Bool { !isEmpty && zip(changes, inverse.changes).allSatisfy { change, removed in change.replacement.text.count + removed.replacement.text.count == 1 } }
+
+    func joined(to earlier: Self) -> Self? {
+        let whole = followed(by: earlier)
+        let parts = [changes, earlier.changes].flatMap(\.self).map(\.replacement)
+        let isRun = parts.allSatisfy(\.text.isEmpty) || parts.allSatisfy { part in part.range.length == 0 }
+        return isRun && changes.count == earlier.changes.count && changes.count == whole.changes.count ? whole : nil
+    }
+
     private func adding(_ next: Replacement) -> Self {
         let first = changes.partitioningIndex { change in change.inserted.upperBound >= next.range.location }
         let end = changes.partitioningIndex { change in change.inserted.location > next.range.upperBound }
@@ -75,15 +84,6 @@ struct EditorSourceEdit {
         let whole = Replacement(range: NSRange((lower - shift(before: first))..<(upper - shift(before: end))), text: head + next.text + tail)
         let kept = whole.range.length == 0 && whole.text.isEmpty ? [] : [whole]
         return Self([changes[..<first].map(\.replacement), kept, changes[end...].map(\.replacement)].flatMap(\.self))
-    }
-
-    func isOneCharacter(over inverse: Self) -> Bool { !isEmpty && zip(changes, inverse.changes).allSatisfy { change, removed in change.replacement.text.count + removed.replacement.text.count == 1 } }
-
-    func joined(to earlier: Self) -> Self? {
-        let whole = followed(by: earlier)
-        let parts = [changes, earlier.changes].flatMap(\.self).map(\.replacement)
-        let isRun = parts.allSatisfy(\.text.isEmpty) || parts.allSatisfy { part in part.range.length == 0 }
-        return isRun && changes.count == earlier.changes.count && changes.count == whole.changes.count ? whole : nil
     }
 
     // --- [TRANSLATION]

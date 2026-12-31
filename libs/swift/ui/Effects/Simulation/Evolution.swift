@@ -29,6 +29,33 @@ struct SolverMemory: Sendable {
     var allocations: [any MTLAllocation] { resources + streams.flatMap(\.allocations) }
 }
 
+extension SolverMemory {
+    fileprivate func copy(to target: Self, into graph: inout PassGraph) throws(RenderingError) {
+        func held(by memory: Self) -> [any MTLAllocation] { memory.resources + memory.streams.flatMap { stream in stream.recorded(in: graph).allocations } }
+        let (kept, places) = (held(by: self), held(by: target))
+        try RenderingError.require(kept.count == places.count, .matchingExtent)
+        let pairs = zip(kept, places).filter { source, target in source !== target }
+        let usages = pairs.flatMap { source, target in [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))] }
+        try graph.computePass(label: "Effects.Simulation.copy", usages: usages) { scope throws(RenderingError) in
+            try pairs.forEach { source, target throws(RenderingError) in
+                switch (source, target) {
+                case (let source as any MTLBuffer, let target as any MTLBuffer) where source.length == target.length:
+                    scope.encoder.copy(sourceBuffer: source, sourceOffset: 0, destinationBuffer: target, destinationOffset: 0, size: source.length)
+                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat && source.textureType == target.textureType:
+                    let (width, height, depth) = (min(source.width, target.width), min(source.height, target.height), min(source.depth, target.depth))
+                    product(0..<min(source.mipmapLevelCount, target.mipmapLevelCount), 0..<min(source.arrayLength, target.arrayLength)).forEach { level, slice in
+                        scope.encoder.copy(
+                            sourceTexture: source, sourceSlice: slice, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                            sourceSize: MTLSize(width: max(1, width >> level), height: max(1, height >> level), depth: max(1, depth >> level)), destinationTexture: target, destinationSlice: slice,
+                            destinationLevel: level, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                    }
+                case (_, _): throw .unmet(.matchingExtent)
+                }
+            }
+        }
+    }
+}
+
 final class SolverRun: Sendable {
     let identity: ComputeEffectSession.Identity
     let extent: [Int]
@@ -42,8 +69,6 @@ final class SolverRun: Sendable {
         submitted = Mutex(course ?? SolverCourse(keeping: kept.count))
     }
 }
-
-// --- [TURNS]
 
 struct SolverSeat: Hashable, Sendable {
     let slot: ComputeEffectSession.Slot
@@ -123,8 +148,6 @@ final class SolverSchedule: Sendable {
         turn.active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
     }
 
-    // --- [PROGRESS]
-
     func isStalled(toward screen: Double) -> Bool { held.withLock { held in held.pursuit?.screen == screen && held.pursuit?.isStalled == true } }
 
     func pursue(_ screen: Double, reaching marks: [SolverCourse.Mark], toward next: Double?) {
@@ -189,9 +212,12 @@ final class SubmittedValue<Value: Sendable>: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [STEPS]
+// --- [SOLVERS]
 
 extension ComputeEffectSession {
+    public var isBehind: Bool { active.contains { entry in entry.course.behind > 0 } }
+    private var active: [SolverTurn.Active] { storage.solvers.submitted.active.filter { entry in entry.scope.lies(in: scope) } }
+
     func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: inout PassGraph) throws(RenderingError) -> ComputeEffectSession {
         let own = shared.instance(id)
         let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
@@ -324,12 +350,6 @@ extension ComputeEffectSession {
         }
     }
 
-    // --- [SEEKING]
-
-    private var active: [SolverTurn.Active] { storage.solvers.submitted.active.filter { entry in entry.scope.lies(in: scope) } }
-
-    public var isBehind: Bool { active.contains { entry in entry.course.behind > 0 } }
-
     public func nextStep(toward time: Double, looping seconds: Double? = nil) -> Double? {
         active.compactMap { entry in entry.run.submitted.withLock { course in course.next(toward: time, looping: seconds) } }.min()
     }
@@ -352,33 +372,6 @@ extension ComputeEffectSession {
         }
         schedule.settle()
         return try await SoughtScreen.$current.withValue(SoughtScreen(time: time, schedule: schedule)) { await Result(catching: rendered) }.get()
-    }
-}
-
-extension SolverMemory {
-    fileprivate func copy(to target: Self, into graph: inout PassGraph) throws(RenderingError) {
-        func held(by memory: Self) -> [any MTLAllocation] { memory.resources + memory.streams.flatMap { stream in stream.recorded(in: graph).allocations } }
-        let (kept, places) = (held(by: self), held(by: target))
-        try RenderingError.require(kept.count == places.count, .matchingExtent)
-        let pairs = zip(kept, places).filter { source, target in source !== target }
-        let usages = pairs.flatMap { source, target in [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))] }
-        try graph.computePass(label: "Effects.Simulation.copy", usages: usages) { scope throws(RenderingError) in
-            try pairs.forEach { source, target throws(RenderingError) in
-                switch (source, target) {
-                case (let source as any MTLBuffer, let target as any MTLBuffer) where source.length == target.length:
-                    scope.encoder.copy(sourceBuffer: source, sourceOffset: 0, destinationBuffer: target, destinationOffset: 0, size: source.length)
-                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat && source.textureType == target.textureType:
-                    let (width, height, depth) = (min(source.width, target.width), min(source.height, target.height), min(source.depth, target.depth))
-                    product(0..<min(source.mipmapLevelCount, target.mipmapLevelCount), 0..<min(source.arrayLength, target.arrayLength)).forEach { level, slice in
-                        scope.encoder.copy(
-                            sourceTexture: source, sourceSlice: slice, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                            sourceSize: MTLSize(width: max(1, width >> level), height: max(1, height >> level), depth: max(1, depth >> level)), destinationTexture: target, destinationSlice: slice,
-                            destinationLevel: level, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-                    }
-                case (_, _): throw .unmet(.matchingExtent)
-                }
-            }
-        }
     }
 }
 

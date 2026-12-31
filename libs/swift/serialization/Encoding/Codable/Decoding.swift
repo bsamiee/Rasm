@@ -5,15 +5,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SingleValueDecodingContainer {
-    public func decodeIfMatching<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value? {
-        func matches(_ context: DecodingError.Context) -> Bool {
-            context.codingPath.elementsEqual(codingPath) { left, right in left.stringValue == right.stringValue && left.intValue == right.intValue }
-        }
-        do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where matches(context), DecodingError.valueNotFound(_, let context) where matches(context) { return nil }
-    }
-}
-
 extension Decoder {
     public func decode<Value: Comparable & Decodable>(within limits: some RangeExpression<Value>) throws(any Error) -> Value {
         let container = try singleValueContainer()
@@ -29,18 +20,26 @@ extension Decoder {
     }
 }
 
-extension KeyedEncodingContainer {
-    public mutating func encode<Element: CaseIterable & Encodable & Hashable>(_ elements: Set<Element>, forKey key: Key) throws(any Error) {
-        try encode(Element.allCases.filter(elements.contains), forKey: key)
-    }
-}
-
 extension KeyedDecodingContainer {
     public func decode<Value: Decodable>(forKey key: Key, as type: Value.Type = Value.self) throws(any Error) -> Value { try decode(type, forKey: key) }
-
     public func decode<Value: Decodable>(forKey key: Key, as _: Value?.Type = Value?.self) throws(any Error) -> Value? { try decodeIfPresent(Value.self, forKey: key) }
 
     public func decode<Value: Decodable>(forKey key: Key, as type: Value.Type = Value.self, default value: @autoclosure () -> Value) throws(any Error) -> Value {
         contains(key) ? try decode(type, forKey: key) : value()
+    }
+}
+
+extension SingleValueDecodingContainer {
+    public func decodeIfMatching<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value? {
+        func matches(_ context: DecodingError.Context) -> Bool {
+            context.codingPath.elementsEqual(codingPath) { left, right in left.stringValue == right.stringValue && left.intValue == right.intValue }
+        }
+        do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where matches(context), DecodingError.valueNotFound(_, let context) where matches(context) { return nil }
+    }
+}
+
+extension KeyedEncodingContainer {
+    public mutating func encode<Element: CaseIterable & Encodable & Hashable>(_ elements: Set<Element>, forKey key: Key) throws(any Error) {
+        try encode(Element.allCases.filter(elements.contains), forKey: key)
     }
 }

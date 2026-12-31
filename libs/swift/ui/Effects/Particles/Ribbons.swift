@@ -54,6 +54,9 @@ internal import simd
     public var clock: SimulationClock = .init()
     public var seed: UInt32 = 0
 
+    public var drivers: EffectDriver { EffectDriver([box().field?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
+    public var authoredColors: [EffectColor] { [root, tip] + (colors?.authoredColors ?? []) }
+
     private func box(over extent: SIMD2<Float> = .one) -> Box {
         let flat = SIMD3(extent / max(extent.min(), .leastNormalMagnitude), 0)
         return switch flow {
@@ -63,12 +66,13 @@ internal import simd
         }
     }
 
-    public var drivers: EffectDriver { EffectDriver([box().field?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
-    public var authoredColors: [EffectColor] { [root, tip] + (colors?.authoredColors ?? []) }
-
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
+    private static func head(after steps: Int, keeping stations: Int) -> SIMD4<UInt32> {
+        SIMD4(UInt32(steps % stations), UInt32(steps == 0 ? 0 : min(stations, steps + 1)), UInt32(truncatingIfNeeded: steps), 0)
+    }
 
     // --- [DRAWING]
+
+    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let box = box(over: frame.bounds.size.extent)
@@ -83,10 +87,6 @@ internal import simd
             let under = try light.map { light throws(RenderingError) in try ImagePresentation.copy(light, into: picture) } ?? []
             try graph.encode(under + strands)
         }
-    }
-
-    private static func head(after steps: Int, keeping stations: Int) -> SIMD4<UInt32> {
-        SIMD4(UInt32(steps % stations), UInt32(steps == 0 ? 0 : min(stations, steps + 1)), UInt32(truncatingIfNeeded: steps), 0)
     }
 
     private func drawn(

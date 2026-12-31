@@ -37,9 +37,7 @@ struct CanvasNavigator {
     // --- [PLACEMENT]
 
     private func worldStep(in position: CanvasViewport) -> CGFloat? { snapping.worldStep(in: position, grid: style.grid) }
-
     private func snapped(_ position: CanvasViewport) -> CanvasViewport { worldStep(in: position).map { position.snapped(to: $0, within: extent.region) } ?? position }
-
     private func shown(_ position: CanvasViewport, by source: CanvasGesture.Source) -> CanvasViewport { source == .transform ? position : snapped(position) }
 
     private func stepped(from origin: CanvasViewport, toward target: CanvasViewport) -> CanvasViewport {
@@ -89,6 +87,8 @@ struct CanvasNavigator {
 
     // --- [WHEEL]
 
+    var releasingWheel: Self? { motion?.scrolling.map { _ in moving(to: viewport) } }
+
     func scrolling(_ sample: WheelEvent, from onset: WheelEvent, at anchor: CGPoint) -> Self? {
         let policy = style.wheelPolicy
         let started = CanvasScroll(mode: CanvasWheelMode(onset, at: anchor, policy: policy), policy: policy, position: viewport.settled, applied: viewport.settled)
@@ -105,8 +105,6 @@ struct CanvasNavigator {
         }
     }
 
-    var releasingWheel: Self? { motion?.scrolling.map { _ in moving(to: viewport) } }
-
     private func scrolled(_ scroll: CanvasScroll, by sample: WheelEvent) -> CanvasScroll {
         let current = viewport.settled
         let origin = scroll.applied == current ? scroll.position : current
@@ -119,6 +117,14 @@ struct CanvasNavigator {
     }
 
     // --- [COMMANDS]
+
+    var homing: Self? {
+        let current = viewport.settled
+        let whole = extent.content.flatMap { current.fitted(to: $0, policy: extent.fit) } ?? current.centering(on: .zero, scale: 1)
+        let centered = current.centering(on: extent.content.map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero)
+        let target = (navigation.contains(.magnify) ? whole : navigation.contains(.pan) ? centered : current).constrained(to: extent.region)
+        return target == current ? nil : moving(to: target)
+    }
 
     func target(for action: CanvasZoomAction, at anchor: CGPoint? = nil) -> CanvasViewport? {
         let current = viewport.destination ?? live
@@ -140,22 +146,7 @@ struct CanvasNavigator {
         return navigation.contains(.pan) && target != current ? moving(to: target) : nil
     }
 
-    var homing: Self? {
-        let current = viewport.settled
-        let whole = extent.content.flatMap { current.fitted(to: $0, policy: extent.fit) } ?? current.centering(on: .zero, scale: 1)
-        let centered = current.centering(on: extent.content.map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero)
-        let target = (navigation.contains(.magnify) ? whole : navigation.contains(.pan) ? centered : current).constrained(to: extent.region)
-        return target == current ? nil : moving(to: target)
-    }
-
     // --- [FLIGHT]
-
-    private func flying(to target: CanvasViewport) -> Self {
-        let start = live
-        let glide = spring.flatMap { spring in CanvasGlide(from: start, to: target, zoomVelocity: motion?.flying?.zoomVelocity(at: time) ?? 0, spring: spring) }
-        let departing = glide == nil ? target : start.flying(to: target)
-        return moving(to: departing, with: glide.map { .flying(CanvasFlight(course: .glide($0), since: time, applied: departing)) })
-    }
 
     var following: Self? { viewport.destination.flatMap { target in motion?.flying?.course.glide?.target == target ? nil : flying(to: target.constrained(to: extent.region)) } }
 
@@ -175,6 +166,13 @@ struct CanvasNavigator {
 
     var landing: Self? { motion?.flying.map { flight in moving(to: viewport.destination ?? (flight.applied == viewport ? viewport.constrained(to: extent.region) : viewport)) } }
 
+    private func flying(to target: CanvasViewport) -> Self {
+        let start = live
+        let glide = spring.flatMap { spring in CanvasGlide(from: start, to: target, zoomVelocity: motion?.flying?.zoomVelocity(at: time) ?? 0, spring: spring) }
+        let departing = glide == nil ? target : start.flying(to: target)
+        return moving(to: departing, with: glide.map { .flying(CanvasFlight(course: .glide($0), since: time, applied: departing)) })
+    }
+
     // --- [INTERRUPTION]
 
     var cancelled: Self {
@@ -189,6 +187,5 @@ struct CanvasNavigator {
     }
 
     var interrupted: Self? { motion.flatMap { motion in motion.is(\.scrolling) ? nil : cancelled } }
-
     var reconciled: Self? { motion?.dragging.flatMap { drag in drag.origin == viewport ? nil : moving(to: viewport) } }
 }

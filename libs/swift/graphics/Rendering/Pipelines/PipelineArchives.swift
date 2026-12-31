@@ -9,15 +9,6 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PipelineArchives: Sendable {
-    static var sharedDirectory: URL? {
-        let environment = ProcessInfo.processInfo.environment
-        return switch (environment["MTL_SHADER_VALIDATION"], environment["METAL_PIPELINE_ARCHIVE_DIR"]) {
-        case ("1", _): nil
-        case (_, let path?) where !path.isEmpty: URL(filePath: path, directoryHint: .isDirectory)
-        default: URL.cachesDirectory.appending(component: "metal-pipeline-archives", directoryHint: .isDirectory)
-        }
-    }
-
     private let folder: URL
     private let built: Date?
 
@@ -35,6 +26,15 @@ struct PipelineArchives: Sendable {
         hash.update(data: Data("\(device.name)\0\(ProcessInfo.processInfo.operatingSystemVersionString)\0".utf8))
         hash.update(data: bytes ?? Data(resources.bundleURL.absoluteString.utf8))
         self.init(folder: family.appending(component: hash.finalize().hexEncodedString(), directoryHint: .isDirectory), built: bytes == nil ? (try? library?.status())?.modificationDate : nil)
+    }
+
+    static var sharedDirectory: URL? {
+        let environment = ProcessInfo.processInfo.environment
+        return switch (environment["MTL_SHADER_VALIDATION"], environment["METAL_PIPELINE_ARCHIVE_DIR"]) {
+        case ("1", _): nil
+        case (_, let path?) where !path.isEmpty: URL(filePath: path, directoryHint: .isDirectory)
+        default: URL.cachesDirectory.appending(component: "metal-pipeline-archives", directoryHint: .isDirectory)
+        }
     }
 
     func load<Archive>(_ open: (URL) -> Archive?) -> [Archive] {
@@ -91,8 +91,6 @@ extension URL {
     }
 
     fileprivate var archives: [StoredFile] { entries.filter { entry in entry.url.isArchive && entry.type == .regular } }
-
     fileprivate var isArchive: Bool { pathExtension == "metallib" && UUID(uuidString: deletingPathExtension().lastPathComponent) != nil }
-
     fileprivate var holdsArchive: Bool { unsafe withUnsafeFileSystemRepresentation { path in unsafe path.map(scheduling_archive_readable) ?? false } }
 }

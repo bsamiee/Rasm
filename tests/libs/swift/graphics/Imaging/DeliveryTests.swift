@@ -10,6 +10,17 @@ internal import Testing
 
 private let names = ["first", "second", "third"]
 
+extension RenderingError {
+    fileprivate var delivery: (published: [String]?, cause: Self) {
+        switch self {
+        case .partialDelivery(let urls, let cause): (urls.map(\.lastPathComponent), cause)
+        default: (nil, self)
+        }
+    }
+
+    fileprivate var isOfTheDisk: Bool { if case .operationFailed(_, .some) = self { true } else { false } }
+}
+
 private func delivering(to folder: URL, once ready: () -> Void = {}) async throws(RenderingError) -> [URL] {
     try await deliver(to: folder) { staging throws(RenderingError) in
         try RenderingError.bridging(as: RenderingError.unwritten) { try names.forEach { name in try Data("new \(name)".utf8).write(to: staging.appending(component: name)) } }
@@ -22,17 +33,6 @@ private func texts(in folder: URL) throws -> [String: String] {
     let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
     let files = try entries.filter { entry in try entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
     return try Dictionary(uniqueKeysWithValues: files.map { file in (file.lastPathComponent, try String(contentsOf: file, encoding: .utf8)) })
-}
-
-extension RenderingError {
-    fileprivate var delivery: (published: [String]?, cause: Self) {
-        switch self {
-        case .partialDelivery(let urls, let cause): (urls.map(\.lastPathComponent), cause)
-        default: (nil, self)
-        }
-    }
-
-    fileprivate var isOfTheDisk: Bool { if case .operationFailed(_, .some) = self { true } else { false } }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

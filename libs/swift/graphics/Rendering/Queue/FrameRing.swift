@@ -66,39 +66,10 @@ public struct GPUSubmission: Sendable {
     }
 }
 
-final class PriorCommands: Sendable {
-    @TaskLocal static var current: PriorCommands?
-
-    private let answers = Mutex<[Deferred<GPUCommitMetrics, RenderingError>]>([])
-
-    func include(_ sent: [Deferred<GPUCommitMetrics, RenderingError>]) { answers.withLock { answers in answers += sent } }
-
-    static func collecting<Value: Sendable>(_ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> (value: Value, commands: [GPUCommitMetrics]) {
-        let prior = PriorCommands()
-        let value = try await $current.withValue(prior) { await Result(catching: body) }.get()
-        let answers = prior.answers.withLock(\.self)
-        let commands = await answers.concurrentMap { answer in await answer.outcome().flatMap { outcome in try? outcome.get() } }.compactMap(\.self)
-        current?.include(answers)
-        return (value, commands)
-    }
-}
-
-struct SubmissionRequest {
-    var pace = scheduling_pace.frame
-    var drawable: (any CAMetalDrawable)? = nil
-    var presentation = DrawablePresentation.immediate
-    var label: String? = nil
-    var signaling: [QueueEventSignal] = []
-    var retainsResources = false
-    var ended: @Sendable (FrameSchedule.Feedback) -> Void = { _ in }
-    var renderer: Renderer? = nil
-    var library = Pass.Library.rendering
-    var isFirst = true
-    var isFinal = true
-}
-
 public final class FrameRing: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
+        public static let standard = Self()
+
         public var depth: RingDepth = .triple
         public var label: String = String(describing: FrameRing.self)
         public var commandLimit: Duration = .seconds(Double(scheduling_pace.shared.timeout))
@@ -107,8 +78,6 @@ public final class FrameRing: Sendable {
         public var residency: QueueResidency.Configuration = .standard
         public var logState: (any MTLLogState)? = nil
         public var feedbackQueue: DispatchQueue? = nil
-
-        public static let standard = Self()
 
         public static func == (lhs: Self, rhs: Self) -> Bool {
             (lhs.depth, lhs.label, lhs.commandLimit, lhs.passLimit, lhs.scratch, lhs.residency) == (rhs.depth, rhs.label, rhs.commandLimit, rhs.passLimit, rhs.scratch, rhs.residency)
@@ -196,9 +165,7 @@ public final class FrameRing: Sendable {
     }
 
     public var inFlightCount: Int { schedule.inFlightCount }
-
     public var faultedSubmissionID: GPUCommitMetrics.ID? { schedule.fault?.first }
-
     public var needsReplacement: Bool { schedule.fault?.reason == .internal }
 
     package var historyRevision: UInt64 { history.revision }
@@ -366,8 +333,6 @@ public final class FrameRing: Sendable {
         }
     }
 
-    // --- [DEPENDENCIES]
-
     package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { wait in !wait.isSatisfied }
         _ = try await pending.concurrentMap(maxConcurrent: max(pending.count, 1)) { wait async throws(RenderingError) in
@@ -402,7 +367,6 @@ public final class FrameRing: Sendable {
     // --- [COMPLETION]
 
     func drained() async throws(RenderingError) { try await schedule.drained() }
-
     func waitForRetirement() async throws(RenderingError) { try await schedule.waitForRetirement() }
 
     public func recoverFromFault() async throws(RenderingError) {
@@ -417,4 +381,35 @@ public final class FrameRing: Sendable {
             }
         }
     }
+}
+
+final class PriorCommands: Sendable {
+    @TaskLocal static var current: PriorCommands?
+
+    private let answers = Mutex<[Deferred<GPUCommitMetrics, RenderingError>]>([])
+
+    func include(_ sent: [Deferred<GPUCommitMetrics, RenderingError>]) { answers.withLock { answers in answers += sent } }
+
+    static func collecting<Value: Sendable>(_ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> (value: Value, commands: [GPUCommitMetrics]) {
+        let prior = PriorCommands()
+        let value = try await $current.withValue(prior) { await Result(catching: body) }.get()
+        let answers = prior.answers.withLock(\.self)
+        let commands = await answers.concurrentMap { answer in await answer.outcome().flatMap { outcome in try? outcome.get() } }.compactMap(\.self)
+        current?.include(answers)
+        return (value, commands)
+    }
+}
+
+struct SubmissionRequest {
+    var pace = scheduling_pace.frame
+    var drawable: (any CAMetalDrawable)? = nil
+    var presentation = DrawablePresentation.immediate
+    var label: String? = nil
+    var signaling: [QueueEventSignal] = []
+    var retainsResources = false
+    var ended: @Sendable (FrameSchedule.Feedback) -> Void = { _ in }
+    var renderer: Renderer? = nil
+    var library = Pass.Library.rendering
+    var isFirst = true
+    var isFinal = true
 }

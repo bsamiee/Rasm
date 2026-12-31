@@ -19,6 +19,15 @@ private let locked = LoginSession(onConsole: true, locked: true, asleep: false)
 private let elsewhere = LoginSession(onConsole: false, locked: false, asleep: false)
 private let unreadable = DesktopError.graphics(.onlineDisplays, GraphicsStatus(.cannotComplete))
 
+private let wakes: [(limit: Duration, readings: [Result<LoginSession, DesktopError>], outcome: Result<LoginSession, DesktopError>, log: [String])] = [
+    (.zero, [.success(asleep)], .failure(.displayAsleep), []), (.seconds(5), [.success(awake)], .success(awake), []), (.seconds(5), [.success(locked)], .failure(.screenLocked), []),
+    (.seconds(5), [.success(asleep), .success(awake)], .success(awake), ["observed"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(asleep), .success(awake)], .success(awake), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(locked)], .failure(.screenLocked), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(elsewhere)], .failure(.notOnConsole), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .failure(unreadable)], .failure(unreadable), ["observed", "activated", "released"])
+]
+
 private struct Activity: ~Copyable, Sendable {
     let log: Recorded<String>
 
@@ -29,15 +38,6 @@ private struct Activity: ~Copyable, Sendable {
 
     deinit { log.append("released") }
 }
-
-private let wakes: [(limit: Duration, readings: [Result<LoginSession, DesktopError>], outcome: Result<LoginSession, DesktopError>, log: [String])] = [
-    (.zero, [.success(asleep)], .failure(.displayAsleep), []), (.seconds(5), [.success(awake)], .success(awake), []), (.seconds(5), [.success(locked)], .failure(.screenLocked), []),
-    (.seconds(5), [.success(asleep), .success(awake)], .success(awake), ["observed"]),
-    (.seconds(5), [.success(asleep), .success(asleep), .success(asleep), .success(awake)], .success(awake), ["observed", "activated", "released"]),
-    (.seconds(5), [.success(asleep), .success(asleep), .success(locked)], .failure(.screenLocked), ["observed", "activated", "released"]),
-    (.seconds(5), [.success(asleep), .success(asleep), .success(elsewhere)], .failure(.notOnConsole), ["observed", "activated", "released"]),
-    (.seconds(5), [.success(asleep), .success(asleep), .failure(unreadable)], .failure(unreadable), ["observed", "activated", "released"])
-]
 
 private func script(_ readings: [Result<LoginSession, DesktopError>]) -> @Sendable () async throws(DesktopError) -> LoginSession {
     let read = Recorded<Void>()
@@ -50,6 +50,9 @@ private func script(_ readings: [Result<LoginSession, DesktopError>]) -> @Sendab
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct LoginSessionTests {
+
+    // --- [READINGS]
+
     @Test(arguments: availabilityCases) func availabilityFollowsConsoleLockAndSleepPrecedence(onConsole: Bool, locked: Bool, asleep: Bool, expected: LoginSession.Availability) {
         let session = LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: .init())
         expectNoDifference(session.availability, expected)
@@ -63,6 +66,8 @@ struct LoginSessionTests {
         let read = [501, 503, 504].map { userID in LoginSession.SecureInput(consoleUsers: users, userID: userID).frontmostWhenEnabled }
         expectNoDifference(read, [4242, nil, nil])
     }
+
+    // --- [OBSERVATION]
 
     @Test func aScreenSaverEndsWithItsOwnNewsOrWithAnUnlock() async {
         let news = AsyncStream<String> { continuation in

@@ -57,7 +57,6 @@ public struct RasterRevision: Hashable, Sendable {
     public var metadata: CGImageMetadata? { tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) } }
 
     public static func == (left: Self, right: Self) -> Bool { left.id == right.id }
-
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     // --- [PIXELS]

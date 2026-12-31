@@ -13,12 +13,12 @@ extension Overlay {
         private let identity: ConcurrencyExtras.AnyHashableSendable
         private let make: @Sendable (UnitPoint) -> AnyLayout
 
-        private init(_ identity: some Hashable & Sendable, along axis: Axis?, newestAtEdge: Bool, deck: Deck?, make: @escaping @Sendable (UnitPoint) -> AnyLayout) {
-            (self.newestAtEdge, self.deck, self.axis, self.identity, self.make) = (newestAtEdge, deck, axis, ConcurrencyExtras.AnyHashableSendable(identity), make)
-        }
-
         public init(_ layout: some Layout & Hashable & Sendable, along axis: Axis? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) {
             self.init(layout, along: axis, newestAtEdge: newestAtEdge, deck: deck) { _ in AnyLayout(layout) }
+        }
+
+        private init(_ identity: some Hashable & Sendable, along axis: Axis?, newestAtEdge: Bool, deck: Deck?, make: @escaping @Sendable (UnitPoint) -> AnyLayout) {
+            (self.newestAtEdge, self.deck, self.axis, self.identity, self.make) = (newestAtEdge, deck, axis, ConcurrencyExtras.AnyHashableSendable(identity), make)
         }
 
         public static func column(spacing: CGFloat? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) -> Self {
@@ -63,9 +63,7 @@ extension Overlay {
         public var foldDelay: Duration = .milliseconds(220)
 
         func step(at depth: Int) -> CGFloat { CGFloat(min(depth, max(1, visible) - 1)) }
-
         func shows(_ depth: Int) -> Bool { depth < max(1, visible) }
-
         func scale(at depth: Int) -> CGFloat { max(0, 1 - scale * step(at: depth)) }
 
         func arranged(_ sizes: [CGSize], at placement: UnitPoint) -> (size: CGSize, frames: [CGRect]) {

@@ -17,6 +17,12 @@ package protocol SharedPart: Codable, Hashable, Sendable {
     func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue
 }
 
+extension SharedPart {
+    package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) { self = try parts.decoded(Self.self, from: stated, at: Self.section) }
+
+    package func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue { try parts.encoded(self) }
+}
+
 package final class DesignParts: Sendable {
     private struct Named {
         var catalog: DesignCatalog
@@ -45,14 +51,14 @@ package final class DesignParts: Sendable {
         named = Mutex(Named(catalog: .fields))
     }
 
+    package var added: [String: [String: JSONValue]] { named.withLock { named in named.added } }
+    package var held: [String: FieldPicture] { named.withLock { named in named.pictures } }
+
     package static func of(_ info: [CodingUserInfoKey: Any]) -> DesignParts { key.flatMap { key in info[key] as? DesignParts } ?? DesignParts() }
 
     package static func path(for keys: [any CodingKey], at place: String = "") -> String {
         keys.reduce(place) { path, key in key.intValue.map { index in "\(path)[\(index)]" } ?? DesignStep.inner(key.stringValue, of: path) }
     }
-
-    package var added: [String: [String: JSONValue]] { named.withLock { named in named.added } }
-    package var held: [String: FieldPicture] { named.withLock { named in named.pictures } }
 
     // --- [VALUES]
 
@@ -67,15 +73,6 @@ package final class DesignParts: Sendable {
         return switch value as? JSONValue {
         case let tree?: tree
         case nil: try RenderingError.designing(place) { () throws(CodingError) in try JSONValue(encoding: value, using: encoder) }
-        }
-    }
-
-    func shared(_ value: some Encodable, at place: String) throws(RenderingError) -> JSONValue {
-        let steps = try DesignStep.steps(to: place)
-        let isWhole = steps.isEmpty || steps.count == 2 && steps.first == .name(Field.section)
-        return switch isWhole ? nil : value as? Field {
-        case let field?: try Result { () throws(RenderingError) in try stated(field) }.mapError { error in error.under(place) }.get()
-        case nil: try encoded(value, at: place)
         }
     }
 
@@ -95,6 +92,15 @@ package final class DesignParts: Sendable {
         return try RenderingError.require(file, or: .refused(.init(.absent, at: path, stating: "\(path) is not open, so nothing reads it")))
     }
 
+    func shared(_ value: some Encodable, at place: String) throws(RenderingError) -> JSONValue {
+        let steps = try DesignStep.steps(to: place)
+        let isWhole = steps.isEmpty || steps.count == 2 && steps.first == .name(Field.section)
+        return switch isWhole ? nil : value as? Field {
+        case let field?: try Result { () throws(RenderingError) in try stated(field) }.mapError { error in error.under(place) }.get()
+        case nil: try encoded(value, at: place)
+        }
+    }
+
     // --- [KINDS]
 
     package func know(_ catalog: DesignCatalog) { named.withLock { $0.catalog += catalog } }
@@ -108,11 +114,6 @@ package final class DesignParts: Sendable {
         }
         let stated = try encoded(value)
         return (stated.entries == nil ? .object(["_0": stated]) : stated).stating([key: .string(tag)])
-    }
-
-    func isRetyped(from old: [String: JSONValue], to new: [String: JSONValue]) -> Bool {
-        let (keys, catalog) = named.withLock { named in (named.keys, named.catalog) }
-        return keys.contains { key in old[key] != new[key] && [old[key], new[key]].contains { tag in tag?.string.flatMap { name in catalog[name] } != nil } }
     }
 
     package func untagged<Kind>(_ stated: JSONValue, by key: String, as _: Kind.Type = Kind.self) throws(RenderingError) -> Kind {
@@ -130,6 +131,11 @@ package final class DesignParts: Sendable {
         case (let record?, _): return try AuthoredRecord(stated.entries ?? [:], as: record, by: self)
         case (nil, _): throw .refused(.init(.unknown, at: stated["stage"]?.text, stating: "\(stated["stage"]?.text ?? "Nothing") names no record this build knows"))
         }
+    }
+
+    func isRetyped(from old: [String: JSONValue], to new: [String: JSONValue]) -> Bool {
+        let (keys, catalog) = named.withLock { named in (named.keys, named.catalog) }
+        return keys.contains { key in old[key] != new[key] && [old[key], new[key]].contains { tag in tag?.string.flatMap { name in catalog[name] } != nil } }
     }
 
     // --- [SHARED]
@@ -259,16 +265,18 @@ package final class DesignParts: Sendable {
     package func path(of url: URL) -> String { url.path(from: directory) }
 }
 
-extension SharedPart {
-    package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) { self = try parts.decoded(Self.self, from: stated, at: Self.section) }
-
-    package func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue { try parts.encoded(self) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Field: Codable, SharedPart {
     package static var section: String { "fields" }
+
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).part(JSONValue(from: decoder)) }
+
+    package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) {
+        func made(_ design: any FieldDesign) -> Self { Self(design) }
+        let isDesign = parts.kind(of: stated, by: "stage") is any FieldDesign.Type
+        self = try isDesign ? made(parts.untagged(stated, by: "stage")) : Self(parts.record(stated))
+    }
 
     package var stem: String {
         let files = record.pictures.lazy.compactMap { picture -> String? in
@@ -280,10 +288,9 @@ extension Field: Codable, SharedPart {
         return files.first?.replacing(/[.\[\]]/, with: "_") ?? record.name.split(separator: "_", maxSplits: 1).last.map { stem in String(stem) } ?? record.name
     }
 
-    package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) {
-        func made(_ design: any FieldDesign) -> Self { Self(design) }
-        let isDesign = parts.kind(of: stated, by: "stage") is any FieldDesign.Type
-        self = try isDesign ? made(parts.untagged(stated, by: "stage")) : Self(parts.record(stated))
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        try (encoder.codingPath.isEmpty ? statement(by: parts) : parts.stated(self)).encode(to: encoder)
     }
 
     package func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue {
@@ -292,13 +299,6 @@ extension Field: Codable, SharedPart {
         case let design?: throw .refused(.init(.unfit, at: String(describing: type(of: design)), stating: "A design can state a field made for an extent once its type is Codable"))
         case nil: return .object(try record.stated(by: parts)).stating(["stage": .string(record.name)])
         }
-    }
-
-    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).part(JSONValue(from: decoder)) }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
-        try (encoder.codingPath.isEmpty ? statement(by: parts) : parts.stated(self)).encode(to: encoder)
     }
 }
 
@@ -338,18 +338,6 @@ extension URL {
 }
 
 extension RenderingError {
-    fileprivate static func designing<Value>(_ place: String, _ work: () throws(CodingError) -> Value) throws(Self) -> Value {
-        do throws(CodingError) { return try work() } catch { throw Self(design: error.originalError, at: place) }
-    }
-
-    func under(_ place: String) -> Self {
-        switch self {
-        case .refused(let refusal): .refused(refusal.under(place))
-        case .unmet(let requirement): .refused(.init(.unfit, at: place, stating: requirement.description))
-        default: self
-        }
-    }
-
     private init(design error: any Error, at place: String) {
         func path(_ keys: [any CodingKey]) -> String { DesignParts.path(for: keys, at: place) }
         self =
@@ -361,5 +349,17 @@ extension RenderingError {
             case EncodingError.invalidValue(_, let context): .refused(.init(.unfit, at: path(context.codingPath), stating: context.debugDescription))
             default: .refused(.init(.malformed, at: place, stating: error.localizedDescription))
             }
+    }
+
+    func under(_ place: String) -> Self {
+        switch self {
+        case .refused(let refusal): .refused(refusal.under(place))
+        case .unmet(let requirement): .refused(.init(.unfit, at: place, stating: requirement.description))
+        default: self
+        }
+    }
+
+    fileprivate static func designing<Value>(_ place: String, _ work: () throws(CodingError) -> Value) throws(Self) -> Value {
+        do throws(CodingError) { return try work() } catch { throw Self(design: error.originalError, at: place) }
     }
 }

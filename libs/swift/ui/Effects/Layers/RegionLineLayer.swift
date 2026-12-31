@@ -81,19 +81,8 @@ private struct RegionStrand: Equatable, Sendable {
         }
     }
 
-    @safe private func colors(cycles: Int = 1, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
-        let steps = cycles * samples
-        return ink.withUnsafeBufferPointer { ink in
-            (0...steps).map { step in
-                let color = unsafe color(ink.baseAddress, UInt32(ink.count), Float(step) / Float(steps))
-                return PerceptualColor(gamut: gamut, linear: SIMD3(Double(color.x), Double(color.y), Double(color.z)), alpha: Double(color.w)).cgColor
-            }
-        }
-    }
-
-    private func colors(from first: Float, by span: Float, cycles: Int = 1) -> [CGColor] {
-        colors(cycles: cycles) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
-    }
+    private var bands: Int { max(1, samples / 2) }
+    private var shed: CGFloat { line.glow.z > 0 ? CGFloat(line.glow.x * line.glow.y * line.width.y) : 0 }
 
     @MainActor fileprivate func layer(of drawing: RegionLineLayer.Drawing, since epoch: CFTimeInterval) -> CALayer {
         let bounds = CGRect(origin: .zero, size: drawing.size)
@@ -101,17 +90,6 @@ private struct RegionStrand: Equatable, Sendable {
         holder.mask = coverage(in: bounds, scale: drawing.scale)
         holder.sublayers = [painted(of: drawing, in: bounds, since: epoch)]
         return holder
-    }
-
-    private var bands: Int { max(1, samples / 2) }
-
-    private var shed: CGFloat { line.glow.z > 0 ? CGFloat(line.glow.x * line.glow.y * line.width.y) : 0 }
-
-    @MainActor private func stroke(wider away: CGFloat = 0, opacity: Double = 1, in bounds: CGRect, scale: CGFloat) -> CAShapeLayer {
-        let stroke = CAShapeLayer(framed: bounds, scale: scale)
-        (stroke.path, stroke.fillColor, stroke.strokeColor) = (path.cgPath, nil, CGColor(gray: 1, alpha: 1))
-        (stroke.lineWidth, stroke.opacity) = (CGFloat(line.width.y) + 2 * away, Float(opacity))
-        return stroke
     }
 
     @MainActor private func coverage(in bounds: CGRect, scale: CGFloat) -> CALayer {
@@ -125,6 +103,13 @@ private struct RegionStrand: Equatable, Sendable {
         mask.sublayers = glow + [stroke(in: bounds, scale: scale)]
         (mask.shouldRasterize, mask.rasterizationScale) = (true, scale)
         return mask
+    }
+
+    @MainActor private func stroke(wider away: CGFloat = 0, opacity: Double = 1, in bounds: CGRect, scale: CGFloat) -> CAShapeLayer {
+        let stroke = CAShapeLayer(framed: bounds, scale: scale)
+        (stroke.path, stroke.fillColor, stroke.strokeColor) = (path.cgPath, nil, CGColor(gray: 1, alpha: 1))
+        (stroke.lineWidth, stroke.opacity) = (CGFloat(line.width.y) + 2 * away, Float(opacity))
+        return stroke
     }
 
     @MainActor private func painted(of drawing: RegionLineLayer.Drawing, in bounds: CGRect, since epoch: CFTimeInterval) -> CALayer {
@@ -185,6 +170,20 @@ private struct RegionStrand: Equatable, Sendable {
         }
     }
 
+    @safe private func colors(cycles: Int = 1, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
+        let steps = cycles * samples
+        return ink.withUnsafeBufferPointer { ink in
+            (0...steps).map { step in
+                let color = unsafe color(ink.baseAddress, UInt32(ink.count), Float(step) / Float(steps))
+                return PerceptualColor(gamut: gamut, linear: SIMD3(Double(color.x), Double(color.y), Double(color.z)), alpha: Double(color.w)).cgColor
+            }
+        }
+    }
+
+    private func colors(from first: Float, by span: Float, cycles: Int = 1) -> [CGColor] {
+        colors(cycles: cycles) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
+    }
+
     @MainActor private func play(_ motion: CAPropertyAnimation?, on layer: CALayer, at rate: ClosedRange<Float>?, since epoch: CFTimeInterval) {
         switch (motion, rate) {
         case (let motion?, let rate?) where cyclesPerSecond != 0 && cyclesPerSecond.isFinite && line.wave.drift != 0:
@@ -195,8 +194,6 @@ private struct RegionStrand: Equatable, Sendable {
         }
     }
 }
-
-// --- [VIEWS]
 
 private struct LineLayerView: NSViewRepresentable {
     final class Host: NSView {
@@ -222,6 +219,7 @@ private struct LineLayerView: NSViewRepresentable {
 
 private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
     @Environment(\.self) private var environment
+
     var policy = EffectPolicy()
     let styles: [LayerStyle]
     let outline: Outline

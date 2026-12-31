@@ -118,6 +118,8 @@ public struct Drag: Equatable, Sendable {
     public var velocity: CGVector { phase == .cancelled ? .zero : latest?.velocity ?? .zero }
     public var modifiers: EventModifiers { latest?.modifiers ?? [] }
 
+    // --- [INPUT]
+
     public mutating func receive(_ event: Event) -> Transition? {
         let (transition, next) = evaluating(event)
         self = next
@@ -142,6 +144,8 @@ public struct Drag: Equatable, Sendable {
     }
 
     public mutating func reset() { self = Self(configuration: configuration) }
+
+    // --- [EVALUATION]
 
     public func evaluating(_ event: Event) -> (transition: Transition?, next: Self) {
         switch (phase, event) {
@@ -272,6 +276,8 @@ extension Drag {
             return update.map { dispatch($0) } ?? false
         }
 
+        public func cancel(reason: ReleaseReason = .cancelled) { dispatch(.cancelled, cancellation: reason) }
+
         private func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
             let point: CGPoint? =
                 switch mode {
@@ -281,8 +287,6 @@ extension Drag {
                 }
             return point.flatMap { candidate in candidate.isFinite ? candidate : nil }
         }
-
-        public func cancel(reason: ReleaseReason = .cancelled) { dispatch(.cancelled, cancellation: reason) }
 
         @discardableResult private func dispatch(_ event: Event, cancellation: ReleaseReason = .cancelled) -> Bool {
             let transition = capture == nil ? nil : drag.receive(event)
@@ -312,7 +316,15 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
     let onTransition: @MainActor (Drag.Transition) -> Void
 
     @Environment(\.surfaceInteractionChannel) private var channel
+
     @State private var tracker = PointerDragTracker()
+
+    private var followsOwnMovement: Bool {
+        switch coordinateSpace.coordinateSpace {
+        case .local: !configuration.scrollsAtEdges
+        default: false
+        }
+    }
 
     func body(content: Content) -> some View {
         var recognized = configuration
@@ -324,13 +336,6 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
                     tracker.press = contact
                     return shouldBegin?(contact) != false
                 }, changed: { contact in receive(contact, isEnding: false) }, ended: { contact in receive(contact, isEnding: true) }))
-    }
-
-    private var followsOwnMovement: Bool {
-        switch coordinateSpace.coordinateSpace {
-        case .local: !configuration.scrollsAtEdges
-        default: false
-        }
     }
 
     private func start() -> Drag {

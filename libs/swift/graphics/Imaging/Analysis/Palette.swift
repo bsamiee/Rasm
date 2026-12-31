@@ -15,9 +15,7 @@ public struct ImagePalette: Equatable, Sendable {
         public let weight: Float
 
         public var color: PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(linearRGB)) }
-
         public var relativeLuminance: Double { color.luminance }
-
         public var prefersLightForeground: Bool { color.prefersLightForeground }
 
         public var cgColor: CGColor? {
@@ -53,8 +51,6 @@ public struct ImagePalette: Equatable, Sendable {
         default: return nil
         }
     }
-
-    // --- [EXTRACTION]
 
     public static func extract(from image: CIImage, count: Int = 5, sampling: Sampling = .init(), using renderer: Renderer? = nil) async throws(RenderingError) -> Self? {
         switch image.extent {

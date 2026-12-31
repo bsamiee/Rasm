@@ -5,7 +5,9 @@ public import SwiftUI
 
 public struct PopUpPicker<ID: Hashable, Options: View, Face: View>: View {
     private let title: LocalizedStringResource
+
     @Binding private var selection: ID
+
     private let options: Options
     private let label: Face
 

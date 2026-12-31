@@ -22,7 +22,5 @@ extension OneOrMany: Encodable where Element: Encodable {
 }
 
 extension OneOrMany: Sendable where Element: Sendable {}
-
 extension OneOrMany: Equatable where Element: Equatable {}
-
 extension OneOrMany: Hashable where Element: Hashable {}

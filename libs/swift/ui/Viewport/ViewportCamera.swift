@@ -14,19 +14,6 @@ internal import ShadingLayout
 
     public var origin: SIMD3<Double> { camera.origin }
 
-    func measured(from origin: SIMD3<Double>) -> Self { Self(camera.measured(from: origin), pixel: pixel, jitter: jitter, tile: tile) }
-
-    func views(over size: SIMD2<Int>) throws(RenderingError) -> (local: shading_camera_view, whole: shading_camera_view) {
-        let (origin, extent) = tile ?? (.zero, size)
-        try RenderingError.require(pixel > 0 && pixel.isFinite, .parameters)
-        try RenderingError.require(origin.min() >= 0 && all(origin .<= extent &- size) && (tile == nil || extent.max() <= 1 << Float.significandBitCount), .region)
-        let whole = try camera.view(width: extent.x, height: extent.y, jitter: jitter)
-        let area = SIMD4(lowHalf: SIMD2<Float>(origin), highHalf: SIMD2<Float>(size))
-        return (tile == nil ? whole : shading_camera_part(whole, area, UInt32(size.x), UInt32(size.y)), whole)
-    }
-
-    // --- [DEPTH]
-
     public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
         let texture = try graph.texture(.plane(.depth32Float, over: positions.extent, usage: [.renderTarget, .shaderRead]), label: "Viewport.Depth")
         return (texture, try depths(of: positions, into: texture))
@@ -43,4 +30,15 @@ internal import ShadingLayout
             state: RenderState(depthStencil: try positions.device.depthStencilState(.always, writes: true)))
         return .render(descriptor: descriptor, label: "Viewport.Depth") { draw }
     }
+
+    func views(over size: SIMD2<Int>) throws(RenderingError) -> (local: shading_camera_view, whole: shading_camera_view) {
+        let (origin, extent) = tile ?? (.zero, size)
+        try RenderingError.require(pixel > 0 && pixel.isFinite, .parameters)
+        try RenderingError.require(origin.min() >= 0 && all(origin .<= extent &- size) && (tile == nil || extent.max() <= 1 << Float.significandBitCount), .region)
+        let whole = try camera.view(width: extent.x, height: extent.y, jitter: jitter)
+        let area = SIMD4(lowHalf: SIMD2<Float>(origin), highHalf: SIMD2<Float>(size))
+        return (tile == nil ? whole : shading_camera_part(whole, area, UInt32(size.x), UInt32(size.y)), whole)
+    }
+
+    func measured(from origin: SIMD3<Double>) -> Self { Self(camera.measured(from: origin), pixel: pixel, jitter: jitter, tile: tile) }
 }

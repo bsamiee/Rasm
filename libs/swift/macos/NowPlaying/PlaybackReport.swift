@@ -117,10 +117,19 @@ extension Playback {
         }
 
         private var speed: Double { isPlaying == true ? rate ?? 1 : 0 }
+        private var dispatched: Trajectory? { attempts.last { attempt in attempt.trajectory.sent != nil }?.trajectory ?? base }
     }
 }
 
 extension Playback.Report {
+    private func following(_ base: Trajectory?, _ attempts: [Seek]) -> Self {
+        var report = self
+        (report.base, report.attempts) = (base, attempts)
+        return report
+    }
+
+    // --- [TRANSITIONS]
+
     func applying(_ event: Event, at now: Moment) -> Self {
         func seek(_ id: UInt64, to target: TimeInterval, sent: Moment? = nil) -> Seek {
             Seek(id: id, target: target, trajectory: Trajectory(position: Playback.Position(seconds: target, date: now.date, rate: speed), sent: sent))
@@ -137,12 +146,6 @@ extension Playback.Report {
     func canDispatch(_ id: UInt64) -> Bool {
         let isAttributed = application != nil || (lastPrimary == nil && parentApplication != nil)
         return isAttributed && title != nil && attempts.contains { attempt in attempt.id == id }
-    }
-
-    private func following(_ base: Trajectory?, _ attempts: [Seek]) -> Self {
-        var report = self
-        (report.base, report.attempts) = (base, attempts)
-        return report
     }
 
     // --- [MESSAGES]
@@ -178,8 +181,6 @@ extension Playback.Report {
     }
 
     // --- [SAMPLES]
-
-    private var dispatched: Trajectory? { attempts.last { attempt in attempt.trajectory.sent != nil }?.trajectory ?? base }
 
     private func position(in message: Message, at now: Date, rate: Double) -> Playback.Position? {
         let date = message.date.flatMap(\.self)

@@ -6,11 +6,11 @@ public import SwiftUI
 
 @MainActor @Observable final class ScreenAnchor {
     private(set) var settledFrame: CGRect?
+
     @ObservationIgnored private weak var view: NSView?
     @ObservationIgnored private var report: Task<Void, Never>?
 
     var window: NSWindow? { view.flatMap { view in unsafe view.window } }
-
     var frame: CGRect? { view.flatMap { view in (unsafe view.window).map { window in window.convertToScreen(view.convert(view.bounds, to: nil)) } } }
 
     func follow(_ view: NSView, in window: NSWindow?) {
@@ -36,6 +36,7 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     private static var interruptions: NSEvent.EventTypeMask { [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel] }
 
     @Environment(\.hoverSession) private var shared
+
     @State private var own = HoverSession()
     @State private var anchor = ScreenAnchor()
     @State private var place: CGRect?
@@ -49,6 +50,17 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     let isPresented: Binding<Bool>?
     let card: @MainActor () -> Card
 
+    private var session: HoverSession { shared ?? own }
+
+    private var placed: Overlay {
+        Overlay(overlay) { overlay in
+            switch (overlay.placement, place) {
+            case (.panel(let profile, _, let size), let place?): overlay.placement = .panel(profile, at: .anchored(rect: place, edge: edge), size: size)
+            case (.panel, nil), (.window, _), (.inline, _): ()
+            }
+        }
+    }
+
     func body(content: Content) -> some View {
         let followsPointer = isPresented == nil
         let stated = isPresented.map { $0.wrappedValue && anchor.settledFrame != nil }
@@ -61,17 +73,6 @@ private struct TooltipModifier<Card: View>: ViewModifier {
         }.onChange(of: place != nil) { _, isOpen in settle(isOpen: isOpen) }.onDisappear {
             place = nil
             settle(isOpen: false)
-        }
-    }
-
-    private var session: HoverSession { shared ?? own }
-
-    private var placed: Overlay {
-        Overlay(overlay) { overlay in
-            switch (overlay.placement, place) {
-            case (.panel(let profile, _, let size), let place?): overlay.placement = .panel(profile, at: .anchored(rect: place, edge: edge), size: size)
-            case (.panel, nil), (.window, _), (.inline, _): ()
-            }
         }
     }
 

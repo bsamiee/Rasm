@@ -8,155 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum DrawerDragResolution: Equatable, Sendable {
-    case snap(detent: Extent, velocity: Double)
-    case dismiss(departureExtent: CGFloat, velocity: Double)
-}
-
-struct DrawerStops: Equatable, Sendable {
-    struct Stop: Equatable, Sendable {
-        let detent: Extent
-        let extent: CGFloat
-    }
-
-    let limit: CGFloat
-    let content: CGFloat?
-    let gripDepth: CGFloat
-    let resolvedStops: [Stop]
-    let selected: Stop
-    let minimum: CGFloat
-    let maximum: CGFloat
-    let canResize: Bool
-
-    private let detents: [Extent]
-    private let selection: Extent
-    private let preferredGripDepth: CGFloat
-    private let allowsDismissal: Bool
-
-    init(_ detents: [Extent], selection: Extent, limit: CGFloat, content: CGFloat? = nil, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
-        let safeLimit = limit.positiveFinite ?? 0
-        self.detents = detents
-        self.selection = selection
-        self.preferredGripDepth = gripDepth.nonnegativeFinite ?? PanelMetrics().drawerGripDepth
-        self.allowsDismissal = allowsDismissal
-        self.limit = safeLimit
-        self.content = content
-
-        let preferredDepth = min(preferredGripDepth, safeLimit * 0.5)
-        let insetStops = Self.resolvedStops(detents, in: safeLimit - preferredDepth, content: content).map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) }
-        let grip: (depth: CGFloat, stops: [Stop])
-        switch insetStops.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
-        case let bounds? where bounds.min.extent < bounds.max.extent: grip = (preferredDepth, insetStops)
-        default:
-            let full = Self.resolvedStops(detents, in: safeLimit, content: content.map { $0 + preferredDepth })
-            grip =
-                switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
-                case let bounds? where bounds.min.extent < bounds.max.extent: (min(preferredDepth, bounds.min.extent * 0.5), full)
-                case _ where allowsDismissal: (preferredDepth, insetStops)
-                default: (0, Self.resolvedStops(detents, in: safeLimit, content: content))
-                }
-        }
-        self.gripDepth = grip.depth
-        let stops = grip.stops
-        resolvedStops = stops
-
-        let bounds = stops.minAndMax { lhs, rhs in lhs.extent < rhs.extent }
-        let minStop = bounds?.min.extent ?? safeLimit
-        let maxStop = bounds?.max.extent ?? safeLimit
-        minimum = minStop
-        maximum = maxStop
-        canResize = minStop < maxStop
-
-        selected = stops.first { stop in stop.detent == selection } ?? bounds?.min ?? Stop(detent: .fraction(1), extent: minStop)
-    }
-
-    private static func resolvedStops(_ detents: [Extent], in limit: CGFloat, content: CGFloat?) -> [Stop] {
-        detents.uniqued().compactMap { detent in detent.resolve(in: limit, content: content).map { Stop(detent: detent, extent: $0) } }
-    }
-
-    var measuresContent: Bool { detents.contains(.content) }
-
-    func resolved(in limit: CGFloat, content: CGFloat?) -> Self {
-        limit == self.limit ? self : Self(detents, selection: selection, limit: limit, content: content, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth)
-    }
-
-    func settledExtent(covering extent: CGFloat, tolerance: CGFloat = 0.5) -> CGFloat { resolvedStops.lazy.map(\.extent).filter { stop in stop + tolerance >= extent }.min() ?? maximum }
-
-    func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
-        let proposed = selected.extent - (outwardOffset.isFinite ? outwardOffset : 0)
-        let dimension = Double(max(1, limit))
-        return switch (proposed > maximum, !canDismiss && proposed < minimum) {
-        case (true, _): maximum + CGFloat(rubberBand.offset(for: Double(proposed - maximum), dimension: dimension))
-        case (false, true): max(0, minimum - CGFloat(rubberBand.offset(for: Double(minimum - proposed), dimension: dimension)))
-        case (false, false): max(0, proposed)
-        }
-    }
-
-    func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
-
-    func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Extent? { nearestStop(to: target, where: includes)?.detent }
-
-    private func nearestStop(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Stop? {
-        let candidate = resolvedStops.filter { stop in includes(stop.extent) }.min { lhs, rhs in (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent) }
-        return candidate.map { stop in includes(selected.extent) && abs(selected.extent - target) <= abs(stop.extent - target) ? selected : stop }
-    }
-
-    func resolveDragEnd(
-        outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity,
-        dismissDistance: CGFloat = PanelMetrics().drawerDismissDistance
-    ) -> DrawerDragResolution {
-        let current = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
-        let velocity = outwardVelocity.isFinite ? outwardVelocity : 0
-        let projected = current - CGFloat(QuarticMomentum(initialVelocity: Double(velocity)).totalOffset)
-        let threshold = minimum - min(dismissDistance, minimum * 0.5)
-        let crossesThreshold = current < minimum && min(current, projected) <= threshold
-        let flicksPastMinimum = velocity >= dismissVelocity && current <= minimum + dismissDistance
-
-        return switch (canDismiss && (crossesThreshold || flicksPastMinimum), canResize) {
-        case (true, _): .dismiss(departureExtent: current, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: 0))
-        case (false, true):
-            nearestStop(to: projected).map { target in
-                .snap(detent: target.detent, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: Double(target.extent)))
-            } ?? .snap(detent: selected.detent, velocity: 0)
-        case (false, false): .snap(detent: selected.detent, velocity: 0)
-        }
-    }
-}
-
-struct DrawerScrollHandoff: Equatable, Sendable {
-    enum WheelStep: Equatable, Sendable {
-        case update(outwardOffset: CGFloat)
-        case finish(outwardOffset: CGFloat)
-        case cancel
-    }
-
-    private(set) var isAtScrollBoundary: Bool
-
-    init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
-
-    init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight, tolerance: CGFloat = 0.5) {
-        isAtScrollBoundary = geometry.distance(to: edge.opposite, layoutDirection: layoutDirection) <= tolerance
-    }
-
-    func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
-
-    func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
-        let delta = sample.delta * sign
-        let next = sequence.declines(sample) ? nil : sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
-        return next.map { transition in
-            let cancelled = sample.phase.contains(.cancelled)
-            let tracking = !cancelled && transition.sequence.isDirect
-            let step: WheelStep =
-                switch (cancelled, tracking) {
-                case (true, _): .cancel
-                case (false, true): .update(outwardOffset: transition.position)
-                case (false, false): .finish(outwardOffset: transition.position)
-                }
-            return (tracking ? transition.sequence : .idle, step, transition.consumed)
-        }
-    }
-}
-
 public struct Drawer<Content: View>: View {
     private enum InputSource: Equatable {
         case grip
@@ -225,9 +76,11 @@ public struct Drawer<Content: View>: View {
     @State private var measured = CGSize.zero
     @State private var interaction = Interaction.idle
     @State private var scrollHandoff = DrawerScrollHandoff()
+
     @FocusState private var isGripFocused: Bool
 
     @Binding private var selection: Extent
+
     private let edge: Edge
     private let detents: [Extent]
     private let crossExtent: Extent
@@ -295,6 +148,8 @@ public struct Drawer<Content: View>: View {
             }
     }
 
+    // --- [PARTS]
+
     private func bodyContainer(_ controls: Controls) -> some View {
         SettledLayout(edge: edge, stops: controls.stops, pixelLength: pixelLength) { VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity) }
             .clipped().contentShape(.interaction, .rect).onScrollGeometryChange(
@@ -341,6 +196,8 @@ public struct Drawer<Content: View>: View {
                 }
             }
     }
+
+    // --- [INPUT]
 
     private func handleGripKey(_ press: KeyPress, controls: Controls) -> KeyPress.Result {
         let stops = controls.stops
@@ -427,6 +284,155 @@ public struct Drawer<Content: View>: View {
     private func springAnimation(initialVelocity: Double = 0) -> Animation { .interpolatingSpring(theme.motion.snappy, initialVelocity: initialVelocity) }
 }
 
+enum DrawerDragResolution: Equatable, Sendable {
+    case snap(detent: Extent, velocity: Double)
+    case dismiss(departureExtent: CGFloat, velocity: Double)
+}
+
+struct DrawerStops: Equatable, Sendable {
+    struct Stop: Equatable, Sendable {
+        let detent: Extent
+        let extent: CGFloat
+    }
+
+    let limit: CGFloat
+    let content: CGFloat?
+    let gripDepth: CGFloat
+    let resolvedStops: [Stop]
+    let selected: Stop
+    let minimum: CGFloat
+    let maximum: CGFloat
+    let canResize: Bool
+
+    private let detents: [Extent]
+    private let selection: Extent
+    private let preferredGripDepth: CGFloat
+    private let allowsDismissal: Bool
+
+    init(_ detents: [Extent], selection: Extent, limit: CGFloat, content: CGFloat? = nil, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
+        let safeLimit = limit.positiveFinite ?? 0
+        self.detents = detents
+        self.selection = selection
+        self.preferredGripDepth = gripDepth.nonnegativeFinite ?? PanelMetrics().drawerGripDepth
+        self.allowsDismissal = allowsDismissal
+        self.limit = safeLimit
+        self.content = content
+
+        let preferredDepth = min(preferredGripDepth, safeLimit * 0.5)
+        let insetStops = Self.resolvedStops(detents, in: safeLimit - preferredDepth, content: content).map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) }
+        let grip: (depth: CGFloat, stops: [Stop])
+        switch insetStops.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
+        case let bounds? where bounds.min.extent < bounds.max.extent: grip = (preferredDepth, insetStops)
+        default:
+            let full = Self.resolvedStops(detents, in: safeLimit, content: content.map { $0 + preferredDepth })
+            grip =
+                switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
+                case let bounds? where bounds.min.extent < bounds.max.extent: (min(preferredDepth, bounds.min.extent * 0.5), full)
+                case _ where allowsDismissal: (preferredDepth, insetStops)
+                default: (0, Self.resolvedStops(detents, in: safeLimit, content: content))
+                }
+        }
+        self.gripDepth = grip.depth
+        let stops = grip.stops
+        resolvedStops = stops
+
+        let bounds = stops.minAndMax { lhs, rhs in lhs.extent < rhs.extent }
+        let minStop = bounds?.min.extent ?? safeLimit
+        let maxStop = bounds?.max.extent ?? safeLimit
+        minimum = minStop
+        maximum = maxStop
+        canResize = minStop < maxStop
+
+        selected = stops.first { stop in stop.detent == selection } ?? bounds?.min ?? Stop(detent: .fraction(1), extent: minStop)
+    }
+
+    var measuresContent: Bool { detents.contains(.content) }
+
+    func resolved(in limit: CGFloat, content: CGFloat?) -> Self {
+        limit == self.limit ? self : Self(detents, selection: selection, limit: limit, content: content, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth)
+    }
+
+    func settledExtent(covering extent: CGFloat, tolerance: CGFloat = 0.5) -> CGFloat { resolvedStops.lazy.map(\.extent).filter { stop in stop + tolerance >= extent }.min() ?? maximum }
+
+    func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
+        let proposed = selected.extent - (outwardOffset.isFinite ? outwardOffset : 0)
+        let dimension = Double(max(1, limit))
+        return switch (proposed > maximum, !canDismiss && proposed < minimum) {
+        case (true, _): maximum + CGFloat(rubberBand.offset(for: Double(proposed - maximum), dimension: dimension))
+        case (false, true): max(0, minimum - CGFloat(rubberBand.offset(for: Double(minimum - proposed), dimension: dimension)))
+        case (false, false): max(0, proposed)
+        }
+    }
+
+    func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
+
+    func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Extent? { nearestStop(to: target, where: includes)?.detent }
+
+    func resolveDragEnd(
+        outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity,
+        dismissDistance: CGFloat = PanelMetrics().drawerDismissDistance
+    ) -> DrawerDragResolution {
+        let current = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
+        let velocity = outwardVelocity.isFinite ? outwardVelocity : 0
+        let projected = current - CGFloat(QuarticMomentum(initialVelocity: Double(velocity)).totalOffset)
+        let threshold = minimum - min(dismissDistance, minimum * 0.5)
+        let crossesThreshold = current < minimum && min(current, projected) <= threshold
+        let flicksPastMinimum = velocity >= dismissVelocity && current <= minimum + dismissDistance
+
+        return switch (canDismiss && (crossesThreshold || flicksPastMinimum), canResize) {
+        case (true, _): .dismiss(departureExtent: current, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: 0))
+        case (false, true):
+            nearestStop(to: projected).map { target in
+                .snap(detent: target.detent, velocity: Motion.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: Double(target.extent)))
+            } ?? .snap(detent: selected.detent, velocity: 0)
+        case (false, false): .snap(detent: selected.detent, velocity: 0)
+        }
+    }
+
+    private func nearestStop(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Stop? {
+        let candidate = resolvedStops.filter { stop in includes(stop.extent) }.min { lhs, rhs in (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent) }
+        return candidate.map { stop in includes(selected.extent) && abs(selected.extent - target) <= abs(stop.extent - target) ? selected : stop }
+    }
+
+    private static func resolvedStops(_ detents: [Extent], in limit: CGFloat, content: CGFloat?) -> [Stop] {
+        detents.uniqued().compactMap { detent in detent.resolve(in: limit, content: content).map { Stop(detent: detent, extent: $0) } }
+    }
+}
+
+struct DrawerScrollHandoff: Equatable, Sendable {
+    enum WheelStep: Equatable, Sendable {
+        case update(outwardOffset: CGFloat)
+        case finish(outwardOffset: CGFloat)
+        case cancel
+    }
+
+    private(set) var isAtScrollBoundary: Bool
+
+    init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
+
+    init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight, tolerance: CGFloat = 0.5) {
+        isAtScrollBoundary = geometry.distance(to: edge.opposite, layoutDirection: layoutDirection) <= tolerance
+    }
+
+    func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
+
+    func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
+        let delta = sample.delta * sign
+        let next = sequence.declines(sample) ? nil : sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
+        return next.map { transition in
+            let cancelled = sample.phase.contains(.cancelled)
+            let tracking = !cancelled && transition.sequence.isDirect
+            let step: WheelStep =
+                switch (cancelled, tracking) {
+                case (true, _): .cancel
+                case (false, true): .update(outwardOffset: transition.position)
+                case (false, false): .finish(outwardOffset: transition.position)
+                }
+            return (tracking ? transition.sequence : .idle, step, transition.consumed)
+        }
+    }
+}
+
 private struct SettledLayout: Layout {
     let edge: Edge
     let stops: DrawerStops
@@ -481,10 +487,10 @@ private struct SettledLayout: Layout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension CGRect { fileprivate func point(at unit: UnitPoint) -> CGPoint { CGPoint(x: minX + width * unit.x, y: minY + height * unit.y) } }
+
 extension Edge {
     fileprivate func proposal(length: CGFloat?, breadth: CGFloat?) -> ProposedViewSize {
         isHorizontal ? ProposedViewSize(width: length, height: breadth) : ProposedViewSize(width: breadth, height: length)
     }
 }
-
-extension CGRect { fileprivate func point(at unit: UnitPoint) -> CGPoint { CGPoint(x: minX + width * unit.x, y: minY + height * unit.y) } }

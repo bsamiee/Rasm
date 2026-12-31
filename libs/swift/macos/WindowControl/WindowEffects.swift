@@ -123,11 +123,6 @@ extension WindowController {
 
     // --- [TURNS]
 
-    func withdraw(_ gesture: TrackpadGestureEvent?) async {
-        let isHeld = gesture.map { gesture in state.activeGesture?.session.matches(gesture.session) == true } == true
-        await apply(observations: isHeld ? [.interactionCancelled] : [])
-    }
-
     func apply(_ event: DesktopEvent, reconciling workspaces: OrderedSet<LogicalWorkspaceKey> = []) async throws(WindowControlError) -> Delivery {
         let gesture = event[case: \.input]?[case: \.trackpadGesture]
         let isCancellation = gesture?.phase == .cancelled
@@ -147,6 +142,11 @@ extension WindowController {
             }
             return turn.delivery
         }
+    }
+
+    func withdraw(_ gesture: TrackpadGestureEvent?) async {
+        let isHeld = gesture.map { gesture in state.activeGesture?.session.matches(gesture.session) == true } == true
+        await apply(observations: isHeld ? [.interactionCancelled] : [])
     }
 
     private func deliver(_ turn: inout Turn, reconciling workspaces: OrderedSet<LogicalWorkspaceKey>) async throws(WindowControlError) {
@@ -414,12 +414,6 @@ extension WindowController {
         await live?.show(overlays, in: desktop)
     }
 
-    private func submitting(_ effect: DesktopEffect, whileCurrent isCurrent: () -> Bool) async throws(WindowControlError) {
-        await effects?(effect)
-        try WindowControlError.checkCancellation()
-        try WindowControlError.require(isCurrent(), .cancelled)
-    }
-
     @discardableResult func perform(_ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool = { true }) async throws(WindowControlError) -> Receipt {
         switch effect {
         case .persistWorkspaceLayout(let layout):
@@ -452,6 +446,12 @@ extension WindowController {
             try await operations.perform(effect, desktop, isCurrent)
             return Receipt(submitted: effect[case: \.performSystemCommand]?.command)
         }
+    }
+
+    private func submitting(_ effect: DesktopEffect, whileCurrent isCurrent: () -> Bool) async throws(WindowControlError) {
+        await effects?(effect)
+        try WindowControlError.checkCancellation()
+        try WindowControlError.require(isCurrent(), .cancelled)
     }
 
     private func deliver(_ effect: DesktopEffect, in turn: inout Turn) async {
@@ -528,34 +528,6 @@ extension WindowController {
         return (writing, effects)
     }
 
-    private func observeTransfers(_ windows: [WindowSnapshot]) async -> [CGWindowID: Result<WindowRecord?, WindowServerError>] {
-        let operations = try? await windows.isEmpty ? nil : operations()
-        return Dictionary(
-            windows.map { window in
-                let reading = Result { () throws(WindowServerError) in try WindowServerError.require(operations, or: .notOpen).read(window, [.spaces]) }
-                return (window.id.rawValue, reading.failure == .absent ? .success(nil) : reading.map(Optional.some))
-            }
-        ) { _, last in last }
-    }
-
-    private func confirm(_ targets: [WindowSnapshot], observed: [CGWindowID: Result<WindowRecord?, WindowServerError>], in desktop: inout DesktopState) -> [WindowControlError] {
-        let failures = targets.compactMap { target in observed[target.id.rawValue].flatMap { record in desktop.confirmTransfer(of: target, observed: record) } }
-        observer.reread(for: failures.filter(\.needsReading))
-        return failures.map(WindowControlError.windowServer)
-    }
-
-    private func submit(
-        _ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy, whileCurrent isCurrent: () -> Bool
-    ) async throws(WindowControlError) -> (report: FrameWriteReport, failures: [WindowServerError]) {
-        switch requests.first {
-        case .some:
-            let operations = try await operations()
-            try await submitting(.writeFrames(requests), whileCurrent: isCurrent)
-            return await operations.write(requests, desktop, motion, policy)
-        case nil: return (FrameWriteReport(), [])
-        }
-    }
-
     func write(
         _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState, whileCurrent isCurrent: () -> Bool = { true },
         onDeparture: (CGWindowID) -> Void = { _ in }
@@ -592,7 +564,37 @@ extension WindowController {
         try WindowServerError(settlements.flatMap(\.failures) + receipt.failures + restorations).map(WindowControlError.windowServer)?.raise()
         return receipt.report.outcomes
     }
+
+    private func submit(
+        _ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy, whileCurrent isCurrent: () -> Bool
+    ) async throws(WindowControlError) -> (report: FrameWriteReport, failures: [WindowServerError]) {
+        switch requests.first {
+        case .some:
+            let operations = try await operations()
+            try await submitting(.writeFrames(requests), whileCurrent: isCurrent)
+            return await operations.write(requests, desktop, motion, policy)
+        case nil: return (FrameWriteReport(), [])
+        }
+    }
+
+    private func observeTransfers(_ windows: [WindowSnapshot]) async -> [CGWindowID: Result<WindowRecord?, WindowServerError>] {
+        let operations = try? await windows.isEmpty ? nil : operations()
+        return Dictionary(
+            windows.map { window in
+                let reading = Result { () throws(WindowServerError) in try WindowServerError.require(operations, or: .notOpen).read(window, [.spaces]) }
+                return (window.id.rawValue, reading.failure == .absent ? .success(nil) : reading.map(Optional.some))
+            }
+        ) { _, last in last }
+    }
+
+    private func confirm(_ targets: [WindowSnapshot], observed: [CGWindowID: Result<WindowRecord?, WindowServerError>], in desktop: inout DesktopState) -> [WindowControlError] {
+        let failures = targets.compactMap { target in observed[target.id.rawValue].flatMap { record in desktop.confirmTransfer(of: target, observed: record) } }
+        observer.reread(for: failures.filter(\.needsReading))
+        return failures.map(WindowControlError.windowServer)
+    }
 }
+
+extension FrameWritePolicy { static let tracking = Self(settlingDelays: []) }
 
 extension DesktopEffect {
     fileprivate var isPrerequisite: Bool {
@@ -613,8 +615,6 @@ extension DesktopEvent {
         }
     }
 }
-
-extension FrameWritePolicy { static let tracking = Self(settlingDelays: []) }
 
 extension WindowServerError {
     fileprivate var needsReading: Bool {

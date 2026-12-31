@@ -20,6 +20,7 @@ private func touch(_ id: Int, at x: CGFloat, y: CGFloat = 0.5, device: Int = 1, 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragAndInputTests {
+
     // --- [DRAG]
 
     @Test(

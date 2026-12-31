@@ -79,6 +79,5 @@ private final class PowerObservation {
 
 @c(darwin_unified_log_close) @implementation public func closeUnifiedLog(_ log: OpaquePointer?) { unsafe log.map(logReference)?.release() }
 
-private func logReference(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged.fromOpaque(UnsafeRawPointer(log)) }
-
 private func isLogSeverity(_ severity: OSLogType) -> Bool { [.debug, .info, .default, .error, .fault].contains(severity) }
+private func logReference(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged.fromOpaque(UnsafeRawPointer(log)) }

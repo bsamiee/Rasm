@@ -7,6 +7,9 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let written = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: .device)
+private let overwritten = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: [])
+
 private final class Memory: NSObject, MTLAllocation, Sendable {
     let allocatedSize = 16
 
@@ -18,16 +21,15 @@ private final class Memory: NSObject, MTLAllocation, Sendable {
 
 extension BarrierTracker {
     fileprivate func barriers(for usages: PassResourceUsage...) -> Barriers { barriers(for: Accesses(usages)) }
-
     fileprivate mutating func record(_ usages: PassResourceUsage...) { record(Accesses(usages)) }
 }
-
-private let written = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: .device)
-private let overwritten = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: [])
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BarrierTests {
+
+    // --- [ACCESSES]
+
     @Test(
         arguments: [
             ([(.write(stages: .blit), 0..<16)], .read(stages: .dispatch), 0..<16, [written: .blit]), ([(.write(stages: .blit), 0..<16)], .write(stages: .dispatch), 0..<16, [written: .blit]),

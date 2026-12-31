@@ -11,8 +11,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func unit(_ serial: String? = nil) -> HIDConnection.Descriptor { device(0x1234, 0x5678, input: [0x10: 7, 0x11: 20], output: [0x10: 7, 0x11: 20], feature: [0x11: 20], serial: serial) }
-
 private let command = report("10 02 40 03 @7", .output)
 private let reply = report("10 02 A5 @7")
 private let success = HIDReport.Reply.answer(id: command.id, length: 7, offset: 1, bytes: wire("00 02 A0").dropFirst(), mask: wire("00 FF F0").dropFirst())
@@ -23,20 +21,26 @@ private let refusedRequests: [(request: HIDReport, error: DeviceError)] = [
     (HIDReport(type: .output, id: zeroID, payload: wire("02 40 03 @6")), .unsupportedReport), (report("12 02 40 03 @7", .output), .unsupportedReport),
     (report("10 02 40 03 @7", .input), .unsupportedReport), (report("10 02 40", .output), .malformed(wire("10 02 40"), offset: 3))
 ]
+
 private let refusedPatterns: [(offset: Int, bytes: String, mask: String)] = [
     (1, "", ""), (1, "02", "00"), (1, "02 A0", "FF"), (0, "11", "FF"), (-1, "02", "FF"), (6, "02 01", "FF FF"), (.max, "01", "FF")
 ]
+
 private let refusedMessages: [(route: HIDPP.Centurion.Route, packet: String, error: DeviceError)] = [
     (.addressed(2), "50 02 02 00 0F 28 @64", .malformed(wire("50 02 02 00 0F 28 @64"), offset: 2)), (.addressed(2), "50 02 3E 00 0F 28 @64", .malformed(wire("50 02 3E 00 0F 28 @64"), offset: 2)),
     (.addressed(3), "50 02 03 00 0F 28 @64", .unsupportedRoute), (.addressed(2), "51 03 01 34 34 33 D0 01 @21", .unsupportedRoute),
     (.direct, "51 03 01 34 34 33 D0 01 @21", .malformed(wire("51 03 01 34 34 33 D0 01 @21"), offset: 1))
 ]
+
 private let lateCompletions: [(receipt: Int, submission: Int, acknowledgment: Result<HIDReport, DeviceError>)] = [
     (99, 100, .success(reply)), (99, 101, .success(reply)), (100, 100, .failure(.deadline)), (101, 101, .failure(.deadline))
 ]
+
 private let terminalReplies: [(packet: String, error: DeviceError)] = [
     ("11 FF FF 00 05 07", .refused(report("11 FF FF 00 05 07 @20"))), ("11 FF 00 05 0E 00 01", .unexpectedReply(report("11 FF 00 05 0E 00 01 @20")))
 ]
+
+private func unit(_ serial: String? = nil) -> HIDConnection.Descriptor { device(0x1234, 0x5678, input: [0x10: 7, 0x11: 20], output: [0x10: 7, 0x11: 20], feature: [0x11: 20], serial: serial) }
 
 private func transaction<Value>(_ operation: () async throws -> Value) async throws -> (write: HIDConnection.Write, cause: DeviceError) {
     let error = try await #require(throws: DeviceError.self) { try await operation() }
@@ -67,6 +71,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
+
+    // --- [FRAMING]
+
     @Test func aPayloadMayBeginWithItsOwnReportIDOrAGenuineZero() throws {
         let (id, payload) = (HIDReportID(rawValue: 0x11), wire("AA 11 02").dropFirst())
         let numbered = HIDReport(type: .output, id: id, payload: payload)

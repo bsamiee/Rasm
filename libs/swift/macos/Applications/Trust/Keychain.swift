@@ -58,7 +58,6 @@ public enum Keychain: Equatable, Sendable {
         public let rawValue: String
 
         public init(rawValue: String) { self.rawValue = rawValue }
-
         public init(_ attribute: CFString) { rawValue = attribute as String }
     }
 
@@ -82,16 +81,16 @@ public enum Keychain: Equatable, Sendable {
 
         public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-        private func perform<Value: Sendable>(_ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
-            try ApplicationError.checkCancellation()
-            return try call(context)
-        }
-
         static func asking<Value: Sendable>(_ owner: Authentication?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
             switch owner {
             case let owner?: try await owner.perform(call)
             case nil: try await blocking { () throws(ApplicationError) in try call(nil) }
             }
+        }
+
+        private func perform<Value: Sendable>(_ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
+            try ApplicationError.checkCancellation()
+            return try call(context)
         }
     }
 
@@ -148,10 +147,6 @@ extension Keychain {
         return replaced
     }
 
-    private func matching<Value>(_ query: [CFString: Any], _ request: [CFString: Any]) throws(ApplicationError) -> Value? {
-        try Self.matched(copied { unsafe SecItemCopyMatching(query.merging(request) { _, value in value } as CFDictionary, $0) })
-    }
-
     static func matched<Value>(_ answer: (result: OSStatus, value: CFTypeRef?)) throws(ApplicationError) -> Value? {
         switch answer {
         case (errSecSuccess, let value as Value): value
@@ -159,6 +154,10 @@ extension Keychain {
         case (errSecItemNotFound, _): nil
         case (let status, _): throw .init(security: status)
         }
+    }
+
+    private func matching<Value>(_ query: [CFString: Any], _ request: [CFString: Any]) throws(ApplicationError) -> Value? {
+        try Self.matched(copied { unsafe SecItemCopyMatching(query.merging(request) { _, value in value } as CFDictionary, $0) })
     }
 
     // --- [ATTRIBUTES]

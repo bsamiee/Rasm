@@ -36,16 +36,20 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         self.init(distributing: Array(colors).lazy.map { color in Stop(color: color, location: 0) }, interpolation: interpolation)
     }
 
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(stops: values.decode([Stop].self, forKey: .stops), interpolation: values.decode(PerceptualColor.Interpolation.self, forKey: .interpolation))
+    }
+
     private init(distributing stops: some Collection<Stop>, interpolation: PerceptualColor.Interpolation) {
         let span = Double(max(stops.count - 1, 1))
         self.stops = IdentifiedArray(uniqueElements: stops.enumerated().lazy.map { index, stop in Stop(color: stop.color, location: Double(index) / span, id: stop.id) })
         self.interpolation = interpolation
     }
 
-    public init(from decoder: any Decoder) throws(any Error) {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        self = try Self(stops: values.decode([Stop].self, forKey: .stops), interpolation: values.decode(PerceptualColor.Interpolation.self, forKey: .interpolation))
-    }
+    // --- [STOPS]
+
+    public func distributed() -> Self { Self(distributing: stops, interpolation: interpolation) }
 
     private static func ordered(_ stops: some Sequence<Stop>) -> IdentifiedArrayOf<Stop> {
         let bounded = stops.lazy.map { stop in Stop(color: stop.color, location: stop.location.isFinite ? min(max(stop.location, 0), 1) : 0, id: stop.id) }
@@ -57,8 +61,6 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return locations.adjacentPairs().allSatisfy { earlier, later in earlier <= later } ? stops : ordered(stops)
     }
 
-    public func distributed() -> Self { Self(distributing: stops, interpolation: interpolation) }
-
     // --- [SAMPLING]
 
     public func color(at location: Double) -> PerceptualColor? {
@@ -66,8 +68,6 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return stops[..<next].last.map { left in stops[next...].first.map { right in mixed(left, right, ratio: (location - left.location) / (right.location - left.location)) } ?? left.color }
             ?? stops.first?.color
     }
-
-    private func mixed(_ left: Stop, _ right: Stop, ratio: Double) -> PerceptualColor { left.color.mixed(with: right.color, ratio: ratio, in: interpolation) }
 
     public func average(ignoringAlpha: Bool = false) -> PerceptualColor? {
         let source = ignoringAlpha ? Self(stops: stops.lazy.map { stop in Stop(color: stop.color.withAlpha(1), location: stop.location, id: stop.id) }, interpolation: interpolation) : self
@@ -116,6 +116,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             : (0..<max(count, 0)).compactMap { index in index > 0 && index == count - 1 ? knots.last?.color : sample(at: (travelled.last ?? 0) * (count > 1 ? Double(index) / Double(count - 1) : 0.5))
             }
     }
+
+    private func mixed(_ left: Stop, _ right: Stop, ratio: Double) -> PerceptualColor { left.color.mixed(with: right.color, ratio: ratio, in: interpolation) }
 
     // --- [APPROXIMATION]
 

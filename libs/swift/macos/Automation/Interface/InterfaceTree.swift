@@ -85,13 +85,13 @@ public struct InterfaceTree: Encodable, Sendable {
         }
     }
 
-    private static let filePanelButtons: [NSAccessibility.Attribute: String] = [.defaultButton: "OKButton", .cancelButton: "CancelButton"]
-
     private enum CodingKeys: CodingKey {
         case sequence
         case elements
         case pointer
     }
+
+    private static let filePanelButtons: [NSAccessibility.Attribute: String] = [.defaultButton: "OKButton", .cancelButton: "CancelButton"]
 
     public let sequence: Int
     public let containers: [Container]
@@ -115,6 +115,9 @@ extension InterfaceTree {
         _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
         windowFrameTolerance: CGFloat = SessionPolicy().windowFrameMatchTolerance, ref intern: (Locator) -> Int
     ) {
+
+        // --- [SNAPSHOT]
+
         let lost = Set(snapshot.elements.lazy.filter(\.invalidated).map(\.id))
         let samples = snapshot.elements.filter { !lost.contains($0.id) }
         let read: [ElementID: ElementSnapshot<ElementID>] = samples.keyed(by: \.id) { _, first, next in first.withholding >= next.withholding ? first : next }
@@ -152,6 +155,9 @@ extension InterfaceTree {
         }
         let named = { (element: ElementSnapshot<ElementID>) in element.label(recognized: recognized[element.id]) }
         let names = Locator.PrivateNames(documents: OrderedSet(snapshot.documents + samples.compactMap(\.document)), account: account)
+
+        // --- [HIERARCHY]
+
         let traversed: [(id: ElementID, via: ElementID?)] = Swift.sequence(state: (pending: starts.reversed().map { root in (id: root, via: ElementID?.none) }, seen: Set<ElementID>())) {
             state -> (id: ElementID, via: ElementID?)?? in
             state.pending.popLast().map { next in
@@ -184,6 +190,9 @@ extension InterfaceTree {
             held[entry.id].flatMap { element in kinds[entry.id].map { kind in (element, kind) } }
         }
         let ancestorScopes: [ElementSnapshot<ElementID>] = OrderedSet(scoped.flatMap { item in owners(item.element.id).dropFirst() }).compactMap { id in held[id] }
+
+        // --- [LOCATORS]
+
         let anchors = snapshot.anchors.filter { id, anchor in
             let owner = lineage[id]?.owner
             let role = held[id]?.role
@@ -219,6 +228,9 @@ extension InterfaceTree {
                 return (element.id, (element: element, kind: kind, locator: locator, ref: intern(locator)))
             })
         let ancestorRefs: [ElementID: Int] = Dictionary(uniqueKeysWithValues: ancestorScopes.filter { scope in scopes[scope.id] == nil }.map { scope in (scope.id, intern(locatorOf(scope.id))) })
+
+        // --- [CLASSIFICATION]
+
         let contents = Array(traversed.lazy.filter { kinds[$0.id] == nil }.compactMap { held[$0.id] })
         let titles = Set(
             traversed.compactMap { entry -> ElementID? in
@@ -326,6 +338,9 @@ extension InterfaceTree {
         let refs = Dictionary(scopes.map { id, scope in (id, scope.ref) } + ancestorRefs.map { id, ref in (id, ref) } + addressed.map { address in (address.entry.element.id, address.ref) }) {
             first, _ in first
         }
+
+        // --- [CONTROLS]
+
         let focus = { (element: ElementSnapshot<ElementID>) -> Bool? in
             switch (element.flag(.focused), snapshot.focused == element.id) {
             case (true?, _), (_, true): true
@@ -457,6 +472,9 @@ extension InterfaceTree {
                 text: text, sources: sources)
             return (owner: owner, control: control, located: [(ref: ref, element: element.id)] + choices.map { (ref: $0.option.ref, element: $0.element) } + (opened.map { [$0] } ?? []))
         }
+
+        // --- [CONTAINERS]
+
         let claimed = titles.union(consumed.map(\.element.id)).union(classified.map(\.element.id))
         let owned: [ElementID: [Control]] = Dictionary(grouping: built, by: \.owner).mapValues { controls in controls.map(\.control) }
         let broken = samples.lazy.filter { sample in

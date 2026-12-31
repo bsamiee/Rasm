@@ -15,16 +15,8 @@ internal import ShadingLayout
     public var motion: PictureMotion? = nil
 
     public var drivers: EffectDriver { Varying(1, follows: matte).drivers.union(scene?.drivers ?? []).union(motion?.drivers ?? []).union(look.half_life > 0 ? .clock : []) }
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { look.refusals }
 
-    private func parts(_ textures: EffectTextures, in survey: EffectSurvey, into graph: borrowing PassGraph) throws(RenderingError) -> ForegroundWindows {
-        let keeps = look.half_life > 0
-        return try textures.session.resources(of: ForegroundWindows.self, for: .init(survey.size, survey.halvings, keeps), in: graph) { allocator throws(RenderingError) in
-            try ForegroundWindows(size: survey.size, halved: survey.halvings, keepingCoverage: keeps) { size, format throws(RenderingError) in
-                try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Cutout")
-            }
-        }
-    }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { look.refusals }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(.linear, in: frame, into: &graph)
@@ -42,6 +34,15 @@ internal import ShadingLayout
             try graph.encode(look.held.plan(of: picture, matte: mask, before: scene, moved: moved, interval: Float(stream.interval), into: [role: output], on: stream.stream))
         }
         try textures.present(output, as: encoding, in: frame, into: &graph)
+    }
+
+    private func parts(_ textures: EffectTextures, in survey: EffectSurvey, into graph: borrowing PassGraph) throws(RenderingError) -> ForegroundWindows {
+        let keeps = look.half_life > 0
+        return try textures.session.resources(of: ForegroundWindows.self, for: .init(survey.size, survey.halvings, keeps), in: graph) { allocator throws(RenderingError) in
+            try ForegroundWindows(size: survey.size, halved: survey.halvings, keepingCoverage: keeps) { size, format throws(RenderingError) in
+                try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Cutout")
+            }
+        }
     }
 }
 

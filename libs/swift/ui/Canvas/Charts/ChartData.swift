@@ -80,6 +80,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         fileprivate(set) var positioned = 0
         fileprivate var rises = true
         fileprivate var falls = true
+
         fileprivate var isMonotone: Bool { rises || falls }
 
         fileprivate func bridge(from earlier: [Observation], to later: [Observation]) -> [Observation]? {
@@ -141,18 +142,11 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     static var isDated: Bool { Position.PrimitivePlottable.self == Date.self }
     static var isNumeric: Bool { !isCategorical && !isDated }
 
-    func isBanded(on axis: Axis) -> Bool { axis == .vertical || Self.isCategorical }
     var isOrdered: Bool { series.allSatisfy(\.isMonotone) }
 
     var origin: Position.PrimitivePlottable? {
         let ends = [positions.first, positions.last].compactMap { $0 as? any BinaryInteger }
         return ends.allSatisfy { abs(Double($0)) < 0x1p53 } ? nil : anchor ?? positions.first
-    }
-
-    func relative(to key: Position.PrimitivePlottable?) -> Self {
-        var data = self
-        data.anchor = key
-        return data
     }
 
     var extremes: (min: Observation, max: Observation)? {
@@ -218,6 +212,14 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     }
 
     // --- [PROJECTION]
+
+    func isBanded(on axis: Axis) -> Bool { axis == .vertical || Self.isCategorical }
+
+    func relative(to key: Position.PrimitivePlottable?) -> Self {
+        var data = self
+        data.anchor = key
+        return data
+    }
 
     static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
         switch (start, end) {
@@ -304,30 +306,11 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
 
 extension ChartData: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision === rhs.revision || lhs.series == rhs.series && lhs.supplied == rhs.supplied } }
 
-extension Sequence where Element: Comparable { var extent: ClosedRange<Element>? { minAndMax().map { ends in ends.min...ends.max } } }
-
-extension ClosedRange<Double> {
-    static var finite: Self { -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude }
-
-    var halfSpan: Double { upperBound / 2 - lowerBound / 2 }
-
-    var midpoint: Double {
-        let span = upperBound - lowerBound
-        return span.isFinite ? lowerBound + span / 2 : lowerBound / 2 + upperBound / 2
-    }
-
-    var widened: Self {
-        let held = clamped(to: .finite)
-        let step = Swift.max(1, held.lowerBound.ulp)
-        return held.lowerBound < held.upperBound ? held : (held.lowerBound - step...held.upperBound + step).clamped(to: .finite)
-    }
-}
-
-// --- [SERIES]
-
 extension ChartData {
-    var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { !$0.drawable.isEmpty }.map { ($0.id, $0.name) }) }
 
+    // --- [SERIES]
+
+    var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { !$0.drawable.isEmpty }.map { ($0.id, $0.name) }) }
     var statedColors: [Int: Color] { Dictionary(uniqueKeysWithValues: series.compactMap { series in series.style.color.map { color in (series.id, color) } }) }
 
     func symbols(differentiatesWithoutColor: Bool) -> [Int: ChartSeriesStyle.Symbol] {
@@ -363,7 +346,6 @@ extension ChartData {
     }
 
     func samples(in visible: ClosedRange<Double>?) -> [Observation] { series.indices.flatMap { rows(of: $0, in: visible, neighbors: 0) } }
-
     func mark(_ row: Observation, isDecoration: Bool) -> SeriesMarks<Position>.Mark {
         SeriesMarks.Mark(observation: row, name: series[row.source.series].name, across: row.offset...row.offset, along: row.value...row.value, isDecoration: isDecoration)
     }
@@ -378,6 +360,14 @@ extension ChartData {
         return LineMarks(lines: runs.filter { run in run.count > 1 }.flatMap(\.self), bridges: bridges, points: (isolated + notable).uniqued(on: \.source))
     }
 
+    func overview(of index: Int, columns: Int) -> [Int] {
+        let item = series[index]
+        let rows = rows(of: index, in: nil, neighbors: 0)
+        let drawn = Self.thinned(rows, over: offsetRange, columns: columns, ordered: item.isMonotone).map { rows[$0].ordinal }
+        let blanks = item.occurrences.indices.filter { item.occurrences[$0].position != nil && item.occurrences[$0].value == nil }
+        return (drawn + blanks.striding(by: 1 + blanks.count / (4 * max(1, columns) + 1))).sorted()
+    }
+
     private func segments(of index: Int, in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [[Observation]] {
         let (held, ordered) = (rows(of: index, in: visible, neighbors: neighbors), series[index].isMonotone)
         let kept = Self.thinned(held, over: visible ?? offsetRange, columns: columns, ordered: ordered)
@@ -386,14 +376,6 @@ extension ChartData {
             return follows && (ordered || Self.isMonotone(held[first...second]))
         }
         return parts.map { part in part.map { index in held[index] } }
-    }
-
-    func overview(of index: Int, columns: Int) -> [Int] {
-        let item = series[index]
-        let rows = rows(of: index, in: nil, neighbors: 0)
-        let drawn = Self.thinned(rows, over: offsetRange, columns: columns, ordered: item.isMonotone).map { rows[$0].ordinal }
-        let blanks = item.occurrences.indices.filter { item.occurrences[$0].position != nil && item.occurrences[$0].value == nil }
-        return (drawn + blanks.striding(by: 1 + blanks.count / (4 * max(1, columns) + 1))).sorted()
     }
 
     private static func isMonotone(_ rows: ArraySlice<Observation>) -> Bool {
@@ -438,11 +420,19 @@ extension ChartData {
         }
         return (visible.map(shown) ?? Array(drawable)).compactMap { observation(Reading(series: index, ordinal: item.drawable[$0])) }
     }
-}
 
-// --- [BARS]
+    // --- [BARS]
 
-extension ChartData {
+    var barEnds: ClosedRange<Double>? {
+        let reach = halfStep
+        return offsetRange.map { ends in (ends.lowerBound - reach...ends.upperBound + reach).clamped(to: .finite) }
+    }
+
+    private var halfStep: Double {
+        let step = smallestStep ?? max(1, (offsetRange?.lowerBound.ulp ?? 0) * 4)
+        return step.isFinite ? step / 2 : offsetRange?.halfSpan ?? 0
+    }
+
     func bars(inBands isBanded: Bool, stacking: MarkStackingMethod?, filling share: Double) -> [SeriesMarks<Position>.Mark] {
         let slots = names.keys
         let fraction = share.isFinite ? min(1, max(0, share)) : 0
@@ -466,14 +456,25 @@ extension ChartData {
             }
         }
     }
+}
 
-    private var halfStep: Double {
-        let step = smallestStep ?? max(1, (offsetRange?.lowerBound.ulp ?? 0) * 4)
-        return step.isFinite ? step / 2 : offsetRange?.halfSpan ?? 0
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Sequence where Element: Comparable { var extent: ClosedRange<Element>? { minAndMax().map { ends in ends.min...ends.max } } }
+
+extension ClosedRange<Double> {
+    static var finite: Self { -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude }
+
+    var halfSpan: Double { upperBound / 2 - lowerBound / 2 }
+
+    var midpoint: Double {
+        let span = upperBound - lowerBound
+        return span.isFinite ? lowerBound + span / 2 : lowerBound / 2 + upperBound / 2
     }
 
-    var barEnds: ClosedRange<Double>? {
-        let reach = halfStep
-        return offsetRange.map { ends in (ends.lowerBound - reach...ends.upperBound + reach).clamped(to: .finite) }
+    var widened: Self {
+        let held = clamped(to: .finite)
+        let step = Swift.max(1, held.lowerBound.ulp)
+        return held.lowerBound < held.upperBound ? held : (held.lowerBound - step...held.upperBound + step).clamped(to: .finite)
     }
 }

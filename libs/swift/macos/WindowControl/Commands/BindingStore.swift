@@ -26,18 +26,16 @@ internal import MemberwiseInit
 }
 
 extension BindingLink<KeyChord> { func resolved(on layouts: [KeyboardLayout]) throws(KeyboardError) -> BindingLink<SystemShortcut> { try assigning(command, to: trigger.shortcut(on: layouts)) } }
+extension BindingLink<SystemShortcut> { var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.modifiers.contains(.shift)) } }
 
 public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
     public let bindings: [BindingLink<Trigger>]
 
     public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
-
     public init(from decoder: any Decoder) throws(any Error) { self.init(bindings: try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .bindings)) }
 
     public func adding(_ binding: BindingLink<Trigger>) -> Self { Self(bindings: bindings.filter { link in link.trigger != binding.trigger } + [binding]) }
-
     public func removing(id: UUID) -> Self { Self(bindings: bindings.filter { link in link.id != id }) }
-
     public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { link in link.trigger == trigger } }
 }
 
@@ -51,5 +49,3 @@ extension BindingStore<SystemShortcut> {
         }
     }
 }
-
-extension BindingLink<SystemShortcut> { var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.modifiers.contains(.shift)) } }

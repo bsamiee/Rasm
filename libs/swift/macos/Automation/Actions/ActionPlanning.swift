@@ -25,6 +25,7 @@ private let planRequest = ElementSnapshotRequest(
         .role, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
         .menuItemMarkChar, .children
     ], details: [.actions, .settableValue, .window], retryingOmissions: true)
+
 private let windowChromeSubroles: Set<NSAccessibility.Subrole> = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton]
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,44 +82,6 @@ extension ActionStep {
 
         // --- [INPUT]
 
-        private var receiving: (host: CGWindowID, drawing: CGWindowID) {
-            get async throws(AutomationError) {
-                let windows = try await AutomationError.catching { try await element.inputWindows(using: execution.records) }
-                return switch windows.receiver ?? located {
-                case let drawing?: (windows.host ?? located ?? drawing, drawing)
-                case nil: throw .absent
-                }
-            }
-        }
-
-        private func requireInput(after tried: [StepOutcome.Attempt]) throws(AutomationError) {
-            try AutomationError.require(execution.routes.contains { route in route != .accessibility }, .undelivered(routes: tried))
-        }
-
-        private func clickInput() async throws(AutomationError) -> Input<Sample> {
-            try AutomationError.require(sample != nil || accessible, .undelivered(routes: []))
-            let shown = try await sample == nil ? revealedSample() : sample
-            return Input(.button(.left), along: [try AutomationError.require(shown, or: .absent)])
-        }
-
-        private func revealedSample() async throws(AutomationError) -> Sample? {
-            try await AutomationError.catching {
-                try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
-                    let isOffered = try target.actions().contains(.scrollToVisibleAction)
-                    let answer = try isOffered ? target.performAction(.scrollToVisibleAction) : .actionUnsupported
-                    try (answer.isAbsent ? .success : answer).check(call: .action)
-                    let values = try answer.isAbsent ? [:] : target.attributes([.activationPoint, .position, .size]).answered().values
-                    return Sample.aimed(within: values.frame, at: values[.activationPoint]?.point)
-                }
-            }
-        }
-
-        private func click(after tried: [StepOutcome.Attempt] = []) async throws(AutomationError) -> PlannedStep {
-            try requireInput(after: tried)
-            let input = try await clickInput()
-            return planned(.posting(window: try await receiving.drawing, inputs: [input], readBack: .change), tried)
-        }
-
         func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = [], selection: Selection? = nil) async throws(AutomationError) -> PlannedStep {
             try requireInput(after: tried)
             let windows = try await receiving
@@ -139,6 +102,44 @@ extension ActionStep {
                 }
             let plan = ExecutionPlan.posting(window: windows.drawing, inputs: inputs, readBack: readBack)
             return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection), needsPromotion: !focused)
+        }
+
+        private var receiving: (host: CGWindowID, drawing: CGWindowID) {
+            get async throws(AutomationError) {
+                let windows = try await AutomationError.catching { try await element.inputWindows(using: execution.records) }
+                return switch windows.receiver ?? located {
+                case let drawing?: (windows.host ?? located ?? drawing, drawing)
+                case nil: throw .absent
+                }
+            }
+        }
+
+        private func requireInput(after tried: [StepOutcome.Attempt]) throws(AutomationError) {
+            try AutomationError.require(execution.routes.contains { route in route != .accessibility }, .undelivered(routes: tried))
+        }
+
+        private func click(after tried: [StepOutcome.Attempt] = []) async throws(AutomationError) -> PlannedStep {
+            try requireInput(after: tried)
+            let input = try await clickInput()
+            return planned(.posting(window: try await receiving.drawing, inputs: [input], readBack: .change), tried)
+        }
+
+        private func clickInput() async throws(AutomationError) -> Input<Sample> {
+            try AutomationError.require(sample != nil || accessible, .undelivered(routes: []))
+            let shown = try await sample == nil ? revealedSample() : sample
+            return Input(.button(.left), along: [try AutomationError.require(shown, or: .absent)])
+        }
+
+        private func revealedSample() async throws(AutomationError) -> Sample? {
+            try await AutomationError.catching {
+                try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
+                    let isOffered = try target.actions().contains(.scrollToVisibleAction)
+                    let answer = try isOffered ? target.performAction(.scrollToVisibleAction) : .actionUnsupported
+                    try (answer.isAbsent ? .success : answer).check(call: .action)
+                    let values = try answer.isAbsent ? [:] : target.attributes([.activationPoint, .position, .size]).answered().values
+                    return Sample.aimed(within: values.frame, at: values[.activationPoint]?.point)
+                }
+            }
         }
 
         // --- [PRESSES]
@@ -548,19 +549,6 @@ extension ElementSnapshot {
     fileprivate var disclosedContent: Self? { canDisclose ? self : nil }
 }
 
-extension ElementMetadata {
-    func isWritable(_ name: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool {
-        do throws(AccessibilityError) { return try writability[name].required(or: .missing).get() } catch where error.unsupportedWrite { return false }
-    }
-}
-
-extension AXUIElement {
-    func markerText() throws(AccessibilityError) -> String? {
-        let runs = try textRuns(includesBounds: false)
-        return runs.isEmpty ? nil : runs.map(\.text).joined()
-    }
-}
-
 extension ElementSnapshot<Element> {
     var restrictions: (writing: AutomationError?, activation: AutomationError?) {
         get throws(AutomationError) {
@@ -578,6 +566,16 @@ extension ElementSnapshot<Element> {
     }
 }
 
+extension ElementMetadata {
+    func isWritable(_ name: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool {
+        do throws(AccessibilityError) { return try writability[name].required(or: .missing).get() } catch where error.unsupportedWrite { return false }
+    }
+}
+
+extension Attribute.Binding {
+    func writable() async throws(AccessibilityError) -> Bool { do throws(AccessibilityError) { return try await isSettable() } catch where error.unsupportedWrite { return false } }
+}
+
 extension AccessibilityError {
     var unsupportedWrite: Bool {
         switch cause {
@@ -588,8 +586,11 @@ extension AccessibilityError {
     }
 }
 
-extension Attribute.Binding {
-    func writable() async throws(AccessibilityError) -> Bool { do throws(AccessibilityError) { return try await isSettable() } catch where error.unsupportedWrite { return false } }
+extension AXUIElement {
+    func markerText() throws(AccessibilityError) -> String? {
+        let runs = try textRuns(includesBounds: false)
+        return runs.isEmpty ? nil : runs.map(\.text).joined()
+    }
 }
 
 extension Element {
@@ -627,6 +628,18 @@ extension Element {
 }
 
 extension [Element] {
+    func cancelled(after error: AutomationError) async -> AutomationError {
+        await withTaskCancellationShield {
+            let failures: [AutomationError?] = await [AutomationError?](
+                self.async.map { menu async -> AutomationError? in
+                    do throws(AccessibilityError) { try await menu.cancel() } catch { return AutomationError(error) }
+                    return nil
+                })
+            let refused: AutomationError? = failures.compactMap(\.self).first
+            return AutomationError([refused, error]) ?? error
+        }
+    }
+
     fileprivate func items(remaining: Int) async throws(AutomationError) -> (entries: [(element: Element, label: String?)], remaining: Int) {
         let request = ElementSnapshotRequest(attributes: [.title, .description, .value, .titleUIElement], retryingOmissions: true, excludingProtectedContent: true)
         let listed = try await AutomationError.catching {
@@ -648,17 +661,5 @@ extension [Element] {
             }
         }
         return (entries, listed.room)
-    }
-
-    func cancelled(after error: AutomationError) async -> AutomationError {
-        await withTaskCancellationShield {
-            let failures: [AutomationError?] = await [AutomationError?](
-                self.async.map { menu async -> AutomationError? in
-                    do throws(AccessibilityError) { try await menu.cancel() } catch { return AutomationError(error) }
-                    return nil
-                })
-            let refused: AutomationError? = failures.compactMap(\.self).first
-            return AutomationError([refused, error]) ?? error
-        }
     }
 }

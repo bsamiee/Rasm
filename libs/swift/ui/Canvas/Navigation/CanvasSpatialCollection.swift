@@ -4,21 +4,9 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class CanvasSpatialQuery<ID: Hashable & Sendable> {
-    private var visible: (region: CanvasRegion, margin: CGFloat, index: SpatialIndex<ID>, entries: [SpatialIndex<ID>.Entry])?
-    private var pinned: (ids: Set<ID>, index: SpatialIndex<ID>, entries: [SpatialIndex<ID>.Entry])?
-
-    func entries(in region: CanvasRegion, margin: CGFloat, of index: SpatialIndex<ID>, retaining ids: Set<ID>) -> [SpatialIndex<ID>.Entry] {
-        let seen = visible.flatMap { $0.region == region && $0.margin == margin && $0.index == index ? $0.entries : nil } ?? region.entries(in: index, margin: margin)
-        let held = pinned.flatMap { $0.ids == ids && $0.index == index ? $0.entries : nil } ?? (ids.isEmpty ? [] : index.entries.filter { ids.contains($0.id) })
-        visible = (region, margin, index, seen)
-        pinned = (ids, index, held)
-        return held.isEmpty ? seen : seen.merged(with: held) { lhs, rhs in lhs.order < rhs.order }
-    }
-}
-
 public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: View {
     @State private var query = CanvasSpatialQuery<ID>()
+
     private let region: CanvasRegion
     private let index: SpatialIndex<ID>
     private let viewportMargin: CGFloat
@@ -34,6 +22,19 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
     }
 
     public var body: some View { ForEach(query.entries(in: region, margin: viewportMargin, of: index, retaining: pinned)) { entry in content(entry) } }
+}
+
+@MainActor private final class CanvasSpatialQuery<ID: Hashable & Sendable> {
+    private var visible: (region: CanvasRegion, margin: CGFloat, index: SpatialIndex<ID>, entries: [SpatialIndex<ID>.Entry])?
+    private var pinned: (ids: Set<ID>, index: SpatialIndex<ID>, entries: [SpatialIndex<ID>.Entry])?
+
+    func entries(in region: CanvasRegion, margin: CGFloat, of index: SpatialIndex<ID>, retaining ids: Set<ID>) -> [SpatialIndex<ID>.Entry] {
+        let seen = visible.flatMap { $0.region == region && $0.margin == margin && $0.index == index ? $0.entries : nil } ?? region.entries(in: index, margin: margin)
+        let held = pinned.flatMap { $0.ids == ids && $0.index == index ? $0.entries : nil } ?? (ids.isEmpty ? [] : index.entries.filter { ids.contains($0.id) })
+        visible = (region, margin, index, seen)
+        pinned = (ids, index, held)
+        return held.isEmpty ? seen : seen.merged(with: held) { lhs, rhs in lhs.order < rhs.order }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

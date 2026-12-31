@@ -22,7 +22,6 @@ public indirect enum EffectColor: Hashable, Sendable {
     public func opacity(_ opacity: Double) -> Self { .faded(self, to: Float(opacity)) }
 
     public func displayP3(in context: EffectContext) -> SIMD4<Float> { resolved(in: context).displayP3 }
-
     public func sRGB(in context: EffectContext) -> SIMD4<Float> { resolved(in: context).sRGB }
 
     func resolved(in context: EffectContext) -> EffectContext.ResolvedColor {
@@ -57,8 +56,6 @@ public indirect enum EffectColor: Hashable, Sendable {
     }
 }
 
-// --- [DESIGNS]
-
 extension EffectColor: Codable {
     private enum CodingKeys: String, CodingKey { case theme, color, opacity, mixed, share, light, headroom }
 
@@ -68,6 +65,53 @@ extension EffectColor: Codable {
     ]
 
     public init(from decoder: any Decoder) throws(any Error) { self = try Self(JSONValue(from: decoder), at: decoder.codingPath) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        func number(_ value: Float, for key: CodingKeys) throws(EncodingError) -> Float {
+            if value.isFinite, key != .headroom || value >= 1 {
+                value
+            } else {
+                throw .invalidValue(
+                    value, .init(codingPath: encoder.codingPath + [key], debugDescription: key == .headroom ? "Color headroom must be finite and at least 1" : "Expected a finite number"))
+            }
+        }
+
+        switch self {
+        case .stated(let color):
+            let name = Self.named.first(where: { entry in entry.value == color })?.key
+            switch (name, name == nil ? EffectContext.captured(color) : nil) {
+            case (let name?, _):
+                var container = encoder.singleValueContainer()
+                try container.encode(name)
+            case (nil, let value?): try Self.light(value.sRGB, headroom: value.headroom).encode(to: encoder)
+            case (nil, nil): throw EncodingError.invalidValue(color, .init(codingPath: encoder.codingPath, debugDescription: "Capture this color in its drawing environment before saving"))
+            }
+        case .theme(let role):
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(role, forKey: .theme)
+        case .light(let rgba, let headroom):
+            switch (rgba.indices.first { index in !rgba[index].isFinite }, headroom) {
+            case (let index?, _):
+                let path = headroom == nil ? encoder.codingPath : encoder.codingPath + [CodingKeys.light]
+                throw EncodingError.invalidValue(rgba[index], .init(codingPath: path + [index.codingKey], debugDescription: "Expected a finite number"))
+            case (nil, nil):
+                var container = encoder.singleValueContainer()
+                try container.encode(rgba)
+            case (nil, let peak?):
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encode(rgba, forKey: .light)
+                try fields.encode(number(peak, for: .headroom), forKey: .headroom)
+            }
+        case .mixed(let first, let second, let share):
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode([first, second], forKey: .mixed)
+            try fields.encode(number(share, for: .share), forKey: .share)
+        case .faded(let color, let opacity):
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(color, forKey: .color)
+            try fields.encode(number(opacity, for: .opacity), forKey: .opacity)
+        }
+    }
 
     private init(_ value: JSONValue, at path: [any CodingKey]) throws(any Error) {
         func malformed(_ message: String, at location: [any CodingKey]) -> DecodingError { .dataCorrupted(.init(codingPath: location, debugDescription: message)) }
@@ -124,53 +168,6 @@ extension EffectColor: Codable {
         default: throw malformed("Expected a name, linear light, theme, mix or fade", at: path)
         }
     }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        func number(_ value: Float, for key: CodingKeys) throws(EncodingError) -> Float {
-            if value.isFinite, key != .headroom || value >= 1 {
-                value
-            } else {
-                throw .invalidValue(
-                    value, .init(codingPath: encoder.codingPath + [key], debugDescription: key == .headroom ? "Color headroom must be finite and at least 1" : "Expected a finite number"))
-            }
-        }
-
-        switch self {
-        case .stated(let color):
-            let name = Self.named.first(where: { entry in entry.value == color })?.key
-            switch (name, name == nil ? EffectContext.captured(color) : nil) {
-            case (let name?, _):
-                var container = encoder.singleValueContainer()
-                try container.encode(name)
-            case (nil, let value?): try Self.light(value.sRGB, headroom: value.headroom).encode(to: encoder)
-            case (nil, nil): throw EncodingError.invalidValue(color, .init(codingPath: encoder.codingPath, debugDescription: "Capture this color in its drawing environment before saving"))
-            }
-        case .theme(let role):
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(role, forKey: .theme)
-        case .light(let rgba, let headroom):
-            switch (rgba.indices.first { index in !rgba[index].isFinite }, headroom) {
-            case (let index?, _):
-                let path = headroom == nil ? encoder.codingPath : encoder.codingPath + [CodingKeys.light]
-                throw EncodingError.invalidValue(rgba[index], .init(codingPath: path + [index.codingKey], debugDescription: "Expected a finite number"))
-            case (nil, nil):
-                var container = encoder.singleValueContainer()
-                try container.encode(rgba)
-            case (nil, let peak?):
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(rgba, forKey: .light)
-                try fields.encode(number(peak, for: .headroom), forKey: .headroom)
-            }
-        case .mixed(let first, let second, let share):
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode([first, second], forKey: .mixed)
-            try fields.encode(number(share, for: .share), forKey: .share)
-        case .faded(let color, let opacity):
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(color, forKey: .color)
-            try fields.encode(number(opacity, for: .opacity), forKey: .opacity)
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -179,6 +176,5 @@ extension BinaryFloatingPoint { var unitClamped: Self { Swift.min(Swift.max(self
 
 extension SIMD4<Float> {
     func faded(by share: Float) -> Self { Self(x, y, z, w * share.unitClamped) }
-
     func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) }
 }

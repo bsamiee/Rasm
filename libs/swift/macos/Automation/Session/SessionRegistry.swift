@@ -25,6 +25,11 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public actor SessionRegistry {
+    public enum Target: Sendable {
+        case instance(ProcessInstance)
+        case bundleIdentifier(String)
+    }
+
     struct Update: Sendable {
         let instance: RunningApplication
         let message: ApplicationSession.Message?
@@ -80,11 +85,6 @@ public actor SessionRegistry {
         case refused(AutomationError)
         case watched(instance: RunningApplication, state: TrackedState)
         case released(RunningApplication)
-    }
-
-    public enum Target: Sendable {
-        case instance(ProcessInstance)
-        case bundleIdentifier(String)
     }
 
     enum Owner: Hashable, Sendable {
@@ -447,25 +447,23 @@ public actor SessionRegistry {
         entry.finish(for: entry.session.instance.process, in: &held)
     }
 
-    // --- [WINDOW_SERVER]
-
-    fileprivate nonisolated func notifications(for kinds: Set<WindowServerNotification>) -> Result<ServerConnection.Notifications, AutomationError> {
-        connection.flatMap { server in Result { () throws(WindowServerError) in try server.notifications(for: kinds) }.mapError(AutomationError.init) }
-    }
-
-    // --- [SCRIPTING]
-
-    public nonisolated func scriptingDictionary(
-        of installation: Installation, instance selected: ProcessInstance? = nil, prompting: Bool = false, within limit: Duration? = nil
-    ) async throws(AutomationError) -> ScriptingDictionary {
-        let deadline = ContinuousClock.now.advanced(by: limit ?? foregroundGrant.limit)
-        switch selected {
-        case let process?:
-            let app = try instance(process, matching: { $0 == installation.identifier })
-            return try await AutomationError.catching { try await policy.dictionaries.dictionary(of: app, in: installation, prompting: prompting, by: deadline) }
-        case nil where prompting: throw .event(.invalidData)
-        case nil: return try await AutomationError.catching { try await policy.dictionaries.dictionary(of: installation, by: deadline) }
-        }
+    private nonisolated func report() async {
+        let logger = Logger(label: String(reflecting: SessionRegistry.self))
+        do throws(FileError) {
+            try await CrashReport.written(since: .now).forEach { found in
+                switch found {
+                case .success(let report):
+                    let now = Date.now
+                    let reached =
+                        await held?.values.map(\.session).filter { session in
+                            let process = session.instance.process
+                            return report.isWritten(by: process) && (report.launched != nil || report.date <= now && Result(catching: process.presence) == .success(.living))
+                        } ?? []
+                    await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
+                case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
+                }
+            }
+        } catch { logger.warning("Diagnostic reports are no longer followed", error: error) }
     }
 
     // --- [SESSIONS]
@@ -596,7 +594,20 @@ public actor SessionRegistry {
         }
     }
 
-    // --- [DIAGNOSTICS]
+    // --- [QUERIES]
+
+    public nonisolated func scriptingDictionary(
+        of installation: Installation, instance selected: ProcessInstance? = nil, prompting: Bool = false, within limit: Duration? = nil
+    ) async throws(AutomationError) -> ScriptingDictionary {
+        let deadline = ContinuousClock.now.advanced(by: limit ?? foregroundGrant.limit)
+        switch selected {
+        case let process?:
+            let app = try instance(process, matching: { $0 == installation.identifier })
+            return try await AutomationError.catching { try await policy.dictionaries.dictionary(of: app, in: installation, prompting: prompting, by: deadline) }
+        case nil where prompting: throw .event(.invalidData)
+        case nil: return try await AutomationError.catching { try await policy.dictionaries.dictionary(of: installation, by: deadline) }
+        }
+    }
 
     nonisolated func diagnostics(
         of application: (url: URL, instance: ProcessInstance?)?, folders: [LogLine.Folder], since: Duration?, limit: Int, find: String?, matching: (String?) -> Bool
@@ -644,25 +655,6 @@ public actor SessionRegistry {
         return DiagnosticsReport(
             reports: reports.reports, samples: Array((sampled.success ?? []).prefix(limit)), logs: logs.lines, unified: unified,
             unreadable: (reports.failures + logs.failures + [sampled.failure].compactMap(\.self)).map { error in EncodedError(error, causes: .nested) })
-    }
-
-    private nonisolated func report() async {
-        let logger = Logger(label: String(reflecting: SessionRegistry.self))
-        do throws(FileError) {
-            try await CrashReport.written(since: .now).forEach { found in
-                switch found {
-                case .success(let report):
-                    let now = Date.now
-                    let reached =
-                        await held?.values.map(\.session).filter { session in
-                            let process = session.instance.process
-                            return report.isWritten(by: process) && (report.launched != nil || report.date <= now && Result(catching: process.presence) == .success(.living))
-                        } ?? []
-                    await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
-                case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
-                }
-            }
-        } catch { logger.warning("Diagnostic reports are no longer followed", error: error) }
     }
 
     // --- [STREAMS]
@@ -758,6 +750,10 @@ public actor SessionRegistry {
         }
         delivery.onTermination = { _ in following.cancel() }
         return updates
+    }
+
+    fileprivate nonisolated func notifications(for kinds: Set<WindowServerNotification>) -> Result<ServerConnection.Notifications, AutomationError> {
+        connection.flatMap { server in Result { () throws(WindowServerError) in try server.notifications(for: kinds) }.mapError(AutomationError.init) }
     }
 
     private func sessions() -> AsyncStream<ApplicationSession> { followers.stream(initial: held?.values.filter { !$0.owners.isEmpty }.map(\.session) ?? []) }

@@ -26,6 +26,28 @@ public struct ControlToggleStyle: ToggleStyle {
     }
 }
 
+struct ToggleButton<Label: View>: View {
+    let configuration: ToggleStyleConfiguration
+    let tier: CornerRadii.Tier
+    @ContentBuilder let label: Label
+
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let selection = configuration.selection
+        Button {
+            configuration.isOn = selection != .selected
+        } label: {
+            label
+        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(tier))).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: tier)
+            .opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
+            .accessibilityValue(Text(.mixed), isEnabled: selection == .mixed)
+    }
+}
+
 private struct DrawnToggle: View {
     let configuration: ToggleStyleConfiguration
     let presentation: ControlTogglePresentation
@@ -58,27 +80,6 @@ private struct DrawnToggle: View {
     }
 }
 
-struct ToggleButton<Label: View>: View {
-    let configuration: ToggleStyleConfiguration
-    let tier: CornerRadii.Tier
-    @ContentBuilder let label: Label
-
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        let selection = configuration.selection
-        Button {
-            configuration.isOn = selection != .selected
-        } label: {
-            label
-        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(tier))).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: tier)
-            .opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
-            .accessibilityValue(Text(.mixed), isEnabled: selection == .mixed)
-    }
-}
-
 private struct ControlToggleButtonStyle: ButtonStyle {
     let selection: SelectionState
     let outline: ConcentricRectangle
@@ -107,7 +108,6 @@ extension SelectionState {
     }
 
     fileprivate var isAnySelected: Bool { self != .unselected }
-
     fileprivate var isAllSelected: Bool { self == .selected }
 }
 

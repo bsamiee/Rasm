@@ -23,10 +23,10 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    private var followed: [Field] { [raised, vapor, walls].compactMap(\.self) }
-
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
+
+    private var followed: [Field] { [raised, vapor, walls].compactMap(\.self) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { parameters.refusals }
 

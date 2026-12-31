@@ -17,8 +17,11 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var isHovered = false
+
     @FocusState private var focused: Part?
+
     @AccessibilityFocusState private var spoken: Part?
 
     public func makeBody(configuration: Configuration) -> some View {

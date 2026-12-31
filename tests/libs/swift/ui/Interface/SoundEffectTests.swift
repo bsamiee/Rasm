@@ -21,6 +21,9 @@ private func recording(_ name: String, frames: AVAudioFrameCount = 1) throws -> 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SoundEffectTests {
+
+    // --- [PLAYBACK]
+
     @Test(arguments: [([], 48_000), ([0.1], 0), ([0.1], -44_100), ([.nan], 48_000), ([.infinity], 48_000), ([0.1], .infinity)] as [([Float], Double)]) func samplesThatCannotPlayAreRefused(
         samples: [Float], rate: Double
     ) { expectNoDifference(SoundSamples(samples: samples, sampleRate: rate), nil) }

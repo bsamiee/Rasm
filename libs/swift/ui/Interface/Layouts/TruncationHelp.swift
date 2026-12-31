@@ -4,6 +4,7 @@ public import SwiftUI
 
 private struct TruncationHelp: ViewModifier {
     let text: Text
+
     @State private var isCut = false
 
     func body(content: Content) -> some View {

@@ -88,8 +88,6 @@ public struct TextureProfile: Equatable, Sendable {
     }
 }
 
-// --- [READER]
-
 private enum TextureInverse {
     case color
     case facing(material_property)
@@ -129,33 +127,6 @@ private enum TextureInverse {
             return shading_surface_anisotropy_stretch(held.x) * way
         }
     }
-}
-
-extension material_property {
-    fileprivate var inverse: TextureInverse? {
-        switch self {
-        case .color: .color
-        case .geometry_normal: .facing(.slope)
-        case .geometry_coat_normal: .facing(.coat_slope)
-        case .resolved_roughness, .joined_roughness: .width(.specular_roughness, hiding: .slope_variance)
-        case .haze_resolved_roughness: .width(.haze_roughness, hiding: .slope_variance)
-        case .coat_resolved_roughness: .width(.coat_roughness, hiding: .coat_slope_variance)
-        case .direction, .joined_direction: .moment(.anisotropy)
-        case .haze_direction: .moment(.haze_anisotropy)
-        case .coat_direction: .moment(.coat_anisotropy)
-        default: nil
-        }
-    }
-
-    var stored: Self {
-        switch inverse {
-        case .facing(let target)?, .moment(let target)?, .width(let target, _)?: target
-        case .color?, nil: self
-        }
-    }
-
-    fileprivate var isOfBody: Bool { [.color, .geometry_normal, .resolved_roughness, .direction, .joined_roughness, .joined_direction].contains(self) }
-    fileprivate var isProjected: Bool { isOfBody || self == .height || self == .emission }
 }
 
 private struct TextureReader: Sendable {
@@ -201,8 +172,6 @@ private struct TextureReader: Sendable {
         return texel
     }
 }
-
-// --- [PACKING]
 
 extension TextureProfile {
     struct Packing: Sendable {
@@ -260,8 +229,6 @@ extension TextureProfile {
                 }
             }
 
-            // --- [CONSTANTS]
-
             let stated = Set(lanes.filter { lane in lane.property.inverse == nil }.map(\.component))
             let kept = found.independent.filter { channel in !sunk.contains(owner(channel)) && !(isJoined && owner(channel) == .haze && !profile.properties.contains(channel.property)) }
             let uniform = Dictionary(kept.flatMap(\.components).compactMap { component in found.constant(at: component).map { value in (component, value) } }) { first, _ in first }
@@ -274,8 +241,6 @@ extension TextureProfile {
             }
             let replaced = stated.union(blended.map(\.component)).union(white == nil ? [] : [luminance])
             let constants = uniform.filter { component, _ in !replaced.contains(component) }
-
-            // --- [CREDITS]
 
             let samples = profile.samples(in: ranges)
             let isCovered = profile.isRaised && found.seen.contains(.covered)
@@ -305,8 +270,6 @@ extension TextureProfile {
             (self.profile, self.found, self.constants, self.white, self.isJoined) = (profile, found, constants, white, isJoined)
         }
 
-        // --- [READING]
-
         var rows: UInt64 { found.library.rows(of: profile.sources) | (folded == .zero ? 0 : found.library.exchangedRows) }
 
         var creditedRows: UInt64 {
@@ -332,8 +295,6 @@ extension TextureProfile {
             let read = reader.texel(from: files)
             credits.indices.forEach { index in lost[index] |= credits[index].isOpen ? credits[index].lost(from: texel, to: read) : 0 }
         }
-
-        // --- [WRITING]
 
         func outcomes(in delivery: MaterialDelivery, losing lost: [UInt8]) -> [MaterialDelivery.Outcome] {
             zip(credits, lost).map { credit, lost in
@@ -378,8 +339,6 @@ extension TextureProfile {
     }
 }
 
-// --- [LISTING]
-
 extension TextureProfile {
     struct Row: Codable, Equatable {
         let suffix: String
@@ -405,19 +364,34 @@ extension TextureProfile.Lane {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MaterialLibrary {
-    func reads(_ derived: material_property, _ source: material_property) -> Bool { (properties[derived]?.listed.sources ?? []).contains { name in channels[name]?.property == source } }
-
-    func limits(of lane: TextureProfile.Lane) -> ClosedRange<Float>? {
-        properties[lane.property].flatMap { channel in
-            switch lane.property.inverse {
-            case .moment? where lane.index == 0: 0...1
-            case _ where channel.isColor && (lane.index < 3 || channel.isBounded): 0...1
-            case _: channel.isBounded ? channel.limits : nil
-            }
+extension material_property {
+    var stored: Self {
+        switch inverse {
+        case .facing(let target)?, .moment(let target)?, .width(let target, _)?: target
+        case .color?, nil: self
         }
     }
 
+    fileprivate var inverse: TextureInverse? {
+        switch self {
+        case .color: .color
+        case .geometry_normal: .facing(.slope)
+        case .geometry_coat_normal: .facing(.coat_slope)
+        case .resolved_roughness, .joined_roughness: .width(.specular_roughness, hiding: .slope_variance)
+        case .haze_resolved_roughness: .width(.haze_roughness, hiding: .slope_variance)
+        case .coat_resolved_roughness: .width(.coat_roughness, hiding: .coat_slope_variance)
+        case .direction, .joined_direction: .moment(.anisotropy)
+        case .haze_direction: .moment(.haze_anisotropy)
+        case .coat_direction: .moment(.coat_anisotropy)
+        default: nil
+        }
+    }
+
+    fileprivate var isOfBody: Bool { [.color, .geometry_normal, .resolved_roughness, .direction, .joined_roughness, .joined_direction].contains(self) }
+    fileprivate var isProjected: Bool { isOfBody || self == .height || self == .emission }
+}
+
+extension MaterialLibrary {
     public var openPbr: TextureProfile {
         let taken: Set<material_property> = [.slope_variance, .slope_covariance, .coat_slope_variance, .coat_slope_covariance, .coat_thickness, .fluorescence, .fluorescence_band]
         let seen: [material_property: material_property] = [
@@ -429,6 +403,18 @@ extension MaterialLibrary {
             return properties[shown].map { channel in files(of: channel, named: name) } ?? []
         }
         return TextureProfile("OpenPBR", OrderedDictionary(files.map { file in (file.suffix, file) }) { first, _ in first }.values.elements)
+    }
+
+    func reads(_ derived: material_property, _ source: material_property) -> Bool { (properties[derived]?.listed.sources ?? []).contains { name in channels[name]?.property == source } }
+
+    func limits(of lane: TextureProfile.Lane) -> ClosedRange<Float>? {
+        properties[lane.property].flatMap { channel in
+            switch lane.property.inverse {
+            case .moment? where lane.index == 0: 0...1
+            case _ where channel.isColor && (lane.index < 3 || channel.isBounded): 0...1
+            case _: channel.isBounded ? channel.limits : nil
+            }
+        }
     }
 
     private func files(of channel: Channel, named name: String) -> [TextureProfile.File] {

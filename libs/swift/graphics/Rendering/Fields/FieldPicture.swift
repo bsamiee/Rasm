@@ -8,6 +8,8 @@ public import ShadingLayout
 
 public protocol PictureSource: Hashable, Sendable { var isMoving: Bool { get } }
 
+extension PictureSource { public var isMoving: Bool { false } }
+
 public struct FieldPicture: Hashable, Sendable {
     public enum Source: Hashable, Sendable {
         case content
@@ -70,8 +72,6 @@ public struct FieldPicture: Hashable, Sendable {
     }
 }
 
-extension PictureSource { public var isMoving: Bool { false } }
-
 extension FieldPicture: Codable {
     public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).picture(JSONValue(from: decoder)) }
 
@@ -82,11 +82,8 @@ extension FieldPicture {
     public static let content = Self(.content, holds: .color)
 
     public static func texture(_ texture: any MTLTexture, holds: field_picture_content = .data) -> Self { Self(.texture(texture), holds: holds) }
-
     public static func file(_ url: URL, holds: field_picture_content = .color, page: Int = 0) -> Self { Self(.file(url), holds: holds, page: page) }
-
     public static func image(_ image: CGImage, holds: field_picture_content = .color) -> Self { Self(.image(image), holds: holds) }
-
     public static func made(_ source: some PictureSource, holds: field_picture_content = .color) -> Self { Self(.made(source), holds: holds) }
 
     public func holding(_ content: field_picture_content) -> Self {

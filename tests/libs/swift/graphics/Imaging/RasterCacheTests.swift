@@ -9,8 +9,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func cache(_ limits: RasterCache<Int, Int>.Limits, clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(unobserved: limits, clock: clock) { raster in raster } }
-
 private struct HeldPicture: Sendable {
     let entered = Deferred<Void, Never>()
     let made = Deferred<Int, RenderingError>()
@@ -20,6 +18,8 @@ private struct HeldPicture: Sendable {
         return try await made.wait().get()
     }
 }
+
+private func cache(_ limits: RasterCache<Int, Int>.Limits, clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(unobserved: limits, clock: clock) { raster in raster } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

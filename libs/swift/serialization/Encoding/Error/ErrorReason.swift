@@ -10,20 +10,17 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
     private let isAggregate: Bool
 
     public init(_ name: String, _ payload: [(any Sendable)?] = []) { (self.name, self.payload, isAggregate) = (name, payload, false) }
-
     public init(_ name: String, aggregating errors: [any Error]) { (self.name, payload, isAggregate) = (name, errors, true) }
 
     public var values: [String] { payload.compactMap { $0.flatMap(text) } }
-
     public var underlyingErrors: [any Error] { payload.flatMap { $0.map(errors) ?? [] } }
-
     public var description: String { sentence(stating: values) }
 
     var aggregated: [(any Sendable)?]? { isAggregate ? payload : nil }
 
-    func sentence(stating values: [String]) -> String { isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", ")) }
-
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.isAggregate == rhs.isAggregate && lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
+
+    func sentence(stating values: [String]) -> String { isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", ")) }
 }
 
 private struct Parts {
@@ -60,6 +57,20 @@ private struct Parts {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Error {
+    package var encodedMessage: String {
+        switch self {
+        case let failure as any DomainError: return failure.errorDescription ?? failure.reason.description
+        default:
+            let description = (self as? any LocalizedError)?.errorDescription ?? (hasFoundationDomain ? localizedDescription : nil)
+            return description.map { stated in [stated, (self as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }
+                ?? String(describing: self)
+        }
+    }
+
+    var hasFoundationDomain: Bool { type(of: self) is NSError.Type || self is any CustomNSError }
+}
+
 private func errors(in value: Any) -> [any Error] {
     switch value {
     case let error as any Error: [error]
@@ -82,18 +93,18 @@ private func text(of value: Any) -> String? {
     return rendered.isEmpty ? nil : rendered
 }
 
+private func text(of duration: Duration) -> String {
+    let isBrief = duration != .zero && (.milliseconds(-1)...(.milliseconds(1))).contains(duration)
+    let units: Set<Duration.UnitsFormatStyle.Unit> = isBrief ? [.milliseconds, .microseconds, .nanoseconds] : [.hours, .minutes, .seconds, .milliseconds]
+    return duration.formatted(.units(allowed: units, width: .narrow).locale(Locale(identifier: "en")))
+}
+
 private func description(of value: Any) -> String {
     switch value {
     case let described as any CustomStringConvertible: described.description
     case let raw as any RawRepresentable: String(describing: raw.rawValue)
     default: String(describing: value)
     }
-}
-
-private func text(of duration: Duration) -> String {
-    let isBrief = duration != .zero && (.milliseconds(-1)...(.milliseconds(1))).contains(duration)
-    let units: Set<Duration.UnitsFormatStyle.Unit> = isBrief ? [.milliseconds, .microseconds, .nanoseconds] : [.hours, .minutes, .seconds, .milliseconds]
-    return duration.formatted(.units(allowed: units, width: .narrow).locale(Locale(identifier: "en")))
 }
 
 private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
@@ -121,18 +132,4 @@ private func words(in name: String) -> String {
         let opensWord = characters.prefix(index).last.map { previous in previous.isNumber != current.isNumber || (current.isUppercase && (!previous.isUppercase || next?.isLowercase == true)) }
         return (opensWord == true ? " " : "") + current.lowercased()
     }.joined()
-}
-
-extension Error {
-    var hasFoundationDomain: Bool { type(of: self) is NSError.Type || self is any CustomNSError }
-
-    package var encodedMessage: String {
-        switch self {
-        case let failure as any DomainError: return failure.errorDescription ?? failure.reason.description
-        default:
-            let description = (self as? any LocalizedError)?.errorDescription ?? (hasFoundationDomain ? localizedDescription : nil)
-            return description.map { stated in [stated, (self as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }
-                ?? String(describing: self)
-        }
-    }
 }

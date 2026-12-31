@@ -12,7 +12,26 @@ private let buttons = String(repeating: "80 00 FF FF 90 0A FF 00 80 02 04 54 ", 
 private let capturedSector = wire("01 01 02 90 01 80 03 00 07 00 14 00 28 FF FF FF FF FF @32 \(buttons) \(erased(64)) 54 00 45 00 37 00 @208 0A 01 02 03 00 50 04 07 00 00 00 \(erased(34)) 7C 81")
 private let storedSector = edited([3: "20 03", 32: "80 02 02 04", 253: "8F 34"])
 private let outsideSector = edited([239: "FE", 253: "07 E0"])
+
 private let edits: [HIDPP.Profile.Change] = [.resolution(index: 0, dpi: 800), .button(index: 0, shifted: false, assignment: .keyboard(modifiers: 2, key: 4))]
+private let acceptedChanges: [[HIDPP.Profile.Change]] = [[.name("ABCDEFGHIJKLMNOPQRSTUV🖱")], [.defaultDPIIndex(4), .resolution(index: 4, dpi: 800), .shiftedDPIIndex(3)]]
+private let missingEntries: [(index: UInt8, entries: String)] = [(2, "00 02 01 00 00 02 01 00 FF FF"), (0, "00 01 00 00 00 02 01 00 FF FF")]
+
+private let refusedChanges: [(changes: [HIDPP.Profile.Change], issues: [HIDPP.Profile.Issue])] = [
+    (
+        [
+            .button(index: 3, shifted: false, assignment: .mouse(4)), .button(index: 3, shifted: false, assignment: .consumer(0x0224)), .button(index: 2, shifted: true, assignment: .mouse(2)),
+            .name("ABCDEFGHIJKLMNOPQRSTUVW🖱")
+        ], [.conflict(0, 1), .unsupported(2), .invalid(3)]
+    ), ([.name("A\0B"), .reportInterval(0), .shiftedDPIIndex(5), .resolution(index: 2, dpi: 0)], [.invalid(0), .invalid(1), .invalid(2), .invalid(3)])
+]
+
+private let refusedStores: [(index: UInt8, prior: [Exchange], live: [Exchange], error: DeviceError)] = [
+    (2, profile(in: onboard(mode: "02")), [], .unsupportedRoute),
+    (16, onboard(selected: "10", entries: "00 10 01 00 FF FF") + unit() + blocks(capturedSector, of: "00 10"), [], .profile([.image(slot: 16)])),
+    (2, profile(), profile(in: onboard(entries: "00 01 01 00 00 02 01 00 FF FF")), .conflict), (2, profile(), profile(outsideSector), .conflict),
+    (2, profile(), profile(edited([253: "81 7C"])), .profile([.image(slot: 2)])), (2, profile(), onboard() + unit("79"), .staleTarget)
+]
 
 private func erased(_ count: Int) -> String { Array(repeating: "FF", count: count).joined(separator: " ") }
 
@@ -31,33 +50,16 @@ private func blocks(_ image: Data, of sector: String = "00 02") -> [Exchange] {
 }
 
 private func profile(_ image: Data = capturedSector, in state: [Exchange] = onboard()) -> [Exchange] { state + unit() + blocks(image) }
-
 private func chunks(_ image: Data) -> [String] { stride(from: 0, to: image.count, by: 16).map { offset in "11 FF 12 7t \(hex(image.dropFirst(offset).prefix(16)))" } }
 
 private func dpiIndex(_ index: String) -> Exchange { "11 FF 12 Bt > 11 FF 12 Bt \(index)" }
 
-// --- [CHANGES]
-
-private let refusedChanges: [(changes: [HIDPP.Profile.Change], issues: [HIDPP.Profile.Issue])] = [
-    (
-        [
-            .button(index: 3, shifted: false, assignment: .mouse(4)), .button(index: 3, shifted: false, assignment: .consumer(0x0224)), .button(index: 2, shifted: true, assignment: .mouse(2)),
-            .name("ABCDEFGHIJKLMNOPQRSTUVW🖱")
-        ], [.conflict(0, 1), .unsupported(2), .invalid(3)]
-    ), ([.name("A\0B"), .reportInterval(0), .shiftedDPIIndex(5), .resolution(index: 2, dpi: 0)], [.invalid(0), .invalid(1), .invalid(2), .invalid(3)])
-]
-private let acceptedChanges: [[HIDPP.Profile.Change]] = [[.name("ABCDEFGHIJKLMNOPQRSTUV🖱")], [.defaultDPIIndex(4), .resolution(index: 4, dpi: 800), .shiftedDPIIndex(3)]]
-private let missingEntries: [(index: UInt8, entries: String)] = [(2, "00 02 01 00 00 02 01 00 FF FF"), (0, "00 01 00 00 00 02 01 00 FF FF")]
-private let refusedStores: [(index: UInt8, prior: [Exchange], live: [Exchange], error: DeviceError)] = [
-    (2, profile(in: onboard(mode: "02")), [], .unsupportedRoute),
-    (16, onboard(selected: "10", entries: "00 10 01 00 FF FF") + unit() + blocks(capturedSector, of: "00 10"), [], .profile([.image(slot: 16)])),
-    (2, profile(), profile(in: onboard(entries: "00 01 01 00 00 02 01 00 FF FF")), .conflict), (2, profile(), profile(outsideSector), .conflict),
-    (2, profile(), profile(edited([253: "81 7C"])), .profile([.image(slot: 2)])), (2, profile(), onboard() + unit("79"), .staleTarget)
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct OnboardTests {
+
+    // --- [SECTORS]
+
     @Test func theChecksumMatchesThePublishedVector() { #expect(HIDPP.Profile.checksum(Data("123456789".utf8)) == 0x29B1) }
 
     @Test func aFullSectorEndsInAnOverlappingReadAndKeepsEveryByte() async throws {

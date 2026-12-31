@@ -13,131 +13,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit final class SeriesText<Position: Plottable & Sendable>: Hashable, Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    let positions: ChartDimension<Position>
-    let values: ChartDimension<Double>
-    let domain: OrderedSet<Position.PrimitivePlottable>
-    let locale: Locale
-    let calendar: Calendar
-    @Init(default: nil) let supplied: OrderedSet<Position.PrimitivePlottable>?
-
-    static func == (lhs: SeriesText, rhs: SeriesText) -> Bool { lhs === rhs }
-
-    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-
-    func value(_ value: Double) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
-
-    func position(_ position: Position.PrimitivePlottable) -> String {
-        let index = domain.firstIndex(of: position) ?? domain.partitioningIndex { $0 >= position }
-        let neighbors = domain[max(0, index - 1)..<min(domain.count, index + 2)].filter { $0 != position }
-        let format = (position as? Date).map { dateFormat(for: $0, beside: neighbors.compactMap { $0 as? Date }) }
-        func named(_ key: Position.PrimitivePlottable) -> String {
-            let stated = positions.text.flatMap { text in Position(primitivePlottable: key).map { text($0, locale) } }
-            return stated ?? format.flatMap { format in (key as? Date).map(format.format) } ?? number(key)
-        }
-        let name = named(position)
-        return format != nil && neighbors.contains { named($0) == name } ? ChartSpeech.numbered(name, at: supplied?.firstIndex(of: position) ?? index, in: locale) : name
-    }
-
-    func heading(_ position: Position.PrimitivePlottable) -> String {
-        LocalizedStringResource("\(positions.title.resolved(in: locale)): \(self.position(position))", bundle: .module).resolved(in: locale)
-    }
-
-    private func dateFormat(for date: Date, beside neighbors: [Date]) -> Date.FormatStyle {
-        let adjacent = neighbors.filter { calendar.isDate($0, inSameDayAs: date) }
-        let showsTime = domain.count < 2 || !adjacent.isEmpty
-        let day = showsTime ? calendar.dateInterval(of: .day, for: date) : nil
-        let hours: [Int] =
-            day.map { day in
-                let first = domain.partitioningIndex { (($0 as? Date) ?? .distantPast) >= day.start }
-                let end = domain.partitioningIndex { (($0 as? Date) ?? .distantPast) >= day.end }
-                return [domain[first..<end].first, domain[first..<end].last].compactMap { key in (key as? Date).map(calendar.timeZone.secondsFromGMT(for:)) }
-            } ?? []
-        let format = Date.FormatStyle(date: .abbreviated, time: showsTime ? .standard : .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        let precise = adjacent.contains { abs($0.timeIntervalSince(date)) < 1 } ? format.secondFraction(.fractional(3)) : format
-        return hours.first == hours.last ? precise : precise.timeZone(.localizedGMT(.short))
-    }
-
-    private func number(_ position: Position.PrimitivePlottable) -> String {
-        func integer<Number: BinaryInteger>(_ value: Number) -> String { IntegerFormatStyle<Number>(locale: locale).format(value) }
-        func real<Number: BinaryFloatingPoint>(_ value: Number) -> String { FloatingPointFormatStyle<Number>(locale: locale).format(value) }
-        return switch position {
-        case let value as any BinaryInteger: integer(value)
-        case let value as any BinaryFloatingPoint: real(value)
-        default: String(describing: position)
-        }
-    }
-}
-
-public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    private let data: ChartData<Position>
-    private let dimensions: (positions: ChartDimension<Position>, values: ChartDimension<Double>)
-    private let style: SeriesPlotStyle
-    private let calendar: Calendar
-    private var segments: [Position.PrimitivePlottable: [SeriesMarks<Position>.Mark]] = [:]
-    private var visible: ClosedRange<CGFloat>?
-    private var direction = LayoutDirection.leftToRight
-
-    public init(_ data: ChartData<Position>, positions: ChartDimension<Position>, values: ChartDimension<Double>, style: SeriesPlotStyle = .line(), calendar: Calendar = .autoupdatingCurrent) {
-        (self.data, dimensions, self.style, self.calendar) = (data, (positions, values), style, calendar)
-    }
-
-    init(_ data: ChartData<Position>, text: SeriesText<Position>, style: SeriesPlotStyle, visible: ClosedRange<CGFloat>?, direction: LayoutDirection, rows: SeriesMarks<Position>.Slice) {
-        self.init(data, positions: text.positions, values: text.values, style: style, calendar: text.calendar)
-        (self.visible, self.direction, segments) = (visible, direction, rows.segments)
-    }
-
-    public var axes: Axis.Set { style.positionAxis == .vertical ? .vertical : .horizontal }
-    public var positions: OrderedSet<Position.PrimitivePlottable> { style.positionAxis == .vertical ? data.supplied : data.positions }
-
-    public func position(at point: CGPoint, in proxy: ChartProxy) -> Position.PrimitivePlottable? {
-        let axis = style.positionAxis
-        let along = axis == .vertical ? point.y : point.x
-        return data.isBanded(on: axis)
-            ? proxy.value(at: along, on: axis, as: Position.PrimitivePlottable.self).flatMap { key in
-                positions.contains(key) && proxy.interval(of: key, on: axis)?.contains(along) == true && coordinate(of: key, in: proxy) != nil ? key : nil
-            } : data.offset(atX: along, in: proxy).flatMap { place in data.nearest(to: place) { key in coordinate(of: key, in: proxy).map { abs(Double($0 - along)) } } }
-    }
-
-    public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? {
-        let axis = style.positionAxis
-        let bars = style.usesNativeStack ? nil : segments[position]
-        let spans = bars?.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { span in visible?.overlaps(span) != false }
-        let mark = data.isBanded(on: axis) ? proxy.interval(of: position, on: axis) : data.coordinate(of: position, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
-        let edges: [CGFloat] = (spans ?? [mark].compactMap(\.self)).flatMap { span in [span.lowerBound, span.upperBound] }
-        let window: ClosedRange<CGFloat> = visible ?? -CGFloat.infinity...CGFloat.infinity
-        return (edges.allSatisfy(\.isFinite) ? edges.extent : nil).flatMap { ends -> CGFloat? in
-            let shown = ends.clamped(to: window)
-            return window.overlaps(ends) ? shown.lowerBound / 2 + shown.upperBound / 2 : nil
-        }
-    }
-
-    public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
-        data.readings[position].map { bucket in
-            let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
-            let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
-            let entries = bucket.map { source in
-                let item = data.series[source.series]
-                return ChartReading.Entry(name: item.name, text: item.occurrences[source.ordinal].value.map(text.value) ?? missing)
-            }
-            return ChartReading(heading: text.heading(position), entries: entries)
-        }
-    }
-
-    public func marks(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
-        switch style {
-        case .bars: []
-        case .line, .points:
-            data.readings[position, default: []].compactMap { source in
-                let item = data.series[source.series]
-                return item.occurrences[source.ordinal].value.flatMap { proxy.position(forY: $0) }.flatMap { coordinate in
-                    proxy.foregroundStyle(for: item.id).map { style in (coordinate: coordinate, style: style) }
-                }
-            }
-        }
-    }
-}
-
 @MemberwiseInit(.public) public struct SeriesChart<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
     private struct Lead {
         let key: Position.PrimitivePlottable
@@ -150,6 +25,7 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         var frame: ChartFrame?
         var origin: Position.PrimitivePlottable?
         var visible: ClosedRange<Double>?
+
         var size: CGSize { frames?.container.size ?? .zero }
     }
 
@@ -165,6 +41,7 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
     @Init(.ignore) @Environment(\.chartDescription) private var description
     @Init(.ignore) @Environment(\.chartDomains) private var domains
     @Init(.ignore) @Environment(\.effectFailures) private var failures
+
     @Init(.ignore) @State private var pinned: Position.PrimitivePlottable? = nil
     @Init(.ignore) @State private var scrolled: Lead? = nil
     @Init(.ignore) @State private var plot = Plot()
@@ -209,6 +86,12 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         ) { picture(of: data) }.transformEnvironment(\.chartStyle.export) { $0 = isEmpty ? nil : $0 }
     }
 
+    private var table: @Sendable () -> [[String]] {
+        let locale = environment.locale
+        let titles = (positions.title.resolved(in: locale), seriesTitle.resolved(in: locale), values.title.resolved(in: locale))
+        return { [data] in data.table(positions: titles.0, series: titles.1, values: titles.2, includingGaps: true, locale: locale) }
+    }
+
     private func chart(of data: ChartData<Position>) -> some View {
         let length = domains?.held.map(\.length) ?? visibleLength
         let marks = marks(of: data, in: length != nil && plot.origin == data.origin ? plot.visible : nil, size: plot.size, scale: environment.displayScale)
@@ -234,12 +117,6 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         return presented(Chart { marks }, of: data, within: bounds(of: marks, on: data, length: nil))
     }
 
-    private var table: @Sendable () -> [[String]] {
-        let locale = environment.locale
-        let titles = (positions.title.resolved(in: locale), seriesTitle.resolved(in: locale), values.title.resolved(in: locale))
-        return { [data] in data.table(positions: titles.0, series: titles.1, values: titles.2, includingGaps: true, locale: locale) }
-    }
-
     private func marks(of data: ChartData<Position>, in visible: ClosedRange<Double>?, size: CGSize, scale: CGFloat) -> SeriesMarks<Position> {
         let settings = environment.chartStyle
         let columns = settings.columns(for: data.series.count, across: size.width * scale)
@@ -251,6 +128,12 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
 
     private func presented(_ chart: some View, of data: ChartData<Position>, within bounds: ChartDomains.Bounds, onScroll: @escaping @MainActor (Double?) -> Void = { _ in }) -> some View {
         scrolling(domained(chart, of: data, within: bounds), over: data, within: bounds, onScroll: onScroll).chartAppearance(for: data, positions: positions, values: values, style: style)
+    }
+
+    private func speech(of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> ChartSpeech {
+        data.speech(
+            as: text, style: style, columns: environment.chartStyle.columns(for: data.series.count, across: nil), range: style.positionAxis == .vertical ? bounds.x : bounds.y,
+            description: description, direction: environment.layoutDirection)
     }
 
     // --- [SCALES]
@@ -411,13 +294,129 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         let start = position.flatMap(data.offset(of:)).flatMap { place in bounds.length.flatMap { length in place < leading ? place : place > leading + length ? place - length : nil } }
         move(to: ChartData<Position>.isCategorical ? start?.rounded(.up) : start, on: data)
     }
+}
 
-    // --- [SPEECH]
+public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+    private let data: ChartData<Position>
+    private let dimensions: (positions: ChartDimension<Position>, values: ChartDimension<Double>)
+    private let style: SeriesPlotStyle
+    private let calendar: Calendar
+    private var segments: [Position.PrimitivePlottable: [SeriesMarks<Position>.Mark]] = [:]
+    private var visible: ClosedRange<CGFloat>?
+    private var direction = LayoutDirection.leftToRight
 
-    private func speech(of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> ChartSpeech {
-        data.speech(
-            as: text, style: style, columns: environment.chartStyle.columns(for: data.series.count, across: nil), range: style.positionAxis == .vertical ? bounds.x : bounds.y,
-            description: description, direction: environment.layoutDirection)
+    public init(_ data: ChartData<Position>, positions: ChartDimension<Position>, values: ChartDimension<Double>, style: SeriesPlotStyle = .line(), calendar: Calendar = .autoupdatingCurrent) {
+        (self.data, dimensions, self.style, self.calendar) = (data, (positions, values), style, calendar)
+    }
+
+    init(_ data: ChartData<Position>, text: SeriesText<Position>, style: SeriesPlotStyle, visible: ClosedRange<CGFloat>?, direction: LayoutDirection, rows: SeriesMarks<Position>.Slice) {
+        self.init(data, positions: text.positions, values: text.values, style: style, calendar: text.calendar)
+        (self.visible, self.direction, segments) = (visible, direction, rows.segments)
+    }
+
+    public var axes: Axis.Set { style.positionAxis == .vertical ? .vertical : .horizontal }
+    public var positions: OrderedSet<Position.PrimitivePlottable> { style.positionAxis == .vertical ? data.supplied : data.positions }
+
+    public func position(at point: CGPoint, in proxy: ChartProxy) -> Position.PrimitivePlottable? {
+        let axis = style.positionAxis
+        let along = axis == .vertical ? point.y : point.x
+        return data.isBanded(on: axis)
+            ? proxy.value(at: along, on: axis, as: Position.PrimitivePlottable.self).flatMap { key in
+                positions.contains(key) && proxy.interval(of: key, on: axis)?.contains(along) == true && coordinate(of: key, in: proxy) != nil ? key : nil
+            } : data.offset(atX: along, in: proxy).flatMap { place in data.nearest(to: place) { key in coordinate(of: key, in: proxy).map { abs(Double($0 - along)) } } }
+    }
+
+    public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? {
+        let axis = style.positionAxis
+        let bars = style.usesNativeStack ? nil : segments[position]
+        let spans = bars?.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { span in visible?.overlaps(span) != false }
+        let mark = data.isBanded(on: axis) ? proxy.interval(of: position, on: axis) : data.coordinate(of: position, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
+        let edges: [CGFloat] = (spans ?? [mark].compactMap(\.self)).flatMap { span in [span.lowerBound, span.upperBound] }
+        let window: ClosedRange<CGFloat> = visible ?? -CGFloat.infinity...CGFloat.infinity
+        return (edges.allSatisfy(\.isFinite) ? edges.extent : nil).flatMap { ends -> CGFloat? in
+            let shown = ends.clamped(to: window)
+            return window.overlaps(ends) ? shown.lowerBound / 2 + shown.upperBound / 2 : nil
+        }
+    }
+
+    public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
+        data.readings[position].map { bucket in
+            let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
+            let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
+            let entries = bucket.map { source in
+                let item = data.series[source.series]
+                return ChartReading.Entry(name: item.name, text: item.occurrences[source.ordinal].value.map(text.value) ?? missing)
+            }
+            return ChartReading(heading: text.heading(position), entries: entries)
+        }
+    }
+
+    public func marks(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
+        switch style {
+        case .bars: []
+        case .line, .points:
+            data.readings[position, default: []].compactMap { source in
+                let item = data.series[source.series]
+                return item.occurrences[source.ordinal].value.flatMap { proxy.position(forY: $0) }.flatMap { coordinate in
+                    proxy.foregroundStyle(for: item.id).map { style in (coordinate: coordinate, style: style) }
+                }
+            }
+        }
+    }
+}
+
+@MemberwiseInit final class SeriesText<Position: Plottable & Sendable>: Hashable, Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+    let positions: ChartDimension<Position>
+    let values: ChartDimension<Double>
+    let domain: OrderedSet<Position.PrimitivePlottable>
+    let locale: Locale
+    let calendar: Calendar
+    @Init(default: nil) let supplied: OrderedSet<Position.PrimitivePlottable>?
+
+    static func == (lhs: SeriesText, rhs: SeriesText) -> Bool { lhs === rhs }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
+    func value(_ value: Double) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
+
+    func position(_ position: Position.PrimitivePlottable) -> String {
+        let index = domain.firstIndex(of: position) ?? domain.partitioningIndex { $0 >= position }
+        let neighbors = domain[max(0, index - 1)..<min(domain.count, index + 2)].filter { $0 != position }
+        let format = (position as? Date).map { dateFormat(for: $0, beside: neighbors.compactMap { $0 as? Date }) }
+        func named(_ key: Position.PrimitivePlottable) -> String {
+            let stated = positions.text.flatMap { text in Position(primitivePlottable: key).map { text($0, locale) } }
+            return stated ?? format.flatMap { format in (key as? Date).map(format.format) } ?? number(key)
+        }
+        let name = named(position)
+        return format != nil && neighbors.contains { named($0) == name } ? ChartSpeech.numbered(name, at: supplied?.firstIndex(of: position) ?? index, in: locale) : name
+    }
+
+    func heading(_ position: Position.PrimitivePlottable) -> String {
+        LocalizedStringResource("\(positions.title.resolved(in: locale)): \(self.position(position))", bundle: .module).resolved(in: locale)
+    }
+
+    private func dateFormat(for date: Date, beside neighbors: [Date]) -> Date.FormatStyle {
+        let adjacent = neighbors.filter { calendar.isDate($0, inSameDayAs: date) }
+        let showsTime = domain.count < 2 || !adjacent.isEmpty
+        let day = showsTime ? calendar.dateInterval(of: .day, for: date) : nil
+        let hours: [Int] =
+            day.map { day in
+                let first = domain.partitioningIndex { (($0 as? Date) ?? .distantPast) >= day.start }
+                let end = domain.partitioningIndex { (($0 as? Date) ?? .distantPast) >= day.end }
+                return [domain[first..<end].first, domain[first..<end].last].compactMap { key in (key as? Date).map(calendar.timeZone.secondsFromGMT(for:)) }
+            } ?? []
+        let format = Date.FormatStyle(date: .abbreviated, time: showsTime ? .standard : .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let precise = adjacent.contains { abs($0.timeIntervalSince(date)) < 1 } ? format.secondFraction(.fractional(3)) : format
+        return hours.first == hours.last ? precise : precise.timeZone(.localizedGMT(.short))
+    }
+
+    private func number(_ position: Position.PrimitivePlottable) -> String {
+        func integer<Number: BinaryInteger>(_ value: Number) -> String { IntegerFormatStyle<Number>(locale: locale).format(value) }
+        func real<Number: BinaryFloatingPoint>(_ value: Number) -> String { FloatingPointFormatStyle<Number>(locale: locale).format(value) }
+        return switch position {
+        case let value as any BinaryInteger: integer(value)
+        case let value as any BinaryFloatingPoint: real(value)
+        default: String(describing: position)
+        }
     }
 }
 

@@ -17,13 +17,13 @@ extension ElementID: ExpressibleByIntegerLiteral { init(integerLiteral value: In
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let drawn = InstanceState.Window(owner: 501, number: 600, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
+private let popUp = InstanceState.Window(owner: 501, number: 601, frame: CGRect(x: 10, y: 30, width: 200, height: 120), layer: CGWindowLevelForKey(.popUpMenuWindow), onScreen: true, presented: true)
+
 private func locatorReferences() -> (Locator) -> Int {
     var locators: OrderedSet<Locator> = []
     return { locator in locators.append(locator).index }
 }
-
-private let drawn = InstanceState.Window(owner: 501, number: 600, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
-private let popUp = InstanceState.Window(owner: 501, number: 601, frame: CGRect(x: 10, y: 30, width: 200, height: 120), layer: CGWindowLevelForKey(.popUpMenuWindow), onScreen: true, presented: true)
 
 private func element(
     _ id: ElementID, _ role: NSAccessibility.Role, _ values: [NSAccessibility.Attribute: AttributeValue<ElementID>] = [:], children: [ElementID]? = nil, frame: CGRect? = nil,
@@ -54,13 +54,12 @@ private func interface(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct InterfaceSnapshotTests {
-
-    // --- [RESPONSE_STATUS]
-
     private static let replies: [(replies: [(asked: Int, isAnswered: Bool)], accepted: [Bool], isStalled: Bool)] = [
         ([(0, false)], [true], false), ([(0, false), (500, false)], [true, true], true), ([(0, false), (500, false), (1_000, true), (500, false)], [true, true, true, false], false),
         ([(20, false), (520, false), (10, true)], [true, true, false], true), ([(20, false), (520, false), (520, true)], [true, true, true], false), ([(20, true), (20, false)], [true, false], false)
     ]
+
+    // --- [RESPONSE_STATUS]
 
     @Test(arguments: Self.replies) func theLatestQuestionDecidesWhetherAnApplicationIsSilent(replies: [(asked: Int, isAnswered: Bool)], accepted: [Bool], isStalled: Bool) {
         let started = ContinuousClock().systemEpoch

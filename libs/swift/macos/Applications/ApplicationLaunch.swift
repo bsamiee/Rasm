@@ -60,25 +60,6 @@ extension Installation {
         return instances.compactMap(\.self).filter { runs($0.application) }
     }
 
-    func reusesInstance(of running: [ProcessInstance], creating: Bool, configured: Bool) throws(ApplicationError) -> Bool {
-        switch (running.first, creating) {
-        case (nil, _): false
-        case (let process?, true) where self.multipleInstancesProhibited == true: throw .multipleInstancesProhibited(running: process)
-        case (_?, true): false
-        case (_?, false) where configured: throw .alreadyRunning
-        case (_?, false): true
-        }
-    }
-
-    static func requireReachable(_ documents: [URL], by deadline: ContinuousClock.Instant? = nil) throws(ApplicationError) {
-        try ApplicationError.catching {
-            try documents.filter(\.isFileURL).uniqued().forEach { file in
-                try ApplicationError.checkDeadline(deadline)
-                try ApplicationError.require(file.checkResourceIsReachable(), .absent)
-            }
-        }
-    }
-
     // --- [SUBMISSION]
 
     public func open(
@@ -153,5 +134,24 @@ extension Installation {
         try open { application, error in opened.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
         let application: Application? = if let deadline { try await Task.withDeadline(at: deadline, clock: clock, opened.value) } else { try await opened.value() }
         return try ApplicationError.require(application, or: .launchTimedOut)
+    }
+
+    func reusesInstance(of running: [ProcessInstance], creating: Bool, configured: Bool) throws(ApplicationError) -> Bool {
+        switch (running.first, creating) {
+        case (nil, _): false
+        case (let process?, true) where self.multipleInstancesProhibited == true: throw .multipleInstancesProhibited(running: process)
+        case (_?, true): false
+        case (_?, false) where configured: throw .alreadyRunning
+        case (_?, false): true
+        }
+    }
+
+    static func requireReachable(_ documents: [URL], by deadline: ContinuousClock.Instant? = nil) throws(ApplicationError) {
+        try ApplicationError.catching {
+            try documents.filter(\.isFileURL).uniqued().forEach { file in
+                try ApplicationError.checkDeadline(deadline)
+                try ApplicationError.require(file.checkResourceIsReachable(), .absent)
+            }
+        }
     }
 }

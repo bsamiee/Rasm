@@ -74,10 +74,6 @@ extension ActionStep {
             try AutomationError.catching { try execution.records[id: number] ?? session.connection.window(id: number, reading: []) }
         }
 
-        private func navigated(_ inputs: [Input<Sample>], along entry: CGWindowID, _ readBack: ReadBack, _ prepared: PreparedStep) async throws(AutomationError) -> StepOutcome {
-            do throws(AutomationError) { return try await deliver(inputs, along: entry, readBack, prepared) } catch { throw await prepared.planned.owned.cancelled(after: error) }
-        }
-
         // --- [ACCESSIBILITY_ACTIONS]
 
         private func press(_ element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation, prepared: PreparedStep) async throws(AutomationError) -> StepOutcome
@@ -120,50 +116,11 @@ extension ActionStep {
             return try activated.value.mapError { $0.adding([activated.closed]) }.get().with { updated in updated.restored = AutomationError([updated.restored, activated.closed]) }
         }
 
-        private func eventReports(for owner: ProcessInstance) async -> (reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?, failure: AutomationError?) {
-            do throws(AutomationError) {
-                let isHost = owner == session.instance.process
-                return (try await isHost ? session.eventReports() : nil, try await isHost ? nil : helperReports(from: owner), nil)
-            } catch { return (nil, nil, error) }
-        }
-
-        private func helperReports(from owner: ProcessInstance) async throws(AutomationError) -> NotificationStream? {
-            try await AutomationError.catching {
-                let asked = session.accessibility.currentInstant()
-                let isSupported = try await session.accessibility.application(owner).access(startingAt: asked) { raw throws(AccessibilityError) in
-                    try ApplicationSession.EventReceipt.supported(raw.observation(of: .supportsEventProcessedNotification))
-                }
-                return try await isSupported ? session.accessibility.worker(for: owner).notifications(for: [.eventProcessed], startingAt: asked) : nil
-            }
-        }
-
-        private func received(
-            _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, by owner: ProcessInstance, reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?,
-            evidence: InputEvidence
-        ) async throws(AutomationError) -> Bool {
-            switch proving {
-            case let proof? where reports != nil || helper != nil:
-                @Sendable func matches(_ event: ApplicationSession.EventReceipt) -> Bool {
-                    let isMatching = event.stateID == proof.stateID && proof.userData.contains(event.userData)
-                    let index = isMatching ? Int(event.userData - proof.userData.lowerBound) + 1 : nil
-                    evidence.receivedEvent.withLock { latest in latest = [latest, index].compactMap(\.self).max() }
-                    return isMatching && event.userData == proof.userData.upperBound
-                }
-                let received = try await Task.withDeadline(in: session.policy.timing.messaging, clock: environment.clock) { () async throws(AutomationError) -> Bool in
-                    switch helper {
-                    case let helper?: try await AutomationError.catching { try await helper.compactMap { ApplicationSession.EventReceipt.decode($0.fields, from: getpid()) }.contains(where: matches) }
-                    case nil: await reports?.contains(where: matches) == true
-                    }
-                }
-                try AutomationError.require(received == true || !Task.isCancelled, .cancelled)
-                let isReceived = try AutomationError.require(received, or: .unansweredMayHaveRun)
-                try AutomationError.require(isReceived || !owner.hasExited, .system(.noSuchProcess))
-                return isReceived
-            default: return false
-            }
-        }
-
         // --- [INPUT_EVENTS]
+
+        private func navigated(_ inputs: [Input<Sample>], along entry: CGWindowID, _ readBack: ReadBack, _ prepared: PreparedStep) async throws(AutomationError) -> StepOutcome {
+            do throws(AutomationError) { return try await deliver(inputs, along: entry, readBack, prepared) } catch { throw await prepared.planned.owned.cancelled(after: error) }
+        }
 
         private func deliver(_ inputs: [Input<Sample>], along entry: CGWindowID, _ readBack: ReadBack, _ prepared: PreparedStep) async throws(AutomationError) -> StepOutcome {
             let held = prepared.held
@@ -379,6 +336,49 @@ extension ActionStep {
                         }
                     return outcome.with { $0.activation = activation }
                 } catch { return outcome.with { $0.observationFailure = AutomationError([$0.observationFailure, error]) } }
+            }
+        }
+
+        private func eventReports(for owner: ProcessInstance) async -> (reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?, failure: AutomationError?) {
+            do throws(AutomationError) {
+                let isHost = owner == session.instance.process
+                return (try await isHost ? session.eventReports() : nil, try await isHost ? nil : helperReports(from: owner), nil)
+            } catch { return (nil, nil, error) }
+        }
+
+        private func helperReports(from owner: ProcessInstance) async throws(AutomationError) -> NotificationStream? {
+            try await AutomationError.catching {
+                let asked = session.accessibility.currentInstant()
+                let isSupported = try await session.accessibility.application(owner).access(startingAt: asked) { raw throws(AccessibilityError) in
+                    try ApplicationSession.EventReceipt.supported(raw.observation(of: .supportsEventProcessedNotification))
+                }
+                return try await isSupported ? session.accessibility.worker(for: owner).notifications(for: [.eventProcessed], startingAt: asked) : nil
+            }
+        }
+
+        private func received(
+            _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, by owner: ProcessInstance, reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?,
+            evidence: InputEvidence
+        ) async throws(AutomationError) -> Bool {
+            switch proving {
+            case let proof? where reports != nil || helper != nil:
+                @Sendable func matches(_ event: ApplicationSession.EventReceipt) -> Bool {
+                    let isMatching = event.stateID == proof.stateID && proof.userData.contains(event.userData)
+                    let index = isMatching ? Int(event.userData - proof.userData.lowerBound) + 1 : nil
+                    evidence.receivedEvent.withLock { latest in latest = [latest, index].compactMap(\.self).max() }
+                    return isMatching && event.userData == proof.userData.upperBound
+                }
+                let received = try await Task.withDeadline(in: session.policy.timing.messaging, clock: environment.clock) { () async throws(AutomationError) -> Bool in
+                    switch helper {
+                    case let helper?: try await AutomationError.catching { try await helper.compactMap { ApplicationSession.EventReceipt.decode($0.fields, from: getpid()) }.contains(where: matches) }
+                    case nil: await reports?.contains(where: matches) == true
+                    }
+                }
+                try AutomationError.require(received == true || !Task.isCancelled, .cancelled)
+                let isReceived = try AutomationError.require(received, or: .unansweredMayHaveRun)
+                try AutomationError.require(isReceived || !owner.hasExited, .system(.noSuchProcess))
+                return isReceived
+            default: return false
             }
         }
     }

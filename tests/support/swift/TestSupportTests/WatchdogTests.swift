@@ -3,7 +3,7 @@ internal import Foundation
 internal import TestSupport
 internal import Testing
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum Hang: CaseIterable, Codable {
     case endlessLoop

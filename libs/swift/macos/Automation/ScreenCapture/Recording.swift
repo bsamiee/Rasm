@@ -20,8 +20,6 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [RECORDING]
-
 public enum Recording: Sendable {
     public enum Unrecorded: Sendable {
         case run
@@ -86,7 +84,58 @@ public enum Recording: Sendable {
     }
 }
 
-// --- [FRAME_SELECTION]
+extension Recording {
+    static func consume<Value: Sendable>(
+        into seed: KeyFrameSelection, within bound: Duration, clock: some Clock<Duration> = SuspendingClock(),
+        opening first: @escaping @Sendable () async throws(AutomationError) -> StreamedWindowFrame?,
+        folding fold: @escaping @Sendable (KeyFrameSelection) async throws(AutomationError) -> KeyFrameSelection, finish: @escaping @Sendable () -> Void,
+        register: @escaping @Sendable (UUID, @escaping @Sendable (InstanceEvent) -> Void) async throws(AutomationError) -> Void, unregister: @escaping @Sendable (UUID) async -> Void,
+        completed: @escaping @Sendable (Result<Value, AutomationError>) -> Void, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> KeyFrameSelection {
+        let time = seed.time
+        let marks = Mutex<[(shown: Date, marker: KeyFrame.Marker)]?>([])
+        let opened = try await Task.withDeadline(in: bound, clock: clock) { () async throws(AutomationError) -> KeyFrameSelection? in
+            switch try await first() {
+            case let frame?: try await seed.opening(with: frame)
+            case nil: nil
+            }
+        }
+        let opening = try AutomationError.require(AutomationError.require(opened, or: .unanswered), or: .cancelled)
+        let folded = Deferred<KeyFrameSelection, AutomationError>()
+        return try await Task.race(
+            { () async throws(AutomationError) -> KeyFrameSelection in
+                let id = UUID()
+                try await register(id) { event in marks.withLock { held in held?.append((time.now, .event(event))) } }
+                defer { await unregister(id) }
+                try AutomationError.checkCancellation()
+                let outcome = await Result { () async throws(AutomationError) -> Value in
+                    try await run { index in
+                        marks.withLock { held in
+                            let shown = time.now
+                            held?.append((shown, .step(index: index, at: shown)))
+                        }
+                    }
+                }
+                let markers = marks.withLock { held in held.take() }
+                completed(outcome)
+                finish()
+                var selection = try await folded.value()
+                selection.markers = markers ?? []
+                try await selection.settle()
+                return selection
+            },
+            against: {
+                let read = await Result { () async throws(AutomationError) -> KeyFrameSelection in try await fold(opening) }
+                switch read {
+                case .success(let selection) where marks.withLock({ held in held == nil }):
+                    folded.resolve(selection)
+                    return nil
+                case .success: return .failure(.cancelled)
+                case .failure(let failure): return .failure(failure)
+                }
+            })
+    }
+}
 
 struct RecordingClock: Sendable {
     private let anchor: (date: Date, time: CMTime)
@@ -213,61 +262,6 @@ struct KeyFrameSelection: Sendable {
     }
 }
 
-extension Recording {
-    static func consume<Value: Sendable>(
-        into seed: KeyFrameSelection, within bound: Duration, clock: some Clock<Duration> = SuspendingClock(),
-        opening first: @escaping @Sendable () async throws(AutomationError) -> StreamedWindowFrame?,
-        folding fold: @escaping @Sendable (KeyFrameSelection) async throws(AutomationError) -> KeyFrameSelection, finish: @escaping @Sendable () -> Void,
-        register: @escaping @Sendable (UUID, @escaping @Sendable (InstanceEvent) -> Void) async throws(AutomationError) -> Void, unregister: @escaping @Sendable (UUID) async -> Void,
-        completed: @escaping @Sendable (Result<Value, AutomationError>) -> Void, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
-    ) async throws(AutomationError) -> KeyFrameSelection {
-        let time = seed.time
-        let marks = Mutex<[(shown: Date, marker: KeyFrame.Marker)]?>([])
-        let opened = try await Task.withDeadline(in: bound, clock: clock) { () async throws(AutomationError) -> KeyFrameSelection? in
-            switch try await first() {
-            case let frame?: try await seed.opening(with: frame)
-            case nil: nil
-            }
-        }
-        let opening = try AutomationError.require(AutomationError.require(opened, or: .unanswered), or: .cancelled)
-        let folded = Deferred<KeyFrameSelection, AutomationError>()
-        return try await Task.race(
-            { () async throws(AutomationError) -> KeyFrameSelection in
-                let id = UUID()
-                try await register(id) { event in marks.withLock { held in held?.append((time.now, .event(event))) } }
-                defer { await unregister(id) }
-                try AutomationError.checkCancellation()
-                let outcome = await Result { () async throws(AutomationError) -> Value in
-                    try await run { index in
-                        marks.withLock { held in
-                            let shown = time.now
-                            held?.append((shown, .step(index: index, at: shown)))
-                        }
-                    }
-                }
-                let markers = marks.withLock { held in held.take() }
-                completed(outcome)
-                finish()
-                var selection = try await folded.value()
-                selection.markers = markers ?? []
-                try await selection.settle()
-                return selection
-            },
-            against: {
-                let read = await Result { () async throws(AutomationError) -> KeyFrameSelection in try await fold(opening) }
-                switch read {
-                case .success(let selection) where marks.withLock({ held in held == nil }):
-                    folded.resolve(selection)
-                    return nil
-                case .success: return .failure(.cancelled)
-                case .failure(let failure): return .failure(failure)
-                }
-            })
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ApplicationSession {
     private struct RecordingSource {
         let filter: SCContentFilter
@@ -275,7 +269,11 @@ extension ApplicationSession {
         let windows: [CGWindowID]
         let viewport: CGRect?
     }
+}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ApplicationSession {
     public func record<Value: Sendable>(
         _ options: Recording.Options, unrecorded: Recording.Unrecorded = .skip, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
     ) async -> (value: Result<Value, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?) {
@@ -342,16 +340,6 @@ extension ApplicationSession {
         }
     }
 
-    private func movie(to url: URL) throws(AutomationError) -> CaptureStream.Recording {
-        let file = SCRecordingOutputConfiguration()
-        let type = UTType(filenameExtension: url.pathExtension)
-        let supported = file.availableOutputFileTypes
-        file.outputURL = url
-        file.outputFileType = try AutomationError.require(
-            supported.first { available in UTType(available.rawValue) == type }, or: .noEncoder(url, supportedTypes: supported.compactMap { available in UTType(available.rawValue) }))
-        return CaptureStream.Recording(configuration: file, finishTimeout: policy.timing.recording)
-    }
-
     private func recordingSource(_ options: Recording.Options) async throws(AutomationError) -> RecordingSource {
         let pid = instance.process.pid
         let requested = options.source.windows.map { numbers in Array(numbers.uniqued()) }
@@ -388,5 +376,15 @@ extension ApplicationSession {
         (configuration.ignoreShadowsSingleWindow, configuration.ignoreShadowsDisplay) = (true, true)
         configuration.sourceRect = display.map { shown.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? .zero
         return RecordingSource(filter: filter, configuration: configuration, windows: windows, viewport: viewport)
+    }
+
+    private func movie(to url: URL) throws(AutomationError) -> CaptureStream.Recording {
+        let file = SCRecordingOutputConfiguration()
+        let type = UTType(filenameExtension: url.pathExtension)
+        let supported = file.availableOutputFileTypes
+        file.outputURL = url
+        file.outputFileType = try AutomationError.require(
+            supported.first { available in UTType(available.rawValue) == type }, or: .noEncoder(url, supportedTypes: supported.compactMap { available in UTType(available.rawValue) }))
+        return CaptureStream.Recording(configuration: file, finishTimeout: policy.timing.recording)
     }
 }

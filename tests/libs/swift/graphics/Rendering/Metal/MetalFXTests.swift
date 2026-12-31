@@ -12,6 +12,8 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLFXTemporalScalerDescriptor.supportsMetal4FX($0) })
+
 private struct Scene: Sendable {
     static let side = 64
     static let limit = Duration.milliseconds(500)
@@ -57,8 +59,6 @@ private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float
     try #require(first.count == second.count)
     return zip(first, second).reduce(0) { total, pair in total + abs(pair.0 - pair.1) } / Float(first.count)
 }
-
-private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLFXTemporalScalerDescriptor.supportsMetal4FX($0) })
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

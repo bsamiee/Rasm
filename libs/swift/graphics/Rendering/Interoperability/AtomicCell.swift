@@ -13,12 +13,12 @@ private import SchedulingLayout
         place = UInt(bitPattern: cell)
     }
 
-    @unsafe private var storage: UnsafeMutablePointer<Value> { unsafe UnsafeMutablePointer(bitPattern: place).unsafelyUnwrapped }
-
     deinit {
         unsafe storage.deinitialize(count: 1)
         unsafe storage.deallocate()
     }
+
+    @unsafe private var storage: UnsafeMutablePointer<Value> { unsafe UnsafeMutablePointer(bitPattern: place).unsafelyUnwrapped }
 
     @safe package func withValue<Answer>(_ work: (UnsafeMutablePointer<Value>) throws(RenderingError) -> Answer) throws(RenderingError) -> Answer {
         defer { extendLifetime(self) }
@@ -27,11 +27,6 @@ private import SchedulingLayout
 }
 
 extension AtomicCell where Value == UInt32 {
-    func cancel() {
-        unsafe scheduling_request_cancellation(storage)
-        extendLifetime(self)
-    }
-
     @safe package static func stopping<Answer>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Answer) async throws(RenderingError) -> Answer {
         try RenderingError.checkCancellation()
         let signal = AtomicCell(0)
@@ -43,6 +38,11 @@ extension AtomicCell where Value == UInt32 {
         } onCancel: {
             signal.cancel()
         }
+    }
+
+    func cancel() {
+        unsafe scheduling_request_cancellation(storage)
+        extendLifetime(self)
     }
 }
 

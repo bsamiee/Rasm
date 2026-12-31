@@ -30,7 +30,6 @@ struct DragSession: Editable, Equatable, Sendable {
     fileprivate var resized: Set<WindowSnapshot.ID> = []
 
     var windowID: WindowSnapshot.ID { window.id }
-
     var followsNativeResize: Bool { !grip.isModifierDrag && grip.kind != .move }
 
     fileprivate func accepts(_ next: DragGrip) -> Bool {
@@ -106,16 +105,7 @@ struct DragSession: Editable, Equatable, Sendable {
         return snapshot?.with { snapshot in snapshot.cursor = cursor }
     }
 
-    // --- [FRAMES]
-
-    private func limits(of id: WindowSnapshot.ID, base: CGSize) -> (minimum: CGSize, maximum: CGSize) {
-        let width = constraints[id]?[.horizontal] ?? 0 ... .infinity
-        let height = constraints[id]?[.vertical] ?? 0 ... .infinity
-        return (
-            CGSize(width: min(max(base.width, width.lowerBound), width.upperBound), height: min(max(base.height, height.lowerBound), height.upperBound)),
-            CGSize(width: width.upperBound, height: height.upperBound)
-        )
-    }
+    // --- [GEOMETRY]
 
     func frames(to cursor: CGPoint, in state: DesktopState, observed: CGRect? = nil) -> (frames: [WindowSnapshot.ID: CGRect], display: Display, bounds: CGRect)? {
         let delta = grip.travel(to: cursor)
@@ -161,6 +151,15 @@ struct DragSession: Editable, Equatable, Sendable {
         }
     }
 
+    private func limits(of id: WindowSnapshot.ID, base: CGSize) -> (minimum: CGSize, maximum: CGSize) {
+        let width = constraints[id]?[.horizontal] ?? 0 ... .infinity
+        let height = constraints[id]?[.vertical] ?? 0 ... .infinity
+        return (
+            CGSize(width: min(max(base.width, width.lowerBound), width.upperBound), height: min(max(base.height, height.lowerBound), height.upperBound)),
+            CGSize(width: width.upperBound, height: height.upperBound)
+        )
+    }
+
     private func learned(_ actual: CGSize, from previous: CGSize?, insteadOf requested: CGSize, for id: WindowSnapshot.ID) -> [(LayoutAxis, ClosedRange<CGFloat>)] {
         let tolerance = FrameWritePolicy.tracking.readBackTolerance
         return LayoutAxis.allCases.compactMap { axis in
@@ -180,7 +179,7 @@ struct DragSession: Editable, Equatable, Sendable {
 
 extension DesktopState {
 
-    // --- [DRAG]
+    // --- [LIFECYCLE]
 
     mutating func dragHover(_ event: DragHoverEvent) -> [DesktopEffect] {
         let grip = event.grip

@@ -15,26 +15,6 @@ internal import Testing
     public var timeZone: TimeZone = .gmt
 }
 
-public final class OffscreenWindow: NSWindow {
-    public init(size: CGSize, style: StyleMask = [.titled, .closable, .resizable, .fullSizeContentView]) {
-        super.init(contentRect: OffscreenWindow.parked(CGRect(origin: .zero, size: size)), styleMask: style, backing: .buffered, defer: false)
-        alphaValue = 0
-        ignoresMouseEvents = true
-        isExcludedFromWindowsMenu = true
-        isReleasedWhenClosed = false
-        collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
-    }
-
-    public override var canBecomeKey: Bool { false }
-    public override var canBecomeMain: Bool { false }
-    public override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
-    public override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(Self.parked(frameRect), display: flag) }
-
-    private static func parked(_ frame: CGRect) -> CGRect { CGRect(origin: CGPoint(x: -frame.width - 100_000, y: -frame.height - 100_000), size: frame.size) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Offscreen {
     private var appearance: NSAppearance? { NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) }
 
@@ -88,4 +68,23 @@ extension Offscreen {
             \.timeZone, timeZone
         ).environment(\.displayScale, scale).frame(width: size?.width, height: size?.height)
     }
+}
+
+public final class OffscreenWindow: NSWindow {
+    public init(size: CGSize, style: StyleMask = [.titled, .closable, .resizable, .fullSizeContentView]) {
+        super.init(contentRect: OffscreenWindow.parked(CGRect(origin: .zero, size: size)), styleMask: style, backing: .buffered, defer: false)
+        alphaValue = 0
+        ignoresMouseEvents = true
+        isExcludedFromWindowsMenu = true
+        isReleasedWhenClosed = false
+        collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
+    }
+
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
+
+    public override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
+    public override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(Self.parked(frameRect), display: flag) }
+
+    private static func parked(_ frame: CGRect) -> CGRect { CGRect(origin: CGPoint(x: -frame.width - 100_000, y: -frame.height - 100_000), size: frame.size) }
 }

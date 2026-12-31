@@ -35,7 +35,6 @@ struct Envelope {
         case invalidReply(DecodingError)
 
         var replyError: DecodingError? { if case .invalidReply(let error) = self { error } else { nil } }
-
         var isReply: Bool { if case .reply = self { true } else { replyError != nil } }
     }
 

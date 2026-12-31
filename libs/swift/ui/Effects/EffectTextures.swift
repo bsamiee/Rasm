@@ -82,7 +82,6 @@ extension EffectTextures {
 
 extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Resource? {
     static func expected(where reads: [Key: Bool]) -> Self { expected(reads.filter { _, isRead in isRead }.keys) }
-
     static func pictures(_ textures: [Key: (any MTLTexture)?]) -> Self { textures.mapValues { texture in texture.map { texture in .texture(texture) } } }
 }
 
@@ -152,8 +151,6 @@ extension PassGraph {
                     : destination.allows(.shaderWrite)
                         ? ImagePresentation.copy(picture, into: destination, color: color) : ImagePresentation(blend: .disabled).passes(picture, into: destination, color: color))
     }
-
-    // --- [PYRAMIDS]
 
     public mutating func pyramid(
         of picture: any MTLTexture, levels: Int = .max, reduction: imaging_pyramid_reduction = .mean, pixelFormat: MTLPixelFormat = .rgba16Float,

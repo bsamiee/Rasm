@@ -61,8 +61,6 @@ internal import Synchronization
         public let surroundings: Surroundings
         private let maps: Result<Environment, RenderingError>
 
-        public var environment: Environment { get throws(RenderingError) { try maps.get() } }
-
         @unsafe fileprivate init(_ rig: Rig, revision: UInt64, from lighting: material_lighting, by runtime: material_interface) {
             let stated = unsafe runtime.lighting_sources_read(lighting)
             var surroundings = rig.surroundings
@@ -78,81 +76,9 @@ internal import Synchronization
                 case (nil, _), (_, nil): .failure(.unmet(.requiredInput))
                 }
         }
+
+        public var environment: Environment { get throws(RenderingError) { try maps.get() } }
     }
-
-    let library: MaterialLibrary
-    let handle: material_lighting
-    let turns = AsyncLock()
-    private let device: any MTLDevice
-    private let registrar = ObservationRegistrar()
-    private let state: Mutex<Sources>
-
-    private init(_ rig: Rig, in library: MaterialLibrary) throws(RenderingError) {
-        let device = try library.requiredDevice
-        let lighting = try rig.lent(to: device) { record throws(RenderingError) in
-            try unsafe library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, record, lighting, error) }
-        }
-        unsafe (self.library, self.device, handle) = (library, device, lighting)
-        state = unsafe Mutex(Sources(rig, revision: 0, from: lighting, by: library.runtime))
-    }
-
-    deinit {
-        unsafe library.runtime.lighting_destroy(handle)
-        extendLifetime(library)
-    }
-
-    public convenience init(in library: MaterialLibrary) throws(RenderingError) {
-        switch library.rigs.values.first {
-        case let preset?: try self.init(preset, in: library)
-        case nil:
-            var room = unsafe shading_light_rig()
-            unsafe room.room = .photographic
-            try unsafe self.init(room, in: library)
-        }
-    }
-
-    public convenience init(_ preset: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
-        try library.require(preset, stage: String(describing: shading_light_rig.self))
-        try self.init(Rig(unsafe preset.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_light_rig.self).placed() }), in: library)
-    }
-
-    @unsafe public convenience init(_ rig: shading_light_rig, in library: MaterialLibrary) throws(RenderingError) { try self.init(Rig(unsafe rig.placed()), in: library) }
-
-    public convenience init(_ sky: (radiance: any MTLTexture, lamps: [shading_light]), library: MaterialLibrary) throws(RenderingError) {
-        try self.init(Rig(sky.lamps.map { light in SceneLamp(light) }, in: Surroundings(illumination: Map(.radiance(sky.radiance)))), in: library)
-    }
-
-    @concurrent public convenience init(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) async throws(RenderingError) {
-        try await self.init(Rig(lamps, in: surroundings).resolved(in: library), in: library)
-    }
-
-    @concurrent public convenience init(_ lamps: [shading_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) async throws(RenderingError) {
-        try await self.init(lamps.map { light in SceneLamp(light) }, in: surroundings, library: library)
-    }
-
-    // --- [SNAPSHOTS]
-
-    public var sources: Sources {
-        registrar.access(self, keyPath: \.revision)
-        return state.withLock(\.self)
-    }
-
-    public var revision: UInt64 { sources.revision }
-    public var lamps: [SceneLamp] { sources.lamps }
-    public var environment: Environment { get throws(RenderingError) { try sources.environment } }
-
-    @concurrent public func edit(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings()) async throws(RenderingError) {
-        try await turns.withLock { () async throws(RenderingError) in
-            let rig = try await Rig(lamps, in: surroundings).resolved(in: library)
-            try RenderingError.checkCancellation()
-            try rig.lent(to: device) { record throws(RenderingError) in try unsafe library.runtime.settled { error in unsafe library.runtime.lighting_edit(handle, record, error) } }
-            let next = unsafe Sources(rig, revision: state.withLock(\.revision) + 1, from: handle, by: library.runtime)
-            let displaced = registrar.withMutation(of: self, keyPath: \.revision) { state.withLock { held in exchange(&held, with: next) } }
-            extendLifetime(displaced)
-        }
-    }
-
-    // --- [RIGS]
 
     fileprivate struct Rig: Sendable {
         var lamps: [SceneLamp]
@@ -231,6 +157,76 @@ internal import Synchronization
                 unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
                 return try unsafe body(arena.value(rig))
             }
+        }
+    }
+
+    let library: MaterialLibrary
+    let handle: material_lighting
+    let turns = AsyncLock()
+    private let device: any MTLDevice
+    private let registrar = ObservationRegistrar()
+    private let state: Mutex<Sources>
+
+    private init(_ rig: Rig, in library: MaterialLibrary) throws(RenderingError) {
+        let device = try library.requiredDevice
+        let lighting = try rig.lent(to: device) { record throws(RenderingError) in
+            try unsafe library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, record, lighting, error) }
+        }
+        unsafe (self.library, self.device, handle) = (library, device, lighting)
+        state = unsafe Mutex(Sources(rig, revision: 0, from: lighting, by: library.runtime))
+    }
+
+    public convenience init(in library: MaterialLibrary) throws(RenderingError) {
+        switch library.rigs.values.first {
+        case let preset?: try self.init(preset, in: library)
+        case nil:
+            var room = unsafe shading_light_rig()
+            unsafe room.room = .photographic
+            try unsafe self.init(room, in: library)
+        }
+    }
+
+    public convenience init(_ preset: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
+        try library.require(preset, stage: String(describing: shading_light_rig.self))
+        try self.init(Rig(unsafe preset.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_light_rig.self).placed() }), in: library)
+    }
+
+    @unsafe public convenience init(_ rig: shading_light_rig, in library: MaterialLibrary) throws(RenderingError) { try self.init(Rig(unsafe rig.placed()), in: library) }
+
+    public convenience init(_ sky: (radiance: any MTLTexture, lamps: [shading_light]), library: MaterialLibrary) throws(RenderingError) {
+        try self.init(Rig(sky.lamps.map { light in SceneLamp(light) }, in: Surroundings(illumination: Map(.radiance(sky.radiance)))), in: library)
+    }
+
+    @concurrent public convenience init(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) async throws(RenderingError) {
+        try await self.init(Rig(lamps, in: surroundings).resolved(in: library), in: library)
+    }
+
+    @concurrent public convenience init(_ lamps: [shading_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) async throws(RenderingError) {
+        try await self.init(lamps.map { light in SceneLamp(light) }, in: surroundings, library: library)
+    }
+
+    deinit {
+        unsafe library.runtime.lighting_destroy(handle)
+        extendLifetime(library)
+    }
+
+    public var sources: Sources {
+        registrar.access(self, keyPath: \.revision)
+        return state.withLock(\.self)
+    }
+
+    public var revision: UInt64 { sources.revision }
+    public var lamps: [SceneLamp] { sources.lamps }
+    public var environment: Environment { get throws(RenderingError) { try sources.environment } }
+
+    @concurrent public func edit(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings()) async throws(RenderingError) {
+        try await turns.withLock { () async throws(RenderingError) in
+            let rig = try await Rig(lamps, in: surroundings).resolved(in: library)
+            try RenderingError.checkCancellation()
+            try rig.lent(to: device) { record throws(RenderingError) in try unsafe library.runtime.settled { error in unsafe library.runtime.lighting_edit(handle, record, error) } }
+            let next = unsafe Sources(rig, revision: state.withLock(\.revision) + 1, from: handle, by: library.runtime)
+            let displaced = registrar.withMutation(of: self, keyPath: \.revision) { state.withLock { held in exchange(&held, with: next) } }
+            extendLifetime(displaced)
         }
     }
 }

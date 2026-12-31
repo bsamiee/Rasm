@@ -6,9 +6,11 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let wheel = Result { () throws(PointerError) in try WheelTransfer(.parametric(ParametricCurve(linear: 1)), resolution: 9, reportRate: 67) }
+
 private let runs: [(gaps: [Int], counts: [Double], entries: Int)] = [
     ([150], [1, 1], 2), ([150, 151], [1, 1, 1], 1), (Array(repeating: 20, count: 9), Array(repeating: 1, count: 10), 8), (Array(repeating: 20, count: 9), Array(repeating: 1, count: 9) + [-1], 1)
 ]
+
 private let suggestions: [(native: Int, counts: Int, delivery: WheelSubdivision.Delivery, distance: Double, increment: Double)] = [
     (1, 15, .eachCount, 25, 30), (18, 120, .eachCount, 2_000 / 3, 660), (18, 120, .wholeSteps, 2_000 / 3, 670)
 ]
@@ -22,6 +24,9 @@ private func received(_ counts: [Double], after gaps: [Int]) throws -> (history:
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollingTests {
+
+    // --- [HISTORY]
+
     @Test(arguments: runs) func aWindowEndsAtItsGapItsCapacityOrAReversal(gaps: [Int], counts: [Double], entries: Int) throws {
         expectNoDifference(try received(counts, after: gaps).output.entryCount, entries)
     }
@@ -56,10 +61,14 @@ struct ScrollingTests {
         #expect(throws: PointerError.missingInterval) { try before.history.receiving(1, elapsed: nil, curve: wheel.get()) }
     }
 
+    // --- [SMOOTHING]
+
     @Test(arguments: [(-1, 0.0), (80, 21), (160, 24), (200, 24)]) func aSmoothedImpulseArrivesWholeAtItsEnd(milliseconds: Int, points: Double) throws {
         let smoothing = try WheelSmoothing(duration: .milliseconds(160), easing: 3)
         #expect(abs(24 * smoothing.fraction(at: .milliseconds(milliseconds)) - points) < 1e-12)
     }
+
+    // --- [SUBDIVISION]
 
     @Test(arguments: suggestions) func aSuggestedDistanceDividesIntoItsIncrements(native: Int, counts: Int, delivery: WheelSubdivision.Delivery, distance: Double, increment: Double) throws {
         expectNoDifference(try WheelSubdivision(nativePerTurn: native, countsPerTurn: counts, delivery: delivery).suggestion(near: distance, multipleOf: 10), increment)

@@ -14,6 +14,17 @@ internal import Tagged
     public let destination: ReorderDifference<ItemID, CollectionID>.Destination
 }
 
+public struct ReorderButtons: View {
+    private let item: AnyHashable
+
+    @Environment(\.reorderScope) private var scope
+
+    public init(_ id: some Hashable) { item = ReorderScope.identifier(id) }
+    fileprivate init(item: AnyHashable) { self.item = item }
+
+    public var body: some View { ForEach(scope?.moves(of: item) ?? [], id: \.edge) { move in Button(move.title) { [weak scope = scope, item, edge = move.edge] in scope?.move(item, toward: edge) } } }
+}
+
 @MainActor @Observable final class ReorderScope {
     struct Move {
         let edge: Edge
@@ -46,24 +57,13 @@ private struct ReorderScopeModifier: ViewModifier {
     let input: ReorderScope.Input
 
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var scope = ReorderScope()
 
     func body(content: Content) -> some View {
         let live = isEnabled ? input : nil
         content.environment(\.reorderScope, scope).onAppear { scope.input = live }.onChange(of: live) { _, live in scope.input = live }.onDisappear { scope.input = nil }
     }
-}
-
-public struct ReorderButtons: View {
-    private let item: AnyHashable
-
-    @Environment(\.reorderScope) private var scope
-
-    public init(_ id: some Hashable) { item = ReorderScope.identifier(id) }
-
-    fileprivate init(item: AnyHashable) { self.item = item }
-
-    public var body: some View { ForEach(scope?.moves(of: item) ?? [], id: \.edge) { move in Button(move.title) { [weak scope = scope, item, edge = move.edge] in scope?.move(item, toward: edge) } } }
 }
 
 private struct ReorderItem: ViewModifier {
@@ -101,25 +101,6 @@ extension RangeReplaceableCollection where Element: Identifiable {
 
 extension Collection where Element: Identifiable { fileprivate func answers(_ requested: Set<Element.ID>) -> Bool { !isEmpty && count == requested.count && Set(lazy.map(\.id)) == requested } }
 
-extension RandomAccessCollection where Element: Hashable & Sendable {
-    func steps(for id: Element, along axis: Axis) -> [ReorderStep<Element, ReorderableSingleCollectionIdentifier>] {
-        let (back, forward): ((Edge, LocalizedStringResource), (Edge, LocalizedStringResource)) =
-            axis == .vertical ? ((.top, .moveUp), (.bottom, .moveDown)) : ((.leading, .moveBackward), (.trailing, .moveForward))
-        return firstIndex(of: id).map { index in
-            let previous = self[..<index].last.map { neighbor in
-                ReorderStep(edge: back.0, title: back.1, destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: .before(neighbor)))
-            }
-            let later = self[index...].dropFirst()
-            let next = later.first.map { _ in
-                ReorderStep(
-                    edge: forward.0, title: forward.1,
-                    destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: later.dropFirst().first.map { .before($0) } ?? .end))
-            }
-            return [previous, next].compactMap(\.self)
-        } ?? []
-    }
-}
-
 extension Array where Element: Identifiable, Element.ID: Sendable {
     public func moving(_ ids: [Element.ID], to destination: ReorderDifference<Element.ID, Element.ID?>.Destination, children: WritableKeyPath<Element, Self?>) -> Self? {
         let outline = Outline(self) { item in item[keyPath: children] }
@@ -156,6 +137,25 @@ extension OrderedDictionary where Value: RangeReplaceableCollection, Value.Eleme
             updated[destination.collectionID] = target
             return updated
         }
+    }
+}
+
+extension RandomAccessCollection where Element: Hashable & Sendable {
+    func steps(for id: Element, along axis: Axis) -> [ReorderStep<Element, ReorderableSingleCollectionIdentifier>] {
+        let (back, forward): ((Edge, LocalizedStringResource), (Edge, LocalizedStringResource)) =
+            axis == .vertical ? ((.top, .moveUp), (.bottom, .moveDown)) : ((.leading, .moveBackward), (.trailing, .moveForward))
+        return firstIndex(of: id).map { index in
+            let previous = self[..<index].last.map { neighbor in
+                ReorderStep(edge: back.0, title: back.1, destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: .before(neighbor)))
+            }
+            let later = self[index...].dropFirst()
+            let next = later.first.map { _ in
+                ReorderStep(
+                    edge: forward.0, title: forward.1,
+                    destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: later.dropFirst().first.map { .before($0) } ?? .end))
+            }
+            return [previous, next].compactMap(\.self)
+        } ?? []
     }
 }
 

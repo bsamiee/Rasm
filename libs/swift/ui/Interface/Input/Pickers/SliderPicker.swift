@@ -12,7 +12,9 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
     }
 
     private let title: LocalizedStringResource
+
     @Binding private var selection: ID
+
     private let options: Options
 
     public init(_ title: LocalizedStringResource, selection: Binding<ID>, @ContentBuilder options: () -> Options) { (self.title, _selection, self.options) = (title, selection, options()) }

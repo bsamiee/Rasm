@@ -7,15 +7,33 @@
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
-
-#include "weak_symbol.h"
-
 #ifdef __OBJC__
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSString.h>
+#endif
+
+#include "weak_symbol.h"
+
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#define AX_HIERARCHY_KEYS(X) \
+    X(ArrayAttributes) X(SkipInspectionForAttributes) X(MaxArrayCount) X(MaxDepth) X(ReturnAttributeErrors) X(TruncateStrings) X(IncompleteResult) X(ResultCount) X(ResultError) X(ResultValue)
+
+CF_IMPLICIT_BRIDGING_ENABLED
+#define AX_HIERARCHY_DECLARE(name) [[clang::weak_import]] extern const CFStringRef kAXUIElementCopyHierarchy##name##Key;
+AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
+#undef AX_HIERARCHY_DECLARE
+CF_IMPLICIT_BRIDGING_DISABLED
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __OBJC__
+
+// --- [WINDOW_ZOOM]
 
 @interface NSWindow (MacOSSPI)
 - (void)_zoomFill:(nullable id)sender;
@@ -30,12 +48,9 @@
 - (void)_zoomBottomRight:(nullable id)sender;
 - (void)_zoomUndo:(nullable id)sender;
 @end
-#endif
 
-CF_EXTERN_C_BEGIN
-CF_ASSUME_NONNULL_BEGIN
+// --- [NAMES]
 
-#ifdef __OBJC__
 #define AX_NAME(type, name, stem, kind) SPI_WEAK_OBJECT(NSAccessibility##type, ax_##name, NSAccessibility##stem##kind, @"AX" #stem)
 AX_NAME(AttributeName, content_size_attribute, ContentSize, Attribute)
 AX_NAME(AttributeName, enhanced_user_interface_attribute, EnhancedUserInterface, Attribute)
@@ -59,11 +74,17 @@ SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibili
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
 SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
 SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
+
 #endif
 
-SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);
-SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_actual_pid, _AXUIElementGetActualPid, AXUIElementRef element, pid_t* pid);
+// --- [ELEMENTS]
+
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED AXUIElementRef _Nullable, ax_ui_element_create_with_remote_token, _AXUIElementCreateWithRemoteToken, CFDataRef token);
+SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_actual_pid, _AXUIElementGetActualPid, AXUIElementRef element, pid_t* pid);
+SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);
+
+// --- [HIERARCHY]
+
 SPI_WEAK_IMPORT(AXError,
     ax_ui_element_copy_hierarchy,
     AXUIElementCopyHierarchy,
@@ -72,15 +93,6 @@ SPI_WEAK_IMPORT(AXError,
     CFDictionaryRef _Nullable options,
     CFTypeRef _Nullable* _Nonnull CF_RETURNS_RETAINED result)
 CF_SWIFT_NAME(_AXUIElementCopyHierarchy(_:_:_:_:));
-
-#define AX_HIERARCHY_KEYS(X) \
-    X(ArrayAttributes) X(SkipInspectionForAttributes) X(MaxArrayCount) X(MaxDepth) X(ReturnAttributeErrors) X(TruncateStrings) X(IncompleteResult) X(ResultCount) X(ResultError) X(ResultValue)
-
-CF_IMPLICIT_BRIDGING_ENABLED
-#define AX_HIERARCHY_DECLARE(name) [[clang::weak_import]] extern const CFStringRef kAXUIElementCopyHierarchy##name##Key;
-AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
-#undef AX_HIERARCHY_DECLARE
-CF_IMPLICIT_BRIDGING_DISABLED
 
 [[gnu::nothrow]] static inline bool ax_ui_element_hierarchy_is_available(void) {
 #define AX_HIERARCHY_PRESENT(name) &&(&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)

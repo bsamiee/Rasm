@@ -21,14 +21,6 @@ public struct ParametricCurve: Equatable, Sendable {
         try self.init(SIMD8(linear, parabolic, cubic, quartic, knee, rollOff, 0, 0))
     }
 
-    init(_ terms: SIMD8<Double>, row: Int? = nil) throws(PointerError) {
-        let (knee, rollOff) = (terms[Term.knee.rawValue], terms[Term.rollOff.rawValue])
-        let isOrdered = knee == 0 || rollOff == 0 || knee <= rollOff
-        let fault = Term.allCases.first { term in !(term.isTransition ? Range.nonnegative : Range.finite).contains(terms[term.rawValue]) } ?? (isOrdered ? nil : .rollOff)
-        try PointerError.require(fault == nil && terms.lowHalf != .zero, .malformedCurve(row: row, fault))
-        self.terms = terms
-    }
-
     public init(interpolating series: [(index: Double, parameters: Self)], at index: Double) throws(PointerError) {
         try Range.finite.check(index)
         let misplaced = series.indices.first { row in !series[row].index.isFinite || row > 0 && series[row].index <= series[row - 1].index }
@@ -39,15 +31,15 @@ public struct ParametricCurve: Equatable, Sendable {
         try self.init(lower.parameters.terms + (upper.parameters.terms - lower.parameters.terms) * fraction)
     }
 
-    public subscript(term: Term) -> Double { terms[term.rawValue] }
-
-    func transition(_ term: Term) -> Double? { self[term] > 0 ? self[term] : nil }
-
-    func replacing(_ term: Term, with value: Double) throws(PointerError) -> Self {
-        var terms = terms
-        terms[term.rawValue] = value
-        return try Self(terms)
+    init(_ terms: SIMD8<Double>, row: Int? = nil) throws(PointerError) {
+        let (knee, rollOff) = (terms[Term.knee.rawValue], terms[Term.rollOff.rawValue])
+        let isOrdered = knee == 0 || rollOff == 0 || knee <= rollOff
+        let fault = Term.allCases.first { term in !(term.isTransition ? Range.nonnegative : Range.finite).contains(terms[term.rawValue]) } ?? (isOrdered ? nil : .rollOff)
+        try PointerError.require(fault == nil && terms.lowHalf != .zero, .malformedCurve(row: row, fault))
+        self.terms = terms
     }
+
+    public subscript(term: Term) -> Double { terms[term.rawValue] }
 
     public func encoded() throws(PointerError) -> Self {
         let words = (terms * Double.fixedPointScale).rounded(.toNearestOrAwayFromZero)
@@ -56,6 +48,14 @@ public struct ParametricCurve: Equatable, Sendable {
         try lost.map { term in PointerError.unrepresentable(self[term]) }?.raise()
         try PointerError.require(words.lowHalf != .zero, .unrepresentable(self[.linear]))
         return try Self(words / Double.fixedPointScale)
+    }
+
+    func transition(_ term: Term) -> Double? { self[term] > 0 ? self[term] : nil }
+
+    func replacing(_ term: Term, with value: Double) throws(PointerError) -> Self {
+        var terms = terms
+        terms[term.rawValue] = value
+        return try Self(terms)
     }
 }
 

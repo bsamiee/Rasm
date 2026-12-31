@@ -79,8 +79,6 @@ public import Tagged
         public let value: Double?
         public let description: String
 
-        public var approvedAt: Date? { reason == .approved ? value.map(Date.init(timeIntervalSince1970:)) : nil }
-
         public init(_ reason: Reason, at place: String? = nil, row: Int? = nil, value: Double? = nil, stating description: String) {
             self.reason = reason
             self.place = place
@@ -88,6 +86,8 @@ public import Tagged
             self.value = value
             self.description = description
         }
+
+        public var approvedAt: Date? { reason == .approved ? value.map(Date.init(timeIntervalSince1970:)) : nil }
 
         func under(_ place: String) -> Self {
             let inner = self.place ?? ""

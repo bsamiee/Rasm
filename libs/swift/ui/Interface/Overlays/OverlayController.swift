@@ -12,24 +12,6 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension Overlay {
-    @MainActor public struct Hold: ~Copyable {
-        public let reservation: Reservation
-        private var release: (@MainActor @Sendable (Reservation.ID) -> Void)?
-
-        fileprivate init(_ reservation: Reservation, release: @escaping @MainActor @Sendable (Reservation.ID) -> Void) { (self.reservation, self.release) = (reservation, release) }
-
-        deinit {
-            switch release {
-            case let release?: Task { @MainActor [id = reservation.id] in release(id) }
-            case nil: ()
-            }
-        }
-
-        public consuming func end() { release.take()?(reservation.id) }
-    }
-}
-
 @MainActor @Observable public final class OverlayController {
     struct Card: Identifiable, Equatable {
         let id: Overlay.Presentation.ID
@@ -54,8 +36,6 @@ extension Overlay {
         func show(_ next: [Overlay.Presentation]) { presentations = next }
     }
 
-    // --- [SHOWN]
-
     private(set) var host = OverlaySchedule.Host()
     private(set) var cards: [Card] = []
     private(set) var modal: Overlay.Presentation.ID?
@@ -63,12 +43,12 @@ extension Overlay {
     private(set) var consumesEscape = false
     private(set) var heldBack: [Overlay.Lane.ID: Int] = [:]
 
-    // --- [HELD]
-
     @ObservationIgnored let scope = WindowScope()
     @ObservationIgnored let canvas = ScreenAnchor()
     @ObservationIgnored private(set) weak var hostWindow: NSWindow?
+
     private var root: UUID?
+
     @ObservationIgnored private var nextRoot: Deferred<UUID?, Never>?
     @ObservationIgnored private var questions: [UUID: (root: UUID, cancel: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var schedule = OverlaySchedule()
@@ -116,19 +96,18 @@ extension Overlay {
         set { enter { $0.isSuspended = newValue } }
     }
 
+    var pressOrigin: CGPoint? {
+        let press = NSApp.currentEvent.flatMap { event in event.window === canvas.window ? event.press : nil }
+        return canvas.frame.flatMap { frame in press.map { point in CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y) } }
+    }
+
     public subscript(lane: Overlay.Lane) -> Overlay.Lane {
         get { schedule.configured(lane) }
         set { send(.configure(newValue)) }
     }
 
     public func presentations(in lane: Overlay.Lane) -> [Overlay.Presentation] { contents(of: lane.id).presentations }
-
     public func events(bufferingNewest limit: Int = 256) -> AsyncStream<Overlay.Event> { schedule.isInvalidated ? .finished : broadcast.stream(bufferingPolicy: .bufferingNewest(limit)) }
-
-    var pressOrigin: CGPoint? {
-        let press = NSApp.currentEvent.flatMap { event in event.window === canvas.window ? event.press : nil }
-        return canvas.frame.flatMap { frame in press.map { point in CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y) } }
-    }
 
     func presentation(_ id: Overlay.Presentation.ID) -> Overlay.Presentation? { presentations[id] }
 
@@ -138,6 +117,7 @@ extension Overlay {
     }
 
     func parent(_ origin: Overlay.Presentation?) -> Overlay.Presentation.ID? { origin.flatMap { $0.controller === self ? $0.id : nil } }
+    func members(of panel: Overlay.Presentation.ID) -> [OverlaySchedule.Entry] { schedule.entries.filter { $0.panel == panel && !$0.request.isInWindow } }
 
     private func contents(of lane: Overlay.Lane.ID) -> LaneContents {
         lanes[lane]
@@ -179,6 +159,12 @@ extension Overlay {
         return await Overlay.Reply<Output>(presentation: presentation).value()
     }
 
+    public func reserve(_ lane: Overlay.Lane, priority: Int = 0) -> Overlay.Hold {
+        let reservation = Overlay.Reservation(lane: lane, priority: priority)
+        send(.reserve(reservation))
+        return Overlay.Hold(reservation) { [weak self] id in self?.send(.release(id)) }
+    }
+
     private func submit(
         _ presentation: Overlay.Presentation, replacing previous: Overlay.Presentation?, from origin: Overlay.Presentation? = nil, animated: Bool = true, holdsAutomaticTimeout: Bool? = nil
     ) {
@@ -190,22 +176,13 @@ extension Overlay {
                     holdsAutomaticTimeout: holdsAutomaticTimeout)))
     }
 
-    public func reserve(_ lane: Overlay.Lane, priority: Int = 0) -> Overlay.Hold {
-        let reservation = Overlay.Reservation(lane: lane, priority: priority)
-        send(.reserve(reservation))
-        return Overlay.Hold(reservation) { [weak self] id in self?.send(.release(id)) }
-    }
-
     // --- [DISMISSING]
 
     public func dismiss(_ reach: Overlay.Reach = .everything, in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(reach, in: lane?.id, animated: animated)) }
-
     public func invalidate() { send(.invalidate) }
 
     func dismiss(_ id: Overlay.Presentation.ID, reason: DismissReason, animated: Bool = true) { send(.dismiss(id, reason, animated: animated)) }
-
     func dismissUnlessReplaced(_ id: Overlay.Presentation.ID) { send(.dismissUnlessReplaced(id)) }
-
     func withdraw(_ id: Overlay.Presentation.ID, animated: Bool) { send(.withdraw(id, animated: animated)) }
 
     // --- [ROOT]
@@ -268,28 +245,16 @@ extension Overlay {
     // --- [INPUT]
 
     func escape(_ id: Overlay.Presentation.ID? = nil) { send(.escape(id)) }
-
     func disarmEscape(_ id: Overlay.Presentation.ID) { send(.disarm(id)) }
 
     func hover(_ isHovered: Bool, over id: Overlay.Presentation.ID) { send(.hovered(id, isHovered)) }
-
     func expose(_ exposure: OverlaySchedule.Exposure, panel id: Overlay.Presentation.ID) { send(.exposed(id, exposure)) }
-
     func place(_ id: Overlay.Presentation.ID, at frame: CGRect) { cardFrames[id] = standing.contains(id) ? frame : nil }
-
     func hasCard(at point: CGPoint, inPanel panel: Overlay.Presentation.ID? = nil) -> Bool { cards.contains { card in card.panel == panel && cardFrames[card.id]?.contains(point) == true } }
 
-    private func reportCards() {
-        onCardsMoved?()
-        panels.reportCards()
-    }
-
     func renew(_ id: Overlay.Presentation.ID) { send(.renewed(id)) }
-
     func expand(_ lane: Overlay.Lane.ID) { send(.expand(lane)) }
-
     func holdReading(_ isHeld: Bool, of id: Overlay.Presentation.ID) { send(.readingHeld(id, isHeld)) }
-
     func holdAutomaticTimeout(_ isHeld: Bool?, of id: Overlay.Presentation.ID) { send(.automaticTimeoutHeld(id, isHeld)) }
 
     func handlesEscape(in window: NSWindow) -> Bool {
@@ -308,13 +273,12 @@ extension Overlay {
 
     func owns(_ target: NSWindow, from host: NSWindow) -> Bool { hostWindow === host && panels.owns(target) }
 
-    // --- [PANELS]
-
-    func members(of panel: Overlay.Presentation.ID) -> [OverlaySchedule.Entry] { schedule.entries.filter { $0.panel == panel && !$0.request.isInWindow } }
+    private func reportCards() {
+        onCardsMoved?()
+        panels.reportCards()
+    }
 
     // --- [RECEIVING]
-
-    private func send(_ input: OverlaySchedule.Input) { send([input]) }
 
     func send(_ inputs: [OverlaySchedule.Input]) {
         switch inbox {
@@ -324,6 +288,8 @@ extension Overlay {
             drain()
         }
     }
+
+    private func send(_ input: OverlaySchedule.Input) { send([input]) }
 
     private func drain() {
         let turn = inbox?.prefix(inputsPerTurn).count ?? 0
@@ -440,6 +406,24 @@ extension Overlay {
             }
             exchange(&wake, with: following)?.task.cancel()
         }
+    }
+}
+
+extension Overlay {
+    @MainActor public struct Hold: ~Copyable {
+        public let reservation: Reservation
+        private var release: (@MainActor @Sendable (Reservation.ID) -> Void)?
+
+        fileprivate init(_ reservation: Reservation, release: @escaping @MainActor @Sendable (Reservation.ID) -> Void) { (self.reservation, self.release) = (reservation, release) }
+
+        deinit {
+            switch release {
+            case let release?: Task { @MainActor [id = reservation.id] in release(id) }
+            case nil: ()
+            }
+        }
+
+        public consuming func end() { release.take()?(reservation.id) }
     }
 }
 

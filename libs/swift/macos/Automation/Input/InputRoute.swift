@@ -61,13 +61,6 @@ extension InputRoute {
         var pid: pid_t { process.pid }
     }
 
-    fileprivate struct Target: Sendable {
-        let process: ProcessInstance
-        let window: WindowRecord
-        let stamps: [(field: CGEventField, value: Int64)]
-        let version: UInt32?
-    }
-
     struct Host: Sendable {
         var window: @Sendable (CGWindowID) throws(AutomationError) -> WindowRecord?
         var windows: @Sendable () throws(AutomationError) -> IdentifiedArrayOf<WindowRecord>
@@ -126,10 +119,17 @@ extension InputRoute {
         }
     }
 
-    private static let issued = Atomic<Int64>(0)
-    fileprivate static let keyed: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
+    fileprivate struct Target: Sendable {
+        let process: ProcessInstance
+        let window: WindowRecord
+        let stamps: [(field: CGEventField, value: Int64)]
+        let version: UInt32?
+    }
 
-    // --- [ACTIVATION]
+    fileprivate static let keyed: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
+    private static let issued = Atomic<Int64>(0)
+
+    // --- [FOREGROUND]
 
     static func activation(for window: WindowRecord, receiving receiver: pid_t, host: ProcessInstance) throws(AutomationError) -> WindowActivation {
         let process: ProcessInstance =
@@ -374,7 +374,6 @@ extension Sequence<WindowRecord> {
 
 extension WindowRecord {
     var isVisible: Bool { isOrderedIn && alpha > 0 && !bounds.isEmpty && tags.isDisjoint(with: [.hidden, .minimized, .desktopPicture]) }
-
     var isTransientSurface: Bool { !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow) || level == CGWindowLevelForKey(.statusWindow) }
 
     func isDocumentWindow(of process: pid_t) -> Bool {

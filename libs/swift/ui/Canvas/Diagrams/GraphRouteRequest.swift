@@ -84,11 +84,8 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     public var start: CGPoint { source.center }
     public var end: CGPoint { target.center }
 
-    public func styled(by edgeStyle: GraphStyle.Edge) -> Self {
-        var styled = self
-        styled.edgeStyle = edgeStyle
-        return styled
-    }
+    private var anchors: [CGPoint] { ([start] + relays + [end]).chunked(by: ==).compactMap(\.first) }
+    var extent: CGRect { Self.bounds(of: anchors) }
 
     private var lead: CGFloat? {
         switch style {
@@ -126,14 +123,19 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         }
     }
 
-    private func cubics(through vertices: [CGPoint], curvature: CGFloat) -> [(control1: CGPoint, control2: CGPoint, end: CGPoint)] {
-        vertices.indices.dropLast().map { index in
-            let (p0, p1, p2, p3) = (vertices[max(0, index - 1)], vertices[index], vertices[index + 1], vertices[min(vertices.count - 1, index + 2)])
-            let (handle, scale) = (max(minimumHandle, hypot(p2.x - p1.x, p2.y - p1.y) * curvature), Self.splineScale)
-            let c1 = index == 0 ? source.lead(handle) : CGPoint(x: p1.x + (p2.x - p0.x) * scale, y: p1.y + (p2.y - p0.y) * scale)
-            let c2 = index + 2 == vertices.count ? target.lead(handle) : CGPoint(x: p2.x - (p3.x - p1.x) * scale, y: p2.y - (p3.y - p1.y) * scale)
-            return (c1, c2, p2)
+    var reach: CGRect {
+        switch style {
+        case .straight: extent
+        case .orthogonal: Self.bounds(of: routeOrthogonalThroughRelays())
+        case .bezier: Self.bounds(of: chain([start], cubics(through: anchors, curvature: curvature).lazy.flatMap { [$0.control1, $0.control2, $0.end] }))
+        case .obstacleAware(_, _, let smooth): Self.corridor(along: anchors, clearance: lead, smooth: smooth, edgeStyle: edgeStyle).union(Self.bounds(of: routeOrthogonalThroughRelays()))
         }
+    }
+
+    public func styled(by edgeStyle: GraphStyle.Edge) -> Self {
+        var styled = self
+        styled.edgeStyle = edgeStyle
+        return styled
     }
 
     func orthogonalVertices() -> [CGPoint] {
@@ -179,19 +181,6 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         return [start, exit] + middle + [entry, end]
     }
 
-    private var anchors: [CGPoint] { ([start] + relays + [end]).chunked(by: ==).compactMap(\.first) }
-
-    var extent: CGRect { Self.bounds(of: anchors) }
-
-    var reach: CGRect {
-        switch style {
-        case .straight: extent
-        case .orthogonal: Self.bounds(of: routeOrthogonalThroughRelays())
-        case .bezier: Self.bounds(of: chain([start], cubics(through: anchors, curvature: curvature).lazy.flatMap { [$0.control1, $0.control2, $0.end] }))
-        case .obstacleAware(_, _, let smooth): Self.corridor(along: anchors, clearance: lead, smooth: smooth, edgeStyle: edgeStyle).union(Self.bounds(of: routeOrthogonalThroughRelays()))
-        }
-    }
-
     static func corridor(along points: [CGPoint], clearance requested: CGFloat?, smooth: Bool, edgeStyle: GraphStyle.Edge) -> CGRect {
         let support = edgeStyle.searchMargin + (validClearance(requested) ?? edgeStyle.portClearance) * 1.5
         let search = bounds(of: points).insetBy(dx: -support, dy: -support)
@@ -200,6 +189,16 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     }
 
     static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
+
+    private func cubics(through vertices: [CGPoint], curvature: CGFloat) -> [(control1: CGPoint, control2: CGPoint, end: CGPoint)] {
+        vertices.indices.dropLast().map { index in
+            let (p0, p1, p2, p3) = (vertices[max(0, index - 1)], vertices[index], vertices[index + 1], vertices[min(vertices.count - 1, index + 2)])
+            let (handle, scale) = (max(minimumHandle, hypot(p2.x - p1.x, p2.y - p1.y) * curvature), Self.splineScale)
+            let c1 = index == 0 ? source.lead(handle) : CGPoint(x: p1.x + (p2.x - p0.x) * scale, y: p1.y + (p2.y - p0.y) * scale)
+            let c2 = index + 2 == vertices.count ? target.lead(handle) : CGPoint(x: p2.x - (p3.x - p1.x) * scale, y: p2.y - (p3.y - p1.y) * scale)
+            return (c1, c2, p2)
+        }
+    }
 
     private static func validClearance(_ proposed: CGFloat?) -> CGFloat? { proposed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
 }
@@ -249,6 +248,8 @@ extension GraphRouteRequest {
             (lhs.fCost, lhs.bends, lhs.state.iy, lhs.state.ix, lhs.state.direction, lhs.gCost) < (rhs.fCost, rhs.bends, rhs.state.iy, rhs.state.ix, rhs.state.direction, rhs.gCost)
         }
     }
+
+    // --- [ROUTING]
 
     public func route(previous: GraphEdgeRoute? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure> { route(previous: previous) { false } ?? .failure(.noFeasiblePath) }
 
@@ -340,6 +341,8 @@ extension GraphRouteRequest {
         }
     }
 
+    // --- [SEARCH]
+
     private static func intersects(_ path: Path, obstacles: [CGRect], clearance: CGFloat) -> Bool {
         let overlap = path.boundingRect.insetBy(dx: -clearance, dy: -clearance)
         lazy var line = path.cgPath
@@ -424,6 +427,8 @@ extension GraphRouteRequest {
             }
         }
     }
+
+    // --- [GEOMETRY]
 
     private static func bends(_ start: CGPoint, at corner: CGPoint, toward end: CGPoint) -> Bool {
         let (dx, dy) = (corner.x - start.x, corner.y - start.y)

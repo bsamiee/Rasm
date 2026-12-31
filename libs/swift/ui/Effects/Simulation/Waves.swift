@@ -25,9 +25,9 @@ internal import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    private var followed: [Field] { [raised, pushed, speedShare, walls].compactMap(\.self) }
-
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
+
+    private var followed: [Field] { [raised, pushed, speedShare, walls].compactMap(\.self) }
 
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try space.grid(in: frame)

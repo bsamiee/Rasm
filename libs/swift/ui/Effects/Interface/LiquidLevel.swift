@@ -36,10 +36,10 @@ internal import simd
     public var crest: CGFloat = 0.4
     public var seed: UInt32 = 0
 
-    private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (wavesPerSecond != .zero || (backWavesPerSecond ?? .zero) != .zero) }
-
     public var drivers: EffectDriver { outline.drivers.union(stirs ? .clock : []) }
     public var authoredColors: [EffectColor] { colors + [rim] }
+
+    private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (wavesPerSecond != .zero || (backWavesPerSecond ?? .zero) != .zero) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { level > 0 && !colors.isEmpty ? filled(in: frame) : .unchanged }
 
@@ -71,8 +71,6 @@ internal import simd
         return EffectDraw(record, payload: edge.rows(), palette: palette, picture: edge.picture, refusal: edge.refusal ?? unmeasured)
     }
 }
-
-// --- [MOTION]
 
 extension LiquidLevel {
     public func lean(under acceleration: CGVector) -> Angle { .radians(atan2(-acceleration.dx, gravity - acceleration.dy)) }

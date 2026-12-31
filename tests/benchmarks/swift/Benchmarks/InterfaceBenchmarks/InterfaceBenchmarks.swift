@@ -5,29 +5,13 @@ internal import Color
 internal import Interface
 internal import SwiftUI
 
-// --- [INPUTS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [INPUTS]
 
 private let cell: CGFloat = 48
 private let rowHeight: CGFloat = 20
 private let tags = (0..<1_000).map { (index: Int) -> (id: Int, width: CGFloat) in (index, CGFloat(24 + index * 37 % 71)) }
-
-private func scattered(_ count: Int) -> [(id: Int, bounds: CGRect)] {
-    let columns = Int(Double(count).squareRoot().rounded(.up))
-    return (0..<count).map { (index: Int) -> (id: Int, bounds: CGRect) in
-        let (row, column) = index.quotientAndRemainder(dividingBy: columns)
-        let across = CGFloat(column) + CGFloat(index * 37 % 11) / 22
-        let down = CGFloat(row) + CGFloat(index * 53 % 13) / 26
-        return (index, CGRect(x: cell * across, y: cell * down, width: CGFloat(12 + index * 29 % 17), height: CGFloat(10 + index * 31 % 19)))
-    }
-}
-
-private func filledHeight(_ width: CGFloat) -> CGFloat {
-    let filled = tags.reduce((lines: 1, used: CGFloat.zero)) { row, tag in
-        let used: CGFloat = row.used + tag.width
-        return used <= width ? (row.lines, used) : (row.lines + 1, tag.width)
-    }
-    return rowHeight * CGFloat(filled.lines)
-}
 
 private struct Lookup: Sendable {
     let items: [(id: Int, bounds: CGRect)]
@@ -72,6 +56,24 @@ private struct Roles: Sendable {
     }
 }
 
+private func scattered(_ count: Int) -> [(id: Int, bounds: CGRect)] {
+    let columns = Int(Double(count).squareRoot().rounded(.up))
+    return (0..<count).map { (index: Int) -> (id: Int, bounds: CGRect) in
+        let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+        let across = CGFloat(column) + CGFloat(index * 37 % 11) / 22
+        let down = CGFloat(row) + CGFloat(index * 53 % 13) / 26
+        return (index, CGRect(x: cell * across, y: cell * down, width: CGFloat(12 + index * 29 % 17), height: CGFloat(10 + index * 31 % 19)))
+    }
+}
+
+private func filledHeight(_ width: CGFloat) -> CGFloat {
+    let filled = tags.reduce((lines: 1, used: CGFloat.zero)) { row, tag in
+        let used: CGFloat = row.used + tag.width
+        return used <= width ? (row.lines, used) : (row.lines + 1, tag.width)
+    }
+    return rowHeight * CGFloat(filled.lines)
+}
+
 private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
     let columns = Int(Double(count).squareRoot().rounded(.up))
     let nodes = (0..<count).map { (index: Int) -> GraphNodeSpec<Int, Int, Int> in
@@ -86,7 +88,7 @@ private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
     return GraphModel(nodes: nodes, edges: edges)
 }
 
-// --- [VIEWS] ---------------------------------------------------------------------------
+// --- [VIEWS]
 
 @MainActor private final class Observed {
     var height: CGFloat = 0
@@ -148,6 +150,8 @@ private struct Graph: View {
     }
 }
 
+// --- [WINDOWS]
+
 @MainActor private final class Window<Content: View> {
     private let host: NSHostingView<Content>
     private let window: NSWindow
@@ -170,12 +174,12 @@ private struct Graph: View {
         }
     }
 
+    var textView: NSTextView? { Self.textView(in: host) }
+
     func layOut() {
         host.needsLayout = true
         host.layoutSubtreeIfNeeded()
     }
-
-    var textView: NSTextView? { Self.textView(in: host) }
 
     private static func textView(in view: NSView) -> NSTextView? { view as? NSTextView ?? view.subviews.lazy.compactMap(textView).first }
 }
@@ -199,17 +203,17 @@ private struct Graph: View {
             }
     }
 
-    func isRestored(after lengths: [Int]) -> Bool {
-        let length = source.utf16.count
-        return lengths == [length + 1, length] && session.document.text == source
-    }
-
     func typeAndDelete() -> [Int] {
         let middle = source.utf16.count / 2
         return [("x", 0), ("", 1)].map { (typed: String, replaced: Int) -> Int in
             view.insertText(typed, replacementRange: NSRange(location: middle, length: replaced))
             return session.document.text.utf16.count
         }
+    }
+
+    func isRestored(after lengths: [Int]) -> Bool {
+        let length = source.utf16.count
+        return lengths == [length + 1, length] && session.document.text == source
     }
 }
 
@@ -242,7 +246,7 @@ private final class ShownPanel: NSPanel {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     [100, 100_000].forEach { count in
@@ -250,6 +254,7 @@ let benchmarks: @Sendable () -> Void = {
             found.elementsEqual(lookup.nearestByScan) { nearest, wanted in abs(nearest - wanted) < 1e-9 }
         }.register()
     }
+
     let widths: [CGFloat] = [600, 900]
     BenchmarkCase(
         "flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed], input: { @MainActor _ in Window(Tags(observed: Observed()), size: CGSize(width: 1_000, height: 4_000)) },
@@ -260,6 +265,7 @@ let benchmarks: @Sendable () -> Void = {
             }
         }
     ) { _, heights in heights == widths.map(filledHeight) }.register()
+
     let rows = [1, 2]
     BenchmarkCase(
         "step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed],
@@ -272,11 +278,13 @@ let benchmarks: @Sendable () -> Void = {
             }
         }
     ) { _, lit in lit == rows.map { row in [row] } }.register()
+
     [4, 256].forEach { count in
         BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed], input: { _ in try await Notices() }, run: .onMainActor { notices in notices.show(count) }) {
             _, counts in counts == [Overlay.toast.lane.capacity, count]
         }.register()
     }
+
     let pan = CGSize(width: 40, height: 24)
     [16, 1_024].forEach { nodes in
         BenchmarkCase(
@@ -298,17 +306,20 @@ let benchmarks: @Sendable () -> Void = {
             return measured.count == 2 && CGSize(width: measured[0].x - measured[1].x, height: measured[0].y - measured[1].y) == pan
         }.register()
     }
+
     ([("accent", [.accent]), ("cycled", SolvedColorScheme.Role.allCases)] as [(String, [SolvedColorScheme.Role])]).forEach { regime, roles in
         BenchmarkCase("theme-roles", regime, 1_024, "roles", moves: [.instructions, .counted, .timed], input: { count in Roles(cycling: roles, count: count) }, run: .synchronous(\.read)) {
             fixture, read in
             read.count == fixture.requested.count && zip(fixture.requested, read).allSatisfy { role, entry in entry.color == fixture.palette[role] && entry.override == fixture.overrides[role] }
         }.register()
     }
+
     [100_000, 10_000_000].forEach { bytes in
         BenchmarkCase(
             "type-character", "middle", bytes, "bytes", moves: [.counted, .timed], input: { bytes in try await Editing(bytes: bytes) }, run: .onMainActor { editing in editing.typeAndDelete() }
         ) { editing, lengths in await editing.isRestored(after: lengths) }.register()
     }
+
     BenchmarkCase(
         "append-series", "interleaved", 10_000, "samples", moves: [.instructions, .counted],
         input: { count in stride(from: 0, to: count / 2, by: 100).map { start in (start..<(start + 100)).map(Double.init) } },

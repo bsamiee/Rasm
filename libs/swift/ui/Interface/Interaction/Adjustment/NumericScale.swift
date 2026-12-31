@@ -123,6 +123,8 @@ public struct NumericScale: Hashable, Sendable {
         } ?? self
     }
 
+    public func clamp(_ value: Double) -> Double { min(max(value.isNaN ? origin : value, range.lowerBound), range.upperBound) }
+
     func field(in limits: ClosedRange<Double>?) -> Self {
         let extent = choices == nil ? limits : nil
         var scale = self
@@ -131,9 +133,10 @@ public struct NumericScale: Hashable, Sendable {
         return scale.restricted(to: limits)
     }
 
-    public func clamp(_ value: Double) -> Double { min(max(value.isNaN ? origin : value, range.lowerBound), range.upperBound) }
-
     // --- [POSITION]
+
+    public func fraction(of value: Double) -> Double { fraction(of: clamp(value), in: range) }
+    public func value(at fraction: Double) -> Double { value(at: fraction, in: range) }
 
     private func distance(from lower: Double, to upper: Double) -> Double {
         let distance = upper - lower
@@ -165,10 +168,6 @@ public struct NumericScale: Hashable, Sendable {
         return min(max(value, lower), upper)
     }
 
-    public func fraction(of value: Double) -> Double { fraction(of: clamp(value), in: range) }
-
-    public func value(at fraction: Double) -> Double { value(at: fraction, in: range) }
-
     // --- [STOPS]
 
     public func attracting(_ values: [Double], within fraction: Double) -> Self {
@@ -176,18 +175,6 @@ public struct NumericScale: Hashable, Sendable {
         scale.reach = fraction.positiveFinite ?? 0
         scale.attractions = scale.reach > 0 ? Set(values.filter(domain.contains)).sorted() : []
         return scale
-    }
-
-    private func closest(_ candidates: [Double], to value: Double) -> Double? {
-        candidates.filter(range.contains).map { (distance(from: min($0, value), to: max($0, value)), -abs($0), $0) }.min { first, second in first < second }?.2
-    }
-
-    private func candidates(near value: Double) -> [Double] {
-        let grid = gridStops(near: value, rounded: .down)
-        let above = choices.map { choices in choices.indices.partitioningIndex { choices[$0] >= value } } ?? 0
-        return choices.map { choices in [above - 1, above].filter(choices.indices.contains).map { choices[$0] } } ?? step.map { _ in
-            [grid(0), grid(1), domain.upperBound] + [isRequired ? nil : neutral].compacted()
-        } ?? []
     }
 
     public func nearestStop(to value: Double) -> Double {
@@ -206,24 +193,21 @@ public struct NumericScale: Hashable, Sendable {
     }
 
     func isEndOrNeutral(_ value: Double) -> Bool { !isEmpty && [advance(value, by: -.infinity), advance(value, by: .infinity), neutral].contains(value) }
-
     func isStop(_ value: Double) -> Bool { !isEmpty && range.contains(value) && (candidates(near: value) + (isRequired ? [] : attractions)).contains(value) }
 
+    private func closest(_ candidates: [Double], to value: Double) -> Double? {
+        candidates.filter(range.contains).map { (distance(from: min($0, value), to: max($0, value)), -abs($0), $0) }.min { first, second in first < second }?.2
+    }
+
+    private func candidates(near value: Double) -> [Double] {
+        let grid = gridStops(near: value, rounded: .down)
+        let above = choices.map { choices in choices.indices.partitioningIndex { choices[$0] >= value } } ?? 0
+        return choices.map { choices in [above - 1, above].filter(choices.indices.contains).map { choices[$0] } } ?? step.map { _ in
+            [grid(0), grid(1), domain.upperBound] + [isRequired ? nil : neutral].compacted()
+        } ?? []
+    }
+
     // --- [INDICES]
-
-    private func index(of value: Double) -> Double {
-        let distance = value - origin
-        let index = distance.isFinite ? distance / increment : value / increment - origin / increment
-        return abs(index - index.rounded()) <= 4 * (index.ulp + max(value.ulp, origin.ulp) / increment) ? index.rounded() : index
-    }
-
-    private func gridStops(near value: Double, rounded rule: FloatingPointRoundingRule) -> (Double) -> Double {
-        let start = index(of: value).rounded(rule)
-        let offset = (value.remainder(dividingBy: increment) - origin.remainder(dividingBy: increment)).remainder(dividingBy: increment)
-        return start.isFinite ? { gridStop(at: start + $0) } : { (value - offset).addingProduct((offset / increment).rounded(rule) + $0, increment) }
-    }
-
-    private func gridStop(at index: Double) -> Double { shortened(origin.addingProduct(index, increment), to: increment, beside: origin) }
 
     private var lastInterval: (start: Double, extent: ClosedRange<Double>)? {
         let last = index(of: domain.upperBound)
@@ -244,6 +228,20 @@ public struct NumericScale: Hashable, Sendable {
         }
     }
 
+    private func index(of value: Double) -> Double {
+        let distance = value - origin
+        let index = distance.isFinite ? distance / increment : value / increment - origin / increment
+        return abs(index - index.rounded()) <= 4 * (index.ulp + max(value.ulp, origin.ulp) / increment) ? index.rounded() : index
+    }
+
+    private func gridStops(near value: Double, rounded rule: FloatingPointRoundingRule) -> (Double) -> Double {
+        let start = index(of: value).rounded(rule)
+        let offset = (value.remainder(dividingBy: increment) - origin.remainder(dividingBy: increment)).remainder(dividingBy: increment)
+        return start.isFinite ? { gridStop(at: start + $0) } : { (value - offset).addingProduct((offset / increment).rounded(rule) + $0, increment) }
+    }
+
+    private func gridStop(at index: Double) -> Double { shortened(origin.addingProduct(index, increment), to: increment, beside: origin) }
+
     private func value(atIndex index: Double) -> Double {
         switch (choices, lastInterval) {
         case (let choices?, _):
@@ -255,23 +253,6 @@ public struct NumericScale: Hashable, Sendable {
     }
 
     // --- [MOVEMENT]
-
-    private func stop(_ steps: Double, from value: Double) -> Double {
-        let isForward = steps > 0
-        let next = gridStops(near: value, rounded: isForward ? .down : .up)(steps)
-        let between = [domain.upperBound, isRequired ? nil : neutral].compacted().filter { isForward ? value < $0 && $0 < next : next < $0 && $0 < value }
-        return choices.map { choices in
-            let index = choices.indices.partitioningIndex { isForward ? choices[$0] > value : choices[$0] >= value }
-            return choices[Int(min(max(Double(index) + steps - (isForward ? 1 : 0), 0), Double(choices.indices.upperBound - 1)))]
-        } ?? (abs(steps) == 1 ? isForward ? between.min() : between.max() : nil) ?? next
-    }
-
-    func travelling(from value: Double, by steps: Double) -> Double {
-        let value = clamp(value)
-        let place = coordinate(of: value)
-        let target = place.isFinite && (step != nil || choices != nil || position == .logarithmic) ? self.value(atIndex: place + steps) : value.addingProduct(steps, increment)
-        return isEmpty || steps.isNaN ? value : clamp(steps.isFinite ? shortened(target, to: steps * increment, beside: value) : steps)
-    }
 
     public func advance(_ value: Double, by steps: Double) -> Double {
         let value = clamp(value)
@@ -286,6 +267,13 @@ public struct NumericScale: Hashable, Sendable {
         return !isEmpty && (steps > 0 ? !(next <= value) : steps < 0 && !(next >= value)) ? next : nil
     }
 
+    func travelling(from value: Double, by steps: Double) -> Double {
+        let value = clamp(value)
+        let place = coordinate(of: value)
+        let target = place.isFinite && (step != nil || choices != nil || position == .logarithmic) ? self.value(atIndex: place + steps) : value.addingProduct(steps, increment)
+        return isEmpty || steps.isNaN ? value : clamp(steps.isFinite ? shortened(target, to: steps * increment, beside: value) : steps)
+    }
+
     func isPassed(by value: Double, toward steps: Double) -> Bool { steps > 0 ? value > range.upperBound : value < range.lowerBound }
 
     func resting(at cursor: Double, from value: Double? = nil, factor: Double = 1, bypassingAttraction isBypassed: Bool? = nil) -> Double {
@@ -294,6 +282,16 @@ public struct NumericScale: Hashable, Sendable {
         let isExact = isRequired || !isBypassed && snaps && step != nil || snapped != cursor || isEndOrNeutral(cursor)
         let next = isExact ? snapped : clamp(rounded(cursor, to: increment * min(1, factor) / 10))
         return value.map { value in cursor < value ? min(value, next) : max(value, next) } ?? next
+    }
+
+    private func stop(_ steps: Double, from value: Double) -> Double {
+        let isForward = steps > 0
+        let next = gridStops(near: value, rounded: isForward ? .down : .up)(steps)
+        let between = [domain.upperBound, isRequired ? nil : neutral].compacted().filter { isForward ? value < $0 && $0 < next : next < $0 && $0 < value }
+        return choices.map { choices in
+            let index = choices.indices.partitioningIndex { isForward ? choices[$0] > value : choices[$0] >= value }
+            return choices[Int(min(max(Double(index) + steps - (isForward ? 1 : 0), 0), Double(choices.indices.upperBound - 1)))]
+        } ?? (abs(steps) == 1 ? isForward ? between.min() : between.max() : nil) ?? next
     }
 
     // --- [MARKS]
@@ -317,8 +315,6 @@ public struct NumericScale: Hashable, Sendable {
         return Set(offsets.map(tick) + [neutral].compacted()).filter { range.contains($0) && (!isRequired || isStop($0)) }.sorted()
     }
 
-    private func room(along length: CGFloat, every spacing: CGFloat) -> Double { Double(((length.nonnegativeFinite ?? 0) / (spacing.positiveFinite ?? 1)).rounded(.down)) }
-
     func ticks(along length: CGFloat, every spacing: CGFloat, includingAttractions: Bool = false) -> [Double] {
         Set(ticks(fitting: Int(exactly: room(along: length, every: max(1, spacing))) ?? .max) + (includingAttractions && !isEmpty ? attractions.filter(range.contains) : [])).sorted()
     }
@@ -336,6 +332,8 @@ public struct NumericScale: Hashable, Sendable {
         }
         return (marks ?? []).filter { mark in range.contains(mark.value) }.uniqued(on: \.value)
     }
+
+    private func room(along length: CGFloat, every spacing: CGFloat) -> Double { Double(((length.nonnegativeFinite ?? 0) / (spacing.positiveFinite ?? 1)).rounded(.down)) }
 
     // --- [ROUNDING]
 

@@ -15,7 +15,6 @@ internal import MemberwiseInit
     }
 
     public enum Version: String, Codable, Sendable { case two = "2.0" }
-
     public enum Rules: Sendable { case standard, effect, languageServer, modelContext }
 
     public static let standard = Self()
@@ -58,8 +57,6 @@ internal import MemberwiseInit
         return try DecodingError.require(id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dialect.Rules {
     func allows(_ id: Envelope.ID) -> Bool {

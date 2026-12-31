@@ -7,27 +7,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum StatusItemPlacement: Hashable, Sendable {
-    case removed
-    case unplaced
-    case placed
-
-    init(isVisible: Bool?, frame: CGRect?, menuBars: [CGRect]) {
-        self =
-            switch (isVisible, frame) {
-            case (nil, _), (false?, _): .removed
-            case (true?, let frame?) where !frame.isEmpty && menuBars.contains { $0.intersects(frame) }: .placed
-            case (true?, _): .unplaced
-            }
-    }
-}
-
-@MemberwiseInit(.public) public struct StatusItemDescription: Equatable, Sendable {
-    public var name: LocalizedStringResource? = nil
-    public var value: LocalizedStringResource? = nil
-    public var help: LocalizedStringResource? = nil
-}
-
 @MainActor protocol StatusItemPanel: AnyObject {
     var profile: PanelProfile { get }
     var isPresented: Bool { get }
@@ -45,42 +24,7 @@ public enum StatusItemPlacement: Hashable, Sendable {
     func dismiss(reason: DismissReason, animated: Bool)
 }
 
-extension SurfacePanel: StatusItemPanel {}
-
 @objc private protocol ExpandedInterfaceSessionBeginning { @objc(_beginExpandedInterfaceSession:) optional func beginExpandedInterfaceSession(eventTimestamp: TimeInterval) }
-
-@MainActor private final class StatusItemResponder: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
-    weak var session: StatusItemSession?
-
-    @objc func press() { session?.activate() }
-
-    func statusItem(_ item: NSStatusItem, didBegin interface: NSStatusItemExpandedInterfaceSession) { session?.begin(interface, of: item) }
-
-    func statusItemDidEndExpandedInterfaceSession(_ item: NSStatusItem, animated: Bool) { session?.end(of: item, animated: animated) }
-}
-
-@MainActor private final class StatusItemShowing {
-    let window: SurfacePanelWindow?
-    private(set) var interface: NSStatusItemExpandedInterfaceSession?
-    private var monitors: [EventMonitor] = []
-
-    init(in window: SurfacePanelWindow?, expanding interface: NSStatusItemExpandedInterfaceSession?) { (self.window, self.interface) = (window, interface) }
-
-    func adopt(_ late: NSStatusItemExpandedInterfaceSession) { interface = interface ?? late }
-
-    func follow(clicks: @escaping @MainActor (NSEvent) -> Void, escape: @escaping @MainActor (SurfacePanelWindow, NSEvent) -> Bool) {
-        let opened = ProcessInfo.processInfo.systemUptime
-        let keys = EventMonitor.local(matching: .keyDown) { [weak window] event in
-            window.map { window in EventMonitor.isEscape(event, in: window, since: opened) && escape(window, event) } == true ? nil : event
-        }
-        monitors = [.global(matching: .leftMouseDown, clicks), keys]
-    }
-
-    func endTracking() {
-        monitors = []
-        interface.take()?.cancel()
-    }
-}
 
 @MainActor @Observable public final class StatusItemSession {
     @MainActor public struct Primary {
@@ -93,9 +37,7 @@ extension SurfacePanel: StatusItemPanel {}
         fileprivate let kind: Kind
 
         public static func panel(_ panel: SurfacePanel<some View>) -> Self { Self(kind: .panel(panel)) }
-
         public static func menu(_ menu: NSMenu) -> Self { Self(kind: .menu(menu)) }
-
         public static func action(_ perform: @escaping @MainActor () -> Void) -> Self { Self(kind: .action(perform)) }
     }
 
@@ -115,18 +57,8 @@ extension SurfacePanel: StatusItemPanel {}
         }
     }
 
-    public var isVisible: Bool {
-        get { itemIsVisible ?? true }
-        set {
-            itemIsVisible = newValue
-            installation?.item.isVisible = newValue
-        }
-    }
-
     public var behavior: NSStatusItem.Behavior = [] { didSet { installation?.item.behavior = behavior } }
-
     public var renderingMode: Image.TemplateRenderingMode = .template { didSet { drawLabel() } }
-
     public var contextMenu: NSMenu? { didSet { updateAccessibilityActions() } }
 
     private var installation: StatusItemInstallation?
@@ -139,6 +71,7 @@ extension SurfacePanel: StatusItemPanel {}
     private let description: @MainActor () -> StatusItemDescription
     private let label: (image: @MainActor (_ height: CGFloat?, Image.TemplateRenderingMode) -> NSImage?, changes: @MainActor () -> AsyncStream<Void>)
     private let responder = StatusItemResponder()
+
     @ObservationIgnored private var delivered: StatusItemPress?
     @ObservationIgnored private var requestedInput: FocusInputEvent?
     @ObservationIgnored private var expanding: NSStatusItemExpandedInterfaceSession?
@@ -167,6 +100,14 @@ extension SurfacePanel: StatusItemPanel {}
 
     isolated deinit { tearDownSession() }
 
+    public var isVisible: Bool {
+        get { itemIsVisible ?? true }
+        set {
+            itemIsVisible = newValue
+            installation?.item.isVisible = newValue
+        }
+    }
+
     public var isPresented: Bool {
         get {
             switch primary {
@@ -188,6 +129,10 @@ extension SurfacePanel: StatusItemPanel {}
 
     public var isMenuTracking: Bool { !tracked.isEmpty }
 
+    public var placement: StatusItemPlacement {
+        StatusItemPlacement(isVisible: installation?.item.isVisible, frame: installation?.frame, menuBars: NSScreen.screens.map(PanelPlacementResolver.statusBand))
+    }
+
     private var panel: (any StatusItemPanel)? {
         switch primary {
         case .panel(let panel): panel
@@ -195,12 +140,30 @@ extension SurfacePanel: StatusItemPanel {}
         }
     }
 
-    // --- [LIFECYCLE]
+    // --- [INSTALLATION]
 
     public func install() {
         switch installation {
         case .some: ()
         case nil: mount(NSStatusBar.system.statusItem(withLength: targetLength))
+        }
+    }
+
+    public func tearDownSession() {
+        let retired = installation.take()
+        (delivered, requestedInput, closedAt) = (nil, nil, nil)
+        retired?.stop()
+        cancelMenus { _ in true }
+        panel?.dismiss(reason: .closed, animated: false)
+        showing.take()?.endTracking()
+        switch retired?.item {
+        case let item?:
+            item.expandedInterfaceSession?.cancel()
+            item.expandedInterfaceDelegate = nil
+            item.menu = nil
+            item.button?.removeTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
+            defaults.withPreservedStatusItem(named: autosaveName) { NSStatusBar.system.removeStatusItem(item) }
+        case nil: ()
         }
     }
 
@@ -226,36 +189,14 @@ extension SurfacePanel: StatusItemPanel {}
         panel?.prepare { [weak self] in self?.installation.flatMap { $0.item.isVisible ? $0.button : nil } }
     }
 
-    public func tearDownSession() {
-        let retired = installation.take()
-        (delivered, requestedInput, closedAt) = (nil, nil, nil)
-        retired?.stop()
-        cancelMenus { _ in true }
-        panel?.dismiss(reason: .closed, animated: false)
-        showing.take()?.endTracking()
-        switch retired?.item {
-        case let item?:
-            item.expandedInterfaceSession?.cancel()
-            item.expandedInterfaceDelegate = nil
-            item.menu = nil
-            item.button?.removeTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
-            defaults.withPreservedStatusItem(named: autosaveName) { NSStatusBar.system.removeStatusItem(item) }
-        case nil: ()
-        }
-    }
-
     // --- [APPEARANCE]
 
-    public var placement: StatusItemPlacement {
-        StatusItemPlacement(isVisible: installation?.item.isVisible, frame: installation?.frame, menuBars: NSScreen.screens.map(PanelPlacementResolver.statusBand))
-    }
+    public func setHighlight(_ highlighted: Bool) { installation?.button?.highlight(highlighted) }
 
     private func drawLabel() {
         let button = installation?.button
         button?.image = label.image(installation?.item.statusBar?.thickness, renderingMode) ?? button?.image
     }
-
-    public func setHighlight(_ highlighted: Bool) { installation?.button?.highlight(highlighted) }
 
     private func followWindow() {
         installation?.followWindow { [weak self] in
@@ -449,7 +390,63 @@ extension SurfacePanel: StatusItemPanel {}
     }
 }
 
+public enum StatusItemPlacement: Hashable, Sendable {
+    case removed
+    case unplaced
+    case placed
+
+    init(isVisible: Bool?, frame: CGRect?, menuBars: [CGRect]) {
+        self =
+            switch (isVisible, frame) {
+            case (nil, _), (false?, _): .removed
+            case (true?, let frame?) where !frame.isEmpty && menuBars.contains { $0.intersects(frame) }: .placed
+            case (true?, _): .unplaced
+            }
+    }
+}
+
+@MemberwiseInit(.public) public struct StatusItemDescription: Equatable, Sendable {
+    public var name: LocalizedStringResource? = nil
+    public var value: LocalizedStringResource? = nil
+    public var help: LocalizedStringResource? = nil
+}
+
+@MainActor private final class StatusItemResponder: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
+    weak var session: StatusItemSession?
+
+    @objc func press() { session?.activate() }
+
+    func statusItem(_ item: NSStatusItem, didBegin interface: NSStatusItemExpandedInterfaceSession) { session?.begin(interface, of: item) }
+
+    func statusItemDidEndExpandedInterfaceSession(_ item: NSStatusItem, animated: Bool) { session?.end(of: item, animated: animated) }
+}
+
+@MainActor private final class StatusItemShowing {
+    let window: SurfacePanelWindow?
+    private(set) var interface: NSStatusItemExpandedInterfaceSession?
+    private var monitors: [EventMonitor] = []
+
+    init(in window: SurfacePanelWindow?, expanding interface: NSStatusItemExpandedInterfaceSession?) { (self.window, self.interface) = (window, interface) }
+
+    func adopt(_ late: NSStatusItemExpandedInterfaceSession) { interface = interface ?? late }
+
+    func follow(clicks: @escaping @MainActor (NSEvent) -> Void, escape: @escaping @MainActor (SurfacePanelWindow, NSEvent) -> Bool) {
+        let opened = ProcessInfo.processInfo.systemUptime
+        let keys = EventMonitor.local(matching: .keyDown) { [weak window] event in
+            window.map { window in EventMonitor.isEscape(event, in: window, since: opened) && escape(window, event) } == true ? nil : event
+        }
+        monitors = [.global(matching: .leftMouseDown, clicks), keys]
+    }
+
+    func endTracking() {
+        monitors = []
+        interface.take()?.cancel()
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfacePanel: StatusItemPanel {}
 
 extension UserDefaults {
     func withPreservedStatusItem(named name: String, _ remove: () -> Void) {

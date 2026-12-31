@@ -20,11 +20,14 @@ public struct SymbolPicker<Cell: View>: View {
     }
 
     private let title: LocalizedStringResource
+
     @Binding private var selection: String?
+
     private let offers: (SymbolCatalog.Symbol) -> Bool
     private let cell: (SymbolCatalog.Symbol) -> Cell
 
     @Environment(\.theme) private var theme
+
     @State private var catalog: Result<SymbolCatalog, InterfaceError>?
     @State private var names: (index: SearchIndex<SymbolCatalog.Symbol>, labels: [SymbolCatalog.Symbol.ID: String], isSpoken: Bool)?
     @State private var query = ""

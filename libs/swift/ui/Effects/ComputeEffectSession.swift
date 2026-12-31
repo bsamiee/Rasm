@@ -7,6 +7,10 @@ public import Imaging
 public import Rendering
 internal import Synchronization
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let revisions = Atomic<UInt64>(0)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class ComputeEffectSession: Sendable {
@@ -20,7 +24,6 @@ public final class ComputeEffectSession: Sendable {
         var memory: SolverMemory { held.withLock(\.self) }
 
         public func track(_ allocation: any MTLAllocation) { track([allocation]) }
-
         public func track(_ allocations: some Collection<any MTLAllocation> & Sendable) { held.withLock { held in held.resources.append(contentsOf: allocations) } }
 
         public func texture(
@@ -50,11 +53,6 @@ public final class ComputeEffectSession: Sendable {
             try tracked(device.buffer(copying: values, label: label))
         }
 
-        private func tracked(_ buffer: any MTLBuffer) -> any MTLBuffer {
-            track(buffer)
-            return buffer
-        }
-
         public func stream(opening plan: (Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan) throws(RenderingError) -> Pass.Plan.Stream {
             let place = held.withLock(\.streams.count)
             let prior = earlier.flatMap { earlier in earlier.streams.dropFirst(place).first }
@@ -62,6 +60,11 @@ public final class ComputeEffectSession: Sendable {
             try stream.allocate(plan(stream), on: device)
             held.withLock { held in held.streams.append(stream) }
             return stream
+        }
+
+        private func tracked(_ buffer: any MTLBuffer) -> any MTLBuffer {
+            track(buffer)
+            return buffer
         }
     }
 
@@ -100,7 +103,36 @@ public final class ComputeEffectSession: Sendable {
         let owner: ObjectIdentifier
     }
 
-    private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
+    final class Storage: Sendable {
+        fileprivate let ring: FrameRing?
+        fileprivate let held: Mutex<State>
+        let solvers = SolverSchedule()
+
+        fileprivate init(ring: FrameRing?) {
+            self.ring = ring
+            held = Mutex(State(queue: ring?.commandQueue))
+        }
+
+        deinit { change { state in state.isResident = false } }
+
+        @discardableResult fileprivate func change<Answer: Sendable, Failure: Error>(_ edit: (inout State) throws(Failure) -> Answer) throws(Failure) -> Answer {
+            let (answer, earlier) = try held.withLock { state throws(Failure) in
+                let earlier = state
+                let answer = try edit(&state)
+                let (before, after, owner) = (earlier.residents, state.residents, ObjectIdentifier(self))
+                ring?.residency.updatePersistent(adding: after.filter { id, _ in before[id] == nil }.values, removing: before.filter { id, _ in after[id] == nil }.values, owner: owner)
+                ring?.residency.setRequested(!after.isEmpty, owner: owner)
+                return (answer, earlier)
+            }
+            extendLifetime(earlier)
+            return answer
+        }
+
+        fileprivate func evict(_ scope: Identity) {
+            change { state in state.evict(scope) }
+            solvers.evict(scope)
+        }
+    }
 
     fileprivate final class Claim: Sendable {}
 
@@ -133,55 +165,37 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    final class Storage: Sendable {
-        fileprivate let ring: FrameRing?
-        fileprivate let held: Mutex<State>
-        let solvers = SolverSchedule()
-
-        fileprivate init(ring: FrameRing?) {
-            self.ring = ring
-            held = Mutex(State(queue: ring?.commandQueue))
-        }
-
-        deinit { change { state in state.isResident = false } }
-
-        @discardableResult fileprivate func change<Answer: Sendable, Failure: Error>(_ edit: (inout State) throws(Failure) -> Answer) throws(Failure) -> Answer {
-            let (answer, earlier) = try held.withLock { state throws(Failure) in
-                let earlier = state
-                let answer = try edit(&state)
-                let (before, after, owner) = (earlier.residents, state.residents, ObjectIdentifier(self))
-                ring?.residency.updatePersistent(adding: after.filter { id, _ in before[id] == nil }.values, removing: before.filter { id, _ in after[id] == nil }.values, owner: owner)
-                ring?.residency.setRequested(!after.isEmpty, owner: owner)
-                return (answer, earlier)
-            }
-            extendLifetime(earlier)
-            return answer
-        }
-
-        fileprivate func evict(_ scope: Identity) {
-            change { state in state.evict(scope) }
-            solvers.evict(scope)
-        }
-    }
+    private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
 
     public let device: any MTLDevice
     let storage: Storage
     let stage: StageTime
     private let path: Identity
 
-    var scope: Identity { stage.turn.map { turn in path.appending(LoopSide(isOdd: !turn.isMultiple(of: 2))) } ?? path }
-
     public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(ring: nil)) }
-
     public convenience init(ring: FrameRing) { self.init(device: ring.device, storage: Storage(ring: ring)) }
 
     private init(device: any MTLDevice, storage: Storage, path: Identity = .root, stage: StageTime = StageTime()) {
         (self.device, self.storage, self.path, self.stage) = (device, storage, path, stage)
     }
 
-    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path.appending(id), stage: stage) }
-
     public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: stage.root, stage: stage) }
+
+    public var isResident: Bool {
+        get { storage.held.withLock(\.isResident) }
+        set { storage.change { state in state.isResident = newValue } }
+    }
+
+    public var history: Int {
+        get { storage.held.withLock(\.history) }
+        set { storage.held.withLock { state in state.history = max(0, newValue) } }
+    }
+
+    var scope: Identity { stage.turn.map { turn in path.appending(LoopSide(isOdd: !turn.isMultiple(of: 2))) } ?? path }
+
+    // --- [SCOPING]
+
+    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path.appending(id), stage: stage) }
 
     func rooted(at id: some Hashable & Sendable) -> ComputeEffectSession {
         let own = path.appending(id)
@@ -197,19 +211,10 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    public var isResident: Bool {
-        get { storage.held.withLock(\.isResident) }
-        set { storage.change { state in state.isResident = newValue } }
-    }
+    // --- [LIFECYCLE]
 
     public func requestFrame(while isWaiting: Bool = true) { storage.held.withLock { state in state.needsFrame = state.needsFrame || isWaiting } }
-
     func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
-
-    public var history: Int {
-        get { storage.held.withLock(\.history) }
-        set { storage.held.withLock { state in state.history = max(0, newValue) } }
-    }
 
     public func reset() {
         storage.evict(scope)
@@ -217,11 +222,6 @@ public final class ComputeEffectSession: Sendable {
     }
 
     // --- [RESOURCES]
-
-    func held(by owner: Any.Type, in graph: borrowing PassGraph) -> (any Sendable)? {
-        let revision = graph.historyRevision
-        return storage.held.withLock { state in state.revision == revision ? state.resources[Slot(scope: scope, owner: ObjectIdentifier(owner))]?.value : nil }
-    }
 
     public func resources<Value: Sendable>(of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let (slot, claim) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), Claim())
@@ -269,6 +269,12 @@ public final class ComputeEffectSession: Sendable {
         return try RenderingError.require(entry.value as? Value, or: .unmet(.parameters))
     }
 
+    public func pyramid(of owner: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
+        try resources(of: owner, for: .init(width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
+            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
+        }
+    }
+
     func prepared<Held: Sendable>(
         of owner: Any.Type, for key: Identity, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held, filling passes: (Held, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Prepared<Held> {
@@ -277,14 +283,11 @@ public final class ComputeEffectSession: Sendable {
         return made
     }
 
-    public func pyramid(of owner: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
-        try resources(of: owner, for: .init(width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
-            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
-        }
+    func held(by owner: Any.Type, in graph: borrowing PassGraph) -> (any Sendable)? {
+        let revision = graph.historyRevision
+        return storage.held.withLock { state in state.revision == revision ? state.resources[Slot(scope: scope, owner: ObjectIdentifier(owner))]?.value : nil }
     }
 }
-
-private let revisions = Atomic<UInt64>(0)
 
 final class Prepared<Held: Sendable>: Sendable {
     let held: Held

@@ -74,9 +74,10 @@ public import VectorLayout
     private var isSketched: Bool { strokes.contains { stroke in stroke.sketch != nil } }
 }
 
-// --- [DRAWING]
-
 extension VectorRibbons {
+
+    // --- [DRAWING]
+
     package func pass(_ slices: [Slice], into target: any MTLTexture, load: MTLLoadAction = .load, label: String, graph: inout PassGraph) throws(RenderingError) -> Pass {
         let columns = try columns(in: &graph)
         let passes = try slices.isEmpty ? [] : passes(slices, sharing: columns, into: target, load: load, label: label, graph: &graph)
@@ -202,11 +203,8 @@ extension VectorRibbons {
 
 extension vector_sketch {
     public static let once = Self(passes: 1, overshoot: 0, wobble: 0, wavelength: 0, end_pressure: 1, pressing: 1, fading: 0, fading_reach: 0, seed: 0)
-
     public static let pencil = Self(passes: 2, overshoot: 4, wobble: 0.6, wavelength: 1, end_pressure: 0.6, pressing: 1, fading: 0, fading_reach: 0, seed: 83)
 }
-
-extension vector_medium { fileprivate static let even = Self().with { medium in (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1) } }
 
 extension vector_ribbon_view {
     package init(over extent: SIMD2<Float>, scale: Float = 1) {
@@ -214,6 +212,8 @@ extension vector_ribbon_view {
         self.init(transform: packed_float4x4(rows: (SIMD4(span.x, 0, 0, 0), SIMD4(0, -span.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: scale, nearest: 0x1p-20, moving: 0)
     }
 }
+
+extension vector_medium { fileprivate static let even = Self().with { medium in (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1) } }
 
 extension Pass {
     static func ordered(_ passes: [Self], into target: any MTLTexture, load: MTLLoadAction, label: String) -> Self {
@@ -225,8 +225,6 @@ extension Pass {
     }
 }
 
-extension Pass.Binding { fileprivate static func slot(_ slot: vector_ribbon_slot) -> Self { .buffer(Int(slot.rawValue)) } }
-
 extension Pass.Argument {
     func uploaded(in graph: inout PassGraph) throws(RenderingError) -> Self {
         switch self {
@@ -237,3 +235,5 @@ extension Pass.Argument {
         }
     }
 }
+
+extension Pass.Binding { fileprivate static func slot(_ slot: vector_ribbon_slot) -> Self { .buffer(Int(slot.rawValue)) } }

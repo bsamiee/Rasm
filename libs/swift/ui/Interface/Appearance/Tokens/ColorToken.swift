@@ -34,9 +34,19 @@ private import Synchronization
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ColorToken: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette.drawn(self, in: environment).color.resolved } }
+
+extension ColorToken.Source {
+    fileprivate var variesBeyondAppearance: Bool {
+        switch self {
+        case .role, .hue, .ground: false
+        case .token(let token): token.variesBeyondAppearance
+        case .native: true
+        case .fixed(let paint): paint.variesBeyondAppearance
+        case .adjusted(let base, let adjustment): base.variesBeyondAppearance || adjustment.variesBeyondAppearance
+        }
+    }
+}
 
 extension ResolvedPalette {
     private struct Request: Hashable {
@@ -51,9 +61,7 @@ extension ResolvedPalette {
     public func adjustment(of token: ColorToken) -> Adjustment? { drawn(token, in: appearance.environmentValues).adjustment.flatMap { $0.isVisible ? $0 : nil } }
 
     func ground(of token: ColorToken) -> PerceptualColor { ground(of: token, in: appearance.environmentValues) }
-
     func ground(of token: ColorToken, in environment: EnvironmentValues) -> PerceptualColor { support(of: token.ground, on: .canvas, in: environment).resolved(in: self) ?? visibleCanvas }
-
     func requirement(of token: ColorToken) -> Contrast? { token.requirement?.promoted(for: promotion.preference, through: promotion.levels) }
 
     func drawn(_ token: ColorToken, in environment: EnvironmentValues) -> (color: PerceptualColor, adjustment: Adjustment?, ground: PerceptualColor) {
@@ -100,17 +108,7 @@ extension ResolvedPalette {
     }
 }
 
-extension ColorToken.Source {
-    fileprivate var variesBeyondAppearance: Bool {
-        switch self {
-        case .role, .hue, .ground: false
-        case .token(let token): token.variesBeyondAppearance
-        case .native: true
-        case .fixed(let paint): paint.variesBeyondAppearance
-        case .adjusted(let base, let adjustment): base.variesBeyondAppearance || adjustment.variesBeyondAppearance
-        }
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ColorAdjustment where Source == ColorToken.Source {
     fileprivate var variesBeyondAppearance: Bool {

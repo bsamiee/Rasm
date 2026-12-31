@@ -98,13 +98,6 @@ struct SwitcherApplication: Equatable, Sendable {
     }
 }
 
-private enum GroupKey: Hashable, Sendable {
-    case individual(SwitcherCandidate.Target)
-    case tab(pid: pid_t, process: ProcessInstance?, bundleID: String, id: String)
-    case app(bundleID: String)
-    case process(pid_t, ProcessInstance?)
-}
-
 struct SwitcherState: Equatable, Sendable {
     enum Desktop: Equatable, Sendable {
         case ordinal(Int)
@@ -241,17 +234,23 @@ struct SwitcherState: Equatable, Sendable {
     }
 
     func desktop(of candidate: SwitcherCandidate) -> Desktop? { candidate.window.flatMap { window in window.isFullscreen ? .fullscreen : desktops[window.spaceID].map(Desktop.ordinal) } }
-
     func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SwitcherState {
     fileprivate func showing(_ profile: SwitcherProfile, in desktop: DesktopState) -> Self {
         profile == self.profile ? self : Self(profile, query: query, input: input, displayID: displayID, in: desktop, previous: self)
     }
 }
+
+private enum GroupKey: Hashable, Sendable {
+    case individual(SwitcherCandidate.Target)
+    case tab(pid: pid_t, process: ProcessInstance?, bundleID: String, id: String)
+    case app(bundleID: String)
+    case process(pid_t, ProcessInstance?)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
 

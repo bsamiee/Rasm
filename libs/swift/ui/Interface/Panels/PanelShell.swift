@@ -19,6 +19,10 @@ final class PanelShell: NSView {
 
     required init?(coder _: NSCoder) { nil }
 
+    // --- [HOSTING]
+
+    private var panel: SurfacePanelWindow? { unsafe window as? SurfacePanelWindow }
+
     func apply(_ chrome: PanelChromeConfiguration, isNative: Bool) {
         self.chrome = chrome
         host(in: isNative ? glass ?? NSGlassEffectView() : nil)
@@ -27,6 +31,20 @@ final class PanelShell: NSView {
         glass?.tintColor = chrome.tint.map { NSColor($0) }
         invalidateCornerConfiguration()
         needsLayout = true
+    }
+
+    func detachContent() {
+        let filling: NSView = glass ?? content
+        glass?.contentView = nil
+        filling.removeFromSuperview()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit.isDescendant(of: content) ? hit : nil } }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        panel?.glassChanged(to: glass)
+        publishCorners()
     }
 
     private func host(in next: NSGlassEffectView?) {
@@ -46,12 +64,6 @@ final class PanelShell: NSView {
         }
     }
 
-    func detachContent() {
-        let filling: NSView = glass ?? content
-        glass?.contentView = nil
-        filling.removeFromSuperview()
-    }
-
     private func restore(_ responder: NSView?) {
         switch (unsafe window, responder) {
         case (let window?, let view?) where FocusRestoreStack.unwrapResponder(window.firstResponder) !== view && FocusRestoreStack.canRestore(view, in: window, requireKeyWindow: false):
@@ -60,19 +72,15 @@ final class PanelShell: NSView {
         }
     }
 
-    private var panel: SurfacePanelWindow? { unsafe window as? SurfacePanelWindow }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit.isDescendant(of: content) ? hit : nil } }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        panel?.glassChanged(to: glass)
-        publishCorners()
-    }
-
     // --- [CORNERS]
 
     override var cornerConfiguration: NSViewCornerConfiguration? { chrome.cornerConfiguration(in: bounds.size) }
+
+    private var corners: SurfaceCornerRadii? {
+        effectiveCornerRadii.map { radii in
+            SurfaceCornerRadii(topLeft: max(0, radii.topLeft), topRight: max(0, radii.topRight), bottomLeft: max(0, radii.bottomLeft), bottomRight: max(0, radii.bottomRight))
+        }
+    }
 
     override func setFrameSize(_ size: NSSize) {
         let previous = bounds.size
@@ -92,12 +100,6 @@ final class PanelShell: NSView {
     override func layout() {
         super.layout()
         updateOutline()
-    }
-
-    private var corners: SurfaceCornerRadii? {
-        effectiveCornerRadii.map { radii in
-            SurfaceCornerRadii(topLeft: max(0, radii.topLeft), topRight: max(0, radii.topRight), bottomLeft: max(0, radii.bottomLeft), bottomRight: max(0, radii.bottomRight))
-        }
     }
 
     private func publishCorners() {

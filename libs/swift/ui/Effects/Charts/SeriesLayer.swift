@@ -75,8 +75,6 @@ extension SeriesLayer {
         let isMonotone: Bool
         let isUniform: Bool
 
-        var gathers: Bool { stroke.medium != nil || ink.w < 1 || (under?.w ?? 1) < 1 }
-
         init(_ line: Line, at index: Int, on page: ChartPage) {
             let (rows, frame) = (line.rows, page.geometry)
             func proved(_ column: ChartColumn, on axis: ChartAxis) -> ChartColumn.Projection? {
@@ -91,6 +89,8 @@ extension SeriesLayer {
             isMonotone = frame.layout == .rectangular && across?.isSorted == true
             isUniform = across?.isUniform == true && up?.isContinuous == true
         }
+
+        var gathers: Bool { stroke.medium != nil || ink.w < 1 || (under?.w ?? 1) < 1 }
     }
 
     private struct Batch {
@@ -236,10 +236,6 @@ extension SeriesLayer {
 }
 
 extension SeriesLayer.Line {
-    private func hit(named index: Int, row: Int, of rows: ChartRows, at place: SIMD2<Double>) -> ChartHit {
-        ChartHit(item: index, row: rows.range.lowerBound + row, across: place.x...place.x, up: place.y...place.y, value: place.y)
-    }
-
     fileprivate func hit(by pointer: ChartPointer, named index: Int) async throws(RenderingError) -> ChartHit? {
         let (rows, geometry, origin, point) = (rows, pointer.geometry, pointer.frame.origin, SIMD2(Float(pointer.place.x), Float(pointer.place.y)))
         let across = try await rows.across.reader(using: pointer.ring, from: origin.x)
@@ -273,7 +269,13 @@ extension SeriesLayer.Line {
         let nearest = rows.near([0], of: across, from: value).reversed().min { one, other in away(one) < away(other) }
         return nearest.flatMap { row in across(row).flatMap { x in up(row).map { y in hit(named: index, row: row, of: rows, at: SIMD2(x + value, y)) } } }
     }
+
+    private func hit(named index: Int, row: Int, of rows: ChartRows, at place: SIMD2<Double>) -> ChartHit {
+        ChartHit(item: index, row: rows.range.lowerBound + row, across: place.x...place.x, up: place.y...place.y, value: place.y)
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartRows {
     fileprivate func near(_ places: [Double], of column: (Int) -> Double?, from origin: Double) -> Range<Int> {
@@ -287,8 +289,6 @@ extension ChartRows {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartPage {
     func sheet(of paper: SeriesLayer.Paper) -> vector_page {

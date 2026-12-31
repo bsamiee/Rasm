@@ -66,8 +66,6 @@ enum Transfer: Sendable {
         }
     }
 
-    // --- [ACCESSES]
-
     func usages() throws(RenderingError) -> [PassResourceUsage] {
         let (read, written) = (ResourceAccess.read(stages: .blit), ResourceAccess.write(stages: .blit))
         let usages: [PassResourceUsage] =
@@ -92,8 +90,6 @@ enum Transfer: Sendable {
         try RenderingError.require(usages.dropFirst().allSatisfy { target in !StorageIdentity.overlaps(usages[0].storageRegions, target.storageRegions) }, .disjointStorage)
         return bytes == 0 ? [] : usages
     }
-
-    // --- [ENCODING]
 
     func encode(in encoder: any MTL4ComputeCommandEncoder) {
         switch self {
@@ -122,27 +118,6 @@ enum Transfer: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLTexture {
-    var wholeSize: MTLSize { MTLSize(width: width, height: height, depth: depth) }
-
-    fileprivate func holds(_ region: MTLRegion, level: Int) -> Bool {
-        let start = SIMD3(region.origin.x, region.origin.y, region.origin.z)
-        let size = 0..<mipmapLevelCount ~= level ? Transfer.Place(texture: self, level: level).size.sides : .zero
-        return all(start .>= .zero) && all(region.size.sides .> .zero) && all(region.size.sides .<= size) && all(start .<= size &- region.size.sides)
-    }
-
-    package func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int, bytesPerImage: Int? = nil) throws(RenderingError) -> imaging_pixel_transfer {
-        let block = imaging_pixel_layout(format: pixelFormat, options: options).block
-        try RenderingError.require(holds(region, level: level) && slice >= 0, .region)
-        try RenderingError.require(
-            block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= imaging_pixel_transfer_row_blocks(block, region.size.width), .parameters)
-        let stride = imaging_pixel_image_stride(packing: bytesPerImage.map { bytes in bytes == 0 ? .tight : .supplied } ?? .pitched, bytes: bytesPerImage ?? 0)
-        let transfer = imaging_pixel_transfer(block: block, extent: region.size, rowStride: bytesPerRow, imageStride: stride)
-        try RenderingError.require(transfer.required_bytes > 0, .parameters)
-        return transfer
-    }
-}
-
 extension Pass {
     public static func upload(
         _ bytes: RawSpan, bytesPerRow: Int, to target: any MTLTexture, region: MTLRegion? = nil, slice: Int = 0, level: Int = 0, options: MTLBlitOption = []
@@ -154,6 +129,27 @@ extension Pass {
         let staging = try target.device.buffer(copying: Span<UInt8>(viewing: bytes.extracting(first: transfer.required_bytes)), label: "Upload")
         let bytesPerImage = region.size.depth == 1 ? 0 : transfer.image_stride
         return .copy(from: staging, bytesPerRow: transfer.row_stride, bytesPerImage: bytesPerImage, to: target, region: region, level: level, slice: slice, options: options)
+    }
+}
+
+extension MTLTexture {
+    var wholeSize: MTLSize { MTLSize(width: width, height: height, depth: depth) }
+
+    package func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int, bytesPerImage: Int? = nil) throws(RenderingError) -> imaging_pixel_transfer {
+        let block = imaging_pixel_layout(format: pixelFormat, options: options).block
+        try RenderingError.require(holds(region, level: level) && slice >= 0, .region)
+        try RenderingError.require(
+            block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= imaging_pixel_transfer_row_blocks(block, region.size.width), .parameters)
+        let stride = imaging_pixel_image_stride(packing: bytesPerImage.map { bytes in bytes == 0 ? .tight : .supplied } ?? .pitched, bytes: bytesPerImage ?? 0)
+        let transfer = imaging_pixel_transfer(block: block, extent: region.size, rowStride: bytesPerRow, imageStride: stride)
+        try RenderingError.require(transfer.required_bytes > 0, .parameters)
+        return transfer
+    }
+
+    fileprivate func holds(_ region: MTLRegion, level: Int) -> Bool {
+        let start = SIMD3(region.origin.x, region.origin.y, region.origin.z)
+        let size = 0..<mipmapLevelCount ~= level ? Transfer.Place(texture: self, level: level).size.sides : .zero
+        return all(start .>= .zero) && all(region.size.sides .> .zero) && all(region.size.sides .<= size) && all(start .<= size &- region.size.sides)
     }
 }
 

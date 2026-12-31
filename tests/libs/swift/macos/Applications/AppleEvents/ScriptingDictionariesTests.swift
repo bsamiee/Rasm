@@ -12,6 +12,12 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let growing: [(name: String, isDynamic: Bool, reads: [String], selected: String?)] = [
+    ("alpha", true, ["alpha"], "alpha"), ("beta", true, ["alpha", "beta"], "beta"), ("beta", false, ["alpha"], nil)
+]
+
+private let needsConsent = ApplicationError.notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
+
 private func sdef(command name: String, code: String) -> Data {
     Data(
         """
@@ -32,12 +38,6 @@ private func emptyApplication(in directory: URL, stating extra: [String: String]
     try PropertyListEncoder().encode(info.merging(extra) { _, stated in stated }).write(to: contents.appending(component: "Info.plist"))
     return try Installation(at: bundle)
 }
-
-private let growing: [(name: String, isDynamic: Bool, reads: [String], selected: String?)] = [
-    ("alpha", true, ["alpha"], "alpha"), ("beta", true, ["alpha", "beta"], "beta"), ("beta", false, ["alpha"], nil)
-]
-
-private let needsConsent = ApplicationError.notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -17,7 +17,6 @@ public import SimulationLayout
     public var seed: UInt32 = 0
 
     public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { sheet.refusals(in: stage) }
-
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph) }
 
     private func loosen(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {

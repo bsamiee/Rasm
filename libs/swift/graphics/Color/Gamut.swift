@@ -9,24 +9,10 @@ private let d50 = SIMD2(0.3457, 0.3585)
 
 let whiteD65 = stimulus(d65)
 let whiteD50 = stimulus(d50)
+
 let extendedLinearDisplayP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct ChromaticAdaptation: Sendable {
-    static let bradford = Self(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
-    static let cat16 = Self(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
-
-    let toCones: simd_double3x3
-    let fromCones: simd_double3x3
-
-    private init(rows: [SIMD3<Double>]) {
-        toCones = simd_double3x3(rows: rows)
-        fromCones = toCones.inverse
-    }
-
-    func matrix(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 { fromCones * simd_double3x3(diagonal: (toCones * destination) / (toCones * source)) * toCones }
-}
 
 public enum Gamut: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
     case sRGB
@@ -102,6 +88,20 @@ extension Gamut {
         ]
     }
 
+    public init?(_ space: CGColorSpace) {
+        switch Self.spaces.first(where: { form in form.space == space }) {
+        case let form?: self = form.gamut
+        case nil: return nil
+        }
+    }
+
+    public var toXYZ: simd_double3x3 { profile.basis().toXYZ }
+    public var fromXYZ: simd_double3x3 { profile.basis().fromXYZ }
+
+    public var luminanceWeights: SIMD3<Float> { SIMD3(toXYZ.transpose[1]) }
+
+    public var maximumChroma: Double { profile.outline().maximumChroma }
+
     private var profile: (name: CFString, basis: () -> Basis, outline: () -> Outline, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
         let standard = (2.4, 0.055, 12.92, 0.04045)
         return switch self {
@@ -112,11 +112,6 @@ extension Gamut {
         case .proPhoto: (CGColorSpace.rommrgb, { Self.proPhotoBasis }, { Self.proPhotoOutline }, (1.8, 0, 16, 1.0 / 32))
         }
     }
-
-    public var toXYZ: simd_double3x3 { profile.basis().toXYZ }
-    public var fromXYZ: simd_double3x3 { profile.basis().fromXYZ }
-
-    public var luminanceWeights: SIMD3<Float> { SIMD3(toXYZ.transpose[1]) }
 
     // --- [CONVERSIONS]
 
@@ -138,22 +133,13 @@ extension Gamut {
 
     public func convert(_ linear: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? linear : destination.fromXYZ * (toXYZ * linear) }
 
-    // --- [COLOR_SPACES]
-
-    public init?(_ space: CGColorSpace) {
-        switch Self.spaces.first(where: { form in form.space == space }) {
-        case let form?: self = form.gamut
-        case nil: return nil
-        }
-    }
+    // --- [QUARTZ]
 
     public func colorSpace(linear: Bool = false, extended: Bool = false) -> CGColorSpace? {
         Self.spaces.first { form in form.gamut == self && form.isLinear == linear && form.isExtended == extended }?.space
     }
 
     // --- [BOUNDARY]
-
-    public var maximumChroma: Double { profile.outline().maximumChroma }
 
     public func maximumChroma(lightness: Double, hue: Double, upTo limit: Double = .infinity) -> Double {
         let radians = normalizedAngle(hue) * .pi / 180
@@ -216,11 +202,26 @@ extension Gamut {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct ChromaticAdaptation: Sendable {
+    static let bradford = Self(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
+    static let cat16 = Self(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
 
-private func stimulus(_ chromaticity: SIMD2<Double>) -> SIMD3<Double> { SIMD3(chromaticity.x, chromaticity.y, 1 - chromaticity.x - chromaticity.y) / chromaticity.y }
+    let toCones: simd_double3x3
+    let fromCones: simd_double3x3
+
+    private init(rows: [SIMD3<Double>]) {
+        toCones = simd_double3x3(rows: rows)
+        fromCones = toCones.inverse
+    }
+
+    func matrix(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 { fromCones * simd_double3x3(diagonal: (toCones * destination) / (toCones * source)) * toCones }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 func normalizedAngle(_ angle: Double, turn: Double = 360) -> Double {
     let wrapped = angle.truncatingRemainder(dividingBy: turn)
     return wrapped < 0 ? wrapped + turn : wrapped
 }
+
+private func stimulus(_ chromaticity: SIMD2<Double>) -> SIMD3<Double> { SIMD3(chromaticity.x, chromaticity.y, 1 - chromaticity.x - chromaticity.y) / chromaticity.y }

@@ -63,15 +63,16 @@ extension HIDDiscovery {
 
     private actor Manager {
         private static let callbacks = CallbackRegistry<Manager>()
+
         private let queue = DispatchSerialQueue(label: String(reflecting: Manager.self))
         private let native = IOHIDManagerCreate(kCFAllocatorDefault, IOHIDManagerOptions.independentDevices.rawValue)
         private let watch: Watch
         private let criteria: [ReportCollection]
         private var devices: [UInt64: (service: io_service_t, id: UInt64)] = [:]
 
-        nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
         init(watch: Watch, criteria: [ReportCollection]) { (self.watch, self.criteria) = (watch, criteria) }
+
+        nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
         func start() {
             let registration = Self.callbacks.register(self)
@@ -134,6 +135,7 @@ extension HIDDiscovery {
         }
 
         private static let callbacks = CallbackRegistry<Input>()
+
         private let queue = DispatchSerialQueue(label: String(reflecting: Device.self))
         private let input = DispatchSerialQueue(label: "\(String(reflecting: Device.self)).input")
         private var device: IOHIDDevice?

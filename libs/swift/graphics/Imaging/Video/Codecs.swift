@@ -3,10 +3,6 @@ public import ImagingLayout
 public import Rendering
 public import ShadingLayout
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-extension FieldTypes { fileprivate static let coded = unsafe Self(count: 1) { unsafe imaging_codec_measurement_type() } }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [JPEG]
@@ -49,3 +45,5 @@ extension imaging_codec_stream {
         }
     }
 }
+
+extension FieldTypes { fileprivate static let coded = unsafe Self(count: 1) { unsafe imaging_codec_measurement_type() } }

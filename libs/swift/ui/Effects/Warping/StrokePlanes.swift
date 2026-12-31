@@ -17,11 +17,6 @@ final class StrokePlanes: Sendable {
         private(set) var shown: [imaging_warp_stroke] = []
         private(set) var place = 0
 
-        private func held(beneath strokes: [imaging_warp_stroke]) -> (plane: Int, count: Int)? {
-            let laid: [(plane: Int, strokes: [imaging_warp_stroke])] = [(place, shown), (1 - place, settled)]
-            return laid.filter { _, held in !held.isEmpty && strokes.starts(with: held) }.map { plane, held in (plane: plane, count: held.count) }.max { first, next in first.count < next.count }
-        }
-
         func laying(_ strokes: [imaging_warp_stroke]) -> (layout: Self, stages: [Stage]) {
             let held = held(beneath: strokes)
             let (count, target) = (held?.count ?? 0, 1 - (held?.plane ?? 1))
@@ -36,6 +31,11 @@ final class StrokePlanes: Sendable {
                     [Stage(earlier: earlier, target: target, strokes: count..<last), Stage(earlier: target, target: 1 - target, strokes: last..<strokes.count)]
                 )
             }
+        }
+
+        private func held(beneath strokes: [imaging_warp_stroke]) -> (plane: Int, count: Int)? {
+            let laid: [(plane: Int, strokes: [imaging_warp_stroke])] = [(place, shown), (1 - place, settled)]
+            return laid.filter { _, held in !held.isEmpty && strokes.starts(with: held) }.map { plane, held in (plane: plane, count: held.count) }.max { first, next in first.count < next.count }
         }
     }
 

@@ -84,6 +84,9 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
     // --- [SAMPLES]
 
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) { receive(sample, of: type, clock: stream.synchronizationClock) }
+    func stream(_: SCStream, didStopWithError error: any Error) { finish((error as? SCStreamError)?.code == .userStopped ? nil : WindowServerError(error)) }
+
     func receive(_ sample: CMSampleBuffer, of type: SCStreamOutputType, clock: CMClock? = nil) {
         let valid = sample.isValid
         let info = type == .screen && valid ? ScreenFrameInfo(sample, clock: clock) : nil
@@ -98,6 +101,15 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         case (.audio?, _), (.microphone?, _): sound?(sample, type)
         default: ()
         }
+    }
+
+    func finish(_ failure: WindowServerError? = nil) {
+        let signal = state.withLock { held in
+            held.failures.append(contentsOf: [failure].compactMap(\.self).filter { !held.failures.contains($0) })
+            return held.signal.take()
+        }
+        signal?.yield(())
+        signal?.finish(throwing: failure)
     }
 
     private func receive(_ sample: CMSampleBuffer, info: ScreenFrameInfo) {
@@ -120,22 +132,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         change?.signal.yield(())
     }
 
-    func finish(_ failure: WindowServerError? = nil) {
-        let signal = state.withLock { held in
-            held.failures.append(contentsOf: [failure].compactMap(\.self).filter { !held.failures.contains($0) })
-            return held.signal.take()
-        }
-        signal?.yield(())
-        signal?.finish(throwing: failure)
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) { receive(sample, of: type, clock: stream.synchronizationClock) }
-
-    func stream(_: SCStream, didStopWithError error: any Error) { finish((error as? SCStreamError)?.code == .userStopped ? nil : WindowServerError(error)) }
-
     // --- [RECORDING]
-
-    fileprivate func captureStarted() { state.withLock { $0.observedStart = true } }
 
     func recordingOutputDidStartRecording(_: SCRecordingOutput) { captureStarted() }
 
@@ -149,6 +146,8 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         recorded.resolve(with: .failure(failure))
         finish(failure)
     }
+
+    fileprivate func captureStarted() { state.withLock { $0.observedStart = true } }
 
     // --- [ENDING]
 
@@ -253,8 +252,6 @@ extension CaptureService {
         let failures = teardown.reduce(into: [WindowServerError]()) { distinct, error in distinct += reported.contains(error) || distinct.contains(error) ? [] : [error] }
         return try outcome.joined(with: WindowServerError(failures))
     }
-
-    // --- [STARTUP]
 
     private static func selection(
         of source: CaptureStream.Source, turns: CaptureTurns

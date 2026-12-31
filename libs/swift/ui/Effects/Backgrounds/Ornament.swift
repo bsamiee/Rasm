@@ -30,9 +30,9 @@ internal import simd
 
         private init(_ field: Field) { self.field = field }
 
-        public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
-
         public var strap: shading_ornament_strap { unsafe field.record.stated(as: field_ornament.self).strap }
+
+        public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
@@ -68,6 +68,7 @@ internal import simd
         let moves = !pulses.isEmpty || (beadsPerSecond != 0 && pattern.strap.beads > 0)
         return (moves ? EffectDriver.clock : []).union(pointerStrength > 0 ? .hover : [])
     }
+
     public var authoredColors: [EffectColor] { [ground, active, upper, lower] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -122,6 +123,8 @@ extension Ornament {
         return seconds == 0 ? 0.0001 : seconds
     }
 
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
+
     func live(in frame: EffectFrame) -> [Pulse] {
         let strength = pointerStrength * Float(frame.context.interaction.presence)
         let pointed = frame.context.interaction.normalizedLocation
@@ -149,14 +152,13 @@ extension Ornament {
         let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(rise) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
     }
-
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Ornament {
     public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
+
     public static var hexPulse: Self {
         unsafe Self(pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
     }

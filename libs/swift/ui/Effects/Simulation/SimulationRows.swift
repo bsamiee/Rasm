@@ -30,6 +30,9 @@ public protocol RowRecord {
     static var number: UInt32 { get }
 }
 
+extension RowRecord where Row == Self { public static var number: UInt32 { 0 } }
+extension RowRecord where Row: RawRepresentable<UInt32> { public static var number: UInt32 { kind.rawValue } }
+
 public protocol ShapedRecord: RowRecord { static var plain: Self { get } }
 
 public struct SimulationRow<Row>: Equatable, Sendable {
@@ -77,16 +80,6 @@ public struct SimulationRow<Row>: Equatable, Sendable {
     func laid(over size: SIMD3<Float>, from corner: SIMD3<Float> = .zero) -> Self { place.map { place in setting { record in place.shaping(record, over: size, from: corner) } } ?? self }
 }
 
-// --- [PLANS]
-
-protocol RecordOverRows: Sendable {
-    associatedtype Record
-
-    @safe func stating<Value>(_ read: (UnsafePointer<Record>, FieldNodes) -> Value) -> Value
-}
-
-// --- [DOCUMENTS]
-
 extension SimulationRow: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
@@ -109,10 +102,6 @@ extension SimulationRow: Codable {
     private static func accepts<Record: RowRecord>(_: Record.Type) -> Bool { Record.Row.self == Row.self }
 }
 
-extension RowRecord where Row == Self { public static var number: UInt32 { 0 } }
-
-extension RowRecord where Row: RawRepresentable<UInt32> { public static var number: UInt32 { kind.rawValue } }
-
 extension SimulationRow.Place {
     fileprivate func shaping(_ record: AuthoredRecord, over size: SIMD3<Float>, from corner: SIMD3<Float>) -> AuthoredRecord {
         let thinnest = 1e-3 * min(size.x, size.y)
@@ -131,6 +120,14 @@ extension SimulationRow.Place {
         case .following(let picture): placed.adding(FieldMember.field(picture.answered, at: \simulation_shape.field))
         }
     }
+}
+
+// --- [PLANS]
+
+protocol RecordOverRows: Sendable {
+    associatedtype Record
+
+    @safe func stating<Value>(_ read: (UnsafePointer<Record>, FieldNodes) -> Value) -> Value
 }
 
 extension RecordOverRows {

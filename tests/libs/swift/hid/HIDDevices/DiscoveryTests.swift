@@ -33,6 +33,9 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DiscoveryTests {
+
+    // --- [PRESENCE]
+
     @Test func aFailedOpenLeavesOnePresenceUntilRemovalAndRematch() async throws {
         let devices = DeviceFixture().discovery()
         let original = try devices.attach { _ throws(DeviceError) in throw .openFailed }

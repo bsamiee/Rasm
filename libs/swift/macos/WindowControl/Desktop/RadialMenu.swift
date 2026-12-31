@@ -27,6 +27,8 @@ struct RadialSector: Identifiable, Hashable, Sendable {
         }
     }
 
+    fileprivate var family: [Self] { [self] + children.flatMap(\.family) }
+
     static func ring(_ placements: [DesktopPolicy.RadialPlacement?], metrics: RadialMetrics) -> [Self] {
         placements.indexed().compactMap { index, placement in
             placement.map { placement in
@@ -35,8 +37,6 @@ struct RadialSector: Identifiable, Hashable, Sendable {
             }
         }
     }
-
-    fileprivate var family: [Self] { [self] + children.flatMap(\.family) }
 
     func center(from origin: CGPoint) -> CGPoint {
         let (radius, turn) = ((band.lowerBound + band.upperBound) / 2, angle * (.pi / 180))
@@ -73,16 +73,12 @@ struct RadialSession: Editable, Equatable, Sendable {
     var isLatched = false
 
     var isCentered: Bool { path.isEmpty && state.currentSlot == nil && !state.cancelled }
+    var levels: [[RadialSector]] { path.reductions(into: roots) { level, id in level = level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty } }
+    var reach: Double { levels.joined().map(\.band.upperBound).max() ?? metrics.commitRadius }
+    var opensFolder: Bool { path.last.map { id in levels.joined().contains { sector in sector.id == id && !sector.placement.children.isEmpty } } == true }
 
     private var roots: [RadialSector] { RadialSector.ring(placements, metrics: metrics) }
-
     private var isNested: Bool { placements.contains { placement in placement?.children.isEmpty == false } }
-
-    var levels: [[RadialSector]] { path.reductions(into: roots) { level, id in level = level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty } }
-
-    var reach: Double { levels.joined().map(\.band.upperBound).max() ?? metrics.commitRadius }
-
-    var opensFolder: Bool { path.last.map { id in levels.joined().contains { sector in sector.id == id && !sector.placement.children.isEmpty } } == true }
 
     // --- [STEERING]
 
@@ -180,9 +176,8 @@ struct RadialSession: Editable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopPolicy {
-    fileprivate var effectivePlacements: [RadialPlacement?] { radialPlacements ?? (0..<radialSlotCount).map { slot in .slot(slot) } }
-
     var radialSectors: [RadialSector] { RadialSector.ring(effectivePlacements, metrics: radialMetrics).flatMap(\.family) }
+    fileprivate var effectivePlacements: [RadialPlacement?] { radialPlacements ?? (0..<radialSlotCount).map { slot in .slot(slot) } }
 }
 
 extension DesktopPolicy.RadialPlacement {

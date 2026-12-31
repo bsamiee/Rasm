@@ -8,12 +8,6 @@ private let nextPoolSerial = Atomic<UInt64>(1)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum HandlePoolError: Hashable {
-    case mismatchedPool(expected: UInt64, actual: UInt64)
-    case missingHandle(index: UInt32, generation: UInt32)
-    case capacityExhausted(limit: Int)
-}
-
 public struct HandlePool<Value: ~Copyable>: ~Copyable {
     public struct Handle: Hashable, Sendable {
         fileprivate let index: UInt32
@@ -25,6 +19,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
 
     private let serial = nextPoolSerial.wrappingAdd(1, ordering: .relaxed).oldValue
     public let capacity: Int
+
     public private(set) var count = 0
     private var values = UniqueArray<Value?>()
     private var generations = UniqueArray<UInt32>()
@@ -123,3 +118,9 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
 }
 
 extension HandlePool: Sendable where Value: Sendable & ~Copyable {}
+
+@CasePathable @DomainError public enum HandlePoolError: Hashable {
+    case mismatchedPool(expected: UInt64, actual: UInt64)
+    case missingHandle(index: UInt32, generation: UInt32)
+    case capacityExhausted(limit: Int)
+}

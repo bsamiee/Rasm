@@ -7,20 +7,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum DragNotice: Sendable {
-    case began
-    case ended
-    case allowed
-    case disallowed
-    case accepted
-    case refused
-
-    static let notifications: [NSAccessibility.Notification: Self] = [
-        .NSAccessibilityDraggingSourceDragBegan: .began, .NSAccessibilityDraggingSourceDragEnded: .ended, .NSAccessibilityDraggingDestinationDropAllowed: .allowed,
-        .NSAccessibilityDraggingDestinationDropNotAllowed: .disallowed, .NSAccessibilityDraggingDestinationDragAccepted: .accepted, .NSAccessibilityDraggingDestinationDragNotAccepted: .refused
-    ]
-}
-
 enum DropAnswer: Equatable, Sendable {
     case silent
     case open
@@ -58,6 +44,20 @@ enum DropAnswer: Equatable, Sendable {
         case (.settled(accepted: true), .success): confirmed
         }
     }
+}
+
+enum DragNotice: Sendable {
+    case began
+    case ended
+    case allowed
+    case disallowed
+    case accepted
+    case refused
+
+    static let notifications: [NSAccessibility.Notification: Self] = [
+        .NSAccessibilityDraggingSourceDragBegan: .began, .NSAccessibilityDraggingSourceDragEnded: .ended, .NSAccessibilityDraggingDestinationDropAllowed: .allowed,
+        .NSAccessibilityDraggingDestinationDropNotAllowed: .disallowed, .NSAccessibilityDraggingDestinationDragAccepted: .accepted, .NSAccessibilityDraggingDestinationDragNotAccepted: .refused
+    ]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

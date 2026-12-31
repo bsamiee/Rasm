@@ -18,8 +18,6 @@ final class Responses<Item: Decodable & Sendable>: Sendable {
         }
     }
 
-    func finish(_ error: JSONRPCError? = nil) { chunks.continuation.finish(throwing: error) }
-
     func next(within limit: Duration?, for id: Envelope.ID, on peer: Peer) async throws(JSONRPCError) -> [Item]? {
         do throws(JSONRPCError) {
             return try await reading.withLock { () async throws(JSONRPCError) in
@@ -39,4 +37,6 @@ final class Responses<Item: Decodable & Sendable>: Sendable {
             throw error
         }
     }
+
+    func finish(_ error: JSONRPCError? = nil) { chunks.continuation.finish(throwing: error) }
 }

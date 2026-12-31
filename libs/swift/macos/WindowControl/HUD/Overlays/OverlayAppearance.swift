@@ -24,15 +24,24 @@ internal import Tagged
     public var ambient: Float? = nil
 }
 
+extension OverlayLighting {
+    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
+
+    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
+
+    func glass(thickness: Float, strength: Float) -> LayerSurface? {
+        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
+        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
+        return thickness > 0
+            ? LayerSurface(
+                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
+                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
+    }
+}
+
 struct OverlayOutline {
     let size: CGSize
     let radii: BezelRadii
-
-    private func run(to place: Double, of length: Double, _ first: Double, _ last: Double) -> Double {
-        let turned: Double = min(place, first) + max(place - (length - last), 0)
-        let straight: Double = min(max(place - first, 0), max(length - first - last, 0))
-        return turned * .pi / 4 + straight
-    }
 
     func part(of edge: SwiftUI.Edge, over places: ClosedRange<Double>) -> SIMD2<Float> {
         let (width, height) = (Double(size.width), Double(size.height))
@@ -51,6 +60,12 @@ struct OverlayOutline {
         let top = run(to: width / 2, of: width, radii.topLeading, radii.topTrailing)
         let start: Double = (before + ends.0 - top) / whole
         return SIMD2(Float(start - start.rounded(.down)), Float((ends.1 - ends.0) / whole))
+    }
+
+    private func run(to place: Double, of length: Double, _ first: Double, _ last: Double) -> Double {
+        let turned: Double = min(place, first) + max(place - (length - last), 0)
+        let straight: Double = min(max(place - first, 0), max(length - first - last, 0))
+        return turned * .pi / 4 + straight
     }
 }
 
@@ -80,28 +95,13 @@ struct OverlayOutline {
     func dismiss(animated: Bool) { panels.values.forEach { entry in entry.panel.dismiss(animated: animated) } }
 }
 
-extension OverlayLighting {
-    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
-
-    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
-
-    func glass(thickness: Float, strength: Float) -> LayerSurface? {
-        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
-        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
-        return thickness > 0
-            ? LayerSurface(
-                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
-                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DISPLAYS]
+func clampedHUDMetric<Metric: FloatingPoint>(_ value: Metric, minimum: Metric = 0) -> Metric { value.isFinite ? max(minimum, value) : minimum }
+func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat clampedHUDMetric(each values)) }
 
 extension Display {
     var isRetired: Bool { configuration.hasAttachment && !configuration.isCurrentAttachment }
-
     var drawingScale: CGFloat { backingScaleFactor ?? CGFloat(configuration.scale) }
 
     func placement(of frame: CGRect) -> (appKit: CGRect, quartz: CGRect)? {
@@ -112,12 +112,6 @@ extension Display {
     }
 }
 
-// --- [NUMBERS]
-
-func clampedHUDMetric<Metric: FloatingPoint>(_ value: Metric, minimum: Metric = 0) -> Metric { value.isFinite ? max(minimum, value) : minimum }
-
-func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat clampedHUDMetric(each values)) }
-
 extension BezelRadii {
     var rectangle: RectangleCornerRadii { rectangle(insetBy: 0) }
 
@@ -126,7 +120,5 @@ extension BezelRadii {
         return RectangleCornerRadii(topLeading: kept(topLeading), bottomLeading: kept(bottomLeading), bottomTrailing: kept(bottomTrailing), topTrailing: kept(topTrailing))
     }
 }
-
-// --- [STYLES]
 
 extension LayerBody { var still: Self { with { layer in layer.styles = styles.map { style in style.with { style in style.line?.cyclesPerSecond = 0 } } } } }

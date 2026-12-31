@@ -48,12 +48,15 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
     private let count: ClosedRange<Int>
     private let onOpen: ((Set<Item.ID>) -> Void)?
     private let cell: (Item, Bool) -> Cell
+
     @Binding private var selection: Set<Item.ID>
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
+
     @FocusState private var isFocused: Bool
+
     @State private var width: CGFloat = 0
     @State private var visibleRows = 1
     @State private var anchor: Item.ID?
@@ -76,6 +79,8 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
             items, selection: Binding(get: { Set(selection.wrappedValue.map { [$0] } ?? []) }, set: { ids, transaction in selection.transaction(transaction).wrappedValue = ids.first }), count: 0...1,
             open: open, cell: cell)
     }
+
+    private var model: Binding<SelectionModel<Item.ID>> { $selection.model(in: items.ids, anchor: $anchor, focus: $highlighted, count: count) }
 
     public var body: some View {
         let arrangement = GridArrangement(width: width, metrics: theme.grid, layoutDirection: layoutDirection)
@@ -112,10 +117,6 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
             choose(item.id, modifiers: count.upperBound > 1 ? .command : [])
         }.id(item.id)
     }
-
-    // --- [SELECTION]
-
-    private var model: Binding<SelectionModel<Item.ID>> { $selection.model(in: items.ids, anchor: $anchor, focus: $highlighted, count: count) }
 
     @discardableResult private func open(_ chosen: Set<Item.ID>) -> Bool {
         let opening = isEnabled && !chosen.isEmpty ? onOpen : nil

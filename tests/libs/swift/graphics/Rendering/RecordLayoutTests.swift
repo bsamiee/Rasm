@@ -8,16 +8,16 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct Glow: BitwiseCopyable {
+    static let shader = RecordLayout(
+        members: [.init(name: "count", offset: 0, layout: .init(.uint)), .init(name: "gain", offset: 4, layout: .init(.float)), .init(name: "tint", offset: 16, layout: .init(.float4))], stride: 32)
+
     var count: UInt32 = 0
     var gain: Float = 0
     var tint: SIMD4<Float> = .zero
 
-    var brightness: Float { gain * tint.max() }
-
-    static let shader = RecordLayout(
-        members: [.init(name: "count", offset: 0, layout: .init(.uint)), .init(name: "gain", offset: 4, layout: .init(.float)), .init(name: "tint", offset: 16, layout: .init(.float4))], stride: 32)
-
     static var storage: RecordStorage<Self> { get throws(RenderingError) { try .init(fields: [.init("count", \.count), .init("gain", \.gain), .init("tint", \.tint)]) } }
+
+    var brightness: Float { gain * tint.max() }
 }
 
 private struct Swapped: BitwiseCopyable {
@@ -59,6 +59,7 @@ private struct Table: BitwiseCopyable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RecordLayoutTests {
+
     // --- [OFFSETS]
 
     @Test func readsTheOffsetsTheCompilerGaveEachField() throws {

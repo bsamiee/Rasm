@@ -9,6 +9,7 @@ private let xyzToOklabLMS = simd_double3x3(rows: [
     SIMD3(0.819022437996703, 0.3619062600528904, -0.1288737815209879), SIMD3(0.0329836539323885, 0.9292868615863434, 0.0361446663506424),
     SIMD3(0.0481771893596242, 0.2642395317527308, 0.6335478284694309)
 ])
+
 private let rootsToOklab = simd_double3x3(rows: [
     SIMD3(0.210454268309314, 0.7936177747023054, -0.0040720430116193), SIMD3(1.9779985324311684, -2.42859224204858, 0.450593709617411),
     SIMD3(0.0259040424655478, 0.7827717124575296, -0.8086757549230774)
@@ -43,6 +44,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     }
 
     public static let jnd: Double = 0.02
+
     public static let black = Self(gamut: .sRGB, linear: .zero)
     public static let white = Self(gamut: .sRGB, linear: .one)
     public static let clear = Self(gamut: .sRGB, linear: .zero, alpha: 0)
@@ -73,7 +75,6 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     }
 
     public init(gamut: Gamut, linear: SIMD3<Double>, alpha: Double = 1, headroom: Double? = nil) { self.init(xyz: gamut.toXYZ * linear, alpha: alpha, headroom: headroom) }
-
     public init(gamut: Gamut, encoded: SIMD3<Double>, alpha: Double = 1, headroom: Double? = nil) { self.init(gamut: gamut, linear: gamut.decode(encoded), alpha: alpha, headroom: headroom) }
 
     public init?(cgColor: CGColor) {
@@ -98,27 +99,11 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return OKLCH(lightness: lab.x, chroma: polar.chroma, hue: polar.hue, alpha: alpha)
     }
 
-    public func linear(_ gamut: Gamut) -> SIMD3<Double> { gamut.fromXYZ * xyz }
-
-    public func encoded(_ gamut: Gamut) -> SIMD3<Double> { gamut.encode(linear(gamut)) }
-
-    public func linearRGBA(_ gamut: Gamut, premultiplied: Bool = false) -> SIMD4<Float> { SIMD4(SIMD3(linear(gamut) * (premultiplied ? alpha : 1)), Float(alpha)) }
-
-    public func bytes(_ gamut: Gamut = .sRGB) -> [UInt8] {
-        let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * Double(UInt8.max)
-        return channels.indices.map { index in UInt8(channels[index].rounded()) }
-    }
-
     public var css: String {
         let color = oklch
         let style = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...5)).grouping(.never)
         let channels = [color.lightness, color.chroma, color.hue, color.alpha].map { (channel: Double?) in channel?.formatted(style) ?? "none" }
         return "oklch(\(channels.prefix(3).joined(separator: " ")) / \(channels[3]))"
-    }
-
-    var wideCGColor: CGColor? {
-        let wide = linear(.displayP3)
-        return extendedLinearDisplayP3.flatMap { space in CGColor(headroom: Float(headroom ?? 0), colorSpace: space, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }
     }
 
     public var cgColor: CGColor {
@@ -127,6 +112,20 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
             return CGColor(srgbRed: narrow.x, green: narrow.y, blue: narrow.z, alpha: alpha)
         }
         return wideCGColor ?? narrowed()
+    }
+
+    var wideCGColor: CGColor? {
+        let wide = linear(.displayP3)
+        return extendedLinearDisplayP3.flatMap { space in CGColor(headroom: Float(headroom ?? 0), colorSpace: space, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }
+    }
+
+    public func linear(_ gamut: Gamut) -> SIMD3<Double> { gamut.fromXYZ * xyz }
+    public func encoded(_ gamut: Gamut) -> SIMD3<Double> { gamut.encode(linear(gamut)) }
+    public func linearRGBA(_ gamut: Gamut, premultiplied: Bool = false) -> SIMD4<Float> { SIMD4(SIMD3(linear(gamut) * (premultiplied ? alpha : 1)), Float(alpha)) }
+
+    public func bytes(_ gamut: Gamut = .sRGB) -> [UInt8] {
+        let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * Double(UInt8.max)
+        return channels.indices.map { index in UInt8(channels[index].rounded()) }
     }
 
     // --- [GAMUT]

@@ -1,8 +1,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelTransfer: Equatable, Sendable {
-    static let linesPerUnit = 6_554 / Double.fixedPointScale
     static let gapLimit = Duration.milliseconds(150)
+    static let linesPerUnit = 6_554 / Double.fixedPointScale
 
     public var curve: AccelerationCurve
     public let resolution: Double
@@ -13,10 +13,10 @@ public struct WheelTransfer: Equatable, Sendable {
         (self.curve, self.resolution, self.reportRate) = (curve, resolution, reportRate)
     }
 
+    var inputScale: Double { reportRate / resolution }
     var rateMultiplier: Double { reportRate / PointerTransfer.normalizationRate }
     var unitsPerInput: Double { PointerTransfer.pointRate / PointerTransfer.normalizationRate }
     var linesPerInput: Double { unitsPerInput * inputScale * Self.linesPerUnit }
-    var inputScale: Double { reportRate / resolution }
 
     public func reading(at rate: Double) throws(PointerError) -> (first: WheelHistory.Output, second: WheelHistory.Output, steady: WheelHistory.Output) {
         try Range.positive.check(rate)

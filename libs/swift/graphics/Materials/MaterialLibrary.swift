@@ -11,6 +11,12 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+protocol LibraryRecord {
+    associatedtype Record
+
+    @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
+}
+
 @safe public final class MaterialLibrary: Sendable {
     public enum Shader: Sendable {
         case file(URL)
@@ -90,6 +96,10 @@ internal import Synchronization
         let listed: Interchange.Channel
         let rows: UInt64
 
+        public let property: material_property
+        public let limits: ClosedRange<Float>
+        public let unformed: SIMD4<Float>
+
         public var name: String { listed.name }
         public var exchange: String { listed.exchange }
         public var meaning: String { listed.meaning }
@@ -97,14 +107,9 @@ internal import Synchronization
         public var code: String { listed.code }
         public var lanes: Int { listed.lanes }
         public var isColor: Bool { listed.color }
-        public let property: material_property
-        public let limits: ClosedRange<Float>
-        public let unformed: SIMD4<Float>
 
         public func encode(to encoder: any Encoder) throws(any Error) { try listed.encode(to: encoder) }
     }
-
-    // --- [STORAGE]
 
     @safe final class Storage: Sendable {
         struct Declaration: Sendable {
@@ -141,17 +146,6 @@ internal import Synchronization
             extendLifetime((queue, owners))
         }
 
-        @unsafe private static func stages(of handle: material_library, by runtime: material_interface) -> UnsafeBufferPointer<material_stage> {
-            var first: UnsafePointer<material_stage>?
-            let count = unsafe runtime.library_stages_read(handle, &first)
-            return unsafe UnsafeBufferPointer(start: first, count: count)
-        }
-
-        @unsafe fileprivate func presets(of stage: String) -> UnsafeBufferPointer<material_preset> {
-            let record = unsafe declarations[stage].map { declaration in unsafe Self.stages(of: handle, by: runtime)[declaration.index] }
-            return unsafe UnsafeBufferPointer(start: record?.presets, count: record?.preset_count ?? 0)
-        }
-
         func stage(_ name: String) -> Stage? {
             defer { extendLifetime(self) }
             return declarations[name].map { declaration in unsafe Stage(Self.stages(of: handle, by: runtime)[declaration.index], taking: declaration.parameters, in: self) }
@@ -169,6 +163,17 @@ internal import Synchronization
                 return known.map { known in (known.kind == .part || known.kind == .rows ? known.part : nil, (held?.found ?? []) + [(parameter: known, indices: step.indices)]) }
             }?.found
         }
+
+        @unsafe fileprivate func presets(of stage: String) -> UnsafeBufferPointer<material_preset> {
+            let record = unsafe declarations[stage].map { declaration in unsafe Self.stages(of: handle, by: runtime)[declaration.index] }
+            return unsafe UnsafeBufferPointer(start: record?.presets, count: record?.preset_count ?? 0)
+        }
+
+        @unsafe private static func stages(of handle: material_library, by runtime: material_interface) -> UnsafeBufferPointer<material_stage> {
+            var first: UnsafePointer<material_stage>?
+            let count = unsafe runtime.library_stages_read(handle, &first)
+            return unsafe UnsafeBufferPointer(start: first, count: count)
+        }
     }
 
     private static let name = "rasm-materials"
@@ -183,14 +188,6 @@ internal import Synchronization
     public let deliveries: OrderedDictionary<String, MaterialDelivery>
     package let properties: [material_property: Channel]
     let weights: [material_property: Weight]
-
-    public var queue: (any MTL4CommandQueue)? { storage.queue }
-    public var device: (any MTLDevice)? { queue?.device }
-    var imaging: ImagingQueue? { pictures?.imaging }
-    var runtime: material_interface { storage.runtime }
-    var handle: material_library { unsafe storage.handle }
-    var freshIdentity: UInt64 { identities.wrappingAdd(1, ordering: .relaxed).newValue }
-    var requiredDevice: any MTLDevice { get throws(RenderingError) { try RenderingError.require(device, or: .unavailable(.commandQueue)) } }
 
     @safe public convenience init(
         folder: URL, queue: (any MTL4CommandQueue)? = nil, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, keptBytes: UInt64 = 0, memory: scheduling_memory = unsafe scheduling_memory(),
@@ -247,6 +244,16 @@ internal import Synchronization
         self.deliveries = OrderedDictionary(uniqueKeysWithValues: deliveries)
     }
 
+    public var queue: (any MTL4CommandQueue)? { storage.queue }
+    public var device: (any MTLDevice)? { queue?.device }
+    public var usage: scheduling_usage { withExtendedLifetime(self) { unsafe runtime.library_usage_read(handle) } }
+
+    var imaging: ImagingQueue? { pictures?.imaging }
+    var runtime: material_interface { storage.runtime }
+    var handle: material_library { unsafe storage.handle }
+    var freshIdentity: UInt64 { identities.wrappingAdd(1, ordering: .relaxed).newValue }
+    var requiredDevice: any MTLDevice { get throws(RenderingError) { try RenderingError.require(device, or: .unavailable(.commandQueue)) } }
+
     func require(_ source: MaterialLibrary) throws(RenderingError) {
         try RenderingError.require(source.device === device, .sameDevice)
         try RenderingError.require(source === self, .sameLibrary)
@@ -257,23 +264,19 @@ internal import Synchronization
         try RenderingError.require(preset.stage == stage, .unfit, at: stage, stating: "\(preset.title) belongs to \(preset.stage)")
     }
 
-    public var usage: scheduling_usage { withExtendedLifetime(self) { unsafe runtime.library_usage_read(handle) } }
-
     func rows(of properties: some Sequence<material_property>) -> UInt64 { properties.reduce(0) { rows, property in rows | (self.properties[property]?.rows ?? 0) } }
 }
 
-extension MaterialLibrary.Parameter {
-    fileprivate func holds(_ indices: [Int]) -> Bool {
-        let rows: Int? =
-            switch (listed.kind, count) {
-            case (.rows, _): Int.max
-            case (_, 1...): count
-            default: nil
-            }
-        let sizes: [Int] = [rows, lanes > 1 ? lanes : nil].compactMap(\.self)
-        return indices.count <= sizes.count && zip(indices, sizes).allSatisfy { index, size in (0..<size).contains(index) }
+extension MaterialLibrary {
+    func resident(_ texture: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(texture.device === requiredDevice, .sameDevice)
+        return texture
     }
 
+    @unsafe func unretained(_ texture: any MTLTexture) throws(RenderingError) -> Unmanaged<any MTLTexture> { try unsafe .passUnretained(resident(texture)) }
+}
+
+extension MaterialLibrary.Parameter {
     fileprivate init(_ record: material_parameter, in stage: String, reading inputs: OrderedDictionary<String, Interchange.Input>) throws(RenderingError) {
         let (name, subject) = unsafe (String(cString: record.name), String(cString: record.subject))
         let place = "\(stage).\(name)"
@@ -293,6 +296,17 @@ extension MaterialLibrary.Parameter {
             name: name, title: String(cString: record.title), meaning: String(cString: record.meaning), subject: subject.isEmpty ? nil : subject, kind: RecordParameter.Kind(record.kind),
             unit: record.unit, code: String(cString: record.code), isWhole: ![parameter_scalar_float32, parameter_scalar_float16].contains(record.scalar), isSeed: flags.contains(.seed),
             limits: range(record.least, record.most), usual: range(record.usual_least, record.usual_most), cases: cases)
+    }
+
+    fileprivate func holds(_ indices: [Int]) -> Bool {
+        let rows: Int? =
+            switch (listed.kind, count) {
+            case (.rows, _): Int.max
+            case (_, 1...): count
+            default: nil
+            }
+        let sizes: [Int] = [rows, lanes > 1 ? lanes : nil].compactMap(\.self)
+        return indices.count <= sizes.count && zip(indices, sizes).allSatisfy { index, size in (0..<size).contains(index) }
     }
 }
 
@@ -334,24 +348,20 @@ extension MaterialLibrary.Chain {
     }
 }
 
-// --- [NATIVE]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-protocol LibraryRecord {
-    associatedtype Record
+// --- [RECORDS]
 
-    @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
-}
-
-extension MaterialLibrary {
-    func resident(_ texture: any MTLTexture) throws(RenderingError) -> any MTLTexture {
-        try RenderingError.require(texture.device === requiredDevice, .sameDevice)
-        return texture
+extension RecordArena {
+    @unsafe func lowered<Value: LibraryRecord>(_ value: Value?, in library: MaterialLibrary) throws(RenderingError) -> UnsafePointer<Value.Record>? {
+        try unsafe stored(value.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) })
     }
 
-    @unsafe func unretained(_ texture: any MTLTexture) throws(RenderingError) -> Unmanaged<any MTLTexture> { try unsafe .passUnretained(resident(texture)) }
+    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>, count: Int) {
+        let records = try values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
+        return unsafe (copy(records), records.count)
+    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RecordParameter.Kind {
     fileprivate init(_ kind: material_parameter_kind) {
@@ -373,20 +383,11 @@ extension RecordParameter.Kind {
     }
 }
 
-extension RecordArena {
-    @unsafe func lowered<Value: LibraryRecord>(_ value: Value?, in library: MaterialLibrary) throws(RenderingError) -> UnsafePointer<Value.Record>? {
-        try unsafe stored(value.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) })
-    }
-
-    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>, count: Int) {
-        let records = try values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
-        return unsafe (copy(records), records.count)
-    }
-}
-
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] {
     unsafe UnsafeBufferPointer(start: first, count: count).map { text in unsafe String(cString: text) }
 }
+
+// --- [DIAGNOSTICS]
 
 extension material_interface {
     @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(RenderingError) {
@@ -398,12 +399,6 @@ extension material_interface {
 
     @unsafe func made<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(RenderingError) -> Handle {
         try unsafe RenderingError.made(.materials) { made throws(RenderingError) in try unsafe settled { error in unsafe call(made, error) } }
-    }
-}
-
-extension UInt32 {
-    init(whole number: Int, at place: String) throws(RenderingError) {
-        self = try RenderingError.require(Self(exactly: number), or: .refused(.init(.outside(0...Double(Self.max)), at: place, value: Double(number), stating: "\(place) takes no \(number)")))
     }
 }
 
@@ -427,5 +422,11 @@ extension RenderingError {
         let place = stated.isEmpty || stated.hasSuffix(index) ? stated : stated + index
         let failure = NSError(domain: "Materials", code: Int(status.rawValue), userInfo: message.isEmpty ? [:] : [NSLocalizedDescriptionKey: message])
         self = reason.map { reason in .refused(Refusal(reason, at: place.isEmpty ? nil : place, row: row, value: value, stating: message)) } ?? .operationFailed(status, failure)
+    }
+}
+
+extension UInt32 {
+    init(whole number: Int, at place: String) throws(RenderingError) {
+        self = try RenderingError.require(Self(exactly: number), or: .refused(.init(.outside(0...Double(Self.max)), at: place, value: Double(number), stating: "\(place) takes no \(number)")))
     }
 }

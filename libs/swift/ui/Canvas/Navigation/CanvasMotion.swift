@@ -7,88 +7,10 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct CanvasCoast: Equatable, Sendable {
-    private let initialVelocity: CGVector
-    private let curve: DecelerationCurve
-    let duration: TimeInterval
-
-    init(initialVelocity: CGVector, rate: Double = DecelerationCurve.defaultRate, stopThreshold: Double = 0.5) {
-        let vector = initialVelocity.finiteOrZero
-        let curve = DecelerationCurve(rate: rate)
-        self.initialVelocity = vector
-        self.curve = curve
-        duration = curve.duration(initialVelocity: hypot(vector.dx, vector.dy), stopThreshold: stopThreshold)
-    }
-
-    func displacement(at elapsed: TimeInterval) -> CGSize {
-        let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
-        return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))
-    }
-
-    func arrival(at displacement: Double, along axis: Axis) -> (time: Double, velocity: Double)? {
-        let contact = curve.arrival(at: displacement, initialVelocity: axis == .horizontal ? initialVelocity.dx : initialVelocity.dy)
-        return contact.flatMap { $0.time < duration ? $0 : nil }
-    }
-}
-
-struct CanvasGlide: Equatable, Sendable {
-    private static let settledShare = 1e-4
-
-    let start: CanvasViewport
-    let target: CanvasViewport
-    let duration: TimeInterval
-    private let spring: Spring
-    private let launch: Double
-    private let zoom: Double
-    private let turn: Double
-    private let pivot: CGPoint?
-
-    init?(from start: CanvasViewport, to target: CanvasViewport, zoomVelocity: Double = 0, spring: Spring = .snappy) {
-        let zoom = Double(log(target.scale / start.scale))
-        let turn = (target.rotation.radians - start.rotation.radians).remainder(dividingBy: 2 * .pi)
-        let launch = abs(zoom) > 1e-6 && zoomVelocity.isFinite ? zoomVelocity / zoom : 0
-        let duration = spring.settlingDuration(target: 1, initialVelocity: launch, epsilon: Self.settledShare)
-        switch duration {
-        case 0... where start != target && duration.isFinite && duration > 0:
-            self.start = start
-            self.target = target
-            self.duration = duration
-            self.spring = spring
-            self.launch = launch
-            self.zoom = zoom
-            self.turn = turn
-            pivot = Self.pivot(from: start.offset, to: target.offset, by: Self.motion(scale: target.scale / start.scale, turn: turn))
-        default: return nil
-        }
-    }
-
-    private static func motion(scale: CGFloat, turn: Double) -> CGAffineTransform { CGAffineTransform(rotationAngle: turn).scaledBy(x: scale, y: scale) }
-
-    private static func pivot(from start: CGPoint, to end: CGPoint, by motion: CGAffineTransform) -> CGPoint? {
-        let moved = start.applying(motion)
-        let (across, along) = (1 - motion.a, -motion.b)
-        let determinant = across * across + along * along
-        let travel = CGVector(dx: end.x - moved.x, dy: end.y - moved.y)
-        return determinant > 1e-12 ? CGPoint(x: (travel.dx * across + travel.dy * along) / determinant, y: (travel.dy * across - travel.dx * along) / determinant) : nil
-    }
-
-    func viewport(at elapsed: TimeInterval) -> CanvasViewport {
-        switch elapsed {
-        case ..<duration:
-            let share = spring.value(target: 1, initialVelocity: launch, time: max(0, elapsed))
-            let growth = CGFloat(exp(zoom * share))
-            let scale = (start.scale * growth)[within: start.scaleRange]
-            let anchor = pivot ?? start.offset
-            let turned = CGPoint(x: start.offset.x - anchor.x, y: start.offset.y - anchor.y).applying(Self.motion(scale: scale / start.scale, turn: turn * share))
-            let travelled = pivot == nil ? CGFloat(share) : 0
-            let drift = CGVector(dx: (target.offset.x - start.offset.x) * travelled, dy: (target.offset.y - start.offset.y) * travelled)
-            let offset = CGPoint(x: anchor.x + turned.x + drift.dx, y: anchor.y + turned.y + drift.dy)
-            return start.replacing(offset: offset, scale: scale, rotation: start.rotation + .radians(turn * share), followsFit: false) ?? target
-        default: return target
-        }
-    }
-
-    func zoomVelocity(at elapsed: TimeInterval) -> Double { elapsed < duration ? zoom * spring.velocity(target: 1, initialVelocity: launch, time: max(0, elapsed)) : 0 }
+@CasePathable @dynamicMemberLookup enum CanvasMotion {
+    case dragging(CanvasDrag)
+    case scrolling(CanvasScroll)
+    case flying(CanvasFlight)
 }
 
 enum CanvasGesture: Equatable {
@@ -152,6 +74,87 @@ struct CanvasDrag {
             return (recent ?? velocity.finiteOrZero, time)
         case .transform: return nil
         }
+    }
+}
+
+struct CanvasFlight {
+    @CasePathable @dynamicMemberLookup enum Course {
+        case coast(CanvasInertia)
+        case glide(CanvasGlide)
+    }
+
+    let course: Course
+    let since: TimeInterval
+    var applied: CanvasViewport
+
+    func zoomVelocity(at time: TimeInterval) -> Double { course.glide?.zoomVelocity(at: max(0, time - since)) ?? 0 }
+
+    func reading(at time: TimeInterval) -> (viewport: CanvasViewport, isUnderway: Bool) {
+        let elapsed = max(0, time - since)
+        return switch course {
+        case .coast(let coast): (coast.viewport(at: elapsed), elapsed < coast.duration)
+        case .glide(let glide): (glide.viewport(at: elapsed), elapsed < glide.duration)
+        }
+    }
+}
+
+struct CanvasGlide: Equatable, Sendable {
+    private static let settledShare = 1e-4
+
+    let start: CanvasViewport
+    let target: CanvasViewport
+    let duration: TimeInterval
+    private let spring: Spring
+    private let launch: Double
+    private let zoom: Double
+    private let turn: Double
+    private let pivot: CGPoint?
+
+    init?(from start: CanvasViewport, to target: CanvasViewport, zoomVelocity: Double = 0, spring: Spring = .snappy) {
+        let zoom = Double(log(target.scale / start.scale))
+        let turn = (target.rotation.radians - start.rotation.radians).remainder(dividingBy: 2 * .pi)
+        let launch = abs(zoom) > 1e-6 && zoomVelocity.isFinite ? zoomVelocity / zoom : 0
+        let duration = spring.settlingDuration(target: 1, initialVelocity: launch, epsilon: Self.settledShare)
+        switch duration {
+        case 0... where start != target && duration.isFinite && duration > 0:
+            self.start = start
+            self.target = target
+            self.duration = duration
+            self.spring = spring
+            self.launch = launch
+            self.zoom = zoom
+            self.turn = turn
+            pivot = Self.pivot(from: start.offset, to: target.offset, by: Self.motion(scale: target.scale / start.scale, turn: turn))
+        default: return nil
+        }
+    }
+
+    func viewport(at elapsed: TimeInterval) -> CanvasViewport {
+        switch elapsed {
+        case ..<duration:
+            let share = spring.value(target: 1, initialVelocity: launch, time: max(0, elapsed))
+            let growth = CGFloat(exp(zoom * share))
+            let scale = (start.scale * growth)[within: start.scaleRange]
+            let anchor = pivot ?? start.offset
+            let turned = CGPoint(x: start.offset.x - anchor.x, y: start.offset.y - anchor.y).applying(Self.motion(scale: scale / start.scale, turn: turn * share))
+            let travelled = pivot == nil ? CGFloat(share) : 0
+            let drift = CGVector(dx: (target.offset.x - start.offset.x) * travelled, dy: (target.offset.y - start.offset.y) * travelled)
+            let offset = CGPoint(x: anchor.x + turned.x + drift.dx, y: anchor.y + turned.y + drift.dy)
+            return start.replacing(offset: offset, scale: scale, rotation: start.rotation + .radians(turn * share), followsFit: false) ?? target
+        default: return target
+        }
+    }
+
+    func zoomVelocity(at elapsed: TimeInterval) -> Double { elapsed < duration ? zoom * spring.velocity(target: 1, initialVelocity: launch, time: max(0, elapsed)) : 0 }
+
+    private static func motion(scale: CGFloat, turn: Double) -> CGAffineTransform { CGAffineTransform(rotationAngle: turn).scaledBy(x: scale, y: scale) }
+
+    private static func pivot(from start: CGPoint, to end: CGPoint, by motion: CGAffineTransform) -> CGPoint? {
+        let moved = start.applying(motion)
+        let (across, along) = (1 - motion.a, -motion.b)
+        let determinant = across * across + along * along
+        let travel = CGVector(dx: end.x - moved.x, dy: end.y - moved.y)
+        return determinant > 1e-12 ? CGPoint(x: (travel.dx * across + travel.dy * along) / determinant, y: (travel.dy * across - travel.dx * along) / determinant) : nil
     }
 }
 
@@ -223,29 +226,26 @@ struct CanvasInertia {
     }
 }
 
-struct CanvasFlight {
-    @CasePathable @dynamicMemberLookup enum Course {
-        case coast(CanvasInertia)
-        case glide(CanvasGlide)
+struct CanvasCoast: Equatable, Sendable {
+    private let initialVelocity: CGVector
+    private let curve: DecelerationCurve
+    let duration: TimeInterval
+
+    init(initialVelocity: CGVector, rate: Double = DecelerationCurve.defaultRate, stopThreshold: Double = 0.5) {
+        let vector = initialVelocity.finiteOrZero
+        let curve = DecelerationCurve(rate: rate)
+        self.initialVelocity = vector
+        self.curve = curve
+        duration = curve.duration(initialVelocity: hypot(vector.dx, vector.dy), stopThreshold: stopThreshold)
     }
 
-    let course: Course
-    let since: TimeInterval
-    var applied: CanvasViewport
-
-    func zoomVelocity(at time: TimeInterval) -> Double { course.glide?.zoomVelocity(at: max(0, time - since)) ?? 0 }
-
-    func reading(at time: TimeInterval) -> (viewport: CanvasViewport, isUnderway: Bool) {
-        let elapsed = max(0, time - since)
-        return switch course {
-        case .coast(let coast): (coast.viewport(at: elapsed), elapsed < coast.duration)
-        case .glide(let glide): (glide.viewport(at: elapsed), elapsed < glide.duration)
-        }
+    func displacement(at elapsed: TimeInterval) -> CGSize {
+        let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
+        return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))
     }
-}
 
-@CasePathable @dynamicMemberLookup enum CanvasMotion {
-    case dragging(CanvasDrag)
-    case scrolling(CanvasScroll)
-    case flying(CanvasFlight)
+    func arrival(at displacement: Double, along axis: Axis) -> (time: Double, velocity: Double)? {
+        let contact = curve.arrival(at: displacement, initialVelocity: axis == .horizontal ? initialVelocity.dx : initialVelocity.dy)
+        return contact.flatMap { $0.time < duration ? $0 : nil }
+    }
 }

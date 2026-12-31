@@ -60,6 +60,51 @@ public struct Badge<Leading: View, Trailing: View>: View {
     }
 }
 
+extension Badge {
+    public init(
+        _ title: Text, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
+        accessibilityStatus: Text? = nil, onRemove: (@MainActor () -> Void)? = nil, @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
+    ) {
+        self.init(
+            title: title, accessibilityTitle: nil, accessibilityStatus: accessibilityStatus, tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected,
+            onRemove: onRemove, leading: leading(), trailing: trailing())
+    }
+}
+
+extension Badge where Leading == EmptyView, Trailing == EmptyView {
+    public init(
+        _ title: LocalizedStringResource, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false,
+        isSelected: Bool = false, accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
+    ) {
+        self.init(
+            Text(title), tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected, accessibilityStatus: accessibilityStatus.map { Text($0) },
+            onRemove: onRemove)
+    }
+
+    public init(count: Int, maximum: Int = 99, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
+        let (shown, cap) = (max(0, count), max(1, maximum))
+        let full = Text(shown, format: .number)
+        let label = shown > cap ? Text("\(Text(cap, format: .number))+", bundle: .module) : full
+        self.init(
+            title: label.monospacedDigit(), accessibilityTitle: full, accessibilityStatus: nil, tone: tone, tint: tint, appearance: appearance, showsStatusDot: false, isSelected: false, onRemove: nil,
+            leading: EmptyView(), trailing: EmptyView())
+    }
+}
+
+public struct BadgeToggleStyle: ToggleStyle {
+    fileprivate let tone: SolvedColorScheme.Role
+    fileprivate let tint: AdaptiveColor?
+    fileprivate let appearance: BadgeAppearance
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn || configuration.isMixed) { configuration.label }
+        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(configuration).toggleStyle(.automatic) }
+    }
+}
+
 private struct BadgeSurface<Content: View>: View {
     let tone: SolvedColorScheme.Role
     let tint: AdaptiveColor?
@@ -106,51 +151,6 @@ private struct BadgeSurface<Content: View>: View {
                 style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
             }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).selectionCue(
                 isSelected, in: shape)
-    }
-}
-
-extension Badge {
-    public init(
-        _ title: Text, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
-        accessibilityStatus: Text? = nil, onRemove: (@MainActor () -> Void)? = nil, @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
-    ) {
-        self.init(
-            title: title, accessibilityTitle: nil, accessibilityStatus: accessibilityStatus, tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected,
-            onRemove: onRemove, leading: leading(), trailing: trailing())
-    }
-}
-
-extension Badge where Leading == EmptyView, Trailing == EmptyView {
-    public init(
-        _ title: LocalizedStringResource, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false,
-        isSelected: Bool = false, accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
-    ) {
-        self.init(
-            Text(title), tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected, accessibilityStatus: accessibilityStatus.map { Text($0) },
-            onRemove: onRemove)
-    }
-
-    public init(count: Int, maximum: Int = 99, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
-        let (shown, cap) = (max(0, count), max(1, maximum))
-        let full = Text(shown, format: .number)
-        let label = shown > cap ? Text("\(Text(cap, format: .number))+", bundle: .module) : full
-        self.init(
-            title: label.monospacedDigit(), accessibilityTitle: full, accessibilityStatus: nil, tone: tone, tint: tint, appearance: appearance, showsStatusDot: false, isSelected: false, onRemove: nil,
-            leading: EmptyView(), trailing: EmptyView())
-    }
-}
-
-public struct BadgeToggleStyle: ToggleStyle {
-    fileprivate let tone: SolvedColorScheme.Role
-    fileprivate let tint: AdaptiveColor?
-    fileprivate let appearance: BadgeAppearance
-
-    public func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn || configuration.isMixed) { configuration.label }
-        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(configuration).toggleStyle(.automatic) }
     }
 }
 

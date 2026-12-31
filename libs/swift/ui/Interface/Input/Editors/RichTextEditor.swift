@@ -20,17 +20,6 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
         case clear
     }
 
-    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
-        switch self {
-        case .bold: ("bold", LocalizedStringResource.bold, .intent(.stronglyEmphasized))
-        case .italic: ("italic", LocalizedStringResource.italic, .intent(.emphasized))
-        case .underline: ("underline", LocalizedStringResource.underline, .line(\.underlineStyle, native: \.appKit.underlineStyle))
-        case .strikethrough: ("strikethrough", LocalizedStringResource.strikethrough, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
-        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource.inlineCode, .intent(.code))
-        case .clearFormatting: ("eraser", LocalizedStringResource.clearFormatting, .clear)
-        }
-    }
-
     public var symbolName: String { traits.symbolName }
     public var label: LocalizedStringResource { traits.label }
 
@@ -40,6 +29,17 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
         case .italic: KeyboardShortcut("i")
         case .underline: KeyboardShortcut("u")
         case .strikethrough, .inlineCode, .clearFormatting: nil
+        }
+    }
+
+    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
+        switch self {
+        case .bold: ("bold", LocalizedStringResource.bold, .intent(.stronglyEmphasized))
+        case .italic: ("italic", LocalizedStringResource.italic, .intent(.emphasized))
+        case .underline: ("underline", LocalizedStringResource.underline, .line(\.underlineStyle, native: \.appKit.underlineStyle))
+        case .strikethrough: ("strikethrough", LocalizedStringResource.strikethrough, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
+        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource.inlineCode, .intent(.code))
+        case .clearFormatting: ("eraser", LocalizedStringResource.clearFormatting, .clear)
         }
     }
 }
@@ -55,7 +55,9 @@ public struct RichTextEditor: View {
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
     @Environment(\.editorBehavior.height) private var height
+
     @FocusState private var isEditorFocused: Bool
+
     @State private var localSelection = AttributedTextSelection()
 
     public init(
@@ -119,6 +121,7 @@ struct RichTextCommandBar: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
+
     @FocusState private var focused: RichTextCommand?
 
     var body: some View {
@@ -183,16 +186,6 @@ private enum NativeFont<Value: Hashable & Sendable>: AttributedStringKey { stati
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AttributedTextSelection {
-    fileprivate func caret(from proposed: AttributedString, in accepted: AttributedString) -> Self {
-        let start =
-            switch indices(in: proposed) {
-            case .insertionPoint(let index): index
-            case .ranges(let ranges): ranges.ranges.first?.lowerBound ?? proposed.startIndex
-            }
-        let offset = min(proposed.characters.distance(from: proposed.startIndex, to: start), accepted.characters.count)
-        return Self(insertionPoint: accepted.characters.index(accepted.startIndex, offsetBy: offset))
-    }
-
     public func activeCommands(in text: AttributedString) -> Set<RichTextCommand> {
         let selected = Array(attributes(in: text))
         let runs = selected.isEmpty ? [typingAttributes(in: text)] : selected
@@ -204,6 +197,16 @@ extension AttributedTextSelection {
                 case .clear: false
                 }
             })
+    }
+
+    fileprivate func caret(from proposed: AttributedString, in accepted: AttributedString) -> Self {
+        let start =
+            switch indices(in: proposed) {
+            case .insertionPoint(let index): index
+            case .ranges(let ranges): ranges.ranges.first?.lowerBound ?? proposed.startIndex
+            }
+        let offset = min(proposed.characters.distance(from: proposed.startIndex, to: start), accepted.characters.count)
+        return Self(insertionPoint: accepted.characters.index(accepted.startIndex, offsetBy: offset))
     }
 }
 

@@ -26,11 +26,12 @@ public import UniformTypeIdentifiers
 
     public static let contentType = UTType(filenameExtension: "tokens") ?? .json
     public static let maximumGroups = 1 << 16
-    public static var identifier: String { Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName }
 
     public var tokens: [String: Token] = [:]
     public var extensions: [String: JSONValue] = [:]
     @Init(.ignore) fileprivate var refusedGroups: [String] = []
+
+    public static var identifier: String { Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName }
 
     public subscript(path: String) -> Token? {
         var references = TokenReferences(tokens: tokens)
@@ -220,7 +221,6 @@ private struct GroupExpansion {
     }
 
     private mutating func own(at path: [String]) -> JSONValue { members(of: group(at: path) ?? .object([:]), at: path) }
-
     private mutating func copied(_ node: JSONValue, at path: [String]) -> JSONValue { settled[path].map { count($0) } ?? members(of: node, at: path) }
 
     private mutating func members(of node: JSONValue, at path: [String]) -> JSONValue {
@@ -277,20 +277,10 @@ private enum ColorSpace: String {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONValue {
-    fileprivate subscript(key: DesignTokens.Key) -> Self? { self[key.rawValue] }
-
     fileprivate var groupMembers: [String: Self] {
         switch self {
         case .object(let members) where self[.value] == nil && self[.reference] == nil: members.filter { name, _ in !name.hasPrefix("$") || name == DesignTokens.Key.root.rawValue }
         case _: [:]
-        }
-    }
-
-    fileprivate func member(_ name: String) -> Self? {
-        switch self {
-        case .object(let members): members[name]
-        case .array(let items): Int(name).flatMap { index in items.indices.contains(index) ? items[index] : nil }
-        case _: nil
         }
     }
 
@@ -300,6 +290,16 @@ extension JSONValue {
         case (nil, .array(let items)): items.flatMap(\.references)
         case (nil, .object(let fields)): fields.sorted { first, second in first.key < second.key }.flatMap(\.value.references)
         case (nil, _): []
+        }
+    }
+
+    fileprivate subscript(key: DesignTokens.Key) -> Self? { self[key.rawValue] }
+
+    fileprivate func member(_ name: String) -> Self? {
+        switch self {
+        case .object(let members): members[name]
+        case .array(let items): Int(name).flatMap { index in items.indices.contains(index) ? items[index] : nil }
+        case _: nil
         }
     }
 }

@@ -21,11 +21,13 @@ private struct Touch: Sendable {
 private func pair(_ first: Double, _ second: Double, y: Double = 0.5) -> [Touch] { [Touch(id: 1, x: first, y: y), Touch(id: 2, x: second, y: y)] }
 
 private let (landed, travelled) = (pair(0.3, 0.5) + [Touch(id: 3, x: 0.7)], pair(0.4, 0.6) + [Touch(id: 3, x: 0.8)])
+
 private let endings: [(touches: [Touch], transition: TouchRecognizer.Transition)] = [
     ([], .ended(.lifted)), (pair(0.4, 0.6), .ended(.contactCountChanged(to: 2))), (pair(0.4, 0.6) + [Touch(id: 4, x: 0.8)], .cancelled(.contactReplaced)),
     (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, state: .makeTouch)], .cancelled(.contactReplaced)), (pair(0.4, 0.6) + [Touch(id: 2, x: 0.8)], .cancelled(.selectionChanged)),
     (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, majorAxis: 30)], .cancelled(.selectionChanged)), (pair(0.4, 0.6) + [Touch(id: 3, x: .nan)], .cancelled(.selectionChanged))
 ]
+
 private let excluded = [Touch(id: 9, x: 0.01, state: .makeTouch), Touch(id: 9, x: 0.5, majorAxis: 22), Touch(id: 9, x: 0.5, state: .hoverInRange)]
 
 extension TouchRecognizer {
@@ -53,6 +55,9 @@ extension TouchRecognizer {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TouchRecognizerTests {
+
+    // --- [EVENTS]
+
     @Test func eachCandidateIsOfferedInOrderUntilOneIsAdmitted() throws {
         var (recognizer, offered) = (TouchRecognizer.recognizing(), [TouchRecognizer.Event]())
         #expect(recognizer.receive(pair(0.4, 0.6), at: 0) == nil)
@@ -131,16 +136,6 @@ struct TouchRecognizerTests {
         expectNoDifference([recognizer.receive(landed, at: 0), recognizer.receive(travelled, at: 50)], [nil, nil])
     }
 
-    @Test(arguments: excluded) private func anExcludedContactLeavesTheGroupUnchangedUntilItDeparts(palm: Touch) throws {
-        var recognizer = TouchRecognizer.recognizing([.swipe])
-        _ = recognizer.receive(pair(0.4, 0.6) + [palm], at: 0)
-        expectNoDifference(recognizer.contacts.map(\.pathID), [1, 2])
-        let inward = Touch(id: 9, x: 0.4, state: palm.state == .makeTouch ? .touching : palm.state, majorAxis: palm.majorAxis)
-        let swipeEvent = recognizer.receive(pair(0.5, 0.7) + [inward], at: 50)
-        let swipe = try #require(swipeEvent)
-        expectNoDifference(swipe.fingerCount, 2)
-    }
-
     @Test func aRefusedStartIsAskedOnceUntilTheGroupChanges() {
         var (recognizer, asked) = (TouchRecognizer.recognizing([.swipe]), [Int]())
         let groups: [[Touch]] = [pair(0.4, 0.6), pair(0.5, 0.7), pair(0.6, 0.8).reversed(), pair(0.6, 0.8) + [Touch(id: 3, x: 0.9)]]
@@ -172,20 +167,17 @@ struct TouchRecognizerTests {
         expectNoDifference(recognizer.motion(of: second)?.maximumDrift, 0)
     }
 
-    // --- [ENDING]
-
-    @Test(arguments: endings) private func eachDepartureEndsTheGestureOnceUntilAllAreUp(touches: [Touch], transition: TouchRecognizer.Transition) throws {
-        var recognizer = try TouchRecognizer.swiping()
-        let endedEvent = recognizer.receive(touches, at: 60)
-        let ended = try #require(endedEvent)
-        expectNoDifference(ended.transition, transition)
-        expectNoDifference(ended.fingerCount, 3)
-        expectNoDifference(ended.releaseVelocity == nil, transition != .ended(.lifted))
-        let survivors = touches.isEmpty ? [] : [recognizer.receive(landed, at: 70), recognizer.receive(travelled, at: 80)]
-        expectNoDifference(survivors.compactMap(\.self), [])
-        expectNoDifference([recognizer.receive([], at: 90), recognizer.receive(landed, at: 100)], [nil, nil])
-        expectNoDifference(recognizer.receive(travelled, at: 150)?.transition, .began)
+    @Test(arguments: excluded) private func anExcludedContactLeavesTheGroupUnchangedUntilItDeparts(palm: Touch) throws {
+        var recognizer = TouchRecognizer.recognizing([.swipe])
+        _ = recognizer.receive(pair(0.4, 0.6) + [palm], at: 0)
+        expectNoDifference(recognizer.contacts.map(\.pathID), [1, 2])
+        let inward = Touch(id: 9, x: 0.4, state: palm.state == .makeTouch ? .touching : palm.state, majorAxis: palm.majorAxis)
+        let swipeEvent = recognizer.receive(pair(0.5, 0.7) + [inward], at: 50)
+        let swipe = try #require(swipeEvent)
+        expectNoDifference(swipe.fingerCount, 2)
     }
+
+    // --- [ENDING]
 
     @Test func aGapLocksOutContactsAlreadyDownWhereAnIdleInterruptionDoesNot() throws {
         var recognizer = try TouchRecognizer.swiping()
@@ -201,5 +193,18 @@ struct TouchRecognizerTests {
         expectNoDifference(recognizer.configure(configuration), nil)
         configuration.swipeThreshold = 0.2
         expectNoDifference(recognizer.configure(configuration)?.transition, .cancelled(.policyChanged))
+    }
+
+    @Test(arguments: endings) private func eachDepartureEndsTheGestureOnceUntilAllAreUp(touches: [Touch], transition: TouchRecognizer.Transition) throws {
+        var recognizer = try TouchRecognizer.swiping()
+        let endedEvent = recognizer.receive(touches, at: 60)
+        let ended = try #require(endedEvent)
+        expectNoDifference(ended.transition, transition)
+        expectNoDifference(ended.fingerCount, 3)
+        expectNoDifference(ended.releaseVelocity == nil, transition != .ended(.lifted))
+        let survivors = touches.isEmpty ? [] : [recognizer.receive(landed, at: 70), recognizer.receive(travelled, at: 80)]
+        expectNoDifference(survivors.compactMap(\.self), [])
+        expectNoDifference([recognizer.receive([], at: 90), recognizer.receive(landed, at: 100)], [nil, nil])
+        expectNoDifference(recognizer.receive(travelled, at: 150)?.transition, .began)
     }
 }

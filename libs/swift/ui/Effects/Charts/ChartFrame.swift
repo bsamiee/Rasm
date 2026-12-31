@@ -32,7 +32,6 @@ public struct ChartAxis: Equatable, Sendable {
     public var highest: Double { origin + Double(scale.highest) }
 
     var isProjectable: Bool { origin.isFinite && scale.transfer != .ranked && scale.isProjectable }
-
     var projection: ComputeEffectSession.Identity { .init(scale.transfer.rawValue, scale.strength, scale.period, scale.lowest > scale.highest, shading_value_scale_axis(scale).z) }
 
     public func widened(by share: Double) -> Self {
@@ -95,11 +94,8 @@ extension ChartFrame {
 
 extension ChartFrame: Ranged {
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(in: frame.bounds).refusals }
-
     public func refusals(of layers: [any ChartLayer], in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(in: frame) + layers.flatMap { layer in layer.refusals(in: frame) } }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartFrame {
     public func encode(
@@ -139,6 +135,8 @@ extension ChartFrame {
         try RenderingError.require(isSized && across.isProjectable && up.isProjectable, .parameters)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension shading_value_scale {
     var isProjectable: Bool {

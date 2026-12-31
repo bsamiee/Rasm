@@ -5,15 +5,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
-    { () async throws(Refusal) in
-        started?.resolve()
-        _ = await Result(catching: Task.waitForCancellation)
-        ended.resolve(value)
-        return value
-    }
-}
-
 private final class EntryClock: Clock {
     let minimumResolution = Duration.zero
     let deadline = ContinuousClock().systemEpoch.advanced(by: .seconds(10))
@@ -22,6 +13,15 @@ private final class EntryClock: Clock {
     var now: ContinuousClock.Instant { isAdmitting.exchange(false, ordering: .relaxed) ? deadline.advanced(by: .seconds(-1)) : deadline }
 
     func sleep(until _: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await Task.waitForCancellation() }
+}
+
+private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
+    { () async throws(Refusal) in
+        started?.resolve()
+        _ = await Result(catching: Task.waitForCancellation)
+        ended.resolve(value)
+        return value
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -153,6 +153,16 @@ private final class EntryClock: Clock {
         #expect(returned.result == .success(7))
     }
 
+    @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
+        let clock = HeldClock()
+        let starts = Atomic(0)
+        let value: Void? = await Task.withDeadline(in: remaining, clock: clock) { starts.add(1, ordering: .relaxed) }
+        #expect(value == nil)
+        #expect(starts.load(ordering: .relaxed) == 0)
+    }
+
+    // --- [CANCELLATION]
+
     @Test(arguments: [true, false]) func waitingForCancellationThrowsBeforeEntryOrWhileParked(parked: Bool) async {
         let executor = ManualExecutor()
         defer { executor.release() }
@@ -161,13 +171,5 @@ private final class EntryClock: Clock {
         waiter.cancel()
         executor.runUntilIdle()
         await #expect(throws: CancellationError.self) { try await waiter.value.get() }
-    }
-
-    @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
-        let clock = HeldClock()
-        let starts = Atomic(0)
-        let value: Void? = await Task.withDeadline(in: remaining, clock: clock) { starts.add(1, ordering: .relaxed) }
-        #expect(value == nil)
-        #expect(starts.load(ordering: .relaxed) == 0)
     }
 }

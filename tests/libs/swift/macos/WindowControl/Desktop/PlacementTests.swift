@@ -16,11 +16,13 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let screen = DesktopFixtures.primaryDisplay.usableBounds
 private let left = CGRect(x: 0, y: 40, width: 960, height: 1_040)
 private let right = CGRect(x: 960, y: 40, width: 960, height: 1_040)
+private let screen = DesktopFixtures.primaryDisplay.usableBounds
 private let standing = CGRect(x: 200, y: 180, width: 700, height: 500)
+
 private let halves = WindowCommand.cycle(id: "halves", steps: [.place(.half(.left)), .place(.half(.right)), PlacementPreset.maximize.command], reverseOnShift: true)
+
 private let quarters = [
     DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520)),
     DesktopFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
@@ -29,6 +31,9 @@ private let quarters = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PlacementTests {
+
+    // --- [WRITES]
+
     @Test func eachWindowIsSentToWhereTheDesktopShowsIt() async {
         let commands: [WindowCommand] = [
             .place(.half(.down)), .display(.next), .arrange(.tile()), .arrange(.cascade), .place(.undo), .place(.initial), halves, .place(.grid(GridCell(columns: 2, rows: 2, column: 1))),
@@ -49,48 +54,6 @@ struct PlacementTests {
                     expectNoDifference(state.windows.mapValues(\.frame), shown)
                 }
             }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: [([.place(.undo)], left), ([.place(.undo), .place(.undo)], standing), ([.place(.initial)], standing)] as [([WindowCommand], CGRect)]) func aPlacedWindowGoesBackToWhereItStood(
-        commands: [WindowCommand], frame: CGRect
-    ) {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
-        ([.place(.half(.left)), PlacementPreset.maximize.command] + commands).forEach { command in state.run(command) }
-        expectNoDifference(state.windows[1]?.frame, frame)
-    }
-
-    @Test(arguments: [true, false]) func undoRemembersOnlyTheFrameTheApplicationAccepted(accepted: Bool) throws {
-        let before = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
-        var state = before
-        let request = try #require(state.run(.place(.half(.right))).flatMap(\.writes).first)
-        let fitted = CGRect(x: 720, y: 40, width: 1_200, height: 1_040)
-        expectNoDifference(request.targetFrame, right)
-        expectNoDifference(request.placement?.frame(accepting: fitted.size), fitted)
-        _ = state.settle(request, with: accepted ? .applied(fitted) : .failure(.refused), from: before)
-        expectNoDifference(state.windows[1]?.frame, accepted ? fitted : standing)
-        expectNoDifference(state.managed[1]?.history?.appliedFrame, accepted ? fitted : nil)
-        expectNoDifference(state.run(.place(.undo)).written, accepted ? [1: standing] : [:])
-    }
-
-    @Test(arguments: [([false], left), ([false, false], right), ([false, false, false, false], left), ([false, false, true], left), ([true], screen)] as [([Bool], CGRect)])
-    func aCycleStepsOnWithEachPressAndBackUnderShift(presses: [Bool], frame: CGRect) {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
-        presses.forEach { isShiftHeld in _ = state.reduce(.execute(command: halves, shiftHeld: isShiftHeld)) }
-        expectNoDifference(state.windows[7]?.frame, frame)
-    }
-
-    @Test func aCycleStartsOverOnceTheKeysOfAnotherRan() throws {
-        let links = [halves, .cycle(id: "whole", steps: [PlacementPreset.maximize.command], reverseOnShift: false)].enumerated().map { index, cycle in
-            BindingLink(trigger: SystemShortcut(keyCode: CGKeyCode(index), modifiers: [.command]), command: cycle, sequenceOriginID: UUID())
-        }
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
-        state.bindings = BindingStore(bindings: links)
-        let frames = try [0, 0, 1, 0].map { key in
-            let press = try #require(InputEvent.keyChord(links[key].trigger, match: links[key]).targeted(at: state.windows[7]))
-            _ = state.reduce(.input(press))
-            return state.windows[7]?.frame
-        }
-        expectNoDifference(frames, [left, right, screen, left])
     }
 
     @Test(arguments: [(200, 7, 1), (100, 8, 1), (100, 7, 2)] as [(pid_t, Int32, UInt64)]) func aReusedNumberRejectsTheOldTargetAndItsLateFrame(pid: pid_t, connection: Int32, started: UInt64) throws {
@@ -116,6 +79,60 @@ struct PlacementTests {
         state.run(halves, on: .window(id: 7))
         expectNoDifference(state.settle(stale, with: .applied(screen), from: before), .cancelled)
         expectNoDifference(state.windows[7]?.frame, left)
+    }
+
+    @Test func theLastWriteOfEachWindowIsMadeWhereItsBatchStood() {
+        let write = { (id: CGWindowID, x: CGFloat) in FrameWriteRequest(windowID: id, pid: 100, targetFrame: CGRect(x: x, y: 0, width: 100, height: 100), ownerConnection: 8) }
+        let toast = DesktopEffect.flashToast(title: "Placed", subtitle: nil, displayID: 1)
+        let (writing, effects) = WindowController.selectingFrameWrites(in: [.writeFrames([write(1, 1), write(2, 1), write(1, 2)]), toast, .writeFrames([write(2, 2), write(3, 1), write(2, 3)])])
+        expectNoDifference(writing, [1: 0, 2: 2, 3: 2])
+        expectNoDifference(effects, [.writeFrames([write(1, 2)]), toast, .writeFrames([write(2, 3), write(3, 1)])])
+    }
+
+    // --- [HISTORY]
+
+    @Test(arguments: [([.place(.undo)], left), ([.place(.undo), .place(.undo)], standing), ([.place(.initial)], standing)] as [([WindowCommand], CGRect)]) func aPlacedWindowGoesBackToWhereItStood(
+        commands: [WindowCommand], frame: CGRect
+    ) {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
+        ([.place(.half(.left)), PlacementPreset.maximize.command] + commands).forEach { command in state.run(command) }
+        expectNoDifference(state.windows[1]?.frame, frame)
+    }
+
+    @Test(arguments: [true, false]) func undoRemembersOnlyTheFrameTheApplicationAccepted(accepted: Bool) throws {
+        let before = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
+        var state = before
+        let request = try #require(state.run(.place(.half(.right))).flatMap(\.writes).first)
+        let fitted = CGRect(x: 720, y: 40, width: 1_200, height: 1_040)
+        expectNoDifference(request.targetFrame, right)
+        expectNoDifference(request.placement?.frame(accepting: fitted.size), fitted)
+        _ = state.settle(request, with: accepted ? .applied(fitted) : .failure(.refused), from: before)
+        expectNoDifference(state.windows[1]?.frame, accepted ? fitted : standing)
+        expectNoDifference(state.managed[1]?.history?.appliedFrame, accepted ? fitted : nil)
+        expectNoDifference(state.run(.place(.undo)).written, accepted ? [1: standing] : [:])
+    }
+
+    // --- [COMMANDS]
+
+    @Test(arguments: [([false], left), ([false, false], right), ([false, false, false, false], left), ([false, false, true], left), ([true], screen)] as [([Bool], CGRect)])
+    func aCycleStepsOnWithEachPressAndBackUnderShift(presses: [Bool], frame: CGRect) {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        presses.forEach { isShiftHeld in _ = state.reduce(.execute(command: halves, shiftHeld: isShiftHeld)) }
+        expectNoDifference(state.windows[7]?.frame, frame)
+    }
+
+    @Test func aCycleStartsOverOnceTheKeysOfAnotherRan() throws {
+        let links = [halves, .cycle(id: "whole", steps: [PlacementPreset.maximize.command], reverseOnShift: false)].enumerated().map { index, cycle in
+            BindingLink(trigger: SystemShortcut(keyCode: CGKeyCode(index), modifiers: [.command]), command: cycle, sequenceOriginID: UUID())
+        }
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        state.bindings = BindingStore(bindings: links)
+        let frames = try [0, 0, 1, 0].map { key in
+            let press = try #require(InputEvent.keyChord(links[key].trigger, match: links[key]).targeted(at: state.windows[7]))
+            _ = state.reduce(.input(press))
+            return state.windows[7]?.frame
+        }
+        expectNoDifference(frames, [left, right, screen, left])
     }
 
     @Test func runsAChordPressedWithCapsLockOn() throws {
@@ -165,6 +182,8 @@ struct PlacementTests {
         expectNoDifference(effects, [.performSystemCommand(window: siblingA, command: .minimize), .performSystemCommand(window: siblingB, command: .minimize)])
     }
 
+    // --- [DISPLAYS]
+
     @Test func aTransferUsesTheFrameObservedOnTheDestinationDisplay() throws {
         let before = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: left)])
         var state = before
@@ -179,14 +198,6 @@ struct PlacementTests {
         expectNoDifference(state.windows[5]?.frame, actual)
         expectNoDifference(state.managed[5]?.history?.appliedFrame, actual)
         expectNoDifference(state.managed[5]?.history?.undoStack, [left])
-    }
-
-    @Test func theLastWriteOfEachWindowIsMadeWhereItsBatchStood() {
-        let write = { (id: CGWindowID, x: CGFloat) in FrameWriteRequest(windowID: id, pid: 100, targetFrame: CGRect(x: x, y: 0, width: 100, height: 100), ownerConnection: 8) }
-        let toast = DesktopEffect.flashToast(title: "Placed", subtitle: nil, displayID: 1)
-        let (writing, effects) = WindowController.selectingFrameWrites(in: [.writeFrames([write(1, 1), write(2, 1), write(1, 2)]), toast, .writeFrames([write(2, 2), write(3, 1), write(2, 3)])])
-        expectNoDifference(writing, [1: 0, 2: 2, 3: 2])
-        expectNoDifference(effects, [.writeFrames([write(1, 2)]), toast, .writeFrames([write(2, 3), write(3, 1)])])
     }
 
     @Test func transitioningDisplayDoesNotAdoptAnotherDisplaysSpace() {

@@ -31,6 +31,43 @@ public struct VectorPath: Hashable, Sendable {
         points = drawn.flatMap { contour in contour.prefix(1).map(\.endpoints.start) + contour.flatMap { segment in segment.points.dropFirst() } }
     }
 
+    // --- [DRAWING]
+
+    public mutating func move(to point: SIMD2<Float>) { append(.move, [point]) }
+    public mutating func addLine(to end: SIMD2<Float>) { append(.line, [end]) }
+    public mutating func addQuadCurve(to end: SIMD2<Float>, control: SIMD2<Float>) { append(.quadratic, [control, end]) }
+    public mutating func addCurve(to end: SIMD2<Float>, control1: SIMD2<Float>, control2: SIMD2<Float>) { append(.cubic, [control1, control2, end]) }
+
+    public mutating func addConic(to end: SIMD2<Float>, control: SIMD2<Float>, weight: Float) {
+        append(.conic, [control, end])
+        weights.append(weight)
+    }
+
+    public mutating func closeSubpath() { append(.close, []) }
+
+    private mutating func append(_ verb: vector_verb, _ added: [SIMD2<Float>]) {
+        verbs.append(verb)
+        points += added
+    }
+
+    // --- [MARKS]
+
+    public func placements(every spacing: Float) -> [vector_mark] { placements(vector_pattern().with { pattern in pattern.spacing = spacing }) }
+
+    public func placements(_ pattern: vector_pattern, stations: [vector_pattern_station] = []) -> [vector_mark] {
+        RecordArena.with { arena in
+            let paths = unsafe Self.lent([self], by: arena)
+            let count = unsafe vector_marks(paths, pattern, stations, stations.count, nil)
+            return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_marks(paths, pattern, stations, stations.count, buffer.baseAddress) }
+        }
+    }
+
+    public func marked(with figures: [Self], by pattern: vector_pattern, stations: [vector_pattern_station] = []) throws(RenderingError) -> [Self] {
+        try VectorPenLine.made(from: [[self], figures]) { arena, paths, storage, size, refusal in
+            unsafe vector_paths_pattern(paths, paths + 1, arena.value(pattern), stations, stations.count, storage, size, refusal)
+        }.map(\.path)
+    }
+
     // --- [ROWS]
 
     static func paths(
@@ -54,44 +91,6 @@ public struct VectorPath: Hashable, Sendable {
         return unsafe vector_paths(
             paths: arena.buffer(rows), path_count: rows.count, verbs: arena.buffer(verbs), verb_count: verbs.count, points: arena.buffer(points), point_count: points.count,
             weights: arena.buffer(weights), weight_count: weights.count, samples: nil, sample_count: 0)
-    }
-
-    public func placements(every spacing: Float) -> [vector_mark] { placements(vector_pattern().with { pattern in pattern.spacing = spacing }) }
-
-    public func placements(_ pattern: vector_pattern, stations: [vector_pattern_station] = []) -> [vector_mark] {
-        RecordArena.with { arena in
-            let paths = unsafe Self.lent([self], by: arena)
-            let count = unsafe vector_marks(paths, pattern, stations, stations.count, nil)
-            return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_marks(paths, pattern, stations, stations.count, buffer.baseAddress) }
-        }
-    }
-
-    public func marked(with figures: [Self], by pattern: vector_pattern, stations: [vector_pattern_station] = []) throws(RenderingError) -> [Self] {
-        try VectorPenLine.made(from: [[self], figures]) { arena, paths, storage, size, refusal in
-            unsafe vector_paths_pattern(paths, paths + 1, arena.value(pattern), stations, stations.count, storage, size, refusal)
-        }.map(\.path)
-    }
-
-    // --- [DRAWING]
-
-    public mutating func move(to point: SIMD2<Float>) { append(.move, [point]) }
-
-    public mutating func addLine(to end: SIMD2<Float>) { append(.line, [end]) }
-
-    public mutating func addQuadCurve(to end: SIMD2<Float>, control: SIMD2<Float>) { append(.quadratic, [control, end]) }
-
-    public mutating func addCurve(to end: SIMD2<Float>, control1: SIMD2<Float>, control2: SIMD2<Float>) { append(.cubic, [control1, control2, end]) }
-
-    public mutating func addConic(to end: SIMD2<Float>, control: SIMD2<Float>, weight: Float) {
-        append(.conic, [control, end])
-        weights.append(weight)
-    }
-
-    public mutating func closeSubpath() { append(.close, []) }
-
-    private mutating func append(_ verb: vector_verb, _ added: [SIMD2<Float>]) {
-        verbs.append(verb)
-        points += added
     }
 }
 
@@ -179,8 +178,6 @@ extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [Rende
     }
 }
 
-// --- [SEGMENTS]
-
 public enum VectorSegment: Hashable, Sendable {
     case line(SIMD2<Float>, SIMD2<Float>)
     case quadratic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
@@ -213,6 +210,18 @@ extension VectorSegment {
     }
 
     // --- [CURVES]
+
+    public static func monotonicQuadratics(from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        let (a, b, c) = (SIMD2<Double>(start), SIMD2<Double>(control), SIMD2<Double>(end))
+        let (incoming, outgoing): (SIMD2<Double>, SIMD2<Double>) = (b - a, c - b)
+        let turns: SIMD2<Double> = incoming / (incoming - outgoing)
+        func isInside(_ turn: Double) -> Bool { turn > 0 && turn < 1 }
+        let inner: [Double] = [turns.x, turns.y].filter(isInside)
+        let stops: [Double] = [0] + inner.sorted().uniqued() + [1]
+        func mixed(_ first: SIMD2<Double>, _ last: SIMD2<Double>, _ share: Double) -> SIMD2<Double> { (1 - share) * first + share * last }
+        func blossom(_ u: Double, _ v: Double) -> SIMD2<Float> { SIMD2(mixed(mixed(a, b, u), mixed(b, c, u), v)) }
+        return a.isFinite && b.isFinite && c.isFinite ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
+    }
 
     package static func area(of contours: [[Self]]) -> Double {
         func cross(_ lhs: SIMD2<Float>, _ rhs: SIMD2<Float>) -> Double { Double(lhs.x) * Double(rhs.y) - Double(lhs.y) * Double(rhs.x) }
@@ -251,19 +260,7 @@ extension VectorSegment {
         }
     }
 
-    public static func monotonicQuadratics(from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
-        let (a, b, c) = (SIMD2<Double>(start), SIMD2<Double>(control), SIMD2<Double>(end))
-        let (incoming, outgoing): (SIMD2<Double>, SIMD2<Double>) = (b - a, c - b)
-        let turns: SIMD2<Double> = incoming / (incoming - outgoing)
-        func isInside(_ turn: Double) -> Bool { turn > 0 && turn < 1 }
-        let inner: [Double] = [turns.x, turns.y].filter(isInside)
-        let stops: [Double] = [0] + inner.sorted().uniqued() + [1]
-        func mixed(_ first: SIMD2<Double>, _ last: SIMD2<Double>, _ share: Double) -> SIMD2<Double> { (1 - share) * first + share * last }
-        func blossom(_ u: Double, _ v: Double) -> SIMD2<Float> { SIMD2(mixed(mixed(a, b, u), mixed(b, c, u), v)) }
-        return a.isFinite && b.isFinite && c.isFinite ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
-    }
-
-    // --- [CONTOURS]
+    // --- [PATHS]
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
         struct Pen {

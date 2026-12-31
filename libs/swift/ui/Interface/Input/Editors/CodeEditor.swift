@@ -8,6 +8,67 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct CodeEditor: View {
+    private enum Source {
+        case session(EditorSession)
+        case text(Binding<String>)
+    }
+
+    private let title: LocalizedStringResource
+    private let source: Source
+    private let highlight: CodeHighlighter?
+    private let configuration: CodeEditorConfiguration
+    private let prompt: LocalizedStringResource?
+
+    public init(
+        _ title: LocalizedStringResource, session: EditorSession, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
+        prompt: LocalizedStringResource? = nil
+    ) { (self.title, source, self.highlight, self.configuration, self.prompt) = (title, .session(session), highlight, configuration, prompt) }
+
+    public init(
+        _ title: LocalizedStringResource, text: Binding<String>, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
+        prompt: LocalizedStringResource? = nil
+    ) { (self.title, source, self.highlight, self.configuration, self.prompt) = (title, .text(text), highlight, configuration, prompt) }
+
+    public var body: some View {
+        switch source {
+        case .session(let session): editor(session)
+        case .text(let text): BoundSession(text: text, content: editor)
+        }
+    }
+
+    private func editor(_ session: EditorSession) -> some View {
+        EditorView(title: title, session: session, mode: .code(highlight), configuration: configuration, prompt: prompt).accessibilityTextContentType(.sourceCode).windowFocusScope()
+    }
+}
+
+public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
+    public var showsLineNumbers: Bool
+    public var wrapsLines: Bool
+    public var highlightsCurrentLine: Bool
+    public var isEditable: Bool
+    public var tabWidth: Int
+    public var indentation: Indentation
+    public var fontSize: CGFloat?
+    public var assistance: TextAssistance
+    public var writingDirection: LayoutDirection?
+
+    public init(
+        showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, indentation: Indentation = .automatic,
+        fontSize: CGFloat? = nil, assistance: TextAssistance = .source, writingDirection: LayoutDirection? = nil
+    ) {
+        self.showsLineNumbers = showsLineNumbers
+        self.wrapsLines = wrapsLines
+        self.highlightsCurrentLine = highlightsCurrentLine
+        self.isEditable = isEditable
+        self.tabWidth = max(1, tabWidth)
+        self.indentation = indentation
+        self.fontSize = fontSize
+        self.assistance = assistance
+        self.writingDirection = writingDirection
+    }
+}
+
 public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     case addition
     case removal
@@ -80,33 +141,6 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     public var action: (@MainActor @Sendable () -> Void)? = nil
 }
 
-public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
-    public var showsLineNumbers: Bool
-    public var wrapsLines: Bool
-    public var highlightsCurrentLine: Bool
-    public var isEditable: Bool
-    public var tabWidth: Int
-    public var indentation: Indentation
-    public var fontSize: CGFloat?
-    public var assistance: TextAssistance
-    public var writingDirection: LayoutDirection?
-
-    public init(
-        showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, indentation: Indentation = .automatic,
-        fontSize: CGFloat? = nil, assistance: TextAssistance = .source, writingDirection: LayoutDirection? = nil
-    ) {
-        self.showsLineNumbers = showsLineNumbers
-        self.wrapsLines = wrapsLines
-        self.highlightsCurrentLine = highlightsCurrentLine
-        self.isEditable = isEditable
-        self.tabWidth = max(1, tabWidth)
-        self.indentation = indentation
-        self.fontSize = fontSize
-        self.assistance = assistance
-        self.writingDirection = writingDirection
-    }
-}
-
 final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     enum Lane: Hashable {
         case breakpoint
@@ -159,17 +193,18 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 
     required init?(coder _: NSCoder) { nil }
 
+    var breakpoints: Set<Int> { host?.behavior.breakpoints?.wrappedValue ?? [] }
+    var diffMarkers: [Int: CodeDiffMarker] { host?.behavior.diffMarkers ?? [:] }
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { NSSize(width: laneLayout.width, height: NSView.noIntrinsicMetric) }
+
     private var lines: CodeLineIndex { rendering.contents.lines }
     private var font: NSFont { rendering.style.numbers }
     private var metrics: EditorMetrics { rendering.look?.metrics ?? .standard }
     private var isRightToLeft: Bool { rendering.look?.isRightToLeft == true }
     private var isEnabled: Bool { host?.isEnabled == true }
-    var breakpoints: Set<Int> { host?.behavior.breakpoints?.wrappedValue ?? [] }
-    var diffMarkers: [Int: CodeDiffMarker] { host?.behavior.diffMarkers ?? [:] }
 
     func marks(on line: Int) -> [CodeGutterMark] { host?.behavior.gutter?(line + 1) ?? [] }
-
-    override var isFlipped: Bool { true }
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
@@ -177,11 +212,10 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
         unsafe addToolTip(bounds, owner: self, userData: nil)
     }
 
-    override var fittingSize: NSSize { NSSize(width: laneLayout.width, height: NSView.noIntrinsicMetric) }
-
     override func isAccessibilityElement() -> Bool { false }
-
     override func accessibilityChildren() -> [Any]? { [] }
+
+    private func fold(on line: Int) -> Range<Int>? { rendering.contents.folds.longest(from: lines.lineRange(forLine: line).upperBound) }
 
     // --- [LAYOUT]
 
@@ -258,11 +292,6 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 
     // --- [INPUT]
 
-    private func hit(at point: NSPoint) -> (line: Int, lane: Lane)? {
-        let row = rows(in: NSRect(x: bounds.minX, y: point.y, width: bounds.width, height: 1)).last { row in row.frame.minY <= point.y }
-        return row.flatMap { row in laneLayout.lane(at: isRightToLeft ? bounds.maxX - point.x : point.x - bounds.minX).map { lane in (row.line, lane) } }
-    }
-
     func view(_: NSView, stringForToolTip _: NSView.ToolTipTag, point: NSPoint, userData _: UnsafeMutableRawPointer?) -> String {
         hit(at: point).map { line, lane in
             let range = lines.lineRange(forLine: line)
@@ -278,7 +307,16 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
         return offered.compactMap { title, lane in title.flatMap { title in action(on: line, in: lane).map { act in (title, act) } } }
     }
 
-    private func fold(on line: Int) -> Range<Int>? { rendering.contents.folds.longest(from: lines.lineRange(forLine: line).upperBound) }
+    override func mouseDown(with event: NSEvent) {
+        let handled = hit(at: convert(event.locationInWindow, from: nil)).flatMap { line, lane in action(on: line, in: lane) }
+        let forward: @MainActor () -> Void = { super.mouseDown(with: event) }
+        (handled ?? forward)()
+    }
+
+    private func hit(at point: NSPoint) -> (line: Int, lane: Lane)? {
+        let row = rows(in: NSRect(x: bounds.minX, y: point.y, width: bounds.width, height: 1)).last { row in row.frame.minY <= point.y }
+        return row.flatMap { row in laneLayout.lane(at: isRightToLeft ? bounds.maxX - point.x : point.x - bounds.minX).map { lane in (row.line, lane) } }
+    }
 
     private func action(on line: Int, in lane: Lane) -> (@MainActor () -> Void)? {
         let toggle: @MainActor () -> Void = { [weak self] in
@@ -292,12 +330,6 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
         case .change: nil
         }
     }
-
-    override func mouseDown(with event: NSEvent) {
-        let handled = hit(at: convert(event.locationInWindow, from: nil)).flatMap { line, lane in action(on: line, in: lane) }
-        let forward: @MainActor () -> Void = { super.mouseDown(with: event) }
-        (handled ?? forward)()
-    }
 }
 
 private struct BoundSession<Content: View>: View {
@@ -310,6 +342,7 @@ private struct BoundSession<Content: View>: View {
     }
 
     @Binding var text: String
+
     let content: (EditorSession) -> Content
 
     @State private var bound: (session: EditorSession, text: String, proposed: EditorDocumentVersion?)?
@@ -326,39 +359,5 @@ private struct BoundSession<Content: View>: View {
         let proposal = isImported || document.text.hasSameBytes(as: known) ? nil : document.text
         bound = (session, isImported ? text : known, proposal.map { _ in document.version })
         proposal.map { proposal in text = proposal }
-    }
-}
-
-public struct CodeEditor: View {
-    private enum Source {
-        case session(EditorSession)
-        case text(Binding<String>)
-    }
-
-    private let title: LocalizedStringResource
-    private let source: Source
-    private let highlight: CodeHighlighter?
-    private let configuration: CodeEditorConfiguration
-    private let prompt: LocalizedStringResource?
-
-    public init(
-        _ title: LocalizedStringResource, session: EditorSession, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
-        prompt: LocalizedStringResource? = nil
-    ) { (self.title, source, self.highlight, self.configuration, self.prompt) = (title, .session(session), highlight, configuration, prompt) }
-
-    public init(
-        _ title: LocalizedStringResource, text: Binding<String>, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
-        prompt: LocalizedStringResource? = nil
-    ) { (self.title, source, self.highlight, self.configuration, self.prompt) = (title, .text(text), highlight, configuration, prompt) }
-
-    public var body: some View {
-        switch source {
-        case .session(let session): editor(session)
-        case .text(let text): BoundSession(text: text, content: editor)
-        }
-    }
-
-    private func editor(_ session: EditorSession) -> some View {
-        EditorView(title: title, session: session, mode: .code(highlight), configuration: configuration, prompt: prompt).accessibilityTextContentType(.sourceCode).windowFocusScope()
     }
 }

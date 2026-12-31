@@ -12,6 +12,11 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let replacements: [(runsInstalledCode: Bool, opened: Result<ProcessInstance, Refusal>, openings: Int, isReplaced: Bool)] = [
+    (true, .success(ProcessInstance(pid: 20, started: 2)), 0, false), (false, .success(ProcessInstance(pid: 20, started: 2)), 1, true),
+    (false, .success(ProcessInstance(pid: 10, started: 1)), 1, false), (false, .failure(Refusal("open")), 1, false)
+]
+
 @MainActor private final class Host {
     let bundle = URL(filePath: "/Applications/Fixture.app", directoryHint: .isDirectory)
     var policy = NSApplication.ActivationPolicy.accessory
@@ -36,19 +41,41 @@ internal import Testing
     }
 }
 
-private let replacements: [(runsInstalledCode: Bool, opened: Result<ProcessInstance, Refusal>, openings: Int, isReplaced: Bool)] = [
-    (true, .success(ProcessInstance(pid: 20, started: 2)), 0, false), (false, .success(ProcessInstance(pid: 20, started: 2)), 1, true),
-    (false, .success(ProcessInstance(pid: 10, started: 1)), 1, false), (false, .failure(Refusal("open")), 1, false)
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SoftwareUpdateTests {
+
+    // --- [CYCLES]
+
     @Test(arguments: [
         ("SUSparkleErrorDomain", 1001, false), ("SUSparkleErrorDomain", 4007, false), ("SUSparkleErrorDomain", 4008, false), ("SUSparkleErrorDomain", 3001, true), (NSURLErrorDomain, 1001, true)
     ]) func aCheckFailsUnlessItsEndIsAnAnswer(domain: String, code: Int, isFailure: Bool) {
         let failure = SoftwareUpdate.failure(NSError(domain: domain, code: code))
         #expect((failure != nil) == isFailure)
+    }
+
+    @Test @MainActor func onlyAFinishedCycleOfThisApplicationLooksForItsReplacement() async {
+        func found(_ delegate: SoftwareUpdate.Delegate, _ errors: [NSError?]) async -> [URL] {
+            errors.forEach { error in delegate.finishCycle(error) }
+            delegate.replacements.continuation.finish()
+            return await Array(delegate.replacements.stream)
+        }
+        let host = Host()
+        let answered = NSError(domain: "SUSparkleErrorDomain", code: 1001)
+        let refused = await found(host.delegate(), [answered])
+        expectNoDifference(refused, [])
+        let finished = await found(host.delegate(), [answered, nil])
+        expectNoDifference(finished, [host.bundle])
+        let foreign = await found(host.delegate(updating: URL(filePath: "/Applications/Other.app", directoryHint: .isDirectory)), [nil])
+        expectNoDifference(foreign, [])
+    }
+
+    @Test(arguments: replacements) @MainActor func aReplacedBundleOpensInAProcessOfItsOwn(runsInstalledCode: Bool, opened: Result<ProcessInstance, Refusal>, openings: Int, isReplaced: Bool) async {
+        let host = Host()
+        (host.runsInstalledCode, host.opened) = (runsInstalledCode, opened)
+        let reopened = await host.delegate().reopenIfReplaced(host.bundle)
+        expectNoDifference(reopened, isReplaced)
+        expectNoDifference(host.openings, Array(repeating: host.bundle, count: openings))
     }
 
     // --- [REMINDERS]
@@ -86,31 +113,5 @@ struct SoftwareUpdateTests {
         host.delegate().showing(NSObject(), driverWillShow: true, userInitiated: false)
         expectNoDifference(host.badge, nil)
         expectNoDifference(host.policy, .accessory)
-    }
-
-    // --- [REPLACEMENT]
-
-    @Test @MainActor func onlyAFinishedCycleOfThisApplicationLooksForItsReplacement() async {
-        func found(_ delegate: SoftwareUpdate.Delegate, _ errors: [NSError?]) async -> [URL] {
-            errors.forEach { error in delegate.finishCycle(error) }
-            delegate.replacements.continuation.finish()
-            return await Array(delegate.replacements.stream)
-        }
-        let host = Host()
-        let answered = NSError(domain: "SUSparkleErrorDomain", code: 1001)
-        let refused = await found(host.delegate(), [answered])
-        expectNoDifference(refused, [])
-        let finished = await found(host.delegate(), [answered, nil])
-        expectNoDifference(finished, [host.bundle])
-        let foreign = await found(host.delegate(updating: URL(filePath: "/Applications/Other.app", directoryHint: .isDirectory)), [nil])
-        expectNoDifference(foreign, [])
-    }
-
-    @Test(arguments: replacements) @MainActor func aReplacedBundleOpensInAProcessOfItsOwn(runsInstalledCode: Bool, opened: Result<ProcessInstance, Refusal>, openings: Int, isReplaced: Bool) async {
-        let host = Host()
-        (host.runsInstalledCode, host.opened) = (runsInstalledCode, opened)
-        let reopened = await host.delegate().reopenIfReplaced(host.bundle)
-        expectNoDifference(reopened, isReplaced)
-        expectNoDifference(host.openings, Array(repeating: host.bundle, count: openings))
     }
 }

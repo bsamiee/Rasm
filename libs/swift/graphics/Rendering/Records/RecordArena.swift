@@ -10,6 +10,10 @@ internal import ShadingLayout
 
     package init() {}
 
+    deinit { releases.reversed().forEach { release in release() } }
+
+    // --- [LIFECYCLE]
+
     package static func with<Result, Failure: Error>(_ body: (RecordArena) throws(Failure) -> Result) throws(Failure) -> Result {
         let arena = RecordArena()
         defer { extendLifetime(arena) }
@@ -18,9 +22,9 @@ internal import ShadingLayout
 
     package func keep(_ object: AnyObject) { releases.append { extendLifetime(object) } }
 
-    package static func aligned(_ count: Int, alignment: Int = RecordArena.alignment) -> Int { (count + alignment - 1) / alignment * alignment }
-
     // --- [BYTES]
+
+    package static func aligned(_ count: Int, alignment: Int = RecordArena.alignment) -> Int { (count + alignment - 1) / alignment * alignment }
 
     @unsafe package func room(_ count: Int, alignment: Int = RecordArena.alignment) -> UnsafeMutableRawPointer {
         let block = UnsafeMutableRawPointer.allocate(byteCount: max(count, 1), alignment: max(alignment, Self.alignment))
@@ -52,11 +56,8 @@ internal import ShadingLayout
     }
 
     @unsafe package func buffer<Element>(_ elements: some Collection<Element>) -> UnsafePointer<Element>? { unsafe elements.isEmpty ? nil : copy(elements) }
-
     @unsafe package func value<Value>(_ value: Value) -> UnsafePointer<Value> { unsafe copy(CollectionOfOne(value)) }
-
     @unsafe package func stored<Value>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe self.value(held) } }
-
     @unsafe package func text(_ text: String) -> UnsafePointer<CChar> { unsafe copy(text.utf8CString) }
 
     @unsafe package func list<Element: BitwiseCopyable>(_ elements: [Element]) -> UnsafeMutablePointer<Element>? {
@@ -64,6 +65,4 @@ internal import ShadingLayout
     }
 
     @unsafe package func list<Element: BitwiseCopyable>(_ value: Element?) -> UnsafeMutablePointer<Element>? { unsafe stored(value).map { first in unsafe UnsafeMutablePointer(mutating: first) } }
-
-    deinit { releases.reversed().forEach { release in release() } }
 }

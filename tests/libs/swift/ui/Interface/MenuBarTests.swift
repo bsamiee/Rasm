@@ -20,6 +20,7 @@ internal import Testing
 
 private struct StatusItemSchemeFill: View {
     @Environment(\.colorScheme) private var colorScheme
+
     let lightSide: CGFloat
 
     var body: some View {
@@ -31,6 +32,9 @@ private struct StatusItemSchemeFill: View {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MenuBarTests {
+
+    // --- [SESSIONS]
+
     @Test(arguments: [
         (true, Duration?.some(.seconds(2)), SessionAnswer.close), (false, .seconds(2), .open), (false, nil, .open), (true, nil, .close), (false, .milliseconds(20), .keep),
         (true, .milliseconds(20), .keep), (false, .milliseconds(500), .open)
@@ -49,11 +53,6 @@ struct MenuBarTests {
     }
 
     // --- [GLYPHS]
-
-    @MainActor private func ink(of glyph: some View) throws -> (pixels: Set<[Int]>, width: Int, height: Int) {
-        let raster = try Offscreen().raster(of: glyph)
-        return (Set(product(0..<raster.width, 0..<raster.height).filter { x, y in raster[x, y].w > 127 }.map { x, y in [x, y] }), raster.width, raster.height)
-    }
 
     @MainActor @Test(arguments: [(StatusItemBadge?.some(.dot), true), (.pill("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(badge: StatusItemBadge?, isAtTheTop: Bool) throws {
         let (pixels, width, height) = try ink(of: StatusItemGlyph(badge: badge, hasStatusDot: !isAtTheTop))
@@ -84,6 +83,11 @@ struct MenuBarTests {
         let metrics = StatusItemMetrics(sparklineColumnFraction: 1, sparklineMinimumColumnWidth: 1)
         let columns = StatusItemSparkline(values: [1, 1], metrics: metrics, scale: 1).columns(in: CGRect(x: 0, y: 0, width: 5, height: 10))
         expectNoDifference(columns.map { column in [column.minX, column.maxX] }, [[0, 3], [3, 5]])
+    }
+
+    @MainActor private func ink(of glyph: some View) throws -> (pixels: Set<[Int]>, width: Int, height: Int) {
+        let raster = try Offscreen().raster(of: glyph)
+        return (Set(product(0..<raster.width, 0..<raster.height).filter { x, y in raster[x, y].w > 127 }.map { x, y in [x, y] }), raster.width, raster.height)
     }
 
     // --- [LABELS]

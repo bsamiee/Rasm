@@ -5,33 +5,11 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public final class PressureSubscription: Sendable {
-    private let following = Mutex<(id: UUID, task: Task<Void, Never>)?>(nil)
-
-    public init() {}
-
-    deinit { stop() }
-
-    fileprivate func follow(_ start: (UUID) -> Task<Void, Never>) -> Task<Void, Never> {
-        let id = UUID()
-        let (next, previous) = following.withLock { held in
-            let task = start(id)
-            return (task, exchange(&held, with: (id, task))?.task)
-        }
-        previous?.cancel()
-        return next
-    }
-
-    fileprivate func admits(_ id: UUID) -> Bool { following.withLock { held in held?.id == id && !Task.isCancelled } }
-
-    fileprivate func finish(_ id: UUID) { following.withLock { held in held = held?.id == id ? nil : held } }
-
-    public func stop() { following.withLock { held in held.take() }?.task.cancel() }
-}
-
 public protocol MemoryPressureResponder: AnyObject, Sendable {
     associatedtype Released
+
     var pressure: PressureSubscription { get }
+
     @discardableResult func applyMemoryPressure(_ level: MemoryPressure) async -> Released
 }
 
@@ -46,4 +24,27 @@ extension MemoryPressureResponder {
             }
         }
     }
+}
+
+public final class PressureSubscription: Sendable {
+    private let following = Mutex<(id: UUID, task: Task<Void, Never>)?>(nil)
+
+    public init() {}
+
+    deinit { stop() }
+
+    public func stop() { following.withLock { held in held.take() }?.task.cancel() }
+
+    fileprivate func follow(_ start: (UUID) -> Task<Void, Never>) -> Task<Void, Never> {
+        let id = UUID()
+        let (next, previous) = following.withLock { held in
+            let task = start(id)
+            return (task, exchange(&held, with: (id, task))?.task)
+        }
+        previous?.cancel()
+        return next
+    }
+
+    fileprivate func admits(_ id: UUID) -> Bool { following.withLock { held in held?.id == id && !Task.isCancelled } }
+    fileprivate func finish(_ id: UUID) { following.withLock { held in held = held?.id == id ? nil : held } }
 }

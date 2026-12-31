@@ -7,26 +7,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CaseDescription public enum SoundSource: Hashable, Sendable {
-    case file(URL)
-    case pcm(SoundSamples)
-    case synthesized(SoundSynthesis)
-}
-
-public struct SoundSamples: Hashable, Sendable {
-    public let samples: [Float]
-    public let sampleRate: Double
-
-    public init?(samples: [Float], sampleRate: Double) {
-        switch sampleRate.positiveFinite {
-        case let rate? where !samples.isEmpty && samples.allSatisfy(\.isFinite):
-            self.samples = samples
-            self.sampleRate = rate
-        default: return nil
-        }
-    }
-}
-
 public actor SoundEffectPlayer {
     private struct Voice {
         let node: AVAudioPlayerNode
@@ -66,7 +46,7 @@ public actor SoundEffectPlayer {
         voices.indices.forEach { voices[$0].stop() }
     }
 
-    public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
+    // --- [PLAYBACK]
 
     public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system, isContent: Bool = false) async throws(InterfaceError) {
         switch (policy, isContent || playsInterfaceSounds()) {
@@ -75,7 +55,7 @@ public actor SoundEffectPlayer {
         }
     }
 
-    // --- [PLAYBACK]
+    public func stopAll() { voices.indices.forEach { voices[$0].stop() } }
 
     private func performPlay(_ source: SoundSource, volume: Float, pan: Float) async throws(InterfaceError) {
         try InterfaceError.checkCancellation()
@@ -152,10 +132,9 @@ public actor SoundEffectPlayer {
         try InterfaceError.catching(body()) { (failure: any Error) in .audioEngine(failure as NSError) }
     }
 
-    public func stopAll() { voices.indices.forEach { voices[$0].stop() } }
-
     // --- [BUFFERS]
 
+    public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
     public func clearCache() { buffers.removeAll() }
 
     private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
@@ -202,6 +181,26 @@ public actor SoundEffectPlayer {
         switch AVAudioFrameCount(exactly: frames) {
         case let count? where count > 0 && frames <= (maximumDuration / .seconds(1) * rate).rounded(.up): count
         case .some, nil: throw frames > 0 ? InterfaceError.soundDuration(source, limit: maximumDuration) : .invalidSound(source)
+        }
+    }
+}
+
+@CaseDescription public enum SoundSource: Hashable, Sendable {
+    case file(URL)
+    case pcm(SoundSamples)
+    case synthesized(SoundSynthesis)
+}
+
+public struct SoundSamples: Hashable, Sendable {
+    public let samples: [Float]
+    public let sampleRate: Double
+
+    public init?(samples: [Float], sampleRate: Double) {
+        switch sampleRate.positiveFinite {
+        case let rate? where !samples.isEmpty && samples.allSatisfy(\.isFinite):
+            self.samples = samples
+            self.sampleRate = rate
+        default: return nil
         }
     }
 }

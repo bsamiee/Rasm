@@ -24,16 +24,15 @@ private let setter: Exchange = "set 00 3F 00 00 00 07 04 05 01 03 20 04 B0 @88 9
 private let earlierAxes = axes("02 3F 00 00 00 07 04 85 00 01 90 03 E8 @88 FC 00")
 private let freshAxes = axes("02 3F 00 00 00 07 04 85 00 01 90 04 B0 @88 A3 00")
 private let changedAxes = axes("02 3F 00 00 00 07 04 85 00 03 20 04 B0 @88 11 00")
+private let resolutionLimits: [(dpi: UInt16, word: String, written: String, read: String)] = [(100, "00 64", "D7", "56"), (20_000, "4E 20", "DD", "5C")]
+
 private let malformedAxes = [
     "02 3F 00 00 00 04 04 85 00 01 90 04 @88 10 00", "02 3F 00 00 00 51 04 85 00 01 90 04 B0 @88 F5 00", "02 3F 00 01 00 07 04 85 00 01 90 04 B0 @88 A2 00",
     "02 3F 00 00 00 07 04 85 00 01 90 04 B0 @88 A2 00", "02 3E 00 00 00 07 04 85 00 01 90 04 B0 @88 A3 00"
 ]
-private let resolutionLimits: [(dpi: UInt16, word: String, written: String, read: String)] = [(100, "00 64", "D7", "56"), (20_000, "4E 20", "DD", "5C")]
 
 private func deathAdder(interface: UInt8? = 0) -> HIDConnection.Descriptor { device(0x1532, 0x0084, input: [nil: 90], feature: [nil: 90], interface: interface, serial: "DA") }
-
 private func axes(_ answer: String) -> [Exchange] { ["set 00 3F 00 00 00 07 04 85 @88 86 00", "get > \(answer)"] }
-
 private func setterReply(_ status: Int = 2) -> String { "0\(status) 3F 00 00 00 07 04 05 01 03 20 04 B0 @88 90 00" }
 
 // --- [GLORIOUS]
@@ -41,6 +40,8 @@ private func setterReply(_ status: Int = 2) -> String { "0\(status) 3F 00 00 00 
 private let wirelessLevels: [(status: String, level: String, percentage: UInt8?)] = [("A1", "00", 0), ("A1", "64", 100), ("A1", "65", nil), ("A4", "50", nil), ("A0", "15", nil), ("FE", "01", nil)]
 
 private func modelO(_ productID: UInt32 = 0x2011, interface: UInt8? = 2) -> HIDConnection.Descriptor { device(0x258A, productID, feature: [nil: 64], interface: interface) }
+
+// --- [SINOWEALTH]
 
 private func activeProfile(_ slot: String, firmware: String = "32 36 34 32") -> [Exchange] { ["set 05 01", "get 05 > 05 01 \(firmware)", "set 05 02", "get 05 > 05 02 \(slot)"] }
 
@@ -57,10 +58,12 @@ private func aerox(_ productID: UInt32 = 0x1838, interface: UInt8? = 3) -> HIDCo
 
 private let words = "90 01 20 03 40 06 80 0C 88 13"
 private let (unlinked, relayed) = ("51 06 01 00 34 34 33 D0 22 01 01 53", "54 E4 00 | 54 E4 01")
+
 private let buttons: [(action: Keychron.Button.Action, bytes: String)] = [
     (.factory, "00"), (.mouse(buttons: 8, vertical: 0, horizontal: 0), "01 08"), (.keyboard(modifiers: 2, key: 4), "02 02 04"), (.consumer(0xE2), "03 E2"), (.dpi(2), "05 02"),
     (.lighting(0x11), "06 11"), (.shortcut(page: 7, payload: Data([8, 6, 0, 0, 0])), "08 07 08 06"), (.disabled, "09")
 ]
+
 private let changedPresets: [(live: String, error: DeviceError)] = [
     (preset(count: "00"), .unsupportedReport), (preset(count: "06"), .unsupportedReport), (preset("43 44 44"), .conflict), (preset("44 44 40"), .conflict),
     (preset(words: "90 01 20 03 41 06 80 0C 88 13"), .conflict), (preset(profile: "01"), .staleTarget)
@@ -79,7 +82,6 @@ private func reading(_ request: String, _ answer: String, notices: String? = "54
 }
 
 private func rate(_ selections: String, notices: String? = "54 E4 00") -> [Exchange] { reading("51 07", "51 07 00 \(selections) \(words) 35 00 08", notices: notices) }
-
 private func link(_ status: String = "51 06 01 00 34 34 33 D0 22 01 09 57") -> [Exchange] { reading("51 03", "51 03 01 34 34 33 D0 01") + reading("51 06", status) }
 
 private func preset(_ selections: String = "44 44 44", profile: String = "00", words: String = words, count: String = "05", flags: String = "35", debounce: String = "08") -> String {
@@ -368,7 +370,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
-    // --- [RELAY]
+    // --- [KEYCHRON_RELAY]
 
     @Test func aRelayedReadWaitsForReadyBeforeItsOneGET() async throws {
         let fixture = DeviceFixture()
@@ -407,7 +409,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
-    // --- [PRESETS]
+    // --- [KEYCHRON_PRESETS]
 
     @Test func aStageChangeWritesEveryLiveValueBack() async throws {
         let set: Exchange = "set 51 40 02 02 02 \(words) 05 > 54 E4 00"
@@ -451,7 +453,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
-    // --- [IDENTITY]
+    // --- [KEYCHRON_IDENTITY]
 
     @Test(arguments: [0, 100, 101, 255] as [UInt8], [Keychron.Layout.m5Battery, .m6Battery]) func aBatteryLayoutReadsItsPercentageAlone(level: UInt8, layout: Keychron.Layout) async throws {
         try await Conversation(with: highRate(0xD028, input: 21), ["B3 06 > B4 06 @20 \(hex(Data([level])))"]).open { connection in
@@ -484,7 +486,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
-    // --- [BUTTONS]
+    // --- [KEYCHRON_BUTTONS]
 
     @Test(arguments: buttons) func aFunctionReplacesAnUnreadableMacroAndIsReadBack(action: Keychron.Button.Action, bytes: String) async throws {
         let (type, set) = (String(bytes.prefix(2)), Exchange("set 52 52 04 00 \(bytes)"))

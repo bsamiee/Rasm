@@ -71,15 +71,14 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     public private(set) var failures = 0
     private var attempt: Attempt?
     private var ending: ExecutionState<any Error> = .idle
+
     @ObservationIgnored private var launches: OrderedDictionary<ObjectIdentifier, @MainActor () -> Bool> = [:]
     @ObservationIgnored private var owned: [ObjectIdentifier: Attempt] = [:]
 
     public init() {}
 
     public var execution: ExecutionState<any Error> { attempt.map { .running(progress: $0.progress.determinateFraction) } ?? ending }
-
     public var isRunning: Bool { attempt != nil }
-
     public var statusMessage: String? { attempt.map { $0.progress.latestStatusMessage } ?? ending[case: \.failed]?.localizedDescription }
 
     // --- [EXECUTION]
@@ -134,11 +133,24 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     }
 }
 
+extension ProgressManager.Properties {
+    public enum StatusMessage: ProgressManager.Property, Sendable {
+        public static var key: String { "Interface.statusMessage" }
+        public static var defaultValue: String? { nil }
+        public static var defaultSummary: [String?] { [] }
+
+        public static func reduce(into summary: inout [String?], value: String?) { summary.append(value) }
+        public static func merge(_ first: [String?], _ second: [String?]) -> [String?] { first + second }
+        public static func finalSummary(_ parent: [String?], _ own: [String?]) -> [String?] { parent + own }
+    }
+
+    public var statusMessage: StatusMessage.Type { StatusMessage.self }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProgressManager {
     public var determinateFraction: Double? { isIndeterminate || !fractionCompleted.isFinite ? nil : min(1, max(0, fractionCompleted)) }
-
     public var latestStatusMessage: String? { summary(of: \.statusMessage).reversed().firstNonNil(\.self) }
 
     public func advance(over estimate: Duration, through fraction: Double = 0.85, steps: Int = 100, clock: some Clock<Duration> = SuspendingClock()) async {
@@ -147,21 +159,5 @@ extension ProgressManager {
         let reached = fraction.isFinite ? min(1, max(0, fraction)) * Double(units) : 0
         let ticks = interval > .zero ? Int(exactly: reached.rounded()) ?? units : 0
         await AsyncTimerSequence(interval: interval, clock: clock).prefix(ticks).forEach { _ in setCounts { completed, total in (completed, total) = (completed + 1, units) } }
-    }
-}
-
-extension ProgressManager.Properties {
-    public var statusMessage: StatusMessage.Type { StatusMessage.self }
-
-    public enum StatusMessage: ProgressManager.Property, Sendable {
-        public static var key: String { "Interface.statusMessage" }
-        public static var defaultValue: String? { nil }
-        public static var defaultSummary: [String?] { [] }
-
-        public static func reduce(into summary: inout [String?], value: String?) { summary.append(value) }
-
-        public static func merge(_ first: [String?], _ second: [String?]) -> [String?] { first + second }
-
-        public static func finalSummary(_ parent: [String?], _ own: [String?]) -> [String?] { parent + own }
     }
 }

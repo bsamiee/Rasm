@@ -95,19 +95,26 @@ public struct GraphPortGeometry: Equatable, Hashable, Sendable {
     func lead(_ distance: CGFloat) -> CGPoint { CGPoint(x: center.x + tangent.dx * distance, y: center.y + tangent.dy * distance) }
 
     func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge, tangent: tangent) }
-
     func carried(from old: CGRect, to new: CGRect) -> Self { offset(by: CGVector(dx: new.minX - old.minX, dy: new.minY - old.minY)) }
 }
 
-private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
-    enum Entry {
-        case location(Anchor<CGPoint>, Edge, CGVector?)
-        case duplicate
+extension GraphPortGeometry {
+    public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
+        ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: Self] = [:]
+    ) -> [ID: Self] {
+        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
+        let entries: [(ID, Self)] = byEdge.flatMap { physicalEdge, group in
+            let anchor = physicalEdge.unitPoint
+            return group.enumerated().map { index, port in
+                let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
+                let (x, y) = physicalEdge.isHorizontal ? (anchor.x, fraction) : (fraction, anchor.y)
+                let declared = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
+                let measured = overrides[port.id].map { held in port.tangent.map { Self(center: held.center, edge: held.edge, tangent: $0) } ?? held }
+                return (port.id, measured ?? Self(center: declared, edge: physicalEdge, tangent: port.tangent))
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: entries)
     }
-
-    static var defaultValue: [ID: Entry] { [:] }
-
-    static func reduce(value: inout [ID: Entry], nextValue: () -> [ID: Entry]) { value.merge(nextValue(), uniquingKeysWith: { _, _ in .duplicate }) }
 }
 
 public enum GraphPortActivation<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Sendable {
@@ -128,6 +135,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+
     @State private var isHovered = false
     @State private var isDragging = false
 
@@ -155,28 +163,13 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
     }
 
     private var pending: Binding<GraphPort<ID, Kind>?>? { activation?.pending }
-
     private var isPending: Bool { pending?.wrappedValue?.id == port.id }
+    private var dragConfiguration: Drag.Configuration { Drag.Configuration(minimumDistance: graphStyle.port.dragMinimumDistance) }
 
-    private func activate() {
-        switch (activation, pending?.wrappedValue) {
-        case (.action(let action)?, _): action()
-        case (.connection(let pending, _)?, nil): pending.wrappedValue = port
-        case (.connection(let pending, _)?, let first?) where first.id == port.id: pending.wrappedValue = nil
-        case (.connection(let pending, let connect)?, let first?):
-            switch first.connection(to: port) {
-            case let ends?:
-                pending.wrappedValue = nil
-                connect(ends.source, ends.destination)
-            case nil: ()
-            }
-        case (nil, _): ()
-        }
-    }
-
-    private func drag(_ transition: Drag.Transition) {
-        isDragging = transition.phase == .active
-        onDrag?(transition)
+    private var contactSurface: some View {
+        let pressed = Color.clear.contentShape(Circle()).pointerDrag(dragConfiguration, coordinateSpace: coordinateSpace, onClick: { _ in activate() }, onTransition: drag)
+        let touched = pressed.onTapGesture(count: 1, coordinateSpace: .local, inputKinds: .directTouch) { _ in activate() }
+        return touched.padding(-graphStyle.port.hitTargetOutset).accessibilityHidden(true)
     }
 
     public var body: some View {
@@ -213,13 +206,37 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         }
     }
 
-    private var dragConfiguration: Drag.Configuration { Drag.Configuration(minimumDistance: graphStyle.port.dragMinimumDistance) }
-
-    private var contactSurface: some View {
-        let pressed = Color.clear.contentShape(Circle()).pointerDrag(dragConfiguration, coordinateSpace: coordinateSpace, onClick: { _ in activate() }, onTransition: drag)
-        let touched = pressed.onTapGesture(count: 1, coordinateSpace: .local, inputKinds: .directTouch) { _ in activate() }
-        return touched.padding(-graphStyle.port.hitTargetOutset).accessibilityHidden(true)
+    private func activate() {
+        switch (activation, pending?.wrappedValue) {
+        case (.action(let action)?, _): action()
+        case (.connection(let pending, _)?, nil): pending.wrappedValue = port
+        case (.connection(let pending, _)?, let first?) where first.id == port.id: pending.wrappedValue = nil
+        case (.connection(let pending, let connect)?, let first?):
+            switch first.connection(to: port) {
+            case let ends?:
+                pending.wrappedValue = nil
+                connect(ends.source, ends.destination)
+            case nil: ()
+            }
+        case (nil, _): ()
+        }
     }
+
+    private func drag(_ transition: Drag.Transition) {
+        isDragging = transition.phase == .active
+        onDrag?(transition)
+    }
+}
+
+private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
+    enum Entry {
+        case location(Anchor<CGPoint>, Edge, CGVector?)
+        case duplicate
+    }
+
+    static var defaultValue: [ID: Entry] { [:] }
+
+    static func reduce(value: inout [ID: Entry], nextValue: () -> [ID: Entry]) { value.merge(nextValue(), uniquingKeysWith: { _, _ in .duplicate }) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -228,25 +245,6 @@ extension CGVector {
     var unit: Self? {
         let length = hypot(dx, dy)
         return length.isFinite && length > 0 ? Self(dx: dx / length, dy: dy / length) : nil
-    }
-}
-
-extension GraphPortGeometry {
-    public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
-        ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: Self] = [:]
-    ) -> [ID: Self] {
-        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
-        let entries: [(ID, Self)] = byEdge.flatMap { physicalEdge, group in
-            let anchor = physicalEdge.unitPoint
-            return group.enumerated().map { index, port in
-                let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
-                let (x, y) = physicalEdge.isHorizontal ? (anchor.x, fraction) : (fraction, anchor.y)
-                let declared = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
-                let measured = overrides[port.id].map { held in port.tangent.map { Self(center: held.center, edge: held.edge, tangent: $0) } ?? held }
-                return (port.id, measured ?? Self(center: declared, edge: physicalEdge, tangent: port.tangent))
-            }
-        }
-        return Dictionary(uniqueKeysWithValues: entries)
     }
 }
 

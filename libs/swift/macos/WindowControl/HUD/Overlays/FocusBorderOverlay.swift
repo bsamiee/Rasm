@@ -111,7 +111,6 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
     public var ignoresScreenCapture = true
 
     fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
-
     fileprivate var frameRate: ClosedRange<Float> { min(15, framesPerSecond)...framesPerSecond }
 
     mutating func clamp() {
@@ -124,15 +123,81 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
     }
 }
 
-struct FocusBorderDrawing: Equatable {
-    let canvas: CGRect
-    let frame: CGRect
-    let radii: RectangleCornerRadii
-    let layers: [LayerBody]
-    let frameRate: ClosedRange<Float>
-    let accent: PerceptualColor?
+extension FocusBorderConfiguration {
+    private var strokes: [LayerStyle] {
+        let drawn = style.stroke
+        let primary = primaryColor ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0.2, 1))
+        let palette = [primary, secondaryColor ?? primary, glowColor ?? primary, PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 1, 1))]
+        let mixed = { (shares: SIMD4<Double>) in
+            let parts: [SIMD3<Double>] = zip(palette, [shares.x, shares.y, shares.z, shares.w]).map { color, share in color.linear(.displayP3) * share }
+            let light: SIMD3<Double> = parts.reduce(.zero) { sum, part in sum + part }
+            return PerceptualColor(gamut: .displayP3, linear: light, alpha: primary.alpha, headroom: primary.headroom)
+        }
+        let halo: CGFloat =
+            switch (glowRadius, drawn.line.glow.z > 0) {
+            case (let radius?, _): max(0, radius)
+            case (nil, true): thickness * haloThicknessMultiplier
+            case (nil, false): 0
+            }
+        let thrown = max(halo, softRim ? thickness * softRimThicknessMultiplier : 0)
+        var line = drawn.line
+        let dash = style == .dashed ? (dashPattern ?? DashPattern()).resolved : (line.wave.period, line.wave.pulse.hold)
+        let sheen = style == .sheen ? (sheenWidth / 2, sheenWidth / 2) : (line.wave.pulse.rise, line.wave.pulse.fall)
+        (line.wave.period, line.wave.pulse.hold, line.wave.pulse.rise, line.wave.pulse.fall) = (dash.0, dash.1, sheen.0, sheen.1)
+        let phase = phaseInTurns.flatMap { turns in turns.isFinite ? turns : nil } ?? 0
+        line.phase = phase - phase.rounded(.down)
+        line.light *= 1 + hdrBoost
+        line.standing = colorRamp != nil && drawn.rest == drawn.crest ? 1 : 0
+        let rate = clampedHUDMetric(cyclesPerSecond.map(Double.init) ?? drawn.cyclesPerSecond) * Double(animationSpeed)
+        let mixture = ColorGradient(colors: drawn.rest == drawn.crest ? [mixed(drawn.rest)] : [mixed(drawn.rest), mixed(drawn.crest)], interpolation: .linear)
+        let colors = colorRamp.flatMap { ramp in ramp.stops.isEmpty ? nil : ramp } ?? mixture
+        let stroke = { (line: effect_layer_line, colors: ColorGradient) in LayerStyle.stroke(RegionLine(line, thickness: thickness, side: alignment.side, colors: colors, cyclesPerSecond: rate)) }
+        let shed = { (line: effect_layer_line, radius: CGFloat) -> effect_layer_line in
+            line.with { line in line.glow = radius > 0 ? packed_float3(x: Float(radius / thickness), y: Float(haloExtentMultiplier), z: 1) : packed_float3() }
+        }
+        let glow: LayerStyle? = halo > 0 ? glowColor.map { color in stroke(shed(line, halo), ColorGradient(colors: [color])) } : nil
+        let own = stroke(shed(line, glow == nil ? thrown : 0), colors)
+        return [glow, own].compactMap(\.self)
+    }
 
-    var groups: [RegionGroup] { layers.map { layer in RegionGroup(effect_layer_region(frame, radii: radii), layer: layer) } }
+    public func defaultLayers(of window: WindowSnapshot) -> [LayerBody] { thickness > 0 ? [LayerBody(surface: nil, styles: strokes + rails(around: window))] : [] }
+
+    func drawing(around window: WindowSnapshot, appearance: OverlayAppearance = .standard, accent: PerceptualColor? = nil, scale: CGFloat = 1) -> FocusBorderDrawing? {
+        let layers = window.frame.isFiniteNonEmpty ? appearance.border(window, self) : []
+        let radii = (cornerRadii ?? window.cornerRadii).rectangle
+        let whole = effect_layer_region(CGRect(origin: .zero, size: window.frame.size), radii: radii)
+        let thrown: CGFloat = layers.map { layer in RegionGroup(whole, layer: layer).spread() }.max() ?? 0
+        let margin: CGFloat = thrown + 2 / scale
+        let canvas = window.frame.insetBy(dx: -margin, dy: -margin).pixelAligned(scale: scale)
+        let frame = window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+        return layers.isEmpty || !canvas.isFiniteNonEmpty ? nil : FocusBorderDrawing(canvas: canvas, frame: frame, radii: radii, layers: layers, frameRate: frameRate, accent: accent)
+    }
+
+    fileprivate func colored(accent: PerceptualColor?, in environment: EnvironmentValues) -> Self {
+        let theme = environment.theme.colors.resolved(in: environment)
+        var colored = self
+        colored.primaryColor = primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? theme[.accent]
+        colored.secondaryColor = secondaryColor ?? theme[.selected]
+        colored.softRim = softRim && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        return colored
+    }
+
+    private func rails(around window: WindowSnapshot) -> [LayerStyle] {
+        let start = Double(min(max(railOffset, 0), 1))
+        let isGrouped = tabbedRail && window.tabGroupID != nil && railSpan == 0
+        let end: Double = isGrouped ? 1 : min(max(Double(railOffset + railSpan), start), 1)
+        let outline = OverlayOutline(size: window.frame.size, radii: cornerRadii ?? window.cornerRadii)
+        let isShown: Bool = end > start && railWidth > 0
+        let top: (SwiftUI.Edge, Double)? = isShown && tabbedRail ? (.top, Double(window.frame.width)) : nil
+        let leading: (SwiftUI.Edge, Double)? = isShown && stackedRail && !isGrouped ? (.leading, Double(window.frame.height)) : nil
+        let color = (secondaryColor ?? primaryColor).map { color in Color(cgColor: color.cgColor) } ?? .accentColor
+        return [top, leading].compactMap(\.self).map { edge, length -> LayerStyle in
+            var line = effect_layer_line.solid
+            (line.part, line.place) = (outline.part(of: edge, over: (start * length)...(end * length)), alignment.side * Float(thickness) / 2)
+            line.light *= 1 + hdrBoost
+            return .stroke(RegionLine(line, thickness: CGFloat(railWidth), side: -1), color: .stated(color))
+        }
+    }
 }
 
 @MainActor final class FocusBorderOverlayController {
@@ -183,13 +248,6 @@ struct FocusBorderDrawing: Equatable {
         try redraw()
     }
 
-    private func redraw() throws(WindowServerError) {
-        switch target {
-        case let current?: try show(current.window, on: current.connection, accent: current.accent)
-        case nil: ()
-        }
-    }
-
     func show(_ window: WindowSnapshot, on connection: ServerConnection?, accent: PerceptualColor? = nil) throws(WindowServerError) {
         let previous = target?.window
         (previous?.matches(window) == true && target?.connection === connection ? nil : movement)?.stop()
@@ -225,6 +283,13 @@ struct FocusBorderDrawing: Equatable {
         panels?.dismiss(animated: animated)
     }
 
+    private func redraw() throws(WindowServerError) {
+        switch target {
+        case let current?: try show(current.window, on: current.connection, accent: current.accent)
+        case nil: ()
+        }
+    }
+
     private func environment(accent: PerceptualColor?) -> EnvironmentValues {
         let scales = target.map { target in NSScreen.screens.filter { screen in screen.frame.applying(.quartzToAppKit).intersects(target.window.frame) }.map(\.backingScaleFactor) }
         var environment = EnvironmentValues()
@@ -255,26 +320,6 @@ struct FocusBorderDrawing: Equatable {
         }
     }
 
-    private func follow() {
-        do throws(WindowServerError) {
-            switch (target?.window, target?.connection) {
-            case (let window?, let connection?):
-                let frame = try connection.placements(of: [window.id.rawValue])[window.id.rawValue]
-                switch frame {
-                case window.frame?: movement.stop()
-                case let frame? where frame.isFiniteNonEmpty:
-                    _ = try WindowServerSession.confirm(window, in: connection.window(id: window.id.rawValue, reading: []))
-                    try place(frame, alongside: [], on: connection)
-                default: hide(animated: false)
-                }
-            default: movement.stop()
-            }
-        } catch .noSuchProcess, .absent { hide(animated: false) } catch {
-            movement.stop()
-            logger.debug("Focus border movement unavailable: \(String(describing: error), privacy: .public)")
-        }
-    }
-
     func place(_ frame: CGRect, alongside operations: [WindowTransactionOperation], on connection: ServerConnection) throws(WindowServerError) {
         switch target {
         case let current? where current.connection === connection && current.window.frame != frame && (surface != nil || ordered != nil):
@@ -297,6 +342,26 @@ struct FocusBorderDrawing: Equatable {
                 try show(window.with { ($0.frame, $0.displayID) = (frame, display) }, on: connection, accent: current.accent)
             }
         default: try connection.performTransaction(operations)
+        }
+    }
+
+    private func follow() {
+        do throws(WindowServerError) {
+            switch (target?.window, target?.connection) {
+            case (let window?, let connection?):
+                let frame = try connection.placements(of: [window.id.rawValue])[window.id.rawValue]
+                switch frame {
+                case window.frame?: movement.stop()
+                case let frame? where frame.isFiniteNonEmpty:
+                    _ = try WindowServerSession.confirm(window, in: connection.window(id: window.id.rawValue, reading: []))
+                    try place(frame, alongside: [], on: connection)
+                default: hide(animated: false)
+                }
+            default: movement.stop()
+            }
+        } catch .noSuchProcess, .absent { hide(animated: false) } catch {
+            movement.stop()
+            logger.debug("Focus border movement unavailable: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -362,6 +427,17 @@ struct FocusBorderDrawing: Equatable {
     }
 }
 
+struct FocusBorderDrawing: Equatable {
+    let canvas: CGRect
+    let frame: CGRect
+    let radii: RectangleCornerRadii
+    let layers: [LayerBody]
+    let frameRate: ClosedRange<Float>
+    let accent: PerceptualColor?
+
+    var groups: [RegionGroup] { layers.map { layer in RegionGroup(effect_layer_region(frame, radii: radii), layer: layer) } }
+}
+
 struct FocusBorderSurface: View {
     let drawing: FocusBorderDrawing
     let part: CGRect
@@ -380,85 +456,6 @@ struct FocusBorderSurface: View {
         let range = CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)
         RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: range, presentsWithTransaction: true)).environment(\.layoutDirection, .leftToRight).environment(
             \.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
-    }
-}
-
-// --- [APPEARANCE]
-
-extension FocusBorderConfiguration {
-    public func defaultLayers(of window: WindowSnapshot) -> [LayerBody] { thickness > 0 ? [LayerBody(surface: nil, styles: strokes + rails(around: window))] : [] }
-
-    private var strokes: [LayerStyle] {
-        let drawn = style.stroke
-        let primary = primaryColor ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0.2, 1))
-        let palette = [primary, secondaryColor ?? primary, glowColor ?? primary, PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 1, 1))]
-        let mixed = { (shares: SIMD4<Double>) in
-            let parts: [SIMD3<Double>] = zip(palette, [shares.x, shares.y, shares.z, shares.w]).map { color, share in color.linear(.displayP3) * share }
-            let light: SIMD3<Double> = parts.reduce(.zero) { sum, part in sum + part }
-            return PerceptualColor(gamut: .displayP3, linear: light, alpha: primary.alpha, headroom: primary.headroom)
-        }
-        let halo: CGFloat =
-            switch (glowRadius, drawn.line.glow.z > 0) {
-            case (let radius?, _): max(0, radius)
-            case (nil, true): thickness * haloThicknessMultiplier
-            case (nil, false): 0
-            }
-        let thrown = max(halo, softRim ? thickness * softRimThicknessMultiplier : 0)
-        var line = drawn.line
-        let dash = style == .dashed ? (dashPattern ?? DashPattern()).resolved : (line.wave.period, line.wave.pulse.hold)
-        let sheen = style == .sheen ? (sheenWidth / 2, sheenWidth / 2) : (line.wave.pulse.rise, line.wave.pulse.fall)
-        (line.wave.period, line.wave.pulse.hold, line.wave.pulse.rise, line.wave.pulse.fall) = (dash.0, dash.1, sheen.0, sheen.1)
-        let phase = phaseInTurns.flatMap { turns in turns.isFinite ? turns : nil } ?? 0
-        line.phase = phase - phase.rounded(.down)
-        line.light *= 1 + hdrBoost
-        line.standing = colorRamp != nil && drawn.rest == drawn.crest ? 1 : 0
-        let rate = clampedHUDMetric(cyclesPerSecond.map(Double.init) ?? drawn.cyclesPerSecond) * Double(animationSpeed)
-        let mixture = ColorGradient(colors: drawn.rest == drawn.crest ? [mixed(drawn.rest)] : [mixed(drawn.rest), mixed(drawn.crest)], interpolation: .linear)
-        let colors = colorRamp.flatMap { ramp in ramp.stops.isEmpty ? nil : ramp } ?? mixture
-        let stroke = { (line: effect_layer_line, colors: ColorGradient) in LayerStyle.stroke(RegionLine(line, thickness: thickness, side: alignment.side, colors: colors, cyclesPerSecond: rate)) }
-        let shed = { (line: effect_layer_line, radius: CGFloat) -> effect_layer_line in
-            line.with { line in line.glow = radius > 0 ? packed_float3(x: Float(radius / thickness), y: Float(haloExtentMultiplier), z: 1) : packed_float3() }
-        }
-        let glow: LayerStyle? = halo > 0 ? glowColor.map { color in stroke(shed(line, halo), ColorGradient(colors: [color])) } : nil
-        let own = stroke(shed(line, glow == nil ? thrown : 0), colors)
-        return [glow, own].compactMap(\.self)
-    }
-
-    private func rails(around window: WindowSnapshot) -> [LayerStyle] {
-        let start = Double(min(max(railOffset, 0), 1))
-        let isGrouped = tabbedRail && window.tabGroupID != nil && railSpan == 0
-        let end: Double = isGrouped ? 1 : min(max(Double(railOffset + railSpan), start), 1)
-        let outline = OverlayOutline(size: window.frame.size, radii: cornerRadii ?? window.cornerRadii)
-        let isShown: Bool = end > start && railWidth > 0
-        let top: (SwiftUI.Edge, Double)? = isShown && tabbedRail ? (.top, Double(window.frame.width)) : nil
-        let leading: (SwiftUI.Edge, Double)? = isShown && stackedRail && !isGrouped ? (.leading, Double(window.frame.height)) : nil
-        let color = (secondaryColor ?? primaryColor).map { color in Color(cgColor: color.cgColor) } ?? .accentColor
-        return [top, leading].compactMap(\.self).map { edge, length -> LayerStyle in
-            var line = effect_layer_line.solid
-            (line.part, line.place) = (outline.part(of: edge, over: (start * length)...(end * length)), alignment.side * Float(thickness) / 2)
-            line.light *= 1 + hdrBoost
-            return .stroke(RegionLine(line, thickness: CGFloat(railWidth), side: -1), color: .stated(color))
-        }
-    }
-
-    fileprivate func colored(accent: PerceptualColor?, in environment: EnvironmentValues) -> Self {
-        let theme = environment.theme.colors.resolved(in: environment)
-        var colored = self
-        colored.primaryColor = primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? theme[.accent]
-        colored.secondaryColor = secondaryColor ?? theme[.selected]
-        colored.softRim = softRim && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        return colored
-    }
-
-    func drawing(around window: WindowSnapshot, appearance: OverlayAppearance = .standard, accent: PerceptualColor? = nil, scale: CGFloat = 1) -> FocusBorderDrawing? {
-        let layers = window.frame.isFiniteNonEmpty ? appearance.border(window, self) : []
-        let radii = (cornerRadii ?? window.cornerRadii).rectangle
-        let whole = effect_layer_region(CGRect(origin: .zero, size: window.frame.size), radii: radii)
-        let thrown: CGFloat = layers.map { layer in RegionGroup(whole, layer: layer).spread() }.max() ?? 0
-        let margin: CGFloat = thrown + 2 / scale
-        let canvas = window.frame.insetBy(dx: -margin, dy: -margin).pixelAligned(scale: scale)
-        let frame = window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-        return layers.isEmpty || !canvas.isFiniteNonEmpty ? nil : FocusBorderDrawing(canvas: canvas, frame: frame, radii: radii, layers: layers, frameRate: frameRate, accent: accent)
     }
 }
 

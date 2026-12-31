@@ -35,9 +35,9 @@ struct CACornerRadii {
 
 __attribute__((objc_runtime_visible))
 @interface CAContext : NSObject
-+ (nullable instancetype)contextWithCGSConnection:(UInt32)connection options:(nullable NSDictionary*)options;
 @property (nullable, strong) CALayer* layer;
 @property (nullable) CGColorSpaceRef colorSpace;
++ (nullable instancetype)contextWithCGSConnection:(UInt32)connection options:(nullable NSDictionary*)options;
 - (void)invalidate;
 @end
 
@@ -65,11 +65,40 @@ __attribute__((external_source_symbol(language = "Objective-C", defined_in = "Qu
 
 __attribute__((objc_runtime_visible))
 @interface CAFilter : NSObject
-+ (nullable instancetype)filterWithType:(NSString*)type;
 @property (readonly, copy) NSString* type;
++ (nullable instancetype)filterWithType:(NSString*)type;
 @end
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYERS]
+
+@interface CALayer (MacOSSPI)
+@property struct CACornerRadii cornerRadii;
+@property (nullable) CGColorRef rimColor;
+@property double rimWidth;
+@property float rimOpacity;
+@property BOOL softRim;
+@end
+
+[[gnu::nothrow]] CF_SWIFT_NAME(hasLayerCornerRadii()) static inline bool ca_layer_has_corner_radii(void) {
+    NSMethodSignature* const getter = [CALayer instanceMethodSignatureForSelector:@selector(cornerRadii)];
+    NSMethodSignature* const setter = [CALayer instanceMethodSignatureForSelector:@selector(setCornerRadii:)];
+    NSString* const radii = @(@encode(struct CACornerRadii));
+    return getter.numberOfArguments == 2 && setter.numberOfArguments == 3 && [@(getter.methodReturnType) isEqualToString:radii] && [@([setter getArgumentTypeAtIndex:2]) isEqualToString:radii];
+}
+
+@interface NSGlassEffectView (MacOSSPI)
+@property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant NS_SWIFT_NAME(_variant);
+@end
+
+[[gnu::nothrow]] CF_SWIFT_NAME(isLayerContextAvailable()) static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
+
+[[gnu::nothrow]] CF_SWIFT_NAME(isSDFLayerAvailable()) static inline bool ca_sdf_layer_is_available(void) { return CASDFLayer.class != Nil; }
+
+SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
+
+// --- [FILTERS]
 
 #define CA_FILTER_NAME(name, stem, fallback) SPI_WEAK_OBJECT(NSString*, ca_filter_##name, kCAFilter##stem, fallback)
 CA_FILTER_NAME(color_brightness, ColorBrightness, @"colorBrightness")
@@ -84,38 +113,13 @@ CA_FILTER_NAME(sdr_normalize, SDRNormalize, @"sdrNormalize")
 CA_FILTER_NAME(variable_blur, VariableBlur, @"variableBlur")
 #undef CA_FILTER_NAME
 
+[[gnu::nothrow]] CAFilter* _Nullable ca_filter_make(NSString* type, NSDictionary<NSString*, NSNumber*>* numbers, CGImageRef _Nullable mask) NS_SWIFT_NAME(makeLayerFilter(_:numbers:mask:));
 [[gnu::nothrow]] NSNumber* _Nullable ca_filter_number(CAFilter* filter, NSString* key) NS_SWIFT_NAME(layerFilterNumber(_:for:));
 [[gnu::nothrow]] bool ca_filter_has_mask(CAFilter* filter) NS_SWIFT_NAME(layerFilterHasMask(_:));
-[[gnu::nothrow]] CAFilter* _Nullable ca_filter_make(NSString* type, NSDictionary<NSString*, NSNumber*>* numbers, CGImageRef _Nullable mask) NS_SWIFT_NAME(makeLayerFilter(_:numbers:mask:));
-
-@interface CALayer (MacOSSPI)
-@property struct CACornerRadii cornerRadii;
-@property (nullable) CGColorRef rimColor;
-@property double rimWidth;
-@property float rimOpacity;
-@property BOOL softRim;
-@end
-
-@interface NSGlassEffectView (MacOSSPI)
-@property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant NS_SWIFT_NAME(_variant);
-@end
-
-[[gnu::nothrow]] CF_SWIFT_NAME(hasLayerCornerRadii()) static inline bool ca_layer_has_corner_radii(void) {
-    NSMethodSignature* const getter = [CALayer instanceMethodSignatureForSelector:@selector(cornerRadii)];
-    NSMethodSignature* const setter = [CALayer instanceMethodSignatureForSelector:@selector(setCornerRadii:)];
-    NSString* const radii = @(@encode(struct CACornerRadii));
-    return getter.numberOfArguments == 2 && setter.numberOfArguments == 3 && [@(getter.methodReturnType) isEqualToString:radii] && [@([setter getArgumentTypeAtIndex:2]) isEqualToString:radii];
-}
-
-[[gnu::nothrow]] CF_SWIFT_NAME(isLayerContextAvailable()) static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
-
-[[gnu::nothrow]] CF_SWIFT_NAME(isSDFLayerAvailable()) static inline bool ca_sdf_layer_is_available(void) { return CASDFLayer.class != Nil; }
 
 [[gnu::nothrow]] CF_SWIFT_NAME(isBackdropLayerAvailable()) static inline bool ca_backdrop_layer_is_available(void) {
     return CABackdropLayer.class != Nil && [CAFilter respondsToSelector:@selector(filterWithType:)] && [CAFilter instancesRespondToSelector:@selector(type)];
 }
-
-SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

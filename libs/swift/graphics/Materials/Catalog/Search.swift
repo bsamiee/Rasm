@@ -55,8 +55,6 @@ public import Rendering
         public let words: [Word]
         public let endIndex: Int
 
-        public var startIndex: Int { 0 }
-
         @unsafe fileprivate init(_ handle: material_matches, of search: MaterialSearch) {
             let list = unsafe search.library.runtime.matches_read(handle)
             words = unsafe UnsafeBufferPointer(start: list.words, count: list.word_count).map { word in unsafe Word(text: String(cString: word.text), weight: word.weight) }
@@ -69,6 +67,8 @@ public import Rendering
             unsafe search.library.runtime.matches_destroy(handle)
             extendLifetime(search)
         }
+
+        public var startIndex: Int { 0 }
 
         private var records: UnsafeBufferPointer<material_search_match> { unsafe UnsafeBufferPointer(start: search.library.runtime.matches_read(handle).matches, count: endIndex) }
 
@@ -91,8 +91,6 @@ public import Rendering
     private let directories: [URL?]
     fileprivate let looks: [Origin: MaterialLook]
 
-    public var comparesLooks: Bool { !looks.isEmpty }
-
     public init(of library: MaterialLibrary, beside entries: [Entry] = [], looks file: URL? = nil) throws(RenderingError) {
         let arena = RecordArena()
         defer { extendLifetime((library, arena)) }
@@ -113,6 +111,8 @@ public import Rendering
         unsafe library.runtime.search_destroy(handle)
         extendLifetime(library)
     }
+
+    public var comparesLooks: Bool { !looks.isEmpty }
 
     public func matches(_ text: String = "", like likeness: material_likeness? = nil, keeping share: Float = 0.45) throws(RenderingError) -> Matches {
         defer { extendLifetime(self) }
@@ -136,7 +136,14 @@ public import Rendering
     }
 }
 
-// --- [READING]
+extension MaterialSearch.Answer {
+    fileprivate init(_ record: material_answer, to word: Int) {
+        self.word = word
+        text = unsafe String(cString: record.text)
+        place = unsafe String(cString: record.place)
+        (kind, closeness, worth) = unsafe (record.kind, record.closeness, record.worth)
+    }
+}
 
 extension MaterialSearch.Origin {
     fileprivate init(_ record: material_search_match) {
@@ -162,14 +169,5 @@ extension MaterialSearch.Match {
         width = unsafe record.width > 0 ? record.width : nil
         score = unsafe record.score
         distance = unsafe record.distance < 0 ? nil : record.distance
-    }
-}
-
-extension MaterialSearch.Answer {
-    fileprivate init(_ record: material_answer, to word: Int) {
-        self.word = word
-        text = unsafe String(cString: record.text)
-        place = unsafe String(cString: record.place)
-        (kind, closeness, worth) = unsafe (record.kind, record.closeness, record.worth)
     }
 }

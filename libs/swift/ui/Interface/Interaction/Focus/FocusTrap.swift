@@ -68,9 +68,7 @@ public import SwiftUI
     }
 
     public func pruneInvalid() { entries.removeAll { entry in entry.window == nil } }
-
     public func clear() { entries.removeAll() }
-
     fileprivate func removeEntries(in window: NSWindow) { entries.removeAll { entry in entry.window === window } }
 }
 
@@ -88,21 +86,6 @@ private struct FocusTrapModifier: ViewModifier {
 }
 
 private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
-    let content: Root
-    let isActive: Bool
-    let restoresFocus: Bool
-    let restoreStack: FocusRestoreStack?
-    let allowsRestoration: @MainActor () -> Bool
-
-    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(content, environment: context.environment)) }
-
-    func updateNSView(_ view: Host, context: Context) {
-        view.update(content, environment: context.environment, transaction: context.transaction)
-        view.configure(isActive: isActive, restoresFocus: restoresFocus, restoreStack: restoreStack, allowsRestoration: allowsRestoration)
-    }
-
-    static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
-
     final class Host: NSHostingView<HostedContent<Root>> {
         private struct Activation {
             enum InitialFocus { case pending, attempting, settled }
@@ -137,6 +120,18 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
             focusWhenReady()
         }
 
+        func configure(isActive: Bool, restoresFocus: Bool, restoreStack: FocusRestoreStack?, allowsRestoration: @escaping @MainActor () -> Bool) {
+            reconcile(in: stack === restoreStack && self.restoresFocus == restoresFocus ? (unsafe window) : nil)
+            (self.allowsRestoration, self.restoresFocus, stack, requestedActive) = (allowsRestoration, restoresFocus, restoreStack, isActive)
+            reconcile(in: unsafe window)
+        }
+
+        func deactivate() {
+            let ending = activation.take()
+            ending?.input.removeTrap(self)
+            ending?.restoreID.map { _ = ending?.stack?.pop(id: $0, restoresFocus: allowsRestoration(), requireKeyWindow: false) }
+        }
+
         private func focusWhenReady() {
             let ready = (unsafe window).flatMap { window in
                 window.isKeyWindow && !window.isBlockedByModalInput && activation?.initialFocus == .pending && activation?.input.activeTrap(in: window) === self ? window : nil
@@ -146,12 +141,6 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
                 let isFocused = FocusTrap.focusInitialTarget(inside: self, in: window) || FocusTrap.hasFocusedTarget(inside: self, in: window)
                 activation?.initialFocus = isFocused ? .settled : .pending
             }
-        }
-
-        func configure(isActive: Bool, restoresFocus: Bool, restoreStack: FocusRestoreStack?, allowsRestoration: @escaping @MainActor () -> Bool) {
-            reconcile(in: stack === restoreStack && self.restoresFocus == restoresFocus ? (unsafe window) : nil)
-            (self.allowsRestoration, self.restoresFocus, stack, requestedActive) = (allowsRestoration, restoresFocus, restoreStack, isActive)
-            reconcile(in: unsafe window)
         }
 
         private func reconcile(in window: NSWindow?) {
@@ -176,13 +165,22 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
             activation?.initialFocus = initialFocus
             (event == .becameKey || event == .didEndSheet ? focusWhenReady : nil)?()
         }
-
-        func deactivate() {
-            let ending = activation.take()
-            ending?.input.removeTrap(self)
-            ending?.restoreID.map { _ = ending?.stack?.pop(id: $0, restoresFocus: allowsRestoration(), requireKeyWindow: false) }
-        }
     }
+
+    let content: Root
+    let isActive: Bool
+    let restoresFocus: Bool
+    let restoreStack: FocusRestoreStack?
+    let allowsRestoration: @MainActor () -> Bool
+
+    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(content, environment: context.environment)) }
+
+    func updateNSView(_ view: Host, context: Context) {
+        view.update(content, environment: context.environment, transaction: context.transaction)
+        view.configure(isActive: isActive, restoresFocus: restoresFocus, restoreStack: restoreStack, allowsRestoration: allowsRestoration)
+    }
+
+    static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -205,17 +203,9 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         }.filter(isEligibleKeyView)
     }
 
-    fileprivate static func accepts(_ view: NSView) -> Bool { view.acceptsFirstResponder && (view as? NSControl)?.isEnabled != false && !view.isHiddenOrHasHiddenAncestor }
-
     public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && accepts(view) && !view.visibleRect.isEmpty }
 
-    @discardableResult static func focus(_ view: NSView, in window: NSWindow) -> Bool { window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: view) }
-
     public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool { !hasFocusedTarget(inside: root, in: window) && step(inside: root, in: window, backward: false) }
-
-    fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {
-        FocusRestoreStack.unwrapResponder(window.firstResponder).map { view in view !== root && view.isDescendant(of: root) } ?? false
-    }
 
     @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
         let current = FocusRestoreStack.unwrapResponder(window.firstResponder)
@@ -235,6 +225,14 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
                 let start = current.flatMap { responder in ordered.firstIndex { $0 === responder } }.map { $0 + 1 } ?? 0
                 return chain(ordered.dropFirst(start), ordered.prefix(start)).contains { focus($0, in: window) }
             }()
+    }
+
+    @discardableResult static func focus(_ view: NSView, in window: NSWindow) -> Bool { window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: view) }
+
+    fileprivate static func accepts(_ view: NSView) -> Bool { view.acceptsFirstResponder && (view as? NSControl)?.isEnabled != false && !view.isHiddenOrHasHiddenAncestor }
+
+    fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {
+        FocusRestoreStack.unwrapResponder(window.firstResponder).map { view in view !== root && view.isDescendant(of: root) } ?? false
     }
 }
 

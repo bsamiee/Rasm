@@ -18,10 +18,7 @@ struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     init(idleFrames: Int) { self.idleFrames = UInt64(max(idleFrames, 1)) }
 
     var elements: [Element] { entries.values.flatMap { held in held.map(\.element) } }
-
     var lent: [Element] { entries.values.flatMap { [frame] held in held.prefix { entry in entry.lent == frame }.map(\.element) } }
-
-    private func lentCount(of key: Key) -> Int { entries[key]?.partitioningIndex { [frame] entry in entry.lent != frame } ?? 0 }
 
     mutating func lend(_ key: Key, shared: Bool = false, _ make: () throws(RenderingError) -> Element) throws(RenderingError) -> Element {
         let place = shared ? 0 : lentCount(of: key)
@@ -42,6 +39,8 @@ struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
         }
     }
 
+    private func lentCount(of key: Key) -> Int { entries[key]?.partitioningIndex { [frame] entry in entry.lent != frame } ?? 0 }
+
     mutating func beginFrame(after frames: UInt64 = 1) {
         loans = [:]
         frame += frames
@@ -54,12 +53,12 @@ struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
         keep { [frame] entry in entry.made != frame }
     }
 
-    mutating func removeAll() { (entries, loans) = ([:], [:]) }
-
     private mutating func keep(_ isKept: (Entry) -> Bool) {
         entries.filter { _, held in !held.allSatisfy(isKept) }.forEach { key, held in
             let kept = held.filter(isKept)
             entries[key] = kept.isEmpty ? nil : kept
         }
     }
+
+    mutating func removeAll() { (entries, loans) = ([:], [:]) }
 }

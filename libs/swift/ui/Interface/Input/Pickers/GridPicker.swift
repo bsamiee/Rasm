@@ -18,11 +18,14 @@ public import SwiftUI
 
 public struct GridPicker<ID: Hashable, Tiles: View>: View {
     private let title: LocalizedStringResource
+
     @Binding private var selection: ID
+
     private let columns: Int
     private let tiles: Tiles
 
     @Environment(\.theme) private var theme
+
     @FocusState private var isFocused: Bool
 
     public init(_ title: LocalizedStringResource, selection: Binding<ID>, columns: Int, @ContentBuilder tiles: () -> Tiles) {
@@ -86,6 +89,7 @@ private struct TileButtonStyle: ButtonStyle {
     let isSelected: Bool
 
     @Environment(\.theme) private var theme
+
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -98,9 +102,9 @@ private struct TileButtonStyle: ButtonStyle {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 private struct UnavailableOptionKey: ContainerValueKey { static var defaultValue: (@MainActor () -> Void)? { nil } }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ContainerValues {
     var unavailableOption: (@MainActor () -> Void)? {

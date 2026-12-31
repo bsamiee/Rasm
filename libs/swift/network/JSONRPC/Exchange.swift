@@ -5,59 +5,8 @@ internal import NIOCore
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Request: Sendable {
-    enum Phase: Sendable { case pending, unanswered, granted, buffered, due, interrupting }
-
-    let id = Envelope.ID()
-    let sent = Deferred<Void, JSONRPCError>()
-    let receive: @Sendable (Envelope, Phase) throws(JSONRPCError) -> Void
-    let finish: @Sendable (JSONRPCError) -> Void
-    var phase = Phase.pending
-
-    fileprivate var isLive: Bool { phase != .pending && phase != .interrupting }
-
-    fileprivate var taken: Self? {
-        var taken = self
-        taken.phase = phase == .pending ? .unanswered : .granted
-        return phase == .interrupting ? nil : taken
-    }
-
-    fileprivate mutating func deliver() { phase = phase == .buffered ? .due : phase }
-
-    func end(_ error: JSONRPCError) {
-        sent.resolve(with: .failure(error))
-        finish(error)
-    }
-}
-
-struct Call: Sendable {
-    fileprivate enum Phase: Sendable {
-        case running
-        case streaming(unacknowledged: Deferred<Void, Never>?)
-        case stopped
-    }
-
-    let id: Envelope.ID
-    let ending = Deferred<Data?, any Error>()
-    fileprivate(set) var replyID: Envelope.ID?
-    fileprivate var batch: UUID?
-    fileprivate var phase = Phase.running
-    fileprivate var holds = 1
-
-    init(_ id: Envelope.ID?, in batch: UUID?) { (self.id, replyID, self.batch) = (id ?? Envelope.ID(), id, id == nil ? nil : batch) }
-
-    fileprivate mutating func beginStream() {
-        phase =
-            switch phase {
-            case .running: .streaming(unacknowledged: nil)
-            case .streaming, .stopped: phase
-            }
-    }
-}
-
 struct Exchange: Sendable {
     enum Input: Comparable, Sendable { case open, refusing, finished, ended, closed }
-
     enum Activity: Sendable { case writing, drained, waiting }
 
     struct Record: Sendable {
@@ -205,7 +154,6 @@ struct Exchange: Sendable {
     }
 
     mutating func deliver(_ id: Envelope.ID) { requests[id]?.deliver() }
-
     mutating func acknowledge(_ id: Envelope.ID) { push(requests[id]?.phase == .due ? wire.dialect.acknowledge : nil, about: id) }
 
     mutating func abandon(_ id: Envelope.ID) -> Request? {
@@ -329,5 +277,55 @@ struct Exchange: Sendable {
             return acknowledgement
         default: return nil
         }
+    }
+}
+
+struct Request: Sendable {
+    enum Phase: Sendable { case pending, unanswered, granted, buffered, due, interrupting }
+
+    let id = Envelope.ID()
+    let sent = Deferred<Void, JSONRPCError>()
+    let receive: @Sendable (Envelope, Phase) throws(JSONRPCError) -> Void
+    let finish: @Sendable (JSONRPCError) -> Void
+    var phase = Phase.pending
+
+    fileprivate var isLive: Bool { phase != .pending && phase != .interrupting }
+
+    fileprivate var taken: Self? {
+        var taken = self
+        taken.phase = phase == .pending ? .unanswered : .granted
+        return phase == .interrupting ? nil : taken
+    }
+
+    func end(_ error: JSONRPCError) {
+        sent.resolve(with: .failure(error))
+        finish(error)
+    }
+
+    fileprivate mutating func deliver() { phase = phase == .buffered ? .due : phase }
+}
+
+struct Call: Sendable {
+    fileprivate enum Phase: Sendable {
+        case running
+        case streaming(unacknowledged: Deferred<Void, Never>?)
+        case stopped
+    }
+
+    let id: Envelope.ID
+    let ending = Deferred<Data?, any Error>()
+    fileprivate(set) var replyID: Envelope.ID?
+    fileprivate var batch: UUID?
+    fileprivate var phase = Phase.running
+    fileprivate var holds = 1
+
+    init(_ id: Envelope.ID?, in batch: UUID?) { (self.id, replyID, self.batch) = (id ?? Envelope.ID(), id, id == nil ? nil : batch) }
+
+    fileprivate mutating func beginStream() {
+        phase =
+            switch phase {
+            case .running: .streaming(unacknowledged: nil)
+            case .streaming, .stopped: phase
+            }
     }
 }

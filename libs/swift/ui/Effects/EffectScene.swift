@@ -9,11 +9,6 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct BoundLamp {
-    let record: shading_light
-    var reaching: [any MTLResource] = []
-}
-
 @DefaultedCodable @MemberwiseInit(.public) public struct EffectScene: Sendable {
     @TaggedCodable(tag: "kind") public enum Eye: Sendable {
         case camera(_ camera: Camera)
@@ -42,17 +37,20 @@ struct BoundLamp {
 }
 
 extension EffectScene {
-    private var sources: [FieldPicture] { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self) }
-
     var drivers: EffectDriver { sources.drivers }
-
     var readsContent: Bool { sources.readsContent }
+
+    var environment: shading_light_environment {
+        var environment = shading_light_environment()
+        (environment.turn, environment.gain) = (surroundings?.turn ?? .zero, packed_float3(surroundings?.gain ?? .one))
+        return environment
+    }
+
+    private var sources: [FieldPicture] { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self) }
 
     func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
         (depth: depth != nil, whole: whole != nil || frame.held != nil, wholeDepth: wholeDepth(in: frame) != nil, surroundings: surroundings != nil)
     }
-
-    private func wholeDepth(in frame: EffectFrame) -> FieldPicture? { whole == nil && frame.held != nil ? depth : whole?.depth }
 
     func views(of size: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
         let part = frame.part
@@ -72,16 +70,6 @@ extension EffectScene {
         }
     }
 
-    private func surveyed(_ light: (any MTLTexture)?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        switch (whole, light, frame.survey) {
-        case (nil, let light?, let survey?):
-            let kept = try textures.standing(Self.self, [Surveyed.light: .rgba16Float], size: survey.small, in: graph)[.light]
-            try graph.encode(survey.isTaken ? kept.map { kept throws(RenderingError) in try ImagePresentation.copy(light, into: kept) } ?? [] : [])
-            return survey.isTaken ? nil : kept
-        case (.some, _, _), (_, nil, _), (_, _, nil): return nil
-        }
-    }
-
     func pictures(
         beside light: (any MTLTexture)? = nil, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (depth: (any MTLTexture)?, whole: (any MTLTexture)?, wholeDepth: (any MTLTexture)?, surroundings: (any MTLTexture)?) {
@@ -95,10 +83,16 @@ extension EffectScene {
         )
     }
 
-    var environment: shading_light_environment {
-        var environment = shading_light_environment()
-        (environment.turn, environment.gain) = (surroundings?.turn ?? .zero, packed_float3(surroundings?.gain ?? .one))
-        return environment
+    private func wholeDepth(in frame: EffectFrame) -> FieldPicture? { whole == nil && frame.held != nil ? depth : whole?.depth }
+
+    private func surveyed(_ light: (any MTLTexture)?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        switch (whole, light, frame.survey) {
+        case (nil, let light?, let survey?):
+            let kept = try textures.standing(Self.self, [Surveyed.light: .rgba16Float], size: survey.small, in: graph)[.light]
+            try graph.encode(survey.isTaken ? kept.map { kept throws(RenderingError) in try ImagePresentation.copy(light, into: kept) } ?? [] : [])
+            return survey.isTaken ? nil : kept
+        case (.some, _, _), (_, nil, _), (_, _, nil): return nil
+        }
     }
 }
 
@@ -116,6 +110,11 @@ extension EffectScene.Eye {
             return view
         }
     }
+}
+
+struct BoundLamp {
+    let record: shading_light
+    var reaching: [any MTLResource] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,13 +141,13 @@ extension [SceneLamp] {
     var readsContent: Bool { pictures.readsContent }
     var refusals: [RenderingError.Refusal] { enumerated().flatMap { index, lamp in lamp.refusals.map { refusal in refusal.within("lamps[\(index)]") } } }
 
-    fileprivate func admit(within most: Int) throws(RenderingError) {
-        try RenderingError.require(count: count, within: 0...most, at: "lamps")
-        try enumerated().forEach { index, lamp throws(RenderingError) in try lamp.requirePortable(at: "lamps[\(index)]") }
-    }
-
     func surveyed(within most: Int) throws(RenderingError) -> [BoundLamp] {
         try admit(within: most)
         return map { lamp in BoundLamp(record: lamp.record) }
+    }
+
+    fileprivate func admit(within most: Int) throws(RenderingError) {
+        try RenderingError.require(count: count, within: 0...most, at: "lamps")
+        try enumerated().forEach { index, lamp throws(RenderingError) in try lamp.requirePortable(at: "lamps[\(index)]") }
     }
 }

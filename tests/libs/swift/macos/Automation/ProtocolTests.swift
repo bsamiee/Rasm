@@ -18,7 +18,100 @@ internal import Testing
 @testable internal import Automation
 @testable internal import Processes
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let eventDate = Date(timeIntervalSince1970: 1_775_046_896.789)
+
+private let changes: [InstanceEvent.Change] = [
+    .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: URL(filePath: "/System/Applications/TextEdit.app", directoryHint: .notDirectory)),
+    .opened(container: 1, kind: .dialog, title: "Save", text: ["Save changes?"], buttons: [.init(ref: 2, label: "Save")]), .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
+    .prompting(
+        container: 1, kind: .prompt, title: "Password", text: ["Enter password"], answers: [.init(ref: 2, label: "Unlock")], default: 2, cancel: 3, close: 4, secure: .init(ref: 5, label: "Password"),
+        activation: .foreground), .consenting(granted: true), .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")),
+    .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true), .status(status: .responding), .announced(text: "Saved", priority: .high),
+    .reported(report: CrashReport(url: URL(filePath: "/Library/Logs/DiagnosticReports/TextEdit.ips", directoryHint: .notDirectory), kind: .spin, date: eventDate, pid: 42)),
+    .sampled(report: URL(filePath: "/tmp/sample.txt", directoryHint: .notDirectory)), .exited(termination: .init(exit: .unobserved(nil), report: .pending))
+]
+
+private struct RecordedMessages: Decodable {
+    static let recorded = Result { try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(Bundle.module.url(forResource: "server-messages", withExtension: "json")))) }
+
+    let requests: [[String: JSONValue]]
+    let responses: [[String: JSONValue]]
+    let pushes: [[String: JSONValue]]
+    let failures: [[String: JSONValue]]
+}
+
+private func pagedInspection() throws -> InterfaceQuery.Results {
+    let session = try #require(UUID(uuidString: "550e8400-e29b-41d4-a716-446655440000"))
+    let root = ElementReference.bound(.init(session: session, slot: 0))
+    let child = ElementReference.bound(.init(session: session, slot: 1))
+    let bindings = [1: child]
+    let children = AttributeValue<Int>.list(values: [.element(id: 1), .element(id: 8), .malformed])
+    let page = ElementSnapshot<Int>.Field(name: .children, observation: .value(children), count: 10, offset: 2)
+    let fields: [(NSAccessibility.Attribute, AttributeValue<Int>)] = [
+        (.parent, .element(id: 7)), (.init(rawValue: "AXIndex"), .integer(value: Int.max)),
+        (.value, .attributedText(value: .init("Visit", runs: [.init(range: 0..<5, attributes: ["AXAttachment": .element(id: 8), "AXDetails": .truncated])])))
+    ]
+    let nodes: [InterfaceQuery.Inspection.Result.Node] = [
+        .init(
+            reference: root, depth: 0, source: .element, frame: nil,
+            attributes: fields.map { name, value in InterfaceQuery.Results.Field<Int>(.init(name: name, observation: .value(value)), limit: 3).bind(bindings) },
+            edges: [InterfaceQuery.Results.Field(page, limit: 3).bind(bindings)],
+            actions: EncodedResult(
+                Result<[InterfaceQuery.Inspection.Result.Node.Action], AutomationError>.success([
+                    .init(identifier: "AXPress", description: EncodedResult(Result<String?, Never>.success(nil))),
+                    .init(identifier: "AXShowMenu", description: EncodedResult(Result<String?, AutomationError>.failure(.unanswered)))
+                ])), parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil,
+            attributeNames: EncodedResult(Result<[String], Never>.success(["AXChildren", "AXValue"])), writability: ["AXValue": EncodedResult(Result<Bool, Never>.success(false))]),
+        .init(
+            reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .read(.malformed))], edges: [], actions: nil, parameterizedAttributes: nil,
+            limits: [], error: nil)
+    ]
+    return .init(matches: [], visited: 2, limits: [.results, .array], inspection: .init(root: root, nodes: nodes, unbound: 2, xml: #"<hierarchy root="0" visited="2"/>"#))
+}
+
+private func performedAction(for steps: [ActionStep]) -> ApplicationSession.PerformedAction {
+    let performed: [Result<ActionStep.StepOutcome, AutomationError>] = [
+        .success(
+            .init(
+                proof: .change, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: false, receivedEvent: 1, uncertain: true),
+                tried: [.init(route: .accessibility, failure: .readBack(nil))], observationFailure: .unansweredMayHaveRun, activation: .restored(back: true),
+                popUps: [.init(window: 202, closed: true)], scrolled: .init(horizontal: 0, vertical: 0.5, rows: 25, showing: [.init(index: 0, label: "Row 0")]),
+                resolved: .init(ref: 2, effect: .pressed), evidence: .init(ref: 2, change: .value), openedContainer: 10,
+                disturbed: [.init(invariant: .windowOrder, repaired: true), .init(invariant: .keyWindow, repaired: false)])), .failure(.noChangeSeen),
+        .success(.init(proof: .delivered, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: true, receivedEvent: 2, uncertain: false))),
+        .success(.init(proof: .accepted, pasteboardPreparation: 41)), .failure(.cancelled)
+    ]
+    return .init(
+        outcomes: performed + steps.dropFirst(performed.count).map { _ in .success(.init(proof: .skipped, blockedBy: performed.count - 1)) },
+        state: .running(.init(status: .launching, active: true, windows: [], usage: nil, statusItems: nil)), diagnosis: nil,
+        written: .success([URL(filePath: "/tmp/saved.txt", directoryHint: .notDirectory)]), pasteboard: .failure(.refused), pasteboardChange: .init(before: 40, after: 43, attribution: .unknown),
+        frames: .failure(.disabled), released: [.unanswered])
+}
+
+private func encodedValue(_ value: some Encodable, using encoder: JSONEncoder) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
+
+private func observedControl(
+    ref: Int, locator: Locator, kind: Control.Kind, role: NSAccessibility.Role, frame: CGRect? = nil, value: AttributeValue<Int>? = nil, options: [Control.Option]? = nil, shortcut: KeyChord? = nil
+) -> Control {
+    Control(
+        ref: ref, locator: locator, kind: kind, role: role, subrole: nil, presentation: .init(label: nil, labels: nil, section: nil, help: nil, frame: frame),
+        interaction: .init(
+            value: value, valueDescription: nil, composing: nil, enabled: nil, focused: nil, selected: nil, options: options, range: nil, orientation: nil, opens: nil, opensPopup: nil, popup: nil,
+            expanded: nil, actions: nil, alternateUIVisible: nil, invalid: nil, required: nil, current: nil), menu: .init(mark: nil, shortcut: shortcut, separated: nil, alternate: nil),
+        collection: .init(level: nil, index: nil, parent: nil, disclosedBy: nil, total: nil, sort: nil, column: nil, scroll: nil),
+        text: .init(placeholder: nil, selectedTextRanges: nil, numberOfCharacters: nil, insertionPointLineNumber: nil, runs: nil), sources: .init())
+}
+
+private func observedContainer(
+    ref: Int, locator: Locator, kind: Container.Kind, document: URL? = nil, frame: CGRect? = nil, modal: Bool = false, prompting: Bool = false, truncated: Bool = false, controls: [Control] = []
+) -> Container {
+    Container(
+        ref: ref, locator: locator, kind: kind, title: nil, help: nil, document: document, edited: nil, fullScreen: nil, minimized: nil, loaded: nil, loadingProgress: nil, window: nil, frame: frame,
+        layer: nil, closed: false, modal: modal, prompting: prompting, focused: nil, parent: nil, default: nil, cancel: nil, close: nil, windowButtons: nil, text: [], textSources: [], runs: nil,
+        truncated: truncated, opaque: false, controls: controls)
+}
 
 private func written(_ value: some Encodable) throws -> String {
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
@@ -106,101 +199,6 @@ private func replyToDecodedRequest(_ method: String, _ request: AutomationReques
     }
     return .value(nil)
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private struct RecordedMessages: Decodable {
-    static let recorded = Result { try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(Bundle.module.url(forResource: "server-messages", withExtension: "json")))) }
-
-    let requests: [[String: JSONValue]]
-    let responses: [[String: JSONValue]]
-    let pushes: [[String: JSONValue]]
-    let failures: [[String: JSONValue]]
-}
-
-private func pagedInspection() throws -> InterfaceQuery.Results {
-    let session = try #require(UUID(uuidString: "550e8400-e29b-41d4-a716-446655440000"))
-    let root = ElementReference.bound(.init(session: session, slot: 0))
-    let child = ElementReference.bound(.init(session: session, slot: 1))
-    let bindings = [1: child]
-    let children = AttributeValue<Int>.list(values: [.element(id: 1), .element(id: 8), .malformed])
-    let page = ElementSnapshot<Int>.Field(name: .children, observation: .value(children), count: 10, offset: 2)
-    let fields: [(NSAccessibility.Attribute, AttributeValue<Int>)] = [
-        (.parent, .element(id: 7)), (.init(rawValue: "AXIndex"), .integer(value: Int.max)),
-        (.value, .attributedText(value: .init("Visit", runs: [.init(range: 0..<5, attributes: ["AXAttachment": .element(id: 8), "AXDetails": .truncated])])))
-    ]
-    let nodes: [InterfaceQuery.Inspection.Result.Node] = [
-        .init(
-            reference: root, depth: 0, source: .element, frame: nil,
-            attributes: fields.map { name, value in InterfaceQuery.Results.Field<Int>(.init(name: name, observation: .value(value)), limit: 3).bind(bindings) },
-            edges: [InterfaceQuery.Results.Field(page, limit: 3).bind(bindings)],
-            actions: EncodedResult(
-                Result<[InterfaceQuery.Inspection.Result.Node.Action], AutomationError>.success([
-                    .init(identifier: "AXPress", description: EncodedResult(Result<String?, Never>.success(nil))),
-                    .init(identifier: "AXShowMenu", description: EncodedResult(Result<String?, AutomationError>.failure(.unanswered)))
-                ])), parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil,
-            attributeNames: EncodedResult(Result<[String], Never>.success(["AXChildren", "AXValue"])), writability: ["AXValue": EncodedResult(Result<Bool, Never>.success(false))]),
-        .init(
-            reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .read(.malformed))], edges: [], actions: nil, parameterizedAttributes: nil,
-            limits: [], error: nil)
-    ]
-    return .init(matches: [], visited: 2, limits: [.results, .array], inspection: .init(root: root, nodes: nodes, unbound: 2, xml: #"<hierarchy root="0" visited="2"/>"#))
-}
-
-private let eventDate = Date(timeIntervalSince1970: 1_775_046_896.789)
-
-private func performedAction(for steps: [ActionStep]) -> ApplicationSession.PerformedAction {
-    let performed: [Result<ActionStep.StepOutcome, AutomationError>] = [
-        .success(
-            .init(
-                proof: .change, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: false, receivedEvent: 1, uncertain: true),
-                tried: [.init(route: .accessibility, failure: .readBack(nil))], observationFailure: .unansweredMayHaveRun, activation: .restored(back: true),
-                popUps: [.init(window: 202, closed: true)], scrolled: .init(horizontal: 0, vertical: 0.5, rows: 25, showing: [.init(index: 0, label: "Row 0")]),
-                resolved: .init(ref: 2, effect: .pressed), evidence: .init(ref: 2, change: .value), openedContainer: 10,
-                disturbed: [.init(invariant: .windowOrder, repaired: true), .init(invariant: .keyWindow, repaired: false)])), .failure(.noChangeSeen),
-        .success(.init(proof: .delivered, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: true, receivedEvent: 2, uncertain: false))),
-        .success(.init(proof: .accepted, pasteboardPreparation: 41)), .failure(.cancelled)
-    ]
-    return .init(
-        outcomes: performed + steps.dropFirst(performed.count).map { _ in .success(.init(proof: .skipped, blockedBy: performed.count - 1)) },
-        state: .running(.init(status: .launching, active: true, windows: [], usage: nil, statusItems: nil)), diagnosis: nil,
-        written: .success([URL(filePath: "/tmp/saved.txt", directoryHint: .notDirectory)]), pasteboard: .failure(.refused), pasteboardChange: .init(before: 40, after: 43, attribution: .unknown),
-        frames: .failure(.disabled), released: [.unanswered])
-}
-
-private func encodedValue(_ value: some Encodable, using encoder: JSONEncoder) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
-
-private func observedControl(
-    ref: Int, locator: Locator, kind: Control.Kind, role: NSAccessibility.Role, frame: CGRect? = nil, value: AttributeValue<Int>? = nil, options: [Control.Option]? = nil, shortcut: KeyChord? = nil
-) -> Control {
-    Control(
-        ref: ref, locator: locator, kind: kind, role: role, subrole: nil, presentation: .init(label: nil, labels: nil, section: nil, help: nil, frame: frame),
-        interaction: .init(
-            value: value, valueDescription: nil, composing: nil, enabled: nil, focused: nil, selected: nil, options: options, range: nil, orientation: nil, opens: nil, opensPopup: nil, popup: nil,
-            expanded: nil, actions: nil, alternateUIVisible: nil, invalid: nil, required: nil, current: nil), menu: .init(mark: nil, shortcut: shortcut, separated: nil, alternate: nil),
-        collection: .init(level: nil, index: nil, parent: nil, disclosedBy: nil, total: nil, sort: nil, column: nil, scroll: nil),
-        text: .init(placeholder: nil, selectedTextRanges: nil, numberOfCharacters: nil, insertionPointLineNumber: nil, runs: nil), sources: .init())
-}
-
-private func observedContainer(
-    ref: Int, locator: Locator, kind: Container.Kind, document: URL? = nil, frame: CGRect? = nil, modal: Bool = false, prompting: Bool = false, truncated: Bool = false, controls: [Control] = []
-) -> Container {
-    Container(
-        ref: ref, locator: locator, kind: kind, title: nil, help: nil, document: document, edited: nil, fullScreen: nil, minimized: nil, loaded: nil, loadingProgress: nil, window: nil, frame: frame,
-        layer: nil, closed: false, modal: modal, prompting: prompting, focused: nil, parent: nil, default: nil, cancel: nil, close: nil, windowButtons: nil, text: [], textSources: [], runs: nil,
-        truncated: truncated, opaque: false, controls: controls)
-}
-
-private let changes: [InstanceEvent.Change] = [
-    .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: URL(filePath: "/System/Applications/TextEdit.app", directoryHint: .notDirectory)),
-    .opened(container: 1, kind: .dialog, title: "Save", text: ["Save changes?"], buttons: [.init(ref: 2, label: "Save")]), .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
-    .prompting(
-        container: 1, kind: .prompt, title: "Password", text: ["Enter password"], answers: [.init(ref: 2, label: "Unlock")], default: 2, cancel: 3, close: 4, secure: .init(ref: 5, label: "Password"),
-        activation: .foreground), .consenting(granted: true), .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")),
-    .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true), .status(status: .responding), .announced(text: "Saved", priority: .high),
-    .reported(report: CrashReport(url: URL(filePath: "/Library/Logs/DiagnosticReports/TextEdit.ips", directoryHint: .notDirectory), kind: .spin, date: eventDate, pid: 42)),
-    .sampled(report: URL(filePath: "/tmp/sample.txt", directoryHint: .notDirectory)), .exited(termination: .init(exit: .unobserved(nil), report: .pending))
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

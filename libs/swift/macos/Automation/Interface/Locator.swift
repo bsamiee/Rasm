@@ -43,12 +43,6 @@ public struct Locator: Codable, Hashable, Sendable {
     }
 
     struct PrivateNames: Sendable {
-        static var account: [(name: String, owner: URL)] {
-            let user = ApplicationSession.Account.current
-            let home = URL(filePath: user.homedir, directoryHint: .isDirectory)
-            return [home.lastPathComponent, user.username, user.fullName].map { name in (name, home) }
-        }
-
         private let names: [(words: [Substring], owner: URL)]
 
         init(_ names: [(name: String, owner: URL)]) {
@@ -57,6 +51,12 @@ public struct Locator: Codable, Hashable, Sendable {
 
         init(documents: some Sequence<URL>, account: [(name: String, owner: URL)]) {
             self.init(documents.filter(\.isFileURL).map { url in (url.deletingPathExtension().lastPathComponent, url) } + account)
+        }
+
+        static var account: [(name: String, owner: URL)] {
+            let user = ApplicationSession.Account.current
+            let home = URL(filePath: user.homedir, directoryHint: .isDirectory)
+            return [home.lastPathComponent, user.username, user.fullName].map { name in (name, home) }
         }
 
         func owner(in text: String) -> URL? {
@@ -149,15 +149,11 @@ public struct Locator: Codable, Hashable, Sendable {
     let steps: [Step]
 
     public init() { steps = [] }
-
     init(steps: [Step]) { self.steps = steps }
-
     public init(text: String) throws(AutomationError) { self = try AutomationError.catching { try Self(steps: Self.decoder.decode([Step].self, from: Data(text.utf8))).stored } }
-
     public init(from decoder: any Decoder) throws(any Error) { try self.init(text: String(from: decoder)) }
 
     public var positional: Bool { steps.last?.key.offset != nil }
-
     var stored: Self { Self(steps: steps.map(\.stored)) }
 
     public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
@@ -183,7 +179,6 @@ public struct Locator: Codable, Hashable, Sendable {
     }
 
     public func text() throws(AutomationError) -> String { try AutomationError.catching { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
-
     public func encode(to encoder: any Encoder) throws(any Error) { try text().encode(to: encoder) }
 }
 
@@ -191,6 +186,5 @@ public struct Locator: Codable, Hashable, Sendable {
 
 extension String {
     fileprivate var comparable: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-
     fileprivate var comparableWords: [Substring] { comparable.split { character in !character.isLetter && !character.isNumber } }
 }

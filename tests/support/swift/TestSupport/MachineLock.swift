@@ -38,17 +38,7 @@ public struct MachineLock: Sendable {
     }
 
     private var lender: Mark? { get throws { try mark.flatMap { $0.owner.process == getppid() ? $0 : nil } } }
-
     private var loan: URL { file.appendingPathExtension("loan") }
-
-    func recoverBorrower(_ recover: () async throws -> Void) async throws {
-        try await locked(loan) {
-            let parent = try #require(try mark)
-            try #require(parent.owner.process == getpid() && parent.borrower != nil)
-            try await recover()
-            try save(parent.lending(to: nil))
-        }
-    }
 
     @discardableResult public func withLock<Value>(recover: (_ holder: String) async throws -> Void = { _ in }, _ body: () async throws -> Value) async throws -> Value {
         let current = Holder(name: Test.current?.name ?? "A child process", process: getpid())
@@ -90,6 +80,15 @@ public struct MachineLock: Sendable {
                     }
                 }
             }
+        }
+    }
+
+    func recoverBorrower(_ recover: () async throws -> Void) async throws {
+        try await locked(loan) {
+            let parent = try #require(try mark)
+            try #require(parent.owner.process == getpid() && parent.borrower != nil)
+            try await recover()
+            try save(parent.lending(to: nil))
         }
     }
 

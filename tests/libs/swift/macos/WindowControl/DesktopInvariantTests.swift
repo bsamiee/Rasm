@@ -15,12 +15,24 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let phases: [GesturePhase] = [.began, .changed, .changed, .ended, .cancelled]
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct Screen {
     var desktop: DesktopState
     var opacity: [WindowSnapshot.ID: (creationRank: Int, alpha: Float)] = [:]
     var isMissionControlActive = false
+
+    var strays: Set<WindowSnapshot.ID> {
+        let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
+        let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
+        let held = desktop.managed.keys.map(\.self) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.windowIDs)
+        let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)
+        return Set(tiled + held + focused).subtracting(desktop.windows.keys)
+    }
 
     mutating func perform(_ event: DesktopEvent) {
         isMissionControlActive = event == .windowServer(.missionControlChanged(active: true)) || isMissionControlActive && event != .windowServer(.missionControlChanged(active: false))
@@ -32,14 +44,6 @@ private struct Screen {
             default: ()
             }
         }
-    }
-
-    var strays: Set<WindowSnapshot.ID> {
-        let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
-        let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
-        let held = desktop.managed.keys.map(\.self) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.windowIDs)
-        let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)
-        return Set(tiled + held + focused).subtracting(desktop.windows.keys)
     }
 }
 
@@ -75,8 +79,6 @@ private func swipe(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
         }
     return DesktopFixtures.swipe(transition, at: CGFloat(x % 100) / 100, time: .milliseconds(x), session: x < 500 ? DesktopFixtures.primaryUUID : DesktopFixtures.secondaryUUID)
 }
-
-private let phases: [GesturePhase] = [.began, .changed, .changed, .ended, .cancelled]
 
 private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     let id = value % 4 + 1

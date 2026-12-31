@@ -43,8 +43,6 @@ internal import ShadingLayout
         extendLifetime(library)
     }
 
-    // --- [FORMING]
-
     @concurrent public func edit(to program: MaterialProgram, as instance: MaterialBake.Instance? = nil, in environment: MaterialProgram.Environment? = nil) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in

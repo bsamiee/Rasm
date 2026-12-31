@@ -14,6 +14,7 @@ internal import SwiftUI
 private let canvas = CGRect(x: 0, y: 0, width: Stage.fullHD.x, height: Stage.fullHD.y)
 private let middle = CGPoint(x: canvas.midX, y: canvas.midY)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
+
 private let joined = LayerOutline.joined(
     [CGFloat(0.1), 0.3].map { origin in effect_layer_region(CGRect(x: canvas.width * origin, y: canvas.height * origin, width: canvas.width * 0.3, height: canvas.height * 0.3), radius: 12) }, flow: 64
 )
@@ -29,6 +30,9 @@ private func clearGlass(frost: EffectLength, lamps: [LayerLamp]) -> LayerBody {
 
 extension Workload {
     @ListBuilder<Workload> static var layers: [Self] {
+
+        // --- [FORMS]
+
         Self(clearGlass(frost: 0, lamps: [.key]), "clear-glass-1-lamp").shows(light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
         Self(clearGlass(frost: 0, lamps: [.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), .fill]), "clear-glass-4-lamps").shows(
             light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
@@ -84,8 +88,6 @@ extension Workload {
         ).shows(moving: [.timed, .instructions], light: 1.25...1.4, detail: 0.6...0.8, changed: 0.299...0.301)
     }
 
-    // --- [BACKGROUNDS]
-
     @ListBuilder<Workload> static var backgrounds: [Self] {
         Self(
             PointGradient(
@@ -112,8 +114,6 @@ extension Workload {
         Self(NoiseField.plasmaBands, "waves").shows(light: 0.2...2, detail: 0.1...1.2, changed: 0.2...1)
         Self(NoiseField.mist, "bent-and-shaded").shows(light: 0.9...2, detail: 0.1...1.05, changed: 0.3...1)
     }
-
-    // --- [INTERFACE]
 
     @ListBuilder<Workload> static var interface: [Self] {
         Self(Limited<LayerBody>.pointerLight(at: .center), "pointer-light").shows(light: 1.00001...1.2, detail: 0.95...1.05, changed: 0.002...0.2)

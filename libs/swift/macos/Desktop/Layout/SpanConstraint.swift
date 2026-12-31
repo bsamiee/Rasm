@@ -2,20 +2,6 @@ internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedCodable public enum ProportionalSize: Hashable, Sendable {
-    case fraction(ratio: Double)
-    case points(value: Double)
-    case fillRemaining
-
-    func resolved(in available: Double, ratios: ClosedRange<Double>) -> Double? {
-        switch self {
-        case .fraction(let ratio): available * min(max(ratio, ratios.lowerBound), ratios.upperBound)
-        case .points(let value): value
-        case .fillRemaining: nil
-        }
-    }
-}
-
 public struct SpanConstraint: Hashable, Sendable {
     public let preferred: Double?
     public let min: Double
@@ -30,6 +16,20 @@ public struct SpanConstraint: Hashable, Sendable {
     }
 
     fileprivate func clamped(_ length: Double) -> Double { Swift.min(Swift.max(length, min), max) }
+}
+
+@TaggedCodable public enum ProportionalSize: Hashable, Sendable {
+    case fraction(ratio: Double)
+    case points(value: Double)
+    case fillRemaining
+
+    func resolved(in available: Double, ratios: ClosedRange<Double>) -> Double? {
+        switch self {
+        case .fraction(let ratio): available * min(max(ratio, ratios.lowerBound), ratios.upperBound)
+        case .points(let value): value
+        case .fillRemaining: nil
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

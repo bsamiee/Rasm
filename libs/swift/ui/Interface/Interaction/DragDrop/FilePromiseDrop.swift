@@ -44,6 +44,8 @@ public import UniformTypeIdentifiers
     }
 }
 
+extension FileDropPolicy { @concurrent fileprivate func claimable(_ urls: [URL]) async -> [URL] { accepted(urls) } }
+
 public final class FilePromise: NSFilePromiseProvider {
     private final class Writer: NSObject, NSFilePromiseProviderDelegate, Sendable {
         let fileName: String
@@ -56,9 +58,7 @@ public final class FilePromise: NSFilePromiseProvider {
         }
 
         func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { fileName }
-
         func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: ((any Error)?) -> Void) { completionHandler(write(url)) }
-
         func operationQueue(for _: NSFilePromiseProvider) -> OperationQueue { queue }
     }
 
@@ -104,15 +104,15 @@ private final class FilePromiseDropReceiver: NSView {
 
     func registerForFileAndPromiseDrops() { registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map(NSPasteboard.PasteboardType.init(rawValue:))) }
 
-    private func invalidate() {
-        clearTarget()
-        receives.removeAll()
-    }
-
     func detach() {
         invalidate()
         (reportTarget, admit, importFiles) = (nil, nil, nil)
         unregisterDraggedTypes()
+    }
+
+    private func invalidate() {
+        clearTarget()
+        receives.removeAll()
     }
 
     // --- [DRAGGING]
@@ -134,7 +134,6 @@ private final class FilePromiseDropReceiver: NSView {
     }
 
     override func draggingExited(_: (any NSDraggingInfo)?) { clearTarget() }
-
     override func draggingEnded(_: any NSDraggingInfo) { clearTarget() }
 
     override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && enclosingScrollView != nil }
@@ -270,7 +269,14 @@ private struct FilePromiseDropRepresentable: NSViewRepresentable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FileDropPolicy { @concurrent fileprivate func claimable(_ urls: [URL]) async -> [URL] { accepted(urls) } }
+extension DropSession {
+    public func fileDropConfiguration(allowedOperationWhenLocal: DropOperation = .move, allowedOperationWhenExternal: DropOperation = .copy, policy: FileDropPolicy = .init()) -> DropConfiguration {
+        let operation = localSession == nil ? allowedOperationWhenExternal : allowedOperationWhenLocal
+        var configuration = DropConfiguration(operation: itemsCount > 0 ? operation : .forbidden)
+        configuration.acceptedItemCount = policy.allowsMultiple ? itemsCount : min(itemsCount, 1)
+        return configuration
+    }
+}
 
 extension URL {
     func currentContentType() -> UTType? {
@@ -287,21 +293,6 @@ extension URL {
     }
 }
 
-extension DropSession {
-    public func fileDropConfiguration(allowedOperationWhenLocal: DropOperation = .move, allowedOperationWhenExternal: DropOperation = .copy, policy: FileDropPolicy = .init()) -> DropConfiguration {
-        let operation = localSession == nil ? allowedOperationWhenExternal : allowedOperationWhenLocal
-        var configuration = DropConfiguration(operation: itemsCount > 0 ? operation : .forbidden)
-        configuration.acceptedItemCount = policy.allowsMultiple ? itemsCount : min(itemsCount, 1)
-        return configuration
-    }
-}
-
-extension View {
-    public func fileDropTarget(
-        policy: FileDropPolicy = .init(), isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onFailure: (@MainActor (any Error) -> Void)? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool
-    ) -> some View { modifier(FilePromiseDropModifier(policy: policy, isEnabled: isEnabled, isTargeted: isTargeted, admit: { onFailure }, onDrop: onDrop)) }
-}
-
 extension NSScrollView {
     fileprivate func scroll(atDragEdge windowLocation: CGPoint, elapsed: TimeInterval) {
         let clip = contentView
@@ -316,4 +307,10 @@ extension NSScrollView {
         clip.scroll(to: isNear ? clip.constrainBoundsRect(CGRect(origin: moved, size: visible.size)).origin : visible.origin)
         reflectScrolledClipView(clip)
     }
+}
+
+extension View {
+    public func fileDropTarget(
+        policy: FileDropPolicy = .init(), isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onFailure: (@MainActor (any Error) -> Void)? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool
+    ) -> some View { modifier(FilePromiseDropModifier(policy: policy, isEnabled: isEnabled, isTargeted: isTargeted, admit: { onFailure }, onDrop: onDrop)) }
 }

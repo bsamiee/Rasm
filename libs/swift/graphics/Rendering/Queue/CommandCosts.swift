@@ -23,7 +23,6 @@ struct CommandCosts: Sendable {
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
-
         func hash(into hasher: inout Hasher) { hasher.combine(identity) }
     }
 
@@ -38,8 +37,6 @@ struct CommandCosts: Sendable {
     }
 
     private var costs = BoundedCache<Kind, scheduling_cost>(capacity: 1_024)
-
-    private func cost(of kind: Kind) -> scheduling_cost { costs.peek(kind) ?? scheduling_cost() }
 
     func permits(_ work: Work, within seconds: TimeInterval) -> Bool { scheduling_cost_permits(cost(of: work.kind), work.amount, seconds) != 0 }
 
@@ -68,6 +65,8 @@ struct CommandCosts: Sendable {
             return costs.insert(observed, forKey: kind).displaced.map(\.key)
         }
     }
+
+    private func cost(of kind: Kind) -> scheduling_cost { costs.peek(kind) ?? scheduling_cost() }
 }
 
 final class CommandPacer: Sendable {

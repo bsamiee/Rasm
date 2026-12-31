@@ -35,7 +35,6 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     }
 
     public static func == (lhs: RulePattern, rhs: RulePattern) -> Bool { UTF8Key(lhs.rawValue) == UTF8Key(rhs.rawValue) }
-
     public static func != (lhs: RulePattern, rhs: RulePattern) -> Bool { !(lhs == rhs) }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(UTF8Key(rawValue)) }

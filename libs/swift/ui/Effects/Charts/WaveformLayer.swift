@@ -21,6 +21,45 @@ internal import ShadingLayout
 }
 
 extension WaveformLayer {
+    public var authoredColors: [EffectColor] { [played, remaining] }
+
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        switch try window(on: page.frame, over: page.geometry) {
+        case let window?:
+            let (buckets, stride) = (try graph.buffer(of: UInt8.self, count: window.plan.size(count: 1, role: .waveform), label: "Chart.Waveform"), MemoryLayout<chart_bucket>.stride)
+            let summary = Pass.Plan.Resource.buffer(buckets, offset: stride * window.shown.lowerBound, length: stride * window.shown.count)
+            try graph.encode(window.reduction(in: page.context, on: page.frame, over: page.geometry, into: buckets))
+            return try bars(over: window, in: buckets, on: page.frame, pixel: page.pixelSize, in: page.context).map { bar, frame throws(RenderingError) -> [Pass] in
+                try bar.drawn(on: page.holding(frame), over: summary)
+            }.flatMap(\.self)
+        case nil: return []
+        }
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        switch try window(on: pointer.frame, over: pointer.geometry) {
+        case let window?:
+            let buckets = try await pointer.filled(window.plan.size(count: 1, role: .waveform), of: UInt8.self) { buckets, graph throws(RenderingError) in
+                try graph.encode(window.reduction(in: pointer.context, on: pointer.frame, over: pointer.geometry, into: buckets))
+            }
+            let drawn = try bars(over: window, in: buckets, on: pointer.frame, pixel: pointer.pixelSize, in: pointer.context)
+            let touched = try await drawn.concurrentMap { bar, frame async throws(RenderingError) in try await bar.hit(by: pointer.holding(frame), isClipped: true) }
+            let place = Float(pointer.values.x - pointer.frame.across.origin)
+            let row = touched.reversed().firstNonNil(\.self).flatMap { hit in
+                let bucket = unsafe buckets.contents().load(fromByteOffset: (window.shown.lowerBound + hit.row) * MemoryLayout<chart_bucket>.stride, as: chart_bucket.self)
+                return [bucket.first, bucket.least, bucket.most, bucket.last].min { one, other in abs(one.across - place) < abs(other.across - place) }.map { sample in Int(sample.row) }
+            }
+            let value = try await window.rows.up.reader(using: pointer.ring)
+            return row.flatMap { row in
+                let at = Double(window.rows.range.lowerBound + row)
+                return value(row).map { value in ChartHit(row: window.rows.range.lowerBound + row, across: at...at, up: value...value, value: value) }
+            }
+        case nil: return nil
+        }
+    }
+}
+
+extension WaveformLayer {
     private struct Window {
         let rows: ChartRows
         let plan: chart_buckets
@@ -77,46 +116,5 @@ extension WaveformLayer {
             (layer(from: .number(-origin), to: level.shifted(by: abs(origin) - origin), colored: loud), lying(on: scale)),
             (layer(from: .number(origin), to: level.shifted(by: abs(origin) + origin), colored: loud), lying(on: turned))
         ]
-    }
-}
-
-// --- [LAYERS]
-
-extension WaveformLayer {
-    public var authoredColors: [EffectColor] { [played, remaining] }
-
-    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        switch try window(on: page.frame, over: page.geometry) {
-        case let window?:
-            let (buckets, stride) = (try graph.buffer(of: UInt8.self, count: window.plan.size(count: 1, role: .waveform), label: "Chart.Waveform"), MemoryLayout<chart_bucket>.stride)
-            let summary = Pass.Plan.Resource.buffer(buckets, offset: stride * window.shown.lowerBound, length: stride * window.shown.count)
-            try graph.encode(window.reduction(in: page.context, on: page.frame, over: page.geometry, into: buckets))
-            return try bars(over: window, in: buckets, on: page.frame, pixel: page.pixelSize, in: page.context).map { bar, frame throws(RenderingError) -> [Pass] in
-                try bar.drawn(on: page.holding(frame), over: summary)
-            }.flatMap(\.self)
-        case nil: return []
-        }
-    }
-
-    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
-        switch try window(on: pointer.frame, over: pointer.geometry) {
-        case let window?:
-            let buckets = try await pointer.filled(window.plan.size(count: 1, role: .waveform), of: UInt8.self) { buckets, graph throws(RenderingError) in
-                try graph.encode(window.reduction(in: pointer.context, on: pointer.frame, over: pointer.geometry, into: buckets))
-            }
-            let drawn = try bars(over: window, in: buckets, on: pointer.frame, pixel: pointer.pixelSize, in: pointer.context)
-            let touched = try await drawn.concurrentMap { bar, frame async throws(RenderingError) in try await bar.hit(by: pointer.holding(frame), isClipped: true) }
-            let place = Float(pointer.values.x - pointer.frame.across.origin)
-            let row = touched.reversed().firstNonNil(\.self).flatMap { hit in
-                let bucket = unsafe buckets.contents().load(fromByteOffset: (window.shown.lowerBound + hit.row) * MemoryLayout<chart_bucket>.stride, as: chart_bucket.self)
-                return [bucket.first, bucket.least, bucket.most, bucket.last].min { one, other in abs(one.across - place) < abs(other.across - place) }.map { sample in Int(sample.row) }
-            }
-            let value = try await window.rows.up.reader(using: pointer.ring)
-            return row.flatMap { row in
-                let at = Double(window.rows.range.lowerBound + row)
-                return value(row).map { value in ChartHit(row: window.rows.range.lowerBound + row, across: at...at, up: value...value, value: value) }
-            }
-        case nil: return nil
-        }
     }
 }

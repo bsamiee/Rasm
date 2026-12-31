@@ -16,10 +16,12 @@ final class SignpostTracer: Tracer {
 
         var context: InstrumentationContext { span.context }
         var isRecording: Bool { span.isRecording }
+
         var operationName: String {
             get { span.operationName }
             nonmutating set { span.operationName = newValue }
         }
+
         var attributes: SpanAttributes {
             get { span.attributes }
             nonmutating set { span.attributes = newValue }

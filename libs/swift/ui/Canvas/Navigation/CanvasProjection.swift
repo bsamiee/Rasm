@@ -28,7 +28,6 @@ final class CanvasProjection: Observable, Sendable {
     }
 
     func displayed(_ live: CanvasViewport) -> CanvasViewport { presented ?? live }
-
     func stand(at viewport: CanvasViewport) { registrar.withMutation(of: self, keyPath: \.viewport) { state.withLock { state in state.viewport = viewport } } }
 
     func frame(of viewport: CanvasViewport) -> SurfaceFrame {

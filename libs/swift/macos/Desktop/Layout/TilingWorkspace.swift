@@ -49,14 +49,13 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         (self.root, self.states, self.stackLimit) = (root?.retaining(stackLimit: limit), states, limit)
     }
 
+    public func contains(_ id: WindowID) -> Bool { states[id] != nil || root?.contains(id) == true }
+    public func tiled(where isEligible: (WindowID) -> Bool = { _ in true }) -> TilingNode<WindowID>? { root?.retaining { id in states[id] == nil && isEligible(id) } }
+
     private consuming func with(root: TilingNode<WindowID>?) -> Self {
         self.root = root
         return self
     }
-
-    public func contains(_ id: WindowID) -> Bool { states[id] != nil || root?.contains(id) == true }
-
-    public func tiled(where isEligible: (WindowID) -> Bool = { _ in true }) -> TilingNode<WindowID>? { root?.retaining { id in states[id] == nil && isEligible(id) } }
 
     // --- [MEMBERSHIP]
 

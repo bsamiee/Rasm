@@ -23,18 +23,18 @@ public import System
         case opening(FilePath, isVolume: Bool = false, countingWatchers: Bool = true)
     }
 
-    struct Record {
-        let instance: ProcessInstance
-        let user: (effective: uid_t, real: uid_t)
-        let terminal: dev_t
-        let hasEnded: Bool
-    }
-
     public enum Presence: Equatable, Sendable {
         case living
         case zombie
         case gone
         case replaced
+    }
+
+    struct Record {
+        let instance: ProcessInstance
+        let user: (effective: uid_t, real: uid_t)
+        let terminal: dev_t
+        let hasEnded: Bool
     }
 
     public let pid: pid_t
@@ -77,12 +77,12 @@ extension ProcessInstance: RawRepresentable, CustomStringConvertible {
 extension ProcessInstance {
     public init(of pid: pid_t) throws(Errno) { self = try Self.record(of: pid).instance }
 
-    init(_ process: proc_bsdinfo) { self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec) }
-
     public init(auditToken token: audit_token_t) throws(Errno) {
         try self.init(of: audit_token_to_pid(token))
         try read { () throws(Errno) in _ = try Self.executable(of: token) }
     }
+
+    init(_ process: proc_bsdinfo) { self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec) }
 
     public static func current() throws(Errno) -> Self { try Self(of: getpid()) }
 
@@ -101,13 +101,6 @@ extension ProcessInstance {
 
     // --- [LIVENESS]
 
-    public func presence() throws(Errno) -> Presence {
-        do throws(Errno) {
-            let record = try Self.record(of: pid, includingEnded: true)
-            return record.instance != self ? .replaced : record.hasEnded ? .zombie : .living
-        } catch where error == .noSuchProcess { return .gone }
-    }
-
     public var hasExited: Bool {
         switch Result(catching: presence) {
         case .success(.zombie), .success(.gone), .success(.replaced): true
@@ -115,7 +108,12 @@ extension ProcessInstance {
         }
     }
 
-    func requireLive() throws(Errno) { try Errno.require(Self.record(of: pid).instance == self, .noSuchProcess) }
+    public func presence() throws(Errno) -> Presence {
+        do throws(Errno) {
+            let record = try Self.record(of: pid, includingEnded: true)
+            return record.instance != self ? .replaced : record.hasEnded ? .zombie : .living
+        } catch where error == .noSuchProcess { return .gone }
+    }
 
     package func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(mapping: { $0 }, body) }
 
@@ -128,6 +126,8 @@ extension ProcessInstance {
         case (.success, .success(let value)): value
         }
     }
+
+    func requireLive() throws(Errno) { try Errno.require(Self.record(of: pid).instance == self, .noSuchProcess) }
 
     func sample<Value>(_ body: () throws(Errno) -> (Value, proc_bsdinfo)) throws(Errno) -> Value {
         switch Result(catching: body) {
@@ -182,16 +182,16 @@ extension ProcessInstance {
         }
     }
 
+    static func groupHasExited(_ group: pid_t) -> Bool {
+        do throws(Errno) { return try unsafe !entries(KERN_PROC_PGRP, group).contains { entry in unsafe Record(entry).living() != nil } } catch { return false }
+    }
+
     private static func present<Element>(_ elements: some Sequence<Element>, _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
         try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch .noSuchProcess { return nil } }.compactMap(\.self)
     }
 
     private static func pids(_ filter: Int32, of id: UInt32) throws(Errno) -> [pid_t] {
         try unsafe listKernel(of: pid_t.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_listpids(UInt32(filter), id, buffer, size) } }
-    }
-
-    static func groupHasExited(_ group: pid_t) -> Bool {
-        do throws(Errno) { return try unsafe !entries(KERN_PROC_PGRP, group).contains { entry in unsafe Record(entry).living() != nil } } catch { return false }
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
@@ -209,19 +209,9 @@ extension ProcessInstance {
 
     public func executable() throws(Errno) -> FilePath { try read { () throws(Errno) in try Self.executable(of: pid) } }
 
-    private static func executable(of pid: pid_t) throws(Errno) -> FilePath { try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) } }
-
     public static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
         var token = token
         return try executable { path, capacity in unsafe proc_pidpath_audittoken(&token, &path, capacity) }
-    }
-
-    private static func executable(_ query: (inout [CChar], UInt32) -> Int32) throws(Errno) -> FilePath {
-        try FilePath(capacity: 4 * Int(MAXPATHLEN)) { path, capacity in
-            errno = ENOENT
-            let length = query(&path, UInt32(capacity))
-            return length > 0 ? length : -1
-        }
     }
 
     public func workingDirectory() throws(Errno) -> FilePath {
@@ -239,6 +229,11 @@ extension ProcessInstance {
         }
     }
 
+    public func architecture() throws(Errno) -> String? {
+        let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
+        return unsafe macho_arch_name_for_cpu_type(architecture.p_cputype, architecture.p_cpusubtype).map { (name: UnsafePointer<CChar>) -> String in unsafe String(cString: name) }
+    }
+
     static func terminalName(of device: dev_t) -> String? {
         withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXNAMLEN) + 1) { name in
             unsafe name.initialize(repeating: 0)
@@ -246,9 +241,14 @@ extension ProcessInstance {
         }
     }
 
-    public func architecture() throws(Errno) -> String? {
-        let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
-        return unsafe macho_arch_name_for_cpu_type(architecture.p_cputype, architecture.p_cpusubtype).map { (name: UnsafePointer<CChar>) -> String in unsafe String(cString: name) }
+    private static func executable(of pid: pid_t) throws(Errno) -> FilePath { try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) } }
+
+    private static func executable(_ query: (inout [CChar], UInt32) -> Int32) throws(Errno) -> FilePath {
+        try FilePath(capacity: 4 * Int(MAXPATHLEN)) { path, capacity in
+            errno = ENOENT
+            let length = query(&path, UInt32(capacity))
+            return length > 0 ? length : -1
+        }
     }
 
     // --- [RESOURCES]

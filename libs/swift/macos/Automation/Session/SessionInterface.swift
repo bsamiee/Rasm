@@ -19,6 +19,22 @@ internal import WindowServer
 
 private let menuRoles: Set<NSAccessibility.Role> = [.menuBar, .menuBarItem, .menu, .menuItem]
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+extension ApplicationSession {
+    private struct Search {
+        let children: Result<[Element], AccessibilityError>
+        let limit: Int
+
+        var isCut: Bool {
+            switch children {
+            case .success(let found): found.count >= limit
+            case .failure(let failure): !failure.isAbsent
+            }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ElementSnapshot<ElementID> {
@@ -84,23 +100,25 @@ extension ElementSnapshotRequest {
     private static let rolesByDetail: [Details: Set<NSAccessibility.Role>] = [.rowCount: [.table, .outline, .list, .browser, .grid], .window: [.window, .sheet, .popover, .drawer, .menu]]
     private static let actionDetails: Details = [.actions, .actionDescriptions]
 
+    static let standard = profile(standardAttributes, reading: [.actions, .settableValue, .rowCount, .window])
+    static let tree = profile(treeAttributes, reading: actionDetails.union([.rowCount, .window]))
+    static let leaf = profile(leafAttributes, reading: actionDetails.union(.rowCount))
+
+    static let page: Self = {
+        let supplied: Set<NSAccessibility.Attribute> = [.children, .childrenInNavigationOrderAttribute, .visibleChildren, .visibleRows]
+        return profile(treeAttributes.filter { !supplied.contains($0) }, reading: tree.details)
+    }()
+
+    static let application = Self(attributes: applicationAttributes, counting: [.windows])
+    static let windowHeader = profile(windowHeaderAttributes, reading: .window)
+    static let menu = profile(menuAttributes, reading: actionDetails.union(.window))
+
     private static func profile(_ attributes: [NSAccessibility.Attribute], reading details: Details) -> Self {
         let recoverProtection = attributes.contains(.subrole) && attributes.contains(.containsProtectedContent)
         return Self(
             attributes: attributes, details: details, rolesByAttribute: rolesByAttribute, rolesByDetail: rolesByDetail, retryingOmissions: recoverProtection,
             excludingActionDescriptions: [.raise, .scrollToVisibleAction])
     }
-
-    static let standard = profile(standardAttributes, reading: [.actions, .settableValue, .rowCount, .window])
-    static let tree = profile(treeAttributes, reading: actionDetails.union([.rowCount, .window]))
-    static let leaf = profile(leafAttributes, reading: actionDetails.union(.rowCount))
-    static let page: Self = {
-        let supplied: Set<NSAccessibility.Attribute> = [.children, .childrenInNavigationOrderAttribute, .visibleChildren, .visibleRows]
-        return profile(treeAttributes.filter { !supplied.contains($0) }, reading: tree.details)
-    }()
-    static let application = Self(attributes: applicationAttributes, counting: [.windows])
-    static let windowHeader = profile(windowHeaderAttributes, reading: .window)
-    static let menu = profile(menuAttributes, reading: actionDetails.union(.window))
 }
 
 extension ApplicationSession.Reach {
@@ -115,18 +133,6 @@ extension ApplicationSession.Reach {
 }
 
 extension ApplicationSession {
-    private struct Search {
-        let children: Result<[Element], AccessibilityError>
-        let limit: Int
-
-        var isCut: Bool {
-            switch children {
-            case .success(let found): found.count >= limit
-            case .failure(let failure): !failure.isAbsent
-            }
-        }
-    }
-
     private static let discoveredSurfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
 
     // --- [SNAPSHOTS]
@@ -359,12 +365,12 @@ extension ApplicationSession {
         )
     }
 
-    // --- [CONTAINERS]
-
     private func openContainer(for id: ElementID) -> Container? {
         let owners = elementReferences.referencesByElement()
         return owners[id].flatMap { ref in open[ref] }
     }
+
+    // --- [CONTAINERS]
 
     func differs(_ container: Container, in tree: InterfaceTree) -> Bool {
         (open[container.ref] ?? bars[container.ref]) != container || !elementReferences.matches(container.ref, in: tree) || container.controls.contains { !elementReferences.matches($0, in: tree) }
@@ -542,6 +548,8 @@ extension ApplicationSession {
     }
 
     // --- [QUERIES]
+
+    private var interfaceReady: Bool { closed || steps == 0 }
 
     public func interfaceChanges() async throws(AutomationError) -> some AsyncSequence<InterfaceSnapshot, Never> & Sendable {
         try requireOpen()
@@ -736,15 +744,6 @@ extension ApplicationSession {
         }
     }
 
-    func readMenuBars() async throws(AutomationError) {
-        switch bars.count {
-        case 0: _ = try await interface(.menus)
-        default: ()
-        }
-    }
-
-    private var interfaceReady: Bool { closed || steps == 0 }
-
     private func scrollPositions(from source: Element) async throws(AccessibilityError) -> [(bar: Element, before: Double)] {
         let request = ElementSnapshotRequest(attributes: [.parent, .verticalScrollBar, .horizontalScrollBar])
         let starts = [source].filter { $0 != applicationRoot }
@@ -795,6 +794,13 @@ extension ApplicationSession {
         case (let id?, let target?, let entry?, let root?) where SessionElement(target)?.isCurrent(in: instance.process) == true: (id, target, entry.control, entry.container, root)
         case (.some, .some, .some, .some): throw .outsideClaim
         default: throw stale(ref)
+        }
+    }
+
+    func readMenuBars() async throws(AutomationError) {
+        switch bars.count {
+        case 0: _ = try await interface(.menus)
+        default: ()
         }
     }
 }

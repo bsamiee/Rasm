@@ -20,12 +20,6 @@ internal import Testing
 
 private let (width, height) = (1024, 64)
 
-private func gray(_ level: Double, alpha: Double = 1) throws -> CIImage {
-    let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-    let color = try #require(CIColor(red: level, green: level, blue: level, alpha: alpha, colorSpace: space))
-    return CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
-}
-
 private struct Written {
     let times: [CMTime]
     let duration: CMTime
@@ -65,6 +59,12 @@ private struct Written {
         tags = [.colorPrimaries, .transferFunction, .yCbCrMatrix].compactMap { key in tag(key) as? String }
         levels = tag(.contentLightLevelInfo) as? Data
     }
+}
+
+private func gray(_ level: Double, alpha: Double = 1) throws -> CIImage {
+    let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+    let color = try #require(CIColor(red: level, green: level, blue: level, alpha: alpha, colorSpace: space))
+    return CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
 }
 
 private func tone(in folder: URL, seconds: Double) throws -> (url: URL, samples: [Float]) {

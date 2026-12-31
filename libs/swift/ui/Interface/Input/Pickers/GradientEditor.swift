@@ -20,42 +20,15 @@ public import SwiftUI
     public var meshRows: Int = 2
 }
 
-private enum GradientKind: CaseIterable {
-    case linear, radial, angular, mesh
-
-    var title: LocalizedStringResource {
-        switch self {
-        case .linear: LocalizedStringResource.linear
-        case .radial: LocalizedStringResource.radial
-        case .angular: LocalizedStringResource.angular
-        case .mesh: LocalizedStringResource.mesh
-        }
-    }
-}
-
-private struct GradientPlacement {
-    var kind: GradientKind
-    var center = CGPoint(x: 0.5, y: 0.5)
-    var angle = 90.0
-    var radii = SIMD2(0.0, 1)
-
-    var innerRadius: Double {
-        get { radii.x }
-        set { radii = SIMD2(max(0, newValue), max(radii.y, newValue, 0)) }
-    }
-
-    var outerRadius: Double {
-        get { radii.y }
-        set { radii = SIMD2(max(0, min(radii.x, newValue)), max(0, newValue)) }
-    }
-}
-
 public struct GradientEditor: View {
     private let title: Text
+
     @Edited private var fill: GradientFill
+
     private let options: ColorOptions
 
     @Environment(\.theme) private var theme
+
     @State private var shapes: [GradientKind: GradientFill.Geometry] = [:]
     @State private var revision: UUID?
     @State private var extent = CGSize.zero
@@ -100,7 +73,17 @@ public struct GradientEditor: View {
         $fill.part(\.geometry).set(shapes[kind] ?? mesh.map(GradientFill.Geometry.mesh) ?? next)
     }
 
-    // --- [PREVIEW]
+    private func point(_ index: Int, of mesh: ColorMesh) -> EditSession<ColorMesh.Point> {
+        func edited(_ fill: GradientFill) -> ColorMesh? { fill.geometry.mesh.flatMap { live in (live.columns, live.points.count) == (mesh.columns, mesh.points.count) ? live : nil } }
+        return $fill.map(
+            { fill in (edited(fill) ?? mesh).points[index] },
+            { point, current in
+                var (next, live) = (current, edited(current))
+                live?[index] = point
+                next.geometry = live.map(GradientFill.Geometry.mesh) ?? next.geometry
+                return next
+            })
+    }
 
     private func preview(_ style: AnyShapeStyle) -> some View {
         let shape = theme.surfaceShape(.control)
@@ -118,20 +101,6 @@ public struct GradientEditor: View {
             }
         }.onGeometryChange(for: CGSize.self, of: \.size) { size in extent = size }.frame(height: theme.gradientEditor.previewHeight).environment(\.layoutDirection, .leftToRight)
     }
-
-    private func point(_ index: Int, of mesh: ColorMesh) -> EditSession<ColorMesh.Point> {
-        func edited(_ fill: GradientFill) -> ColorMesh? { fill.geometry.mesh.flatMap { live in (live.columns, live.points.count) == (mesh.columns, mesh.points.count) ? live : nil } }
-        return $fill.map(
-            { fill in (edited(fill) ?? mesh).points[index] },
-            { point, current in
-                var (next, live) = (current, edited(current))
-                live?[index] = point
-                next.geometry = live.map(GradientFill.Geometry.mesh) ?? next.geometry
-                return next
-            })
-    }
-
-    // --- [CONTROLS]
 
     @ContentBuilder private func meshControls(_ mesh: ColorMesh) -> some View {
         let index = min(max(selectedPoint, 0), mesh.points.count - 1)
@@ -172,6 +141,36 @@ public struct GradientEditor: View {
     }
 }
 
+private enum GradientKind: CaseIterable {
+    case linear, radial, angular, mesh
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .linear: LocalizedStringResource.linear
+        case .radial: LocalizedStringResource.radial
+        case .angular: LocalizedStringResource.angular
+        case .mesh: LocalizedStringResource.mesh
+        }
+    }
+}
+
+private struct GradientPlacement {
+    var kind: GradientKind
+    var center = CGPoint(x: 0.5, y: 0.5)
+    var angle = 90.0
+    var radii = SIMD2(0.0, 1)
+
+    var innerRadius: Double {
+        get { radii.x }
+        set { radii = SIMD2(max(0, newValue), max(radii.y, newValue, 0)) }
+    }
+
+    var outerRadius: Double {
+        get { radii.y }
+        set { radii = SIMD2(max(0, min(radii.x, newValue)), max(0, newValue)) }
+    }
+}
+
 private struct GradientHandle: View {
     let title: Text
     let color: PerceptualColor
@@ -181,14 +180,6 @@ private struct GradientHandle: View {
     let onSelect: () -> Void
 
     @Environment(\.theme) private var theme
-
-    static func point(title: Text, color: PerceptualColor, size: CGSize, isSelected: Bool, session: EditSession<SIMD2<Double>>, onSelect: @escaping () -> Void) -> some View {
-        let extent = SIMD2(Double(max(size.width, 1)), Double(max(size.height, 1)))
-        let place = session.value * extent
-        func flip(_ point: SIMD2<Double>) -> SIMD2<Double> { SIMD2(point.x, 1 - point.y) }
-        let handle = session.map({ flip($0) * extent }, { point, _ in flip(point / extent) })
-        return Self(title: title, color: color, isSelected: isSelected, session: handle, lengths: [extent.x, extent.y], onSelect: onSelect).position(x: place.x, y: place.y)
-    }
 
     private var parts: [AdjustableAxis] {
         zip(lengths, [(Axis.horizontal, "X"), (.vertical, "Y")]).map { length, side in
@@ -208,15 +199,25 @@ private struct GradientHandle: View {
             AdjustingElement(session: session, parts: parts, pointer: .steps(every: 1))
         ).simultaneousGesture(TapGesture().onEnded { onSelect() }).accessibilityAddTraits(isSelected ? .isSelected : []).zIndex(isSelected ? 1 : 0)
     }
+
+    static func point(title: Text, color: PerceptualColor, size: CGSize, isSelected: Bool, session: EditSession<SIMD2<Double>>, onSelect: @escaping () -> Void) -> some View {
+        let extent = SIMD2(Double(max(size.width, 1)), Double(max(size.height, 1)))
+        let place = session.value * extent
+        func flip(_ point: SIMD2<Double>) -> SIMD2<Double> { SIMD2(point.x, 1 - point.y) }
+        let handle = session.map({ flip($0) * extent }, { point, _ in flip(point / extent) })
+        return Self(title: title, color: color, isSelected: isSelected, session: handle, lengths: [extent.x, extent.y], onSelect: onSelect).position(x: place.x, y: place.y)
+    }
 }
 
 private struct GradientBar: View {
     let gradient: EditSession<ColorGradient>
     let samples: [SwiftUI.Gradient.Stop]
+
     @Binding var selection: ColorGradient.Stop.ID?
 
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var extent = CGSize.zero
 
     private var stops: IdentifiedArrayOf<ColorGradient.Stop> { gradient.value.stops }

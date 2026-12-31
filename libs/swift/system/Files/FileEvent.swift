@@ -143,15 +143,22 @@ public import System
         public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(deliveries.makeAsyncIterator()) }
 
         public func flush() async { await flushing() }
-
         public func cancel() { cancellation() }
     }
 
-    // --- [REGISTRATION]
+    struct Fields: Sendable {
+        let path: FilePath?
+        let inode: Inode?
+        let documentIdentifier: Int?
+
+        init(_ entry: NSDictionary?) {
+            path = (entry?[kFSEventStreamEventExtendedDataPathKey] as? String).flatMap { path in path.utf8.contains(0) ? nil : FilePath(path) }
+            inode = (entry?[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map(Inode.init(_:))
+            documentIdentifier = entry?[kFSEventStreamEventExtendedDocIDKey] as? Int
+        }
+    }
 
     @safe actor Stream {
-        private static let callbacks = CallbackRegistry<Stream>()
-
         enum Target: Sendable {
             case host([URL], excluding: [URL])
             case volume(FilePath, mountedAt: URL, excluding: [FilePath])
@@ -202,6 +209,9 @@ public import System
                 try FileError.require(exclusions.count <= 8, .exclusionFailed(exclusions))
             }
 
+            var roots: [FilePath] { volume.map { [$0.mount.appending((paths.first ?? FilePath()).components)] } ?? paths }
+            var isMounted: Bool { volume.map { volume in (try? Volume(at: volume.mount)) == volume } ?? true }
+
             static func absolutePath(_ url: URL) throws(FileError) -> FilePath {
                 switch FilePath(url) {
                 case let path? where url.isFileURL && path.isAbsolute && FilePath(path.string) == path: path
@@ -216,10 +226,6 @@ public import System
                 default: throw .system(.invalidArgument, at: path)
                 }
             }
-
-            var roots: [FilePath] { volume.map { [$0.mount.appending((paths.first ?? FilePath()).components)] } ?? paths }
-
-            var isMounted: Bool { volume.map { volume in (try? Volume(at: volume.mount)) == volume } ?? true }
         }
 
         struct Operations: Sendable {
@@ -298,8 +304,6 @@ public import System
                 }
             }
 
-            func flush() { unsafe stream.withLock { stream in unsafe FSEventStreamFlushSync(stream) } }
-
             deinit {
                 unsafe stream.withLock { stream in
                     unsafe FSEventStreamStop(stream)
@@ -307,8 +311,11 @@ public import System
                     unsafe FSEventStreamRelease(stream)
                 }
             }
+
+            func flush() { unsafe stream.withLock { stream in unsafe FSEventStreamFlushSync(stream) } }
         }
 
+        private static let callbacks = CallbackRegistry<Stream>()
         private let continuation: ThrowingStream<Delivery, FileError>.Continuation
         private let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
         private var session: Session?
@@ -347,75 +354,10 @@ public import System
         }
 
         fileprivate func stop() { session = nil }
-
         fileprivate func flush() async { await session?.operations.drain() }
 
         func publish(_ batch: Batch, departed: Bool) { session = session?.delivering(batch, departed: departed) }
-
         private func receive(_ entries: [(Fields, Flags, FSEventStreamEventId)]) { session = session?.receiving(entries) }
-    }
-
-    struct Fields: Sendable {
-        let path: FilePath?
-        let inode: Inode?
-        let documentIdentifier: Int?
-
-        init(_ entry: NSDictionary?) {
-            path = (entry?[kFSEventStreamEventExtendedDataPathKey] as? String).flatMap { path in path.utf8.contains(0) ? nil : FilePath(path) }
-            inode = (entry?[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map(Inode.init(_:))
-            documentIdentifier = entry?[kFSEventStreamEventExtendedDocIDKey] as? Int
-        }
-    }
-
-    public let path: FilePath
-    public let flags: Flags
-    public let id: FSEventStreamEventId
-    @Init(default: nil) public let inode: Inode?
-    @Init(default: nil) public let documentIdentifier: Int?
-
-    init?(_ fields: Fields, flags: Flags, id: FSEventStreamEventId, mount: FilePath? = nil, root: FilePath = FilePath("/")) {
-        let path: FilePath? =
-            switch (flags.contains(.historyDone), mount, fields.path) {
-            case (true, let mount?, _): root.isAbsolute ? root : mount.appending(root.components)
-            case (true, nil, _): root
-            case (false, _, _) where !id.isCursor && !(id == 0 && flags.contains(.rootChanged)): nil
-            case (false, let mount?, let stated?) where stated.isRelative: mount.lexicallyResolving(stated)
-            case (false, nil, let stated?) where stated.isAbsolute: stated
-            default: nil
-            }
-        switch path {
-        case nil: return nil
-        case let path? where flags.contains(.historyDone): self.init(path: path, flags: flags, id: 0)
-        case let path?: self.init(path: path, flags: flags, id: id, inode: fields.inode, documentIdentifier: fields.documentIdentifier)
-        }
-    }
-
-    private static func rescan(_ path: FilePath, because cause: Flags) -> Self { Self(path: path, flags: cause.union(.mustScanSubDirs), id: 0) }
-
-    public var url: URL { path.url(isDirectory: flags.contains(.itemIsDir)) }
-
-    public var mustScanSubDirs: Bool { flags.needsRescan }
-
-    // --- [OBSERVATION]
-
-    public static func events(
-        of files: [URL], since history: History? = nil, excluding exclusions: [URL] = [], selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
-
-    public static func events(
-        onVolumeMountedAt volume: URL, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = [], selfEvents: SelfEvents = .include,
-        latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
-
-    static func events(
-        _ target: Stream.Target, since history: History? = nil, selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32,
-        attaching: @escaping @Sendable (Stream.Watch, FSEventStreamEventId?, SelfEvents, Duration, Stream) throws(FileError) -> Stream.Operations = Stream.attach
-    ) -> Watcher {
-        let (deliveries, continuation) = ThrowingStream<Delivery, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
-        let stream = Stream(continuation: continuation)
-        continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
-        stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency, attaching: attaching) }
-        return Watcher(deliveries: deliveries, flush: { await stream.flush() }, cancel: { continuation.finish() })
     }
 
     private struct Route: Equatable, Sendable {
@@ -460,6 +402,54 @@ public import System
         func makeAsyncIterator() -> AsyncIterator { AsyncIterator(files: files, register: register) }
     }
 
+    public let path: FilePath
+    public let flags: Flags
+    public let id: FSEventStreamEventId
+    @Init(default: nil) public let inode: Inode?
+    @Init(default: nil) public let documentIdentifier: Int?
+
+    init?(_ fields: Fields, flags: Flags, id: FSEventStreamEventId, mount: FilePath? = nil, root: FilePath = FilePath("/")) {
+        let path: FilePath? =
+            switch (flags.contains(.historyDone), mount, fields.path) {
+            case (true, let mount?, _): root.isAbsolute ? root : mount.appending(root.components)
+            case (true, nil, _): root
+            case (false, _, _) where !id.isCursor && !(id == 0 && flags.contains(.rootChanged)): nil
+            case (false, let mount?, let stated?) where stated.isRelative: mount.lexicallyResolving(stated)
+            case (false, nil, let stated?) where stated.isAbsolute: stated
+            default: nil
+            }
+        switch path {
+        case nil: return nil
+        case let path? where flags.contains(.historyDone): self.init(path: path, flags: flags, id: 0)
+        case let path?: self.init(path: path, flags: flags, id: id, inode: fields.inode, documentIdentifier: fields.documentIdentifier)
+        }
+    }
+
+    public var url: URL { path.url(isDirectory: flags.contains(.itemIsDir)) }
+    public var mustScanSubDirs: Bool { flags.needsRescan }
+
+    // --- [OBSERVATION]
+
+    public static func events(
+        of files: [URL], since history: History? = nil, excluding exclusions: [URL] = [], selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32
+    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
+
+    public static func events(
+        onVolumeMountedAt volume: URL, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = [], selfEvents: SelfEvents = .include,
+        latency: Duration = .zero, pendingBatches: Int = 32
+    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
+
+    static func events(
+        _ target: Stream.Target, since history: History? = nil, selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32,
+        attaching: @escaping @Sendable (Stream.Watch, FSEventStreamEventId?, SelfEvents, Duration, Stream) throws(FileError) -> Stream.Operations = Stream.attach
+    ) -> Watcher {
+        let (deliveries, continuation) = ThrowingStream<Delivery, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
+        let stream = Stream(continuation: continuation)
+        continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
+        stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency, attaching: attaching) }
+        return Watcher(deliveries: deliveries, flush: { await stream.flush() }, cancel: { continuation.finish() })
+    }
+
     public static func values<Value: Equatable & Sendable, Failure: Error>(
         of files: [URL], selfEvents: SelfEvents = .include, latency: Duration = .zero, _ read: @escaping @Sendable () async throws(Failure) -> Value
     ) -> some AsyncSequence<Result<Value, Failure>, FileError> & Sendable {
@@ -479,6 +469,8 @@ public import System
             }
         }
     }
+
+    private static func rescan(_ path: FilePath, because cause: Flags) -> Self { Self(path: path, flags: cause.union(.mustScanSubDirs), id: 0) }
 
     // --- [MODIFICATIONS]
 

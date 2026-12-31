@@ -16,6 +16,10 @@ internal import Synchronization
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
     public struct Look: Codable, Equatable, Sendable {
+        public static let smoke = unsafe Self(.smoke)
+        public static let ink = unsafe Self(.ink)
+        public static let steam = unsafe Self(.kettle)
+
         fileprivate let record: AuthoredRecord
 
         @safe public init(_ matter: effect_volume) { record = unsafe AuthoredRecord(matter) }
@@ -24,15 +28,13 @@ internal import Synchronization
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: effect_volume.self)
         }
-
-        public static let smoke = unsafe Self(.smoke)
-        public static let ink = unsafe Self(.ink)
-        public static let steam = unsafe Self(.kettle)
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Playback: Equatable, Sendable {
         public var keys: [simulation_play_key] = []
         public var loop: Bool = false
+
+        fileprivate var isRising: Bool { !loop && zip(keys, keys.dropFirst()).allSatisfy { one, next in one.run <= next.run } }
 
         public func at(_ shot: Double) throws(RenderingError) -> simulation_play_time {
             let astray = keys.indices.first { index in !(keys[index].shot.isFinite && keys[index].run.isFinite) || index > 0 && keys[index].shot <= keys[index - 1].shot }
@@ -42,13 +44,78 @@ internal import Synchronization
             return played
         }
 
-        fileprivate var isRising: Bool { !loop && zip(keys, keys.dropFirst()).allSatisfy { one, next in one.run <= next.run } }
-
         fileprivate func moment(_ shot: Double) -> simulation_play_time {
             keys.withUnsafeBufferPointer { points in
                 var play = unsafe simulation_play(keys: simulation_play_key_rows(first: points.baseAddress, count: UInt32(clamping: points.count), offset: 0), loop: loop ? 1 : 0)
                 return unsafe simulation_play_at(&play, shot)
             }
+        }
+    }
+
+    public struct Snapshot: Sendable {
+        fileprivate let record: simulation_recording
+        fileprivate let textures: [(any MTLTexture)?]
+
+        public var time: Double { record.seconds }
+
+        public func field(_ quantity: simulation_quantity) -> Field? {
+            var scene = unsafe simulation_fluid_scene()
+            unsafe (scene.air.temperature, scene.air.density, scene.fuel.heat) = (record.temperature, record.density, record.heat)
+            return withUnsafePointer(to: scene) { given in
+                let shape = textures[Int(simulation_fluid_role.velocity.rawValue)]
+                let cells = (UInt32(shape?.width ?? 1), UInt32(shape?.height ?? 1), UInt32(shape?.depth ?? 1))
+                var step = unsafe simulation_fluid_step(
+                    scene: given, domain: record.domain, cells: cells, refinement: 1, steps: 1, parts: 1, cycles: 1, even: 0, scheme: .projection, time: record.seconds - record.step,
+                    interval: record.step, sleep: 0, awake: nil)
+                var volume = unsafe field_picture()
+                let role = unsafe simulation_fluid_field_place(&step, quantity, &volume)
+                return textures[Int(role.rawValue)].map { texture in unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
+            }
+        }
+
+        public static func open(_ file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) -> Self { try transfer(nil, file: file, queue: queue, library: library) }
+
+        public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) { _ = try Self.transfer(self, file: file, queue: queue, library: library) }
+
+        static func textures(in slots: [AnyObject?]) throws(RenderingError) -> [(any MTLTexture)?] {
+            try slots.enumerated().map { index, slot throws(RenderingError) in
+                try slot.map { object throws(RenderingError) in
+                    try RenderingError.require(object as? any MTLTexture, or: .refused(.init(.malformed, at: "textures", row: index, stating: "This slot of a recording holds no texture")))
+                }
+            }
+        }
+
+        private static func transfer(_ held: Self?, file: URL, queue: any MTL4CommandQueue, library: URL?) throws(RenderingError) -> Self {
+            let transfer = "simulation_recording_transfer"
+            let verifier = "simulation_interface_verify"
+            let resolved = try unsafe NativeLibrary.resolve(transfer, as: simulation_recording_transfer_function.self, in: library?.path(percentEncoded: false), for: .simulation, keepLoaded: true)
+            let call = try unsafe RenderingError.require(resolved, or: .functionNotFound([transfer]))
+            defer { unsafe withExtendedLifetime((call.library, held, queue)) {} }
+            let verify = try unsafe RenderingError.require(call.library.function(verifier, as: simulation_interface_verifier.self), or: .functionNotFound([verifier]))
+            let status = verify(interfaceDigestForSimulationLayout)
+            try RenderingError.require(status == .done, .operationFailed(status, nil))
+            var record = held?.record ?? simulation_recording()
+            func opaque(_ texture: (any MTLTexture)?) -> UnsafeMutableRawPointer? { unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() } }
+            let empty = unsafe [UnsafeMutableRawPointer?](repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
+            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map(opaque) ?? empty
+            try unsafe RenderingError.settling { error in file.path(percentEncoded: false).withCString { path in unsafe call.function(queue, path, &record, &slots, held == nil ? 1 : 0, error) } }
+            switch held {
+            case let written?: return written
+            case nil:
+                let objects = unsafe slots.map { slot in unsafe slot.map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() } }
+                return Self(record: record, textures: try textures(in: objects))
+            }
+        }
+    }
+
+    public final class Recording: Sendable {
+        private let result = Mutex<Snapshot?>(nil)
+
+        fileprivate init(_ captured: Snapshot, in graph: inout PassGraph) { graph.onCompletion { [self] in result.withLock { $0 = captured } } }
+
+        public func snapshot(after ticket: GPUSubmission) async throws(RenderingError) -> Snapshot {
+            _ = try await ticket.completion()
+            return try RenderingError.require(result.withLock(\.self), or: .cancelled)
         }
     }
 
@@ -142,6 +209,11 @@ internal import Synchronization
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
+    public var drivers: EffectDriver {
+        let rows: [[EffectDriver]] = [sources.map(\.drivers), bodies.map(\.drivers), [numbers, around, look.record].map(\.drivers)]
+        return EffectDriver(rows.joined()).union([.clock, lamps.flatMap(\.pictures).drivers])
+    }
+
     private var numbers: AuthoredRecord {
         var falling = fluid
         falling.gravity = packed_float3(gravity)
@@ -164,11 +236,6 @@ internal import Synchronization
     private func records(of sources: [SimulationRow<simulation_fluid_source>], _ bodies: [SimulationRow<simulation_body>]) -> [AuthoredRecord] {
         let rows: [[AuthoredRecord]] = [sources.map(\.record), bodies.map(\.record), [numbers, around]]
         return Array(rows.joined())
-    }
-
-    public var drivers: EffectDriver {
-        let rows: [[EffectDriver]] = [sources.map(\.drivers), bodies.map(\.drivers), [numbers, around, look.record].map(\.drivers)]
-        return EffectDriver(rows.joined()).union([.clock, lamps.flatMap(\.pictures).drivers])
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
@@ -195,73 +262,6 @@ internal import Synchronization
     }
 
     // --- [RECORDING]
-
-    public struct Snapshot: Sendable {
-        fileprivate let record: simulation_recording
-        fileprivate let textures: [(any MTLTexture)?]
-
-        public var time: Double { record.seconds }
-
-        public func field(_ quantity: simulation_quantity) -> Field? {
-            var scene = unsafe simulation_fluid_scene()
-            unsafe (scene.air.temperature, scene.air.density, scene.fuel.heat) = (record.temperature, record.density, record.heat)
-            return withUnsafePointer(to: scene) { given in
-                let shape = textures[Int(simulation_fluid_role.velocity.rawValue)]
-                let cells = (UInt32(shape?.width ?? 1), UInt32(shape?.height ?? 1), UInt32(shape?.depth ?? 1))
-                var step = unsafe simulation_fluid_step(
-                    scene: given, domain: record.domain, cells: cells, refinement: 1, steps: 1, parts: 1, cycles: 1, even: 0, scheme: .projection, time: record.seconds - record.step,
-                    interval: record.step, sleep: 0, awake: nil)
-                var volume = unsafe field_picture()
-                let role = unsafe simulation_fluid_field_place(&step, quantity, &volume)
-                return textures[Int(role.rawValue)].map { texture in unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
-            }
-        }
-
-        static func textures(in slots: [AnyObject?]) throws(RenderingError) -> [(any MTLTexture)?] {
-            try slots.enumerated().map { index, slot throws(RenderingError) in
-                try slot.map { object throws(RenderingError) in
-                    try RenderingError.require(object as? any MTLTexture, or: .refused(.init(.malformed, at: "textures", row: index, stating: "This slot of a recording holds no texture")))
-                }
-            }
-        }
-
-        private static func transfer(_ held: Self?, file: URL, queue: any MTL4CommandQueue, library: URL?) throws(RenderingError) -> Self {
-            let transfer = "simulation_recording_transfer"
-            let verifier = "simulation_interface_verify"
-            let resolved = try unsafe NativeLibrary.resolve(transfer, as: simulation_recording_transfer_function.self, in: library?.path(percentEncoded: false), for: .simulation, keepLoaded: true)
-            let call = try unsafe RenderingError.require(resolved, or: .functionNotFound([transfer]))
-            defer { unsafe withExtendedLifetime((call.library, held, queue)) {} }
-            let verify = try unsafe RenderingError.require(call.library.function(verifier, as: simulation_interface_verifier.self), or: .functionNotFound([verifier]))
-            let status = verify(interfaceDigestForSimulationLayout)
-            try RenderingError.require(status == .done, .operationFailed(status, nil))
-            var record = held?.record ?? simulation_recording()
-            func opaque(_ texture: (any MTLTexture)?) -> UnsafeMutableRawPointer? { unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() } }
-            let empty = unsafe [UnsafeMutableRawPointer?](repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
-            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map(opaque) ?? empty
-            try unsafe RenderingError.settling { error in file.path(percentEncoded: false).withCString { path in unsafe call.function(queue, path, &record, &slots, held == nil ? 1 : 0, error) } }
-            switch held {
-            case let written?: return written
-            case nil:
-                let objects = unsafe slots.map { slot in unsafe slot.map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() } }
-                return Self(record: record, textures: try textures(in: objects))
-            }
-        }
-
-        public static func open(_ file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) -> Self { try transfer(nil, file: file, queue: queue, library: library) }
-
-        public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) { _ = try Self.transfer(self, file: file, queue: queue, library: library) }
-    }
-
-    public final class Recording: Sendable {
-        private let result = Mutex<Snapshot?>(nil)
-
-        fileprivate init(_ captured: Snapshot, in graph: inout PassGraph) { graph.onCompletion { [self] in result.withLock { $0 = captured } } }
-
-        public func snapshot(after ticket: GPUSubmission) async throws(RenderingError) -> Snapshot {
-            _ = try await ticket.completion()
-            return try RenderingError.require(result.withLock(\.self), or: .cancelled)
-        }
-    }
 
     public func snapshot(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Recording {
         let flown = try flown(from: textures, in: frame, into: &graph)
@@ -373,7 +373,20 @@ internal import Synchronization
     }
 }
 
-// --- [DESIGN]
+extension Fluid {
+    public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
+
+    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: parameter_unit_meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
+
+    public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
+        var push = simulation_fluid_source.plain
+        push.push = Float(rate)
+        let moved = Following(velocity.combined(.product, with: .value(space.metersAcross)), lane: .each)
+        let held: [FieldMember<simulation_fluid_source>] = cover.map { cover in [.varying(\.push, following: cover.scaled(from: 0, to: rate))] } ?? []
+        let whole = SimulationRow<simulation_fluid_source>.Place(outline: .box, region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return with { fluid in fluid.sources.append(SimulationRow(push, [.varying(\.velocity, following: moved)] + held, in: whole)) }
+    }
+}
 
 final class FluidActivity: Sendable {
     private let held = Mutex<(step: SimulationStep, awake: [UInt32])?>(nil)
@@ -434,21 +447,6 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
         return unsafe (role, volume)
     }
 
-    @unsafe private static func entries<Record: BitwiseCopyable>(
-        _ list: (first: UnsafePointer<field_node>?, count: Int), as _: Record.Type, at place: Int, from start: Int = 0
-    ) -> (rows: [Record], controls: [field_control]) {
-        let nodes = unsafe Array(UnsafeBufferPointer(start: list.first, count: list.count))
-        let rows = unsafe nodes.map { node in unsafe node.record.loadUnaligned(as: Record.self) }
-        let controls = unsafe nodes.enumerated().flatMap { index, node in
-            unsafe UnsafeBufferPointer(start: node.controls, count: Int(node.control_count)).map { control in
-                var held = unsafe control
-                unsafe (held.rows, held.row, held.offset) = (UInt32(place), UInt32(index), held.offset + UInt32(start))
-                return unsafe held
-            }
-        }
-        return unsafe (rows, controls)
-    }
-
     @safe func stating<Value>(_ read: (UnsafePointer<simulation_fluid_step>, FieldNodes) -> Value) -> Value {
         lists.withNodes { nodes in
             let arena = RecordArena()
@@ -477,20 +475,20 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
             }
         }
     }
-}
 
-extension Fluid {
-    public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
-
-    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: parameter_unit_meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
-
-    public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
-        var push = simulation_fluid_source.plain
-        push.push = Float(rate)
-        let moved = Following(velocity.combined(.product, with: .value(space.metersAcross)), lane: .each)
-        let held: [FieldMember<simulation_fluid_source>] = cover.map { cover in [.varying(\.push, following: cover.scaled(from: 0, to: rate))] } ?? []
-        let whole = SimulationRow<simulation_fluid_source>.Place(outline: .box, region: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return with { fluid in fluid.sources.append(SimulationRow(push, [.varying(\.velocity, following: moved)] + held, in: whole)) }
+    @unsafe private static func entries<Record: BitwiseCopyable>(
+        _ list: (first: UnsafePointer<field_node>?, count: Int), as _: Record.Type, at place: Int, from start: Int = 0
+    ) -> (rows: [Record], controls: [field_control]) {
+        let nodes = unsafe Array(UnsafeBufferPointer(start: list.first, count: list.count))
+        let rows = unsafe nodes.map { node in unsafe node.record.loadUnaligned(as: Record.self) }
+        let controls = unsafe nodes.enumerated().flatMap { index, node in
+            unsafe UnsafeBufferPointer(start: node.controls, count: Int(node.control_count)).map { control in
+                var held = unsafe control
+                unsafe (held.rows, held.row, held.offset) = (UInt32(place), UInt32(index), held.offset + UInt32(start))
+                return unsafe held
+            }
+        }
+        return unsafe (rows, controls)
     }
 }
 
@@ -500,6 +498,7 @@ extension simulation_fluid_source: ShapedRecord { public static var kind: Self {
 
 extension simulation_body: ShapedRecord {
     public static let plain = Self()
+
     public static var kind: Self { plain }
 }
 

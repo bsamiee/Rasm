@@ -10,6 +10,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PointerSampleTests {
+
     // --- [SURFACE]
 
     @Test(

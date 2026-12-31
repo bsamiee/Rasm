@@ -9,6 +9,8 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension HIDConnection {
+    public protocol Setting: Hashable, Sendable {}
+
     public struct Target: Hashable, Sendable {
         public let connectionID: Tagged<HIDConnection, UUID>
         public let address: UInt8?
@@ -36,8 +38,6 @@ extension HIDConnection {
         public let completedAt: ContinuousClock.Instant
     }
 
-    public protocol Setting: Hashable, Sendable {}
-
     public struct Write: Sendable {
         public enum Storage: Hashable, Sendable {
             case temporary
@@ -58,17 +58,16 @@ extension HIDConnection {
         case attempted(prior: Value, requested: Request, writes: [Write], stopped: DeviceError?, readback: Result<Value, DeviceError>)
     }
 
+    protocol Observation: Sendable {
+        var target: Target { get }
+
+        func reread(on turn: Turn) async throws(DeviceError) -> Self
+    }
+
     struct Transport: Sendable {
         let send: @Sendable (HIDReport, @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Void
         let report: @Sendable (HIDReportType, HIDReportID?, @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Data
         let update: @Sendable (Update, @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Outcome
-    }
-
-    // --- [PLANS]
-
-    protocol Observation: Sendable {
-        var target: Target { get }
-        func reread(on turn: Turn) async throws(DeviceError) -> Self
     }
 
     struct Purpose: Sendable {
@@ -88,8 +87,6 @@ extension HIDConnection {
         }
     }
 
-    // --- [QUEUE]
-
     final class RequestQueue: Sendable {
         struct Wait: Sendable {
             let target: Target?
@@ -106,9 +103,9 @@ extension HIDConnection {
         private let watch: HIDDiscovery.Watch
         private let state = Mutex(State())
 
-        var isStalled: Bool { state.withLock(\.isStalled) }
-
         init(_ watch: HIDDiscovery.Watch) { self.watch = watch }
+
+        var isStalled: Bool { state.withLock(\.isStalled) }
 
         func bounded<Value: Sendable>(
             _ completion: Deferred<Value, DeviceError>, for target: Target? = nil, restoring: Bool = false, isInterruptible: Bool = true, until limit: ContinuousClock.Instant,
@@ -158,8 +155,6 @@ extension HIDConnection {
         func drain() async { _ = await state.withLock(\.tail)?.wait() }
     }
 
-    // --- [TURNS]
-
     final class Turn: Sendable {
         private struct Log: Sendable {
             enum Handoff: Sendable {
@@ -179,12 +174,12 @@ extension HIDConnection {
         let restoring: Bool
         private let log = Mutex(Log())
 
-        fileprivate var writes: [Write] { log.withLock(\.writes) }
-        fileprivate var activeCall: Task<Void, Never>? { log.withLock(\.activeCall) }
-
         fileprivate init(_ connection: HIDConnection, _ target: Target, until deadline: ContinuousClock.Instant, restoring: Bool) {
             (self.connection, self.target, self.deadline, self.restoring) = (connection, target, deadline, restoring)
         }
+
+        fileprivate var writes: [Write] { log.withLock(\.writes) }
+        fileprivate var activeCall: Task<Void, Never>? { log.withLock(\.activeCall) }
 
         func with<Value: Sendable>(on subject: Target? = nil, _ body: (inout State) throws(DeviceError) -> Value) throws(DeviceError) -> Value {
             try DeviceError.checkCancellation()
@@ -329,6 +324,16 @@ extension HIDConnection {
     }
 }
 
+extension HIDConnection.Observation {
+    func difference<Field: Equatable>(_ requested: Field?, expecting prior: Self, _ field: (Self) -> Field?) throws(DeviceError) -> Field? {
+        try requested.flatMap { value throws(DeviceError) -> Field? in
+            let live = field(self)
+            try DeviceError.require(live == field(prior), .conflict)
+            return value == live ? nil : value
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDConnection {
@@ -396,8 +401,6 @@ extension HIDConnection {
         return attachment.key.isCollection ? .unsupportedRoute : !ids.allSatisfy { index[$0] != nil } ? .staleTarget : ids.isEmpty || !isValid ? .unsupportedReport : nil
     }
 
-    // --- [EDITS]
-
     func edit<Value: Observation, Request: Sendable>(
         _ request: Request, of target: Target, expecting prior: Value, until deadline: ContinuousClock.Instant, planning plan: @Sendable (Value, Turn) async throws(DeviceError) -> [Step]
     ) async throws(DeviceError) -> Edit<Value, Request> {
@@ -428,13 +431,3 @@ extension HIDConnection {
 }
 
 extension HIDConnection.Outcome { fileprivate var interruption: DeviceError? { if case .uncertain(let cause) = self { cause } else { nil } } }
-
-extension HIDConnection.Observation {
-    func difference<Field: Equatable>(_ requested: Field?, expecting prior: Self, _ field: (Self) -> Field?) throws(DeviceError) -> Field? {
-        try requested.flatMap { value throws(DeviceError) -> Field? in
-            let live = field(self)
-            try DeviceError.require(live == field(prior), .conflict)
-            return value == live ? nil : value
-        }
-    }
-}

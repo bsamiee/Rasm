@@ -62,8 +62,6 @@ public import System
         public var description: String { rawValue }
     }
 
-    public static func methodNotFound(_ method: String) -> Self { .refused(ErrorObject(code: .methodNotFound, message: "Method not found: \(method)")) }
-
     public init(classifying error: any Error) {
         self =
             switch error {
@@ -85,4 +83,6 @@ public import System
             default: .transport(error)
             }
     }
+
+    public static func methodNotFound(_ method: String) -> Self { .refused(ErrorObject(code: .methodNotFound, message: "Method not found: \(method)")) }
 }

@@ -18,8 +18,10 @@ public import SimulationLayout
     public var container: Field? = nil
     public var cellSize: EffectLength = .share(8.0 / 1080)
     public var seed: UInt32 = 0
+
     public var body: LayerBody = LayerBody(
         outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 12, width: 12), material: .glass(shading_dielectric.water, dispersion: 0), backing: LayerBacking(thickness: 12)))
+
     public var substeps: Int = 2
     public var cycles: Int = 2
     public var clock: SimulationClock = .init()
@@ -30,8 +32,6 @@ public import SimulationLayout
     public var withoutTransparency: Self { with { liquid in liquid.body = body.withoutTransparency } }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { liquid.refusals + body.refusals(in: frame) }
-
-    // --- [DRAWING]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let destination = textures.destination

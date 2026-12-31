@@ -45,6 +45,8 @@ private let shaders = """
 
     init() throws { device = try GPU.current.device }
 
+    // --- [PASSES]
+
     @Test func aBindingTheShaderDeclaresOtherwiseIsRefusedBeforeAnyCommand() async throws {
         let renderer = try Renderer(device: device)
         let (output, input) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))

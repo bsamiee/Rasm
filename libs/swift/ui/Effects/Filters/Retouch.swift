@@ -55,14 +55,6 @@ extension Retouch {
 
     public var appliesLimit: Bool { ahead > 0 }
 
-    public func sourceTime(at time: Double) -> Double { time + lead }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let scale = scale(in: frame)
-        let sought: [RenderingError.Refusal] = search?.scaled(by: scale).refusals ?? []
-        return filling(by: scale).refusals + flow.refusals + sought + excess
-    }
-
     private var excess: [RenderingError.Refusal] {
         let farthest = 0x1p16
         let crowded = RenderingError.Refusal.count(donors.count, within: 0...max(0, Int(imaging_repair_most_donors) - Int(repair.searches)), at: "donors")
@@ -94,6 +86,14 @@ extension Retouch {
         case .marked: false
         case .defects(_, let isCompared): isCompared
         }
+    }
+
+    public func sourceTime(at time: Double) -> Double { time + lead }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let scale = scale(in: frame)
+        let sought: [RenderingError.Refusal] = search?.scaled(by: scale).refusals ?? []
+        return filling(by: scale).refusals + flow.refusals + sought + excess
     }
 
     private func scale(in frame: EffectFrame) -> Float { Float(frame.pixels(span)) }

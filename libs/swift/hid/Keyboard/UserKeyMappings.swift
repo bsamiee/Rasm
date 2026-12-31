@@ -25,6 +25,8 @@ public enum UserKeyMappings: Hashable, Sendable {
         public let replacement: [HIDUsage]
     }
 
+    // --- [DISCOVERY]
+
     public static var keyboards: [Keyboard] {
         get throws(KeyboardError) {
             let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
@@ -41,19 +43,11 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     package static var hasKeyboardService: Bool { get throws(KeyboardError) { try !services(of: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).isEmpty } }
 
-    private static func services(of client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: UInt64?, service: IOHIDServiceClient)] {
-        try KeyboardError.require(
-            client.services { service in [kHIDUsage_GD_Keyboard, kHIDUsage_GD_Keypad].contains { usage in IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(usage)) != 0 }
-            }, or: .keyboards)
-    }
-
-    // --- [DISCOVERY]
+    public static func arrivals() async -> some AsyncSequence<Void, any Error> & Sendable { await arrivals(from: discovery()) }
 
     package static func discovery() async -> HIDDiscovery {
         await HIDDiscovery(matching: [HIDUsage.genericDesktop(.keyboard), .genericDesktop(.keypad)].flatMap { usage in [.init(primaryUsage: usage), .init(deviceUsages: [usage])] })
     }
-
-    public static func arrivals() async -> some AsyncSequence<Void, any Error> & Sendable { await arrivals(from: discovery()) }
 
     static func arrivals(from discovery: HIDDiscovery) -> some AsyncSequence<Void, any Error> & Sendable {
         discovery.compactMap { change -> Void? in
@@ -62,6 +56,12 @@ public enum UserKeyMappings: Hashable, Sendable {
             case .removed: nil
             }
         }
+    }
+
+    private static func services(of client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: UInt64?, service: IOHIDServiceClient)] {
+        try KeyboardError.require(
+            client.services { service in [kHIDUsage_GD_Keyboard, kHIDUsage_GD_Keypad].contains { usage in IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(usage)) != 0 }
+            }, or: .keyboards)
     }
 
     // --- [MAPPINGS]
@@ -96,34 +96,6 @@ public enum UserKeyMappings: Hashable, Sendable {
         }
     }
 
-    private static func expect(_ expected: [NSDictionary]?, _ observed: [NSDictionary]?) throws(KeyboardError) {
-        let changed = expected.flatMap { expected in observed.map { observed in observed.difference(from: expected) } }?.firstNonNil { change in
-            switch change {
-            case .insert(_, let entry, _), .remove(_, let entry, _): (entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64).flatMap(HIDUsage.init(mapping:))
-            }
-        }
-        try KeyboardError.require(expected == observed, .mappingConflict(changed))
-    }
-
-    private func property() throws(KeyboardError) -> (read: () throws(KeyboardError) -> [NSDictionary]?, write: (CFArray) -> Bool) {
-        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        let key = kIOHIDUserKeyUsageMapKey as CFString
-        func entries(_ value: CFTypeRef?) throws(KeyboardError) -> [NSDictionary]? {
-            try value.map { value throws(KeyboardError) in try KeyboardError.require(value as? [NSDictionary], or: .malformedMapping(nil)) }
-        }
-        switch self {
-        case .allKeyboards:
-            return ({ () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
-        case .keyboard(let id):
-            let matches = try Self.services(of: client).filter { entry in entry.id == id }
-            let service = try KeyboardError.require(matches.count == 1 ? matches[0].service : nil, or: .keyboard(id))
-            return (
-                { () throws(KeyboardError) in try entries(withExtendedLifetime(client) { IOHIDServiceClientCopyProperty(service, key) }) },
-                { entries in withExtendedLifetime(client) { IOHIDServiceClientSetProperty(service, key, entries) } }
-            )
-        }
-    }
-
     static func destinations(of sources: Set<HIDUsage>, in entries: [NSDictionary]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let rows = Dictionary(grouping: entries) { entry in entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64 }
         let found = try sources.map { source throws(KeyboardError) in
@@ -150,6 +122,34 @@ public enum UserKeyMappings: Hashable, Sendable {
             [kIOHIDKeyboardModifierMappingSrcKey: key, kIOHIDKeyboardModifierMappingDstKey: try destination.mapping] as NSDictionary
         }
         return (kept + replacements, changes.mapKeyedValues { source, _ in current[source, default: []] })
+    }
+
+    private static func expect(_ expected: [NSDictionary]?, _ observed: [NSDictionary]?) throws(KeyboardError) {
+        let changed = expected.flatMap { expected in observed.map { observed in observed.difference(from: expected) } }?.firstNonNil { change in
+            switch change {
+            case .insert(_, let entry, _), .remove(_, let entry, _): (entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64).flatMap(HIDUsage.init(mapping:))
+            }
+        }
+        try KeyboardError.require(expected == observed, .mappingConflict(changed))
+    }
+
+    private func property() throws(KeyboardError) -> (read: () throws(KeyboardError) -> [NSDictionary]?, write: (CFArray) -> Bool) {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        let key = kIOHIDUserKeyUsageMapKey as CFString
+        func entries(_ value: CFTypeRef?) throws(KeyboardError) -> [NSDictionary]? {
+            try value.map { value throws(KeyboardError) in try KeyboardError.require(value as? [NSDictionary], or: .malformedMapping(nil)) }
+        }
+        switch self {
+        case .allKeyboards:
+            return ({ () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
+        case .keyboard(let id):
+            let matches = try Self.services(of: client).filter { entry in entry.id == id }
+            let service = try KeyboardError.require(matches.count == 1 ? matches[0].service : nil, or: .keyboard(id))
+            return (
+                { () throws(KeyboardError) in try entries(withExtendedLifetime(client) { IOHIDServiceClientCopyProperty(service, key) }) },
+                { entries in withExtendedLifetime(client) { IOHIDServiceClientSetProperty(service, key, entries) } }
+            )
+        }
     }
 }
 

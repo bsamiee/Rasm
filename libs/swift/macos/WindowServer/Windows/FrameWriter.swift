@@ -79,6 +79,14 @@ public enum FrameWriteMode: Sendable {
     case superseded
     case failure(WindowServerError)
 
+    public var observedFrame: CGRect? {
+        switch self {
+        case .applied(let frame): frame
+        case .failure(let error): error.errors.reversed().lazy.prefix { $0.cause != .unansweredMayHaveRun }.firstNonNil(\.cause.shownFrame)
+        case .superseded: nil
+        }
+    }
+
     fileprivate var needsReadBack: Bool {
         self[case: \.failure]?.errors.contains { failure in
             switch failure.cause {
@@ -86,14 +94,6 @@ public enum FrameWriteMode: Sendable {
             default: false
             }
         } == true
-    }
-
-    public var observedFrame: CGRect? {
-        switch self {
-        case .applied(let frame): frame
-        case .failure(let error): error.errors.reversed().lazy.prefix { $0.cause != .unansweredMayHaveRun }.firstNonNil(\.cause.shownFrame)
-        case .superseded: nil
-        }
     }
 }
 
@@ -121,28 +121,25 @@ public enum FrameWriteMode: Sendable {
     }
 
     func matches(_ observed: CGPoint, expected: CGPoint) -> Bool { max(abs(observed.x - expected.x), abs(observed.y - expected.y)) <= readBackTolerance }
-
     func matches(_ observed: CGSize, expected: CGSize) -> Bool { max(abs(observed.width - expected.width), abs(observed.height - expected.height)) <= readBackTolerance }
 }
 
 package struct ApplicationAssistance: Hashable, Sendable {
     private static let changes = AsyncLock(keyedBy: ApplicationAssistance.self)
     private static let claims = Mutex<[ApplicationAssistance: (turns: Set<UUID>, unsubscribe: (@Sendable () -> Void)?)]>([:])
+
     private let receiver: ObjectIdentifier
     private let process: ProcessInstance?
     fileprivate let pid: pid_t
 
     package init(_ worker: ProcessRequests) { (receiver, process, pid) = (ObjectIdentifier(worker), worker.identity, worker.pid) }
-
     fileprivate init(_ writer: FrameWriter, pid: pid_t) { (receiver, process, self.pid) = (ObjectIdentifier(writer), nil, pid) }
 
-    package func withLock<Value, Failure: CancellableError>(_ body: () async throws(Failure) -> Value) async throws(Failure) -> Value { try await Self.changes.withLock(for: self, body) }
-
-    package func withLock<Value>(_ body: () async -> Value) async throws(CancellationError) -> Value { try await Self.changes.withLock(for: self, body) }
-
     package var isSuspended: Bool { Self.claims.withLock { $0[self]?.turns.isEmpty == false } }
-
     package var restorationPending: Bool { Self.claims.withLock { $0[self]?.turns.isEmpty == true } }
+
+    package func withLock<Value, Failure: CancellableError>(_ body: () async throws(Failure) -> Value) async throws(Failure) -> Value { try await Self.changes.withLock(for: self, body) }
+    package func withLock<Value>(_ body: () async -> Value) async throws(CancellationError) -> Value { try await Self.changes.withLock(for: self, body) }
 
     package func relinquish() { Self.claims.withLock { $0.removeValue(forKey: self) }?.unsubscribe?() }
 
@@ -248,6 +245,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     private let state = Mutex(State())
     @Init(.internal) private let accessor: WindowAccess
+
     @Init(.internal, default: { await MainActor.run { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled } }, escaping: true) private let isAssistiveTechnologyActive:
         @Sendable () async -> Bool
 

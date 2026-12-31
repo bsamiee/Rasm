@@ -35,13 +35,19 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ImagingQueueTests {
+    private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
+        (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
+    ]
+
     private let queue: ImagingQueue
 
     init() throws { queue = try ImagingQueue(device: GPU.current.device, depth: .double) }
 
-    private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
-        (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
-    ]
+    private func pixels(of level: any MTLTexture) async throws -> Raster<SIMD4<Float16>> {
+        let copied = try queue.makeTexture(width: level.width, height: level.height, storageMode: .shared)
+        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: level, to: copied)) }.completion()
+        return try copied.raster(.rgba16)
+    }
 
     // --- [OWNERS]
 
@@ -130,12 +136,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         let white = SIMD4<Float16>(repeating: 1)
         let pixels = try await self.pixels(of: #require(pyramid.levels.last))
         expectNoDifference(pixels[0, 0].snapped(to: white, within: 0.002), white)
-    }
-
-    private func pixels(of level: any MTLTexture) async throws -> Raster<SIMD4<Float16>> {
-        let copied = try queue.makeTexture(width: level.width, height: level.height, storageMode: .shared)
-        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: level, to: copied)) }.completion()
-        return try copied.raster(.rgba16)
     }
 
     // --- [SIZES]

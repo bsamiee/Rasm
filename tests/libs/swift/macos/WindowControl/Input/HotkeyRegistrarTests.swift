@@ -25,18 +25,16 @@ internal import WindowServer
     var reservedReads = 0
     var runLoopMode = RunLoop.Mode.default
     var enabled: Set<UInt32> = [79]
+
     var assigned: Result<[UInt32: SystemShortcut], WindowControlError> = .success(
         Dictionary(uniqueKeysWithValues: ([79, 80, 81] as [UInt32]).map { id in (id, SystemShortcut(keyCode: CGKeyCode(id), modifiers: [.control])) }))
+
     var stuck: Set<UInt32> = []
     var mapped: [HIDUsage: [HIDUsage]]? = [:]
     var write = HotkeyRegistrarTests.Write.accepted
     var active: [SystemShortcut: (id: UUID, handler: @MainActor @Sendable (GlobalHotKey.Phase) -> Void)] = [:]
     var registrations = 0
     var cancelled: Set<UUID> = []
-
-    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID = DesktopFixtures.primaryUUID) -> HotkeyRegistrar {
-        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot)
-    }
 
     private var client: HotKeyClient {
         HotKeyClient(
@@ -67,6 +65,10 @@ internal import WindowServer
                     }
                 )
             })
+    }
+
+    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID = DesktopFixtures.primaryUUID) -> HotkeyRegistrar {
+        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot)
     }
 
     func trigger(_ shortcut: SystemShortcut, _ phase: GlobalHotKey.Phase = .pressed) { active[shortcut]?.handler(phase) }
@@ -101,6 +103,8 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
 
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct HotkeyRegistrarTests {
     enum Write { case accepted, refused, unread }
+
+    private nonisolated static let (capsLock, escape, f19) = (HyperKeyPolicy.default.source, HIDUsage.keyboardOrKeypad(.keyboardEscape), HIDUsage.keyboardOrKeypad(.keyboardF19))
 
     private let double = HotKeyDouble()
     private let journal: FilePath
@@ -185,8 +189,6 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     }
 
     // --- [KEY_MAPPINGS]
-
-    private nonisolated static let (capsLock, escape, f19) = (HyperKeyPolicy.default.source, HIDUsage.keyboardOrKeypad(.keyboardEscape), HIDUsage.keyboardOrKeypad(.keyboardF19))
 
     @Test func unregisteringGivesTheKeyItsFormerMeaningAlone() throws {
         double.mapped = [Self.capsLock: [Self.f19], Self.f19: [Self.capsLock]]

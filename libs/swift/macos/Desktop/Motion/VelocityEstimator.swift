@@ -10,7 +10,6 @@ public struct VelocityEstimator: Equatable, Sendable {
         public var weight: Double? = nil
 
         public static func window(_ span: Duration = .milliseconds(80)) -> Self { Self(span: span) }
-
         public static func smoothed(weight: Double = 0.35, gap: Duration = .milliseconds(200)) -> Self { Self(span: gap, weight: weight) }
     }
 

@@ -87,6 +87,7 @@ internal import Synchronization
 
     public let trigger: Trigger
     public let options: Options
+
     private let dispatcher: HotKeyDispatcher
     private let handler: @MainActor @Sendable (Phase) -> Void
     private var followers: HotKeyDispatcher.Followers?
@@ -106,12 +107,12 @@ internal import Synchronization
     isolated deinit { cancel() }
 
     public static var isSuspended: Bool { HotKeyDispatcher.shared.suspensions > 0 }
-
     public nonisolated static var acceptsInput: Bool { HotKeyDispatcher.acceptsInput.withLock(\.self) }
 
     public var shortcut: SystemShortcut? { listener?.shortcut }
-
     public var availability: Availability { listener?.availability ?? absence }
+
+    // --- [REGISTRATION]
 
     public static func events(for triggers: some Sequence<Trigger>, options: Options = Options()) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
         try events(for: triggers, options: options, dispatcher: .shared)

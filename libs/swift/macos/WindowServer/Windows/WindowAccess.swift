@@ -10,49 +10,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class WindowProcesses: Sendable {
-    private struct State {
-        var active: [ObjectIdentifier: (windows: ProcessWindows, unsubscribe: @Sendable () -> Void)]? = [:]
-        var retiring: [ProcessWindows] = []
-
-        mutating func retire(_ key: ObjectIdentifier) -> ProcessWindows? {
-            let windows = active?.removeValue(forKey: key)?.windows
-            retiring = retiring.filter { !$0.retired.isResolved } + [windows].compactMap(\.self)
-            return windows
-        }
-    }
-
-    let policy: ServerConnection.WindowPolicy
-    private let state = Mutex(State())
-
-    init(policy: ServerConnection.WindowPolicy) { self.policy = policy }
-
-    func invalidate(_ id: CGWindowID) { state.withLock { $0.active?.values.map(\.windows) }?.forEach { $0.invalidate(id) } }
-
-    func windows(through worker: ProcessRequests) throws(AccessibilityError) -> ProcessWindows {
-        let key = ObjectIdentifier(worker)
-        return try state.withLock { held throws(AccessibilityError) in
-            switch try held.active.required(or: .cancelled)[key] {
-            case let registered?: return registered.windows
-            case nil:
-                let windows = ProcessWindows(process: try worker.identity.required(or: .noSuchProcess), worker: worker, policy: policy)
-                let join: @Sendable () async -> Void = { [retired = windows.retired] in _ = await retired.wait() }
-                held.active?[key] = (windows, try worker.onClose(joining: join) { [weak self] _ in self?.state.withLock { $0.retire(key) }?.retire() })
-                return windows
-            }
-        }
-    }
-
-    func finish() async {
-        let (active, retiring) = state.withLock { held in (held.active.take() ?? [:], exchange(&held.retiring, with: [])) }
-        active.values.forEach { windows, unsubscribe in
-            unsubscribe()
-            windows.retire()
-        }
-        await (active.values.map(\.windows) + retiring).async.forEach { _ = await $0.retired.wait() }
-    }
-}
-
 struct WindowAccess: Sendable {
     enum Action: Hashable, Sendable {
         case position(CGPoint)
@@ -84,14 +41,6 @@ struct WindowAccess: Sendable {
         return access
     }
 
-    private static func bound(to worker: ProcessRequests) -> @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests {
-        { requested throws(WindowServerError) in
-            try WindowServerError.require(requested == worker.pid, .noSuchProcess)
-            try worker.identity?.requireLiving()
-            return worker
-        }
-    }
-
     func incumbent(for pid: pid_t) throws(WindowServerError) -> Self {
         switch (try workers?(pid), processes) {
         case (let worker?, let processes?): return .hosted(by: Self.bound(to: worker), currentInstant: currentInstant, processes: processes)
@@ -100,6 +49,38 @@ struct WindowAccess: Sendable {
             access.workers = Self.bound(to: worker)
             return access
         case (nil, _): return self
+        }
+    }
+
+    func perform<Value: Sendable>(
+        pid: pid_t, priority: AccessibilityClient.Priority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
+        operation: @escaping @Sendable () throws(WindowServerError) -> Value
+    ) async throws(WindowServerError) -> Value {
+        let start = currentInstant()
+        let worker = try target == nil ? workers?(pid) : nil
+        let outcome: Result<Value, WindowServerError>
+        switch (target, worker) {
+        case (let target?, _):
+            outcome = try await WindowServerError.catching {
+                try await target.access(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout, startingAt: start) { _ in Result(catching: operation) }
+            }
+        case (nil, let worker?):
+            let limit = worker.policy.messagingTimeout
+            outcome = try await WindowServerError.catching {
+                try await worker.perform(
+                    priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout.map { time -> Duration in limit == .zero ? time : min(time, limit) }, startingAt: start
+                ) { Result(catching: operation) }
+            }
+        case (nil, nil): outcome = Result(catching: operation)
+        }
+        return try outcome.get()
+    }
+
+    private static func bound(to worker: ProcessRequests) -> @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests {
+        { requested throws(WindowServerError) in
+            try WindowServerError.require(requested == worker.pid, .noSuchProcess)
+            try worker.identity?.requireLiving()
+            return worker
         }
     }
 
@@ -154,28 +135,47 @@ struct WindowAccess: Sendable {
                 _ = try access(nil, pid, call: .action) { application, _ throws(AccessibilityError) in try application.set(.enhancedUserInterface, to: .bool(value: enabled)) }
             }, currentInstant: currentInstant, workers: workers, processes: processes, target: target?.element)
     }
+}
 
-    func perform<Value: Sendable>(
-        pid: pid_t, priority: AccessibilityClient.Priority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
-        operation: @escaping @Sendable () throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value {
-        let start = currentInstant()
-        let worker = try target == nil ? workers?(pid) : nil
-        let outcome: Result<Value, WindowServerError>
-        switch (target, worker) {
-        case (let target?, _):
-            outcome = try await WindowServerError.catching {
-                try await target.access(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout, startingAt: start) { _ in Result(catching: operation) }
-            }
-        case (nil, let worker?):
-            let limit = worker.policy.messagingTimeout
-            outcome = try await WindowServerError.catching {
-                try await worker.perform(
-                    priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout.map { time -> Duration in limit == .zero ? time : min(time, limit) }, startingAt: start
-                ) { Result(catching: operation) }
-            }
-        case (nil, nil): outcome = Result(catching: operation)
+final class WindowProcesses: Sendable {
+    private struct State {
+        var active: [ObjectIdentifier: (windows: ProcessWindows, unsubscribe: @Sendable () -> Void)]? = [:]
+        var retiring: [ProcessWindows] = []
+
+        mutating func retire(_ key: ObjectIdentifier) -> ProcessWindows? {
+            let windows = active?.removeValue(forKey: key)?.windows
+            retiring = retiring.filter { !$0.retired.isResolved } + [windows].compactMap(\.self)
+            return windows
         }
-        return try outcome.get()
+    }
+
+    let policy: ServerConnection.WindowPolicy
+    private let state = Mutex(State())
+
+    init(policy: ServerConnection.WindowPolicy) { self.policy = policy }
+
+    func invalidate(_ id: CGWindowID) { state.withLock { $0.active?.values.map(\.windows) }?.forEach { $0.invalidate(id) } }
+
+    func windows(through worker: ProcessRequests) throws(AccessibilityError) -> ProcessWindows {
+        let key = ObjectIdentifier(worker)
+        return try state.withLock { held throws(AccessibilityError) in
+            switch try held.active.required(or: .cancelled)[key] {
+            case let registered?: return registered.windows
+            case nil:
+                let windows = ProcessWindows(process: try worker.identity.required(or: .noSuchProcess), worker: worker, policy: policy)
+                let join: @Sendable () async -> Void = { [retired = windows.retired] in _ = await retired.wait() }
+                held.active?[key] = (windows, try worker.onClose(joining: join) { [weak self] _ in self?.state.withLock { $0.retire(key) }?.retire() })
+                return windows
+            }
+        }
+    }
+
+    func finish() async {
+        let (active, retiring) = state.withLock { held in (held.active.take() ?? [:], exchange(&held.retiring, with: [])) }
+        active.values.forEach { windows, unsubscribe in
+            unsubscribe()
+            windows.retire()
+        }
+        await (active.values.map(\.windows) + retiring).async.forEach { _ = await $0.retired.wait() }
     }
 }

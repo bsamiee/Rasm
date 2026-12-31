@@ -27,6 +27,7 @@ extension ChartData.LineMarks { fileprivate var count: Int { lines.count + bridg
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartDataTests {
+
     // --- [SERIES]
 
     @Test func seriesOfOneNameStayApartAndNoRunCrossesAMissingSample() {

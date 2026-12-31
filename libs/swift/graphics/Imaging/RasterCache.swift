@@ -81,15 +81,11 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
         var published: [Preparation: Publication] = [:]
         var frame: UInt64 = 0
 
-        // --- [RESIDENTS]
-
         mutating func read(_ key: Key, at now: Duration, keeping: Keeping?) -> (raster: Raster?, retired: Retired) {
             let found = entries[key]
             let promoted = found.flatMap { entry in entry.touch(at: now, frame: frame, keeping: keeping) ? entry : nil }
             return (found?.raster, promoted.map { entry in insert(entry, forKey: key) } ?? Retired())
         }
-
-        private mutating func insert(_ entry: Entry, forKey key: Key) -> Retired { Retired(rasters: entries.insert(entry, forKey: key).displaced.map { key, entry in (key, entry.raster) }) }
 
         mutating func store(_ raster: Raster, for key: Key, bytes: Int, keeping: Keeping, at now: Duration) -> Retired {
             let detached = runs.removeValue(forKey: key)
@@ -103,7 +99,7 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
             return Retired(rasters: entries.removeAll(where: isRemoved).map { key, entry in (key, entry.raster) }, runs: detached)
         }
 
-        // --- [PREPARATIONS]
+        private mutating func insert(_ entry: Entry, forKey key: Key) -> Retired { Retired(rasters: entries.insert(entry, forKey: key).displaced.map { key, entry in (key, entry.raster) }) }
 
         mutating func request(_ key: Key, at now: Duration, keeping: Keeping) -> (answer: Answer, retired: Retired) {
             switch read(key, at: now, keeping: keeping) {

@@ -15,6 +15,12 @@ public protocol FieldSource: Codable, Hashable, Sendable {
     func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field
 }
 
+extension FieldSource {
+    public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one, cells: Int = 128) -> Field {
+        .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
+    }
+}
+
 struct FieldReading: PictureSource {
     let source: any FieldSource
     let reading: any Codable & Hashable & Sendable
@@ -44,8 +50,6 @@ struct FieldReading: PictureSource {
     }
 }
 
-// --- [DOCUMENTS]
-
 extension FieldReading: Codable {
     private enum CodingKeys: CodingKey { case by, reading, cells }
 
@@ -64,12 +68,6 @@ extension FieldReading: Codable {
         try stated.encode(parts.tagged(source, by: "solver"), forKey: .by)
         try stated.encode(parts.encoded(reading), forKey: .reading)
         try stated.encode(cells, forKey: .cells)
-    }
-}
-
-extension FieldSource {
-    public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one, cells: Int = 128) -> Field {
-        .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
     }
 }
 

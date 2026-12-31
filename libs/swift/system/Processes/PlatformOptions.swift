@@ -2,7 +2,7 @@ internal import Darwin
 public import Subprocess
 public import System
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension PlatformOptions {
     enum Group {

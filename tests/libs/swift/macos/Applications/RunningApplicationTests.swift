@@ -17,6 +17,9 @@ private let neighbors: [(earlier: Result<ProcessInstance?, ApplicationError>, la
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RunningApplicationTests {
+
+    // --- [OBSERVATION]
+
     @Test(arguments: neighbors) func onlyTheSameLifetimeReadTwiceIsARepeat(earlier: Result<ProcessInstance?, ApplicationError>, later: Result<ProcessInstance?, ApplicationError>, repeats: Bool) {
         #expect(RunningApplication.sameProcess(earlier, later) == repeats)
     }

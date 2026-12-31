@@ -4,6 +4,38 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct Frame: Sendable {
+    public let target: any MTLTexture
+    public let time: Double
+    private let history: FrameHistory
+    private let revision: UInt64
+
+    init(target: any MTLTexture, time: Double, history: FrameHistory) {
+        self.target = target
+        self.time = time
+        self.history = history
+        revision = history.revision
+    }
+
+    public var size: MTLSize { target.wholeSize }
+
+    public func texture(like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
+        let template = template ?? target
+        try RenderingError.require(template.device === history.device && target.device === history.device, .sameDevice)
+        try RenderingError.require(revision == history.revision, .cancelled)
+        return try history.device.texture(template.descriptor(size: size, usage: usage))
+    }
+
+    public func history(
+        _ key: some Hashable & Sendable, like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget],
+        format: MTLPixelFormat? = nil
+    ) throws(RenderingError) -> any MTLTexture {
+        let template = template ?? target
+        try RenderingError.require(template.device === history.device && target.device === history.device, .sameDevice)
+        return try history.texture(key, template.descriptor(size: size, usage: usage, format: format), revision: revision)
+    }
+}
+
 final class FrameHistory: Sendable {
     private struct State {
         var textures: [SubmissionWaits.Lookup: (key: TextureKey, texture: any MTLTexture)] = [:]
@@ -55,38 +87,6 @@ final class FrameHistory: Sendable {
         let retired = state.withLock { held in exchange(&held, with: State()) }
         prepared.removePending()
         extendLifetime(retired)
-    }
-}
-
-public struct Frame: Sendable {
-    public let target: any MTLTexture
-    public let time: Double
-    private let history: FrameHistory
-    private let revision: UInt64
-
-    init(target: any MTLTexture, time: Double, history: FrameHistory) {
-        self.target = target
-        self.time = time
-        self.history = history
-        revision = history.revision
-    }
-
-    public var size: MTLSize { target.wholeSize }
-
-    public func texture(like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
-        let template = template ?? target
-        try RenderingError.require(template.device === history.device && target.device === history.device, .sameDevice)
-        try RenderingError.require(revision == history.revision, .cancelled)
-        return try history.device.texture(template.descriptor(size: size, usage: usage))
-    }
-
-    public func history(
-        _ key: some Hashable & Sendable, like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget],
-        format: MTLPixelFormat? = nil
-    ) throws(RenderingError) -> any MTLTexture {
-        let template = template ?? target
-        try RenderingError.require(template.device === history.device && target.device === history.device, .sameDevice)
-        return try history.texture(key, template.descriptor(size: size, usage: usage, format: format), revision: revision)
     }
 }
 

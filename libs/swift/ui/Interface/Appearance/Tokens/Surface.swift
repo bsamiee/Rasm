@@ -99,6 +99,11 @@ public import SwiftUI
     func usesGlass(reduceTransparency: Bool) -> Bool { prefersGlass && !reduceTransparency }
 }
 
+extension SurfaceStyle.Tier {
+    public static var control: Self { .control() }
+    public static var field: Self { .field() }
+}
+
 struct SurfaceDrawing {
     enum Paint {
         case solid(AdaptiveColor, opacity: Double = 1)
@@ -158,6 +163,38 @@ struct SurfaceModifier<Outline: Shape>: ViewModifier {
 
     private var usesGlass: Bool { theme.surface.usesGlass(reduceTransparency: reduceTransparency) }
 
+    private var drawing: SurfaceDrawing {
+        switch backing {
+        case .tier(let tier): return tier.map(drawing) ?? SurfaceDrawing()
+        case .chrome(_, isNative: true): return SurfaceDrawing(standsOnHostGlass: true)
+        case .chrome(let chrome, _) where chrome.glassStyle == nil: return SurfaceDrawing()
+        case .chrome(let chrome, _):
+            var panel = drawing(theme.surface[keyPath: chrome.layer], tint: chrome.tint, isInteractive: chrome.isInteractive ?? theme.surface.isInteractive)
+            panel.elevation = .flat
+            return panel
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let drawing = drawing
+        let shadows = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].filter(\.isVisible)
+        content.environment(\.surfaceShadowEdges, .all).transformEnvironment(\.self) { environment in environment = environment.standing(on: drawing) }.overlay {
+            drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
+        }.glassEffect(drawing.glass, in: outline).background {
+            ZStack { ForEach(drawing.paints.enumerated(), id: \.offset) { _, paint in outline.fill(paint.style) } }.allowsHitTesting(false).accessibilityHidden(true)
+        }.background {
+            let casting = ExteriorShadow(outline: outline, shadows: shadows)
+            switch (shadows.isEmpty || shadowEdges.isEmpty, shadowEdges) {
+            case (true, _): EmptyView()
+            case (false, .all): casting
+            case (false, _):
+                let fade = shadows.lazy.map(\.radius).max() ?? 0
+                let reach = shadows.lazy.map { shadow in max(shadow.reach.width, shadow.reach.height) }.max() ?? 0
+                casting.mask { Rectangle().padding(shadowEdges, -reach).padding(Edge.Set.all.subtracting(shadowEdges), fade).blur(radius: fade / 2) }
+            }
+        }.contentShape([.interaction, .focusEffect], outline)
+    }
+
     private func drawing(_ layer: SurfaceStyle.Layer, tint: SwiftUI.Color? = nil, isInteractive: Bool? = nil, nested: SurfaceDrawing.Paint? = nil) -> SurfaceDrawing {
         let colors = theme.colors
         let edge = theme.surface.opaqueBorder.flatMap { role in usesGlass && contrast == .standard ? nil : AnyShapeStyle(colors[role]) }
@@ -200,38 +237,6 @@ struct SurfaceModifier<Outline: Shape>: ViewModifier {
                 inkGround: SolvedColorScheme.Role.surfaces.contains(role) ? nil : colors[role])
         }
     }
-
-    private var drawing: SurfaceDrawing {
-        switch backing {
-        case .tier(let tier): return tier.map(drawing) ?? SurfaceDrawing()
-        case .chrome(_, isNative: true): return SurfaceDrawing(standsOnHostGlass: true)
-        case .chrome(let chrome, _) where chrome.glassStyle == nil: return SurfaceDrawing()
-        case .chrome(let chrome, _):
-            var panel = drawing(theme.surface[keyPath: chrome.layer], tint: chrome.tint, isInteractive: chrome.isInteractive ?? theme.surface.isInteractive)
-            panel.elevation = .flat
-            return panel
-        }
-    }
-
-    func body(content: Content) -> some View {
-        let drawing = drawing
-        let shadows = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].filter(\.isVisible)
-        content.environment(\.surfaceShadowEdges, .all).transformEnvironment(\.self) { environment in environment = environment.standing(on: drawing) }.overlay {
-            drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
-        }.glassEffect(drawing.glass, in: outline).background {
-            ZStack { ForEach(drawing.paints.enumerated(), id: \.offset) { _, paint in outline.fill(paint.style) } }.allowsHitTesting(false).accessibilityHidden(true)
-        }.background {
-            let casting = ExteriorShadow(outline: outline, shadows: shadows)
-            switch (shadows.isEmpty || shadowEdges.isEmpty, shadowEdges) {
-            case (true, _): EmptyView()
-            case (false, .all): casting
-            case (false, _):
-                let fade = shadows.lazy.map(\.radius).max() ?? 0
-                let reach = shadows.lazy.map { shadow in max(shadow.reach.width, shadow.reach.height) }.max() ?? 0
-                casting.mask { Rectangle().padding(shadowEdges, -reach).padding(Edge.Set.all.subtracting(shadowEdges), fade).blur(radius: fade / 2) }
-            }
-        }.contentShape([.interaction, .focusEffect], outline)
-    }
 }
 
 struct ExteriorShadow<Outline: Shape>: View {
@@ -251,15 +256,10 @@ struct ExteriorShadow<Outline: Shape>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceStyle.Tier {
-    public static var control: Self { .control() }
-    public static var field: Self { .field() }
-}
-
 extension EnvironmentValues {
-    @Entry var surfaceGround: SurfaceStyle.Ground = .canvas
     @Entry public var isOnGlass = false
     @Entry public var surfaceShadowEdges: Edge.Set = .all
+    @Entry var surfaceGround: SurfaceStyle.Ground = .canvas
 
     fileprivate func standing(on drawing: SurfaceDrawing) -> Self {
         let ground = drawing.ground(in: self)

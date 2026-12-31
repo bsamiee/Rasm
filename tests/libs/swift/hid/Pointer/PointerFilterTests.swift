@@ -13,6 +13,7 @@ private let index = PointerFilter.Address.service(kIOHIDMouseAccelerationTypeKey
 private let selector = PointerFilter.Address.service(kIOHIDPointerAccelerationTypeKey)
 private let initial: [PointerFilter.Address: PointerFilter.Observation] = [curves: .absent, index: .value(.integer(32_768)), selector: .value(.string(kIOHIDMouseAccelerationTypeKey))]
 private let snapshot = PointerFilter.Snapshot(serviceID: 7, subject: .tracking, observations: initial)
+
 private let lookups: [(ids: [UInt64?], found: Result<Int, PointerError>)] = [
     ([1, 2], .success(0)), ([], .failure(.service(1, matches: 0))), ([nil, 2], .failure(.service(1, matches: 0))), ([1, 1], .failure(.service(1, matches: 2)))
 ]
@@ -46,6 +47,9 @@ private func change() throws -> PointerFilter.Change { .init(destination: .mouse
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PointerFilterTests {
+
+    // --- [DISCOVERY]
+
     @Test(arguments: lookups) func aServiceNeedsOneMatchingID(ids: [UInt64?], found: Result<Int, PointerError>) {
         let services = ids.enumerated().map { position, id in (id: id, service: position) }
         expectNoDifference(Result { () throws(PointerError) in try PointerFilter.unique(1, in: services) }, found)

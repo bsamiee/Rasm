@@ -23,7 +23,6 @@ public import SwiftUI
         public init(reducesMotion: Bool) { self = reducesMotion ? .reduced : .system }
 
         public var permitsMotion: Bool { self == .system }
-
         public var permitsCrossfade: Bool { self != .disabled }
 
         public func limited(by fallback: Fallback) -> Self {
@@ -92,8 +91,6 @@ private struct PolicyAnimation: CustomAnimation {
     let timing: Motion.Timing
     let fallback: Motion.Fallback
 
-    private func permitted(in environment: EnvironmentValues) -> Animation? { environment.configuredTheme.motion.animation(timing, policy: environment.motionPolicy, fallback: fallback) }
-
     func animate<Value: VectorArithmetic>(value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Value? {
         permitted(in: context.environment)?.animate(value: value, time: time, context: &context)
     }
@@ -106,6 +103,8 @@ private struct PolicyAnimation: CustomAnimation {
         let running = (previous.base as? Self).map { $0.permitted(in: context.environment) } ?? previous
         return running.flatMap { running in permitted(in: context.environment)?.shouldMerge(previous: running, value: value, time: time, context: &context) } ?? false
     }
+
+    private func permitted(in environment: EnvironmentValues) -> Animation? { environment.configuredTheme.motion.animation(timing, policy: environment.motionPolicy, fallback: fallback) }
 }
 
 private struct MotionReader<Content: View>: View {
@@ -119,6 +118,8 @@ private struct MotionReader<Content: View>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Animation { public static func motion(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut) -> Self { Self(PolicyAnimation(timing: timing, fallback: fallback)) } }
+
 extension EnvironmentValues {
     @Entry package var requestedMotionPolicy = Motion.Policy.system
 
@@ -129,8 +130,6 @@ extension EnvironmentValues {
         set { requestedMotionPolicy = max(requestedMotionPolicy, newValue) }
     }
 }
-
-extension Animation { public static func motion(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut) -> Self { Self(PolicyAnimation(timing: timing, fallback: fallback)) } }
 
 extension View {
     public func motionPolicy(_ policy: Motion.Policy) -> some View {

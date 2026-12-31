@@ -126,6 +126,8 @@ extension PicturePart {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PICTURES]
+
 extension effect_placement {
     func laid(_ parts: [PicturePart], chain: Data, limit: Int = Int(Int32.max)) throws(RenderingError) -> Data {
         let count = try RenderingError.require(UInt32(exactly: parts.count), or: .unmet(.parameters))
@@ -159,8 +161,6 @@ extension effect_placement {
 }
 
 extension FieldPicture {
-    public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
-
     var authoredColors: [EffectColor] {
         switch source {
         case .made(let reading as FieldReading): (reading.source as? any Effect)?.authoredColors ?? []
@@ -176,6 +176,8 @@ extension FieldPicture {
         case .content, .texture, .file, .image: []
         }
     }
+
+    public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
     func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
         try frame.grids.flatMap { _ throws(RenderingError) in try numbers(in: frame, within: 1 << 14) }.map { held in
@@ -207,6 +209,8 @@ extension [FieldPicture?] {
 
 extension Field { func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
 
+// --- [TEXTURES]
+
 extension MTLTexture {
     func planes() throws(RenderingError) -> any MTLTexture {
         let planes: (any MTLTexture)? = textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<mipmapLevelCount, slices: 0..<1)
@@ -228,8 +232,6 @@ extension MTLPixelFormat {
         }
     }
 }
-
-// --- [FIELDS]
 
 extension Following {
     fileprivate func stored(like texture: any MTLTexture, in frame: EffectFrame) -> (any MTLTexture)? {

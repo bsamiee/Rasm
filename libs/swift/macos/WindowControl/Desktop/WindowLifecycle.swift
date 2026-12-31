@@ -92,14 +92,6 @@ extension DesktopState {
         return [observations.flatMap(\.retirement), effects, deferred, placement, defaults, layout].flatMap(\.self)
     }
 
-    mutating func restack(_ front: [WindowSnapshot.ID]) -> [DesktopEffect] {
-        let listed = Dictionary(zip(front, 0...), uniquingKeysWith: min)
-        let behind = windows.values.filter { window in listed[window.id] == nil }.sorted { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }
-        let ranks = listed.merging(zip(behind.map(\.id), front.count...)) { listed, _ in listed }
-        windows = windows.mapValues { window in window.with { window in window.stackingOrder = ranks[window.id] ?? window.stackingOrder } }
-        return []
-    }
-
     private mutating func ingest(_ snapshot: WindowSnapshot) -> WindowObservation {
         let nativeMembershipConfirmed = snapshot.nativeMembershipConfirmed
         let replaced = windows[snapshot.id].map(snapshot.continues) == false
@@ -165,6 +157,14 @@ extension DesktopState {
         }
     }
 
+    mutating func restack(_ front: [WindowSnapshot.ID]) -> [DesktopEffect] {
+        let listed = Dictionary(zip(front, 0...), uniquingKeysWith: min)
+        let behind = windows.values.filter { window in listed[window.id] == nil }.sorted { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }
+        let ranks = listed.merging(zip(behind.map(\.id), front.count...)) { listed, _ in listed }
+        windows = windows.mapValues { window in window.with { window in window.stackingOrder = ranks[window.id] ?? window.stackingOrder } }
+        return []
+    }
+
     mutating func observe(_ event: WindowServerEvent) -> [DesktopEffect] {
         switch event {
         case .window(let number, .destroyed): forget(.init(rawValue: number))
@@ -203,6 +203,28 @@ extension DesktopState {
         } ?? []
     }
 
+    private mutating func conceal(_ windowID: WindowSnapshot.ID) -> [DesktopEffect] {
+        switch windows[windowID] {
+        case let window? where (!window.isHidden || focusedWindowID == windowID) && !isParked(windowID):
+            let interaction = retireInteraction(involving: windowID)
+            windows[windowID]?.isHidden = true
+            return interaction + (focusedWindowID == windowID ? observeFocus(nil) : []) + (managed[windowID]?.home.map { key in reconcile(key) } ?? [])
+        case .some, nil: return []
+        }
+    }
+
+    private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
+        let interaction = retireInteraction(involving: windowID)
+        forgetStash([windowID])
+        hover.window = hover.window == windowID ? nil : hover.window
+        windows[windowID] = nil
+        zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
+        let home = managed.removeValue(forKey: windowID)?.home
+        evict(windowID, from: home)
+        let layout = home.map { key in reconciling ? reconcile(workspaceKey(on: key.surface)) : [] } ?? []
+        return interaction + (focusedWindowID == windowID ? observeFocus(nil) : []) + layout
+    }
+
     @discardableResult mutating func rehome(_ windowID: WindowSnapshot.ID, to destination: LogicalWorkspaceKey) -> LogicalWorkspaceKey? {
         let departed = managed[windowID]?.home.flatMap { home in home == destination ? nil : home }
         let isFloating = departed.map { key in layoutWorkspaces[key]?.tiling.states[windowID] == .floating } == true
@@ -226,28 +248,6 @@ extension DesktopState {
                     next.stripMotion = next.strip == workspace.strip ? workspace.stripMotion : nil
                 }
         }
-    }
-
-    private mutating func conceal(_ windowID: WindowSnapshot.ID) -> [DesktopEffect] {
-        switch windows[windowID] {
-        case let window? where (!window.isHidden || focusedWindowID == windowID) && !isParked(windowID):
-            let interaction = retireInteraction(involving: windowID)
-            windows[windowID]?.isHidden = true
-            return interaction + (focusedWindowID == windowID ? observeFocus(nil) : []) + (managed[windowID]?.home.map { key in reconcile(key) } ?? [])
-        case .some, nil: return []
-        }
-    }
-
-    private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
-        let interaction = retireInteraction(involving: windowID)
-        forgetStash([windowID])
-        hover.window = hover.window == windowID ? nil : hover.window
-        windows[windowID] = nil
-        zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
-        let home = managed.removeValue(forKey: windowID)?.home
-        evict(windowID, from: home)
-        let layout = home.map { key in reconciling ? reconcile(workspaceKey(on: key.surface)) : [] } ?? []
-        return interaction + (focusedWindowID == windowID ? observeFocus(nil) : []) + layout
     }
 
     // --- [FOCUS]

@@ -72,6 +72,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var radialCommit = RadialCommit.release()
     public var lockRadialMenuToCenter = false
     public var hideOnNoSelection = false
+
     public var gestureBindings: [GestureBinding: GestureBinding.Action] = {
         let stripFingers = 3
         let fingers = MultitouchPolicy.default.recognition.supportedFingerCounts.filter { $0 >= stripFingers }
@@ -81,14 +82,17 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
                 return (.swipe(direction: direction, fingerCount: count), count == stripFingers ? .stripViewport(fallback: command) : .execute(command))
             })
     }()
+
     public var stripDynamics = StripDynamicsPolicy()
     public var stripLayout = StripLayoutPolicy()
     public var maximumTileStack = 32
     public var stash = StashInteractionPolicy()
+
     public var switcherProfiles: [SwitcherProfile] = [
         SwitcherProfile(slot: 1, title: "All Windows"), SwitcherProfile(slot: 2, title: "Active App", filter: SwitcherFilter(conditions: [.activeApp])),
         SwitcherProfile(slot: 3, title: "Active Space", filter: SwitcherFilter(conditions: [.activeSpace]), order: .spaceOrder)
     ]
+
     public var switcherColumns = 4
     public var dragOpacity: Float = 0.65
     public var minimumDragOpacity: Float = 0.1
@@ -119,8 +123,6 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 
     public init() {}
 
-    func flashDuration(reading text: String) -> Duration { flashDuration > .zero ? max(flashDuration, flashDurationPerWord * text.split(whereSeparator: \.isWhitespace).count) : flashDuration }
-
     var strip: StripLayoutPolicy {
         var strip = stripLayout
         strip.gap = strip.gap ?? padding.windowGap
@@ -128,6 +130,8 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     }
 
     var focusVerification: FocusVerification { FocusVerification(timeout: focusVerificationTimeout, interval: focusVerificationInterval) }
+
+    func flashDuration(reading text: String) -> Duration { flashDuration > .zero ? max(flashDuration, flashDurationPerWord * text.split(whereSeparator: \.isWhitespace).count) : flashDuration }
 
     mutating func clamp() {
         radialSlotCount = max(1, radialSlotCount)

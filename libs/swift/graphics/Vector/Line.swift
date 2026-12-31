@@ -36,16 +36,6 @@ internal import simd
     public var pulses: Pulses? = nil
 }
 
-private struct Pen {
-    let path: Int
-    let stroke: VectorRibbons.Stroke
-    let color: SIMD4<Float>
-    let lean: SIMD2<Float>
-    let isColored: Bool
-
-    var gathers: Bool { !isColored && (color.w < 1 || stroke.medium != nil) }
-}
-
 extension VectorLine {
     public init(
         _ line: VectorPenLine, width: Float, color: SIMD4<Float>, style: VectorStrokeStyle = .standard, controls: [VectorStrokeStyle.Control] = [.width(by: .pressure)], medium: vector_medium? = nil,
@@ -60,6 +50,21 @@ extension VectorLine {
             line.samples.map { sample in Point(sample.place, width: pressed(sample.place)) },
             stroke: VectorStroke(width: width, style: controls.isEmpty ? style : style.following(controls, along: line.samples)), color: color, medium: medium,
             lean: leaned / Float(max(leans.count, 1)))
+    }
+
+    var stations: [[(point: Point, distance: Float)]] {
+        let runs = points.split { point in !point.isFinite }.map { run in run.chunked { one, other in one.place == other.place }.compactMap(\.last) }
+        let lengths = runs.map { run in run.adjacentPairs().map { one, other -> Double in one.width.sign == .minus ? 0 : simd_distance(SIMD2<Double>(one.place), SIMD2<Double>(other.place)) } }
+        let starts = lengths.map { run in run.reduce(0) { sum, length in sum + length } }.offsets
+        let end: Double = shown <= 0 ? 0 : shown < 1 ? max(Double(shown) * (starts.last ?? 0), .leastNonzeroMagnitude) : .infinity
+        return zip(runs, zip(starts, lengths)).map { run, measured -> [(point: Point, distance: Float)] in
+            let placed = zip(run, measured.1.reductions(measured.0, +)).map { point, distance in (point: point, distance: distance) }
+            let whole = placed.prefix { station in station.distance < end }
+            let cut = zip(whole.suffix(1), placed.dropFirst(whole.count)).map { from, to in
+                (point: from.point.mixed(with: to.point, by: Float((end - from.distance) / (to.distance - from.distance))), distance: end)
+            }
+            return (whole + cut).map { station in (point: station.point, distance: Float(station.distance)) }
+        }.filter { run in !run.isEmpty }
     }
 
     public static func points(along segment: VectorSegment, from first: Float = 1, to last: Float = 1, tolerance: Float = 0.25) -> [Point] {
@@ -88,46 +93,6 @@ extension VectorLine {
             let parent: [field_branch_station] = fork > 0 ? [stations[fork - 1]] : []
             return (parent + stations[path]).map(point)
         }.filter { path in path.count > 1 }
-    }
-
-    var stations: [[(point: Point, distance: Float)]] {
-        let runs = points.split { point in !point.isFinite }.map { run in run.chunked { one, other in one.place == other.place }.compactMap(\.last) }
-        let lengths = runs.map { run in run.adjacentPairs().map { one, other -> Double in one.width.sign == .minus ? 0 : simd_distance(SIMD2<Double>(one.place), SIMD2<Double>(other.place)) } }
-        let starts = lengths.map { run in run.reduce(0) { sum, length in sum + length } }.offsets
-        let end: Double = shown <= 0 ? 0 : shown < 1 ? max(Double(shown) * (starts.last ?? 0), .leastNonzeroMagnitude) : .infinity
-        return zip(runs, zip(starts, lengths)).map { run, measured -> [(point: Point, distance: Float)] in
-            let placed = zip(run, measured.1.reductions(measured.0, +)).map { point, distance in (point: point, distance: distance) }
-            let whole = placed.prefix { station in station.distance < end }
-            let cut = zip(whole.suffix(1), placed.dropFirst(whole.count)).map { from, to in
-                (point: from.point.mixed(with: to.point, by: Float((end - from.distance) / (to.distance - from.distance))), distance: end)
-            }
-            return (whole + cut).map { station in (point: station.point, distance: Float(station.distance)) }
-        }.filter { run in !run.isEmpty }
-    }
-
-    private func joints(_ stations: [(point: Point, distance: Float)]) -> [vector_joint] {
-        RecordArena.with { arena in
-            let ramp = unsafe tint.map { response in unsafe response.record(in: arena) }
-            return stations.map { station in
-                let point = station.point
-                let color = unsafe ramp.map { ramp in unsafe field_response_at(ramp, point.values) } ?? point.values
-                return vector_joint(position: packed_float3(x: point.place.x, y: point.place.y, z: 0), width: point.width, values: color)
-            }
-        }
-    }
-
-    private func pens(on path: Int, isColored: Bool) -> [Pen] {
-        let line = VectorRibbons.Stroke(width: stroke.width, style: stroke.style, softness: softness, medium: medium)
-        let running = pulses.flatMap { pulses -> Pen? in
-            let spacing = max(pulses.spacing, 1)
-            let length = min(max(pulses.length, 0), spacing)
-            var style = stroke.style
-            (style.start, style.end, style.fitsDashes) = (.butt, .butt, false)
-            (style.dashes, style.dashFade) = ([length, spacing - length], max(0, pulses.fade))
-            style.dashPhase = length / 2 - Float(pulses.passed.truncatingRemainder(dividingBy: Double(spacing)))
-            return length > 0 ? Pen(path: path, stroke: VectorRibbons.Stroke(width: stroke.width, style: style), color: pulses.color, lean: .zero, isColored: false) : nil
-        }
-        return [Pen(path: path, stroke: line, color: color, lean: lean, isColored: isColored)] + [running].compactMap(\.self)
     }
 
     public static func pass(
@@ -167,6 +132,31 @@ extension VectorLine {
         }.flatMap(\.self)
         return .ordered(passes, into: target, load: load, label: "Lines")
     }
+
+    private func joints(_ stations: [(point: Point, distance: Float)]) -> [vector_joint] {
+        RecordArena.with { arena in
+            let ramp = unsafe tint.map { response in unsafe response.record(in: arena) }
+            return stations.map { station in
+                let point = station.point
+                let color = unsafe ramp.map { ramp in unsafe field_response_at(ramp, point.values) } ?? point.values
+                return vector_joint(position: packed_float3(x: point.place.x, y: point.place.y, z: 0), width: point.width, values: color)
+            }
+        }
+    }
+
+    private func pens(on path: Int, isColored: Bool) -> [Pen] {
+        let line = VectorRibbons.Stroke(width: stroke.width, style: stroke.style, softness: softness, medium: medium)
+        let running = pulses.flatMap { pulses -> Pen? in
+            let spacing = max(pulses.spacing, 1)
+            let length = min(max(pulses.length, 0), spacing)
+            var style = stroke.style
+            (style.start, style.end, style.fitsDashes) = (.butt, .butt, false)
+            (style.dashes, style.dashFade) = ([length, spacing - length], max(0, pulses.fade))
+            style.dashPhase = length / 2 - Float(pulses.passed.truncatingRemainder(dividingBy: Double(spacing)))
+            return length > 0 ? Pen(path: path, stroke: VectorRibbons.Stroke(width: stroke.width, style: style), color: pulses.color, lean: .zero, isColored: false) : nil
+        }
+        return [Pen(path: path, stroke: line, color: color, lean: lean, isColored: isColored)] + [running].compactMap(\.self)
+    }
 }
 
 extension VectorLine.Point {
@@ -175,4 +165,14 @@ extension VectorLine.Point {
     fileprivate func mixed(with other: Self, by share: Float) -> Self {
         Self(simd_mix(place, other.place, SIMD2(repeating: share)), width: width + share * (abs(other.width) - width), values: simd_mix(values, other.values, SIMD4(repeating: share)))
     }
+}
+
+private struct Pen {
+    let path: Int
+    let stroke: VectorRibbons.Stroke
+    let color: SIMD4<Float>
+    let lean: SIMD2<Float>
+    let isColored: Bool
+
+    var gathers: Bool { !isColored && (color.w < 1 || stroke.medium != nil) }
 }

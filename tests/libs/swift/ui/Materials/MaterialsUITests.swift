@@ -9,6 +9,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MaterialsUITests {
+
     // --- [EDITS]
 
     @Test func theSamplesOfOneEditAreOneStepBack() {
@@ -39,6 +40,8 @@ struct MaterialsUITests {
         expectNoDifference(Array(history.current.utf8), Array(decomposed.utf8))
         #expect(!history.canUndo)
     }
+
+    // --- [RESPONSE]
 
     @Test(arguments: [0..<1, 1..<2]) func knotsAtOnePlaceKeepTheOrderTheyWereStatedIn(lanes: Range<Int>) {
         let knots: [(at: Float, value: Float)] = [(1, 4), (0.5, 2), (0, 1), (0.5, 3)]

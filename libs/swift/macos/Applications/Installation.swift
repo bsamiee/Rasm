@@ -12,90 +12,6 @@ internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
-    let value: Value?
-
-    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(any Error) { value = try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
-}
-
-private struct Flag: Decodable {
-    let value: Bool
-
-    init(from decoder: any Decoder) throws(any Error) {
-        let container = try decoder.singleValueContainer()
-        value = try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
-    }
-}
-
-private struct TypeEntry: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case identifier = "UTTypeIdentifier"
-        case tags = "UTTypeTagSpecification"
-        case role = "CFBundleTypeRole"
-        case extensions = "CFBundleTypeExtensions"
-        case contentTypes = "LSItemContentTypes"
-        case schemes = "CFBundleURLSchemes"
-    }
-
-    let identifier: String?
-    let tags: [String: OneOrMany<String>]?
-    let role: String?
-    let extensions: [String]?
-    let contentTypes: [String]?
-    let schemes: [String]?
-}
-
-private struct Declaration: Decodable, Equatable, Sendable {
-    let info: Installation.Info
-    let identifier: String?
-    let displayName: String?
-    let executableName: String?
-    let activationPolicy: NSApplication.ActivationPolicy
-    let definitionFile: String?
-    let isDynamic: Bool
-
-    init(from decoder: any Decoder) throws(any Error) {
-        let plist = try decoder.container(keyedBy: StringCodingKey.self)
-        let text = { (key: String) throws(any Error) -> String? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
-        let flag = { (key: String) throws(any Error) -> Bool? in try plist.decodeIfPresent(Flag.self, forKey: StringCodingKey(stringValue: key))?.value }
-        let entries = { (key: String) throws(any Error) -> [TypeEntry]? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
-        let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
-        let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
-        let declared: [String: [String]] = Dictionary(
-            declarations.compactMap { declaration in declaration.identifier.map { identifier in (identifier, declaration.tags?[UTTagClass.filenameExtension.rawValue]?.elements ?? []) } },
-            uniquingKeysWith: { first, _ in first })
-        let tags = { (entry: TypeEntry) -> [String] in
-            (entry.extensions ?? []) + (entry.contentTypes ?? []).flatMap { (content: String) -> [String] in declared[content] ?? UTType(content)?.tags[.filenameExtension] ?? [] }
-        }
-        let documentTypes = try entries("CFBundleDocumentTypes").map { found in
-            OrderedDictionary(grouping: found, by: \.role).map { role, grouped in
-                Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
-            }
-        }
-        activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
-        (identifier, displayName, executableName) = try (text(kCFBundleIdentifierKey as String), text("CFBundleDisplayName"), text(kCFBundleExecutableKey as String))
-        (definitionFile, isDynamic) = try (text("OSAScriptingDefinition"), flag("OSAScriptingDefinitionIsDynamic") == true)
-        info = try Installation.Info(
-            bundleName: text(kCFBundleNameKey as String), version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), documentTypes: documentTypes,
-            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
-        )
-    }
-}
-
-private struct Evidence: Equatable, Sendable {
-    let file: URL
-    let followsLinks: Bool
-    let status: Stat?
-    let isKnown: Bool
-
-    init(_ file: URL, followingLinks followsLinks: Bool = true) {
-        let read = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }
-        (self.file, self.followsLinks, status, isKnown) = (file, followsLinks, read[case: \.success].flatMap(\.self), read[case: \.failure] == nil)
-    }
-
-    var isCurrent: Bool { isKnown && Self(file, followingLinks: followsLinks) == self }
-}
-
 @dynamicMemberLookup public struct Installation: Encodable, Hashable, Sendable {
     public struct DocumentType: Encodable, Hashable, Sendable {
         public let role: String?
@@ -109,18 +25,6 @@ private struct Evidence: Equatable, Sendable {
         public let documentTypes: [DocumentType]?
         public let urlSchemes: [String]?
         public let multipleInstancesProhibited: Bool?
-    }
-
-    private enum CodingKeys: CodingKey {
-        case url
-        case executable
-        case identifier
-        case name
-        case activationPolicy
-        case scriptable
-        case quarantine
-        case appIntents
-        case unreadable
     }
 
     public struct Metadata: Encodable, Sendable {
@@ -140,13 +44,24 @@ private struct Evidence: Equatable, Sendable {
         }
     }
 
+    private enum CodingKeys: CodingKey {
+        case url
+        case executable
+        case identifier
+        case name
+        case activationPolicy
+        case scriptable
+        case quarantine
+        case appIntents
+        case unreadable
+    }
+
     public let url: URL
     public let identifier: String
     public let name: String
     public let executable: URL?
     public let architectures: Set<Int32>?
-    public var activationPolicy: NSApplication.ActivationPolicy { declaration.activationPolicy }
-    var scriptingDefinitionIsDynamic: Bool { declaration.isDynamic }
+
     private let declaration: Declaration
     private let plist: Data
     private let owner: URL
@@ -195,22 +110,14 @@ private struct Evidence: Equatable, Sendable {
         (self.declaration, self.plist, self.owner) = (declaration, plist, owner)
     }
 
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { declaration.info[keyPath: keyPath] }
+    public var activationPolicy: NSApplication.ActivationPolicy { declaration.activationPolicy }
+    var scriptingDefinitionIsDynamic: Bool { declaration.isDynamic }
 
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(url)
-        hasher.combine(plist)
-    }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { declaration.info[keyPath: keyPath] }
 
     // --- [BUNDLE]
 
-    public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
-
-    func isNamed(_ text: String) -> Bool { [name, url.lastPathComponent].contains { title in title.localizedStandardContains(text) } }
-
-    public func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
-        try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
-    }
+    var isCurrent: Bool { (selection + resources).allSatisfy(\.isCurrent) }
 
     var definitionFiles: [URL] {
         let declared = declaration.definitionFile.flatMap { name in Self.resource(name, ofType: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil, in: owner) }
@@ -218,11 +125,13 @@ private struct Evidence: Equatable, Sendable {
         return Array([declared, named].compactMap(\.self).uniqued())
     }
 
-    private static func resource(_ name: String, ofType type: String?, in owner: URL) -> URL? {
-        (CFBundleCopyResourceURLInDirectory(owner as CFURL, name as CFString, type as CFString?, nil) as URL?)?.absoluteURL
+    public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
+
+    public func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
+        try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
     }
 
-    var isCurrent: Bool { (selection + resources).allSatisfy(\.isCurrent) }
+    func isNamed(_ text: String) -> Bool { [name, url.lastPathComponent].contains { title in title.localizedStandardContains(text) } }
 
     static func resolvedBundle(_ url: URL) throws(ApplicationError) -> URL {
         try ApplicationError.catching {
@@ -233,16 +142,19 @@ private struct Evidence: Equatable, Sendable {
 
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
+    private static func resource(_ name: String, ofType type: String?, in owner: URL) -> URL? {
+        (CFBundleCopyResourceURLInDirectory(owner as CFURL, name as CFString, type as CFString?, nil) as URL?)?.absoluteURL
+    }
+
     // --- [METADATA]
 
     public var quarantine: Quarantine? { try? Quarantine(of: url) }
     public var isScriptable: Bool { get throws(ApplicationError) { try scriptability == true } }
+    public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: owner).map(AppIntent.declared(by:)) ?? [] } }
 
     private var scriptability: Bool? {
         get throws(ApplicationError) { try ApplicationError.catching { try url.currentResourceValues(forKeys: [.applicationIsScriptableKey]).applicationIsScriptable } }
     }
-
-    public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: owner).map(AppIntent.declared(by:)) ?? [] } }
 
     public func metadata(includingAppIntents: Bool = true) async throws(ApplicationError) -> Metadata {
         try await blocking { () throws(ApplicationError) in
@@ -255,7 +167,12 @@ private struct Evidence: Equatable, Sendable {
         }
     }
 
-    // --- [ENCODING]
+    // --- [CONFORMANCES]
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(url)
+        hasher.combine(plist)
+    }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         try declaration.info.encode(to: encoder)
@@ -273,6 +190,90 @@ private struct Evidence: Equatable, Sendable {
         try fields.encode(name, forKey: .name)
         try fields.encode(policy, forKey: .activationPolicy)
     }
+}
+
+private struct Declaration: Decodable, Equatable, Sendable {
+    let info: Installation.Info
+    let identifier: String?
+    let displayName: String?
+    let executableName: String?
+    let activationPolicy: NSApplication.ActivationPolicy
+    let definitionFile: String?
+    let isDynamic: Bool
+
+    init(from decoder: any Decoder) throws(any Error) {
+        let plist = try decoder.container(keyedBy: StringCodingKey.self)
+        let text = { (key: String) throws(any Error) -> String? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
+        let flag = { (key: String) throws(any Error) -> Bool? in try plist.decodeIfPresent(Flag.self, forKey: StringCodingKey(stringValue: key))?.value }
+        let entries = { (key: String) throws(any Error) -> [TypeEntry]? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
+        let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
+        let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
+        let declared: [String: [String]] = Dictionary(
+            declarations.compactMap { declaration in declaration.identifier.map { identifier in (identifier, declaration.tags?[UTTagClass.filenameExtension.rawValue]?.elements ?? []) } },
+            uniquingKeysWith: { first, _ in first })
+        let tags = { (entry: TypeEntry) -> [String] in
+            (entry.extensions ?? []) + (entry.contentTypes ?? []).flatMap { (content: String) -> [String] in declared[content] ?? UTType(content)?.tags[.filenameExtension] ?? [] }
+        }
+        let documentTypes = try entries("CFBundleDocumentTypes").map { found in
+            OrderedDictionary(grouping: found, by: \.role).map { role, grouped in
+                Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
+            }
+        }
+        activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
+        (identifier, displayName, executableName) = try (text(kCFBundleIdentifierKey as String), text("CFBundleDisplayName"), text(kCFBundleExecutableKey as String))
+        (definitionFile, isDynamic) = try (text("OSAScriptingDefinition"), flag("OSAScriptingDefinitionIsDynamic") == true)
+        info = try Installation.Info(
+            bundleName: text(kCFBundleNameKey as String), version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), documentTypes: documentTypes,
+            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
+        )
+    }
+}
+
+private struct TypeEntry: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case identifier = "UTTypeIdentifier"
+        case tags = "UTTypeTagSpecification"
+        case role = "CFBundleTypeRole"
+        case extensions = "CFBundleTypeExtensions"
+        case contentTypes = "LSItemContentTypes"
+        case schemes = "CFBundleURLSchemes"
+    }
+
+    let identifier: String?
+    let tags: [String: OneOrMany<String>]?
+    let role: String?
+    let extensions: [String]?
+    let contentTypes: [String]?
+    let schemes: [String]?
+}
+
+private struct Flag: Decodable {
+    let value: Bool
+
+    init(from decoder: any Decoder) throws(any Error) {
+        let container = try decoder.singleValueContainer()
+        value = try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
+    }
+}
+
+private struct Evidence: Equatable, Sendable {
+    let file: URL
+    let followsLinks: Bool
+    let status: Stat?
+    let isKnown: Bool
+
+    init(_ file: URL, followingLinks followsLinks: Bool = true) {
+        let read = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }
+        (self.file, self.followsLinks, status, isKnown) = (file, followsLinks, read[case: \.success].flatMap(\.self), read[case: \.failure] == nil)
+    }
+
+    var isCurrent: Bool { isKnown && Self(file, followingLinks: followsLinks) == self }
+}
+
+private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
+    let value: Value?
+
+    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(any Error) { value = try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

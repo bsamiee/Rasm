@@ -10,6 +10,7 @@ struct Workload: Sendable {
     fileprivate let operation: String
     fileprivate let regime: String
     fileprivate let prepare: @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
+
     private var costs: Set<BenchmarkSupport.Measurement> = [.timed]
     fileprivate var size = Stage.fullHD
     fileprivate var subject = Stage.Subject.photograph
@@ -45,8 +46,6 @@ extension Workload {
     }
 
     init(_ effect: some ComputeEffect, _ regime: String, from start: Double = 0) { self.init(regime, from: start) { _ in effect } }
-
-    // --- [CLAIMS]
 
     func shows(
         _ subject: Stage.Subject? = nil, size: SIMD2<Int>? = nil, moving costs: Set<BenchmarkSupport.Measurement>? = nil, light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil,
@@ -84,6 +83,7 @@ private actor Frames {
     private let ring: FrameRing
     private let turns: any MTLEvent
     private let supplied: Int
+
     private var submitted = 0
     private var pending: [GPUSubmission] = []
     private var ended: Double = 0
@@ -110,7 +110,20 @@ private actor Frames {
         }
     }
 
-    // --- [FRAMES]
+    // --- [SAMPLING]
+
+    func next() async throws(any Error) -> Cost {
+        try await submit(until: 2)
+        let metrics = try await finish()
+        let held = stage.device.currentAllocatedSize
+        peak = max(peak, held - supplied)
+        switch Int(exactly: (metrics.gpuTime * 1e9).rounded()) {
+        case let nanoseconds? where nanoseconds > 0 && metrics.gpuEndTime.isFinite && metrics.gpuStartTime >= ended:
+            ended = metrics.gpuEndTime
+            return Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
+        default: throw Fault.untimed(metrics, after: ended)
+        }
+    }
 
     private func settledAllocation(samples: Int, retries: Int) async throws(any Error) -> Int {
         let timings = AsyncThrowingStream<Int, any Error>(unfolding: { try await self.next().gpuNs })
@@ -146,29 +159,6 @@ private actor Frames {
         return metrics
     }
 
-    func next() async throws(any Error) -> Cost {
-        try await submit(until: 2)
-        let metrics = try await finish()
-        let held = stage.device.currentAllocatedSize
-        peak = max(peak, held - supplied)
-        switch Int(exactly: (metrics.gpuTime * 1e9).rounded()) {
-        case let nanoseconds? where nanoseconds > 0 && metrics.gpuEndTime.isFinite && metrics.gpuStartTime >= ended:
-            ended = metrics.gpuEndTime
-            return Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
-        default: throw Fault.untimed(metrics, after: ended)
-        }
-    }
-
-    func close() async throws(any Error) {
-        switch pending.popLast() {
-        case nil: ()
-        case let frame?:
-            let ended = await Result { () async throws(RenderingError) in try await frame.completion() }
-            try await close()
-            _ = try ended.get()
-        }
-    }
-
     // --- [ANSWER]
 
     func check() async throws(any Error) -> Bool {
@@ -183,5 +173,17 @@ private actor Frames {
         let isShown = ranges.light ~= light && ranges.detail ~= detail && ranges.changed ~= changed
         let verdict: Result<Bool, Fault> = isShown ? .success(true) : .failure(.wrongPicture(light: light, detail: detail, changed: changed))
         return try verdict.get()
+    }
+
+    // --- [CLEANUP]
+
+    func close() async throws(any Error) {
+        switch pending.popLast() {
+        case nil: ()
+        case let frame?:
+            let ended = await Result { () async throws(RenderingError) in try await frame.completion() }
+            try await close()
+            _ = try ended.get()
+        }
     }
 }

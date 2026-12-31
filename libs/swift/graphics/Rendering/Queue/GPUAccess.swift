@@ -4,18 +4,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Scheduler: Sendable {
-    let elapsed: @Sendable () -> Duration
-    let after: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
-
-    static let system = {
-        let start = SuspendingClock.now
-        return Self(
-            elapsed: { start.duration(to: .now) },
-            after: { delay, action in DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: delay.attoseconds / 1_000_000_000)), execute: action) })
-    }()
-}
-
 package final class GPUAccess: Sendable {
     private struct State {
         var refusal: RenderingError?
@@ -50,4 +38,16 @@ package final class GPUAccess: Sendable {
             held.offenses = Array((held.offenses + (isNew ? [now] : [])).sorted().suffix(tolerance + 1))
         }
     }
+}
+
+struct Scheduler: Sendable {
+    static let system = {
+        let start = SuspendingClock.now
+        return Self(
+            elapsed: { start.duration(to: .now) },
+            after: { delay, action in DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: delay.attoseconds / 1_000_000_000)), execute: action) })
+    }()
+
+    let elapsed: @Sendable () -> Duration
+    let after: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
 }

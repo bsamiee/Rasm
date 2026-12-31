@@ -24,14 +24,14 @@ public final class EventTap: Sendable {
         let registration: CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>.Registration
         let thread: DedicatedRunLoopThread
 
-        var isEnabled: Bool {
-            get { CGEvent.tapIsEnabled(tap: port) }
-            set { CGEvent.tapEnable(tap: port, enable: newValue) }
-        }
-
         init(port: CFMachPort, source: consuming RunLoopSource, registration: CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>.Registration, thread: DedicatedRunLoopThread) {
             (self.port, self.registration, self.thread) = (port, registration, thread)
             self.source = Mutex(consume source)
+        }
+
+        var isEnabled: Bool {
+            get { CGEvent.tapIsEnabled(tap: port) }
+            set { CGEvent.tapEnable(tap: port, enable: newValue) }
         }
 
         func retire() {
@@ -92,6 +92,11 @@ public final class EventTap: Sendable {
 
     deinit { invalidate() }
 
+    public var isEnabled: Bool {
+        get { live.withLock { $0 }?.isEnabled == true }
+        set { live.withLock { $0 }?.isEnabled = newValue }
+    }
+
     public static func installed(limit: Int = 256) throws(WindowServerError) -> [CGEventTapInformation] {
         let capacity = try WindowServerError.require(UInt32(exactly: limit), or: .refused)
         return try unsafe [CGEventTapInformation](unsafeUninitializedCapacity: limit) { buffer, written throws(WindowServerError) in
@@ -99,11 +104,6 @@ public final class EventTap: Sendable {
             try WindowServerError.check(unsafe CGGetEventTapList(capacity, buffer.baseAddress, &count))
             written = min(Int(count), buffer.count)
         }
-    }
-
-    public var isEnabled: Bool {
-        get { live.withLock { $0 }?.isEnabled == true }
-        set { live.withLock { $0 }?.isEnabled = newValue }
     }
 
     public func invalidate() { live.withLock { $0.take() }?.retire() }
@@ -130,6 +130,5 @@ extension ServerConnection {
     }
 
     public static func isSymbolicHotKeyEnabled(_ id: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(id) }
-
     public static func setSymbolicHotKey(_ id: UInt32, enabled: Bool) throws(WindowServerError) { try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(id, enabled) ?? .notImplemented) }
 }

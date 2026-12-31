@@ -40,6 +40,7 @@ public struct CodeSignature: Equatable, Sendable {
         public let values: [String: JSONValue]
 
         public init(values: [String: JSONValue]) { self.values = values }
+
         public func bool(_ key: String) -> Bool? { values[key]?[case: \.bool] }
         public func string(_ key: String) -> String? { values[key]?[case: \.string] }
         public func strings(_ key: String) -> [String]? { values[key]?[case: \.array]?.compactMap { $0[case: \.string] } }
@@ -61,30 +62,12 @@ public struct CodeSignature: Equatable, Sendable {
 }
 
 extension CodeSignature {
-
-    // --- [FILES]
-
     public init?(of file: FilePath) async throws(ApplicationError) {
         switch try await blocking({ () throws(ApplicationError) in try Self(reading: Self.code(at: file)) }) {
         case let signature?: self = signature
         case nil: return nil
         }
     }
-
-    @discardableResult public static func validate(_ file: FilePath, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Self {
-        try await blocking { () throws(ApplicationError) in
-            let code = try code(at: file)
-            return try Self(validated: code, reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) }, flags: flags)
-        }
-    }
-
-    public static func satisfies(_ file: FilePath, _ requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Bool {
-        try await blocking { () throws(ApplicationError) in try SecStaticCodeCheckValidityWithOnDiskRequirement(code: code(at: file), flags: flags, requirement: requirement).isMatched }
-    }
-
-    private static func code(at file: FilePath) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecStaticCodeCreateWithPath(file.url.resolvingSymlinksInPath() as CFURL, [], $0) } }
-
-    // --- [READING]
 
     init(validated code: SecStaticCode, _ validity: (result: OSStatus, error: CFError?), flags: SecCSFlags = []) throws(ApplicationError) {
         try ApplicationError.require(validity.result == errSecSuccess, .init(security: validity.result, error: validity.error))
@@ -120,6 +103,19 @@ extension CodeSignature {
             signed: (fields[kSecCodeInfoTimestamp as String] as? Date).map(SigningDate.certified) ?? (fields[kSecCodeInfoTime as String] as? Date).map(SigningDate.stated), isApple: isApple,
             notarizationTicket: fields[kSecCodeInfoStapledNotarizationTicket as String] as? Data)
     }
+
+    @discardableResult public static func validate(_ file: FilePath, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Self {
+        try await blocking { () throws(ApplicationError) in
+            let code = try code(at: file)
+            return try Self(validated: code, reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) }, flags: flags)
+        }
+    }
+
+    public static func satisfies(_ file: FilePath, _ requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Bool {
+        try await blocking { () throws(ApplicationError) in try SecStaticCodeCheckValidityWithOnDiskRequirement(code: code(at: file), flags: flags, requirement: requirement).isMatched }
+    }
+
+    private static func code(at file: FilePath) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecStaticCodeCreateWithPath(file.url.resolvingSymlinksInPath() as CFURL, [], $0) } }
 }
 
 extension CodeSignature.Entitlements {

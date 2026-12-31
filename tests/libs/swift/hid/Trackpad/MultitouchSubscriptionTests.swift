@@ -11,6 +11,12 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let closings: [(id: UInt64, refusals: [MultitouchDevice.Stream.Step: Int], retried: [String])] = [
+    (901, [:], ["stop", "unregister"]), (902, [.stop: 1], ["stop", "stop", "unregister"]), (903, [.unregister: 1], ["stop", "unregister", "unregister"])
+]
+
+private let malformed: [(count: Int32, timestamp: Double)] = [(-1, 0), (1, 0), (0, -0.1), (0, .nan), (0, .infinity), (0, 0x1p63)]
+
 private final class Native: Sendable {
     let log = Recorded<String>()
     private let refusals: Mutex<[MultitouchDevice.Stream.Step: Int]>
@@ -39,11 +45,6 @@ private final class Native: Sendable {
     func settle() { (0..<2).forEach { _ in queue.sync {} } }
 }
 
-private let closings: [(id: UInt64, refusals: [MultitouchDevice.Stream.Step: Int], retried: [String])] = [
-    (901, [:], ["stop", "unregister"]), (902, [.stop: 1], ["stop", "stop", "unregister"]), (903, [.unregister: 1], ["stop", "unregister", "unregister"])
-]
-private let malformed: [(count: Int32, timestamp: Double)] = [(-1, 0), (1, 0), (0, -0.1), (0, .nan), (0, .infinity), (0, 0x1p63)]
-
 private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> MultitouchDevice.Frame {
     MultitouchDevice.Frame(deviceID: device, contacts: [], timestamp: .milliseconds(Int(number)), number: number)
 }
@@ -53,6 +54,9 @@ private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Send
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct MultitouchSubscriptionTests {
+
+    // --- [FRAMES]
+
     @Test func aFrameOwnsEveryContactOfItsBorrowedBuffer() throws {
         var touches = (0..<17).map { index -> mt_touch in
             var touch = mt_touch()

@@ -8,67 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct ActionLabel<Title: View>: View {
-    let progress: ProgressManager?
-    let isIndicated: Bool
-    let isStoppable: Bool
-    let isHovered: Bool
-    let title: Title
-
-    @Environment(\.actionExecution) private var execution
-    @Environment(\.actionPresentation) private var presentation
-    @Environment(\.buttonMetrics) private var metrics
-    @Environment(\.configuredTheme.spacing) private var spacing
-    @Environment(\.isFocused) private var isFocused
-
-    var body: some View {
-        switch presentation.indicator?.placement {
-        case .beside(let edge)?:
-            HStack(spacing: spacing.xs) {
-                place(edge == .leading ? marker : nil)
-                title
-                place(edge == .trailing ? marker : nil)
-            }
-        case .inPlaceOfLabel(false)? where isIndicated: indicator
-        case .inPlaceOfLabel?, nil:
-            HStack(spacing: spacing.xs) {
-                warning
-                title
-            }.opacity(isIndicated ? 0 : 1).overlay { isIndicated ? indicator : nil }
-        }
-    }
-
-    private func place(_ marker: (some View)?) -> some View {
-        let extent = metrics.minimumDimension - 2 * metrics.padding.height
-        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay { marker }
-    }
-
-    @ContentBuilder private var marker: some View { if isIndicated { indicator } else { warning } }
-
-    private var indicator: some View {
-        let fraction =
-            switch execution {
-            case .running(let fraction): fraction
-            case .succeeded: progress?.determinateFraction.map { _ in 1.0 }
-            case .idle, .failed: progress?.determinateFraction
-            }
-        return presentation.indicator.map { look in
-            ZStack {
-                switch (isStoppable && (isHovered || isFocused), fraction) {
-                case (true, _): SystemSymbol(look.stopSymbol).resolved.image
-                case (false, let value?): ProgressView(value: value).progressViewStyle(.circular).controlSize(look.controlSize)
-                case (false, nil): ProgressView().progressViewStyle(.circular).controlSize(look.controlSize)
-                }
-            }.accessibilityHidden(true)
-        }
-    }
-
-    private var warning: some View {
-        let symbol = execution.is(\.failed) ? presentation.failureSymbol : nil
-        return symbol.map { name in SystemSymbol(name).resolved.image.accessibilityHidden(true) }
-    }
-}
-
 public struct AsyncActionButton<Label: View, Failure: Error>: View {
     private struct Callbacks {
         let action: @MainActor (ProgressManager) async throws(Failure) -> Void
@@ -106,6 +45,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
     @Environment(\.actionFailureHandler) private var failureHandler
     @Environment(\.continuousClock) private var clock
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var held = ActionRun()
     @State private var indication = Indication.hidden
     @State private var isHovered = false
@@ -217,6 +157,67 @@ struct ActionIconLabel: View {
         } icon: {
             SystemSymbol(systemImage).resolved.image
         }.labelStyle(.iconOnly).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
+    }
+}
+
+private struct ActionLabel<Title: View>: View {
+    let progress: ProgressManager?
+    let isIndicated: Bool
+    let isStoppable: Bool
+    let isHovered: Bool
+    let title: Title
+
+    @Environment(\.actionExecution) private var execution
+    @Environment(\.actionPresentation) private var presentation
+    @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.configuredTheme.spacing) private var spacing
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        switch presentation.indicator?.placement {
+        case .beside(let edge)?:
+            HStack(spacing: spacing.xs) {
+                place(edge == .leading ? marker : nil)
+                title
+                place(edge == .trailing ? marker : nil)
+            }
+        case .inPlaceOfLabel(false)? where isIndicated: indicator
+        case .inPlaceOfLabel?, nil:
+            HStack(spacing: spacing.xs) {
+                warning
+                title
+            }.opacity(isIndicated ? 0 : 1).overlay { isIndicated ? indicator : nil }
+        }
+    }
+
+    @ContentBuilder private var marker: some View { if isIndicated { indicator } else { warning } }
+
+    private var indicator: some View {
+        let fraction =
+            switch execution {
+            case .running(let fraction): fraction
+            case .succeeded: progress?.determinateFraction.map { _ in 1.0 }
+            case .idle, .failed: progress?.determinateFraction
+            }
+        return presentation.indicator.map { look in
+            ZStack {
+                switch (isStoppable && (isHovered || isFocused), fraction) {
+                case (true, _): SystemSymbol(look.stopSymbol).resolved.image
+                case (false, let value?): ProgressView(value: value).progressViewStyle(.circular).controlSize(look.controlSize)
+                case (false, nil): ProgressView().progressViewStyle(.circular).controlSize(look.controlSize)
+                }
+            }.accessibilityHidden(true)
+        }
+    }
+
+    private var warning: some View {
+        let symbol = execution.is(\.failed) ? presentation.failureSymbol : nil
+        return symbol.map { name in SystemSymbol(name).resolved.image.accessibilityHidden(true) }
+    }
+
+    private func place(_ marker: (some View)?) -> some View {
+        let extent = metrics.minimumDimension - 2 * metrics.padding.height
+        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay { marker }
     }
 }
 

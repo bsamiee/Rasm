@@ -5,6 +5,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let window = Interface(children: [0: [1, 2], 1: [3, 4], 2: [5], 5: [6]])
+
 private struct Node: Equatable, Identifiable, Sendable {
     let id: Int
     let parent: Int?
@@ -37,8 +39,6 @@ private struct Interface: Sendable {
                 next: below.map { child in .init(id: child, parent: visit.id, reach: visit.reach, depth: visit.depth - 1) }, isNewSurface: surfaces.contains(visit.id))
     }
 }
-
-private let window = Interface(children: [0: [1, 2], 1: [3, 4], 2: [5], 5: [6]])
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

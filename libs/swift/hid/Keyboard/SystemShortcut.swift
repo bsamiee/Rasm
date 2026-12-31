@@ -34,6 +34,7 @@ internal import MemberwiseInit
     private static let supported = CGEventFlags(Set(Modifier.allCases)).union(.maskAlphaShift)
 
     public let keyCode: CGKeyCode
+
     private let mask: CGEventFlags.RawValue
 
     public init(keyCode: CGKeyCode, modifiers: Set<Modifier> = [], capsLock: Bool = false) {
@@ -65,7 +66,21 @@ internal import MemberwiseInit
             capsLock: fields.decodeIfPresent(Bool.self, forKey: .capsLock) ?? false)
     }
 
-    // --- [RESERVED]
+    public var flags: CGEventFlags { CGEventFlags(rawValue: mask) }
+    public var modifiers: Set<Modifier> { flags.modifiers }
+    public var capsLock: Bool { flags.contains(.maskAlphaShift) }
+    public var chord: KeyChord { KeyChord(Key.Special.byCode[keyCode].map(Key.special) ?? .code(keyCode), modifiers) }
+
+    var ignoringCapsLock: Self { Self(keyCode: keyCode, mask: flags.subtracting(.maskAlphaShift).rawValue) }
+
+    public func matches(_ event: Self) -> Bool { self == event || self == event.ignoringCapsLock }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(keyCode, forKey: .keyCode)
+        try fields.encode(modifiers, forKey: .modifiers)
+        try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
+    }
 
     @MainActor public static var reserved: Set<Self> {
         get throws(KeyboardError) {
@@ -87,27 +102,6 @@ internal import MemberwiseInit
             return Set(shortcuts.compactMap(\.self))
         case nil: throw .symbolicHotKeys(OSStatus(paramErr))
         }
-    }
-
-    // --- [READS]
-
-    public var flags: CGEventFlags { CGEventFlags(rawValue: mask) }
-
-    public var modifiers: Set<Modifier> { flags.modifiers }
-
-    public var capsLock: Bool { flags.contains(.maskAlphaShift) }
-
-    public var chord: KeyChord { KeyChord(Key.Special.byCode[keyCode].map(Key.special) ?? .code(keyCode), modifiers) }
-
-    var ignoringCapsLock: Self { Self(keyCode: keyCode, mask: flags.subtracting(.maskAlphaShift).rawValue) }
-
-    public func matches(_ event: Self) -> Bool { self == event || self == event.ignoringCapsLock }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(keyCode, forKey: .keyCode)
-        try fields.encode(modifiers, forKey: .modifiers)
-        try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
     }
 }
 

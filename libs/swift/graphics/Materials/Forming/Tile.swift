@@ -16,6 +16,8 @@ public struct MaterialTile: Equatable, Sendable {
     public static func == (one: Self, other: Self) -> Bool { identical(one.surface, other.surface) && one.bytes == other.bytes && one.extent == other.extent }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension MaterialMaps {
     fileprivate static let highlights: [(roughness: material_property, moment: material_property, variance: material_property, covariance: material_property)] = [
         (.specular_roughness, .anisotropy, .slope_variance, .slope_covariance), (.haze_roughness, .haze_anisotropy, .slope_variance, .slope_covariance),
@@ -52,8 +54,6 @@ extension MaterialMaps {
         return own + [values(slope), values(slope + 1)]
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialProgram {
     @concurrent public func tile(spanning width: Float = 0, pointsPerMeter points: Float, cellLength: Float = 1) async throws(RenderingError) -> MaterialTile {

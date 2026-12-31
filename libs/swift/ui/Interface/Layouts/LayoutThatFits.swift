@@ -31,12 +31,8 @@ public struct LayoutThatFits: Layout {
         self.init(collected, in: axes)
     }
 
-    private func reusable(_ cache: consuming CacheData) -> CacheData? { layouts.isTriviallyIdentical(to: cache.layouts) ? cache : nil }
-
     public func makeCache(subviews: Subviews) -> CacheData { CacheData(layouts: layouts, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
-
     public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = reusable(consume cache)?.refreshed(subviews: subviews) ?? makeCache(subviews: subviews) }
-
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { selectLayout(for: proposal, subviews: subviews, cache: &cache)?.size ?? .zero }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
@@ -61,6 +57,8 @@ public struct LayoutThatFits: Layout {
         cache = reusable(cache) ?? makeCache(subviews: subviews)
         return layouts.indices.reduce(.zero) { spacing, index in spacing.union(layouts[index].spacing(subviews: subviews, cache: &cache.layoutCaches[index])) }
     }
+
+    private func reusable(_ cache: consuming CacheData) -> CacheData? { layouts.isTriviallyIdentical(to: cache.layouts) ? cache : nil }
 
     private func withSelectedLayout<Result>(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, fallback: Result, body: (AnyLayout, inout AnyLayout.Cache) -> Result) -> Result
     {

@@ -9,6 +9,7 @@ public import SwiftUI
 public struct CanvasGrid: View {
     @Environment(\.canvasStyle.grid) private var inherited
     @Environment(\.pixelLength) private var pixelLength
+
     private let viewport: CanvasViewport
     private let grid: CanvasGridPolicy?
 

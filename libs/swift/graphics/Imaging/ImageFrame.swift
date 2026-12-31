@@ -27,10 +27,7 @@ public struct ImageFrame: Sendable {
     public let pace: scheduling_pace
 
     public var time: Duration { timeline.time(of: index) }
-
     public var colorSpace: PixelColorSpace { queue.colorContract.pixelColorSpace(for: .working) ?? .extendedLinearDisplayP3 }
-
-    // --- [DRAWING]
 
     @discardableResult public func draw(_ image: CIImage, fit: shading_picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? {
         let area = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
@@ -56,6 +53,7 @@ public struct ImageFrame: Sendable {
 extension ImageTexture: PictureSequence { public func picture(at _: Duration, eye _: ImageFrame.Eye?) -> Self { self } }
 
 extension ImagingQueue {
+
     // --- [PICTURES]
 
     public func picture(of image: CIImage, width: Int, height: Int, fit: shading_picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
@@ -83,7 +81,7 @@ extension ImagingQueue {
         }
     }
 
-    // --- [STILLS]
+    // --- [OUTPUT]
 
     public func image(
         at time: Duration = .zero, width: Int, height: Int, role: ColorRole = .drawable, highlights: HighlightMapping? = nil, within memory: PixelBudget = .memory,
@@ -165,6 +163,21 @@ extension ImagingQueue {
     }
 }
 
+extension CIImage {
+    func placed(in area: CGRect, fit: shading_picture_fit) -> CIImage {
+        let scale = SIMD2(area.width / extent.width, area.height / extent.height)
+        let side =
+            switch fit {
+            case .stretched: scale
+            case .contained: SIMD2(repeating: scale.min())
+            case .covering: SIMD2(repeating: scale.max())
+            }
+        let turn = CGAffineTransform(a: side.x, b: 0, c: 0, d: side.y, tx: area.midX - extent.midX * side.x, ty: area.midY - extent.midY * side.y)
+        let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: extent.applying(turn))
+        return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
+    }
+}
+
 extension Deferred where Success == Void {
     fileprivate func failing(_ work: () async throws(Failure) -> Void) async { do throws(Failure) { try await work() } catch { resolve(with: .failure(error)) } }
 }
@@ -178,20 +191,5 @@ extension URL {
                 let number = String(index)
                 return "\(stem)-\(String(repeating: "0", count: digits - number.count))\(number).\(type)"
             }
-    }
-}
-
-extension CIImage {
-    func placed(in area: CGRect, fit: shading_picture_fit) -> CIImage {
-        let scale = SIMD2(area.width / extent.width, area.height / extent.height)
-        let side =
-            switch fit {
-            case .stretched: scale
-            case .contained: SIMD2(repeating: scale.min())
-            case .covering: SIMD2(repeating: scale.max())
-            }
-        let turn = CGAffineTransform(a: side.x, b: 0, c: 0, d: side.y, tx: area.midX - extent.midX * side.x, ty: area.midY - extent.midY * side.y)
-        let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: extent.applying(turn))
-        return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
     }
 }

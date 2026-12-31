@@ -15,13 +15,16 @@ public struct ViewportMesh: Sendable {
     public let triangles: Int
     public let origin: SIMD3<Double>
     public let buffers: [any MTLBuffer]
+
     public var axes: simd_float3x3
     public var translation: SIMD3<Double>
+
     public var object: UInt32
     public var material: UInt32
     public var cutMaterial: UInt32
     public var precedence: UInt32
     public var fill: viewport_fill
+
     let columns: viewport_body
     private let materials: Int
     private let largest: (slot: UInt32, part: UInt32)
@@ -136,6 +139,7 @@ public struct ViewportMesh: Sendable {
 extension viewport_layers {
     public static let xray = Self(
         tint: .one, facing: 0.1, rim: 2, focus: 0, focused: .max, others: 0.25, hidden: 0, fade: .infinity, bias: 0.001, stain: .infinity, ordered: 0, falloff: 0, rest: 1, colors: 0)
+
     public static let glass = xray.with { glass in (glass.facing, glass.rim, glass.stain, glass.ordered) = (0.4, 3, 1, viewport_most_layers) }
 }
 

@@ -85,17 +85,6 @@ extension Dialect.Framing {
     private nonisolated(unsafe) static let field = /([^\s:]+):[ \t]*([\t -~]*?)[ \t]*/
     private nonisolated(unsafe) static let charset = /(?i);\s*charset\s*=\s*"?([^";\s]*)"?/
 
-    fileprivate static func length(in header: some Sequence<UInt8>) throws(JSONRPCError) -> Int {
-        let lines = String(validating: header, as: Unicode.ASCII.self)?.split(separator: "\r\n", omittingEmptySubsequences: false) ?? []
-        let fields = lines.compactMap { line in unsafe line.wholeMatch(of: field).map { (name: $0.output.1.lowercased(), value: $0.output.2) } }
-        func values(of name: String) -> [Substring] { fields.filter { $0.name == name.lowercased() }.map(\.value) }
-        let (lengths, types) = (values(of: lengthField), values(of: "Content-Type"))
-        let encodings = types.flatMap { type in unsafe type.matches(of: charset).map { $0.output.1.lowercased() } }
-        let isReadable = fields.count == lines.count && lengths.count == 1 && types.count <= 1 && encodings.allSatisfy(["utf-8", "utf8"].contains)
-        let length = isReadable && lengths[0].allSatisfy(\.isWholeNumber) ? Int(lengths[0]) : nil
-        return try JSONRPCError.require(length, or: .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid \(lengthField) frame header"))))
-    }
-
     func framed(_ message: Data) -> ByteBuffer {
         let (header, trailer) =
             switch self {
@@ -107,5 +96,16 @@ extension Dialect.Framing {
         frame.writeBytes(message.bytes)
         frame.writeString(trailer)
         return frame
+    }
+
+    fileprivate static func length(in header: some Sequence<UInt8>) throws(JSONRPCError) -> Int {
+        let lines = String(validating: header, as: Unicode.ASCII.self)?.split(separator: "\r\n", omittingEmptySubsequences: false) ?? []
+        let fields = lines.compactMap { line in unsafe line.wholeMatch(of: field).map { (name: $0.output.1.lowercased(), value: $0.output.2) } }
+        func values(of name: String) -> [Substring] { fields.filter { $0.name == name.lowercased() }.map(\.value) }
+        let (lengths, types) = (values(of: lengthField), values(of: "Content-Type"))
+        let encodings = types.flatMap { type in unsafe type.matches(of: charset).map { $0.output.1.lowercased() } }
+        let isReadable = fields.count == lines.count && lengths.count == 1 && types.count <= 1 && encodings.allSatisfy(["utf-8", "utf8"].contains)
+        let length = isReadable && lengths[0].allSatisfy(\.isWholeNumber) ? Int(lengths[0]) : nil
+        return try JSONRPCError.require(length, or: .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid \(lengthField) frame header"))))
     }
 }

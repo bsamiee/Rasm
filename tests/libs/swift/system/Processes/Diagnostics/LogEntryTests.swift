@@ -9,11 +9,7 @@ internal import Testing
 
 @testable internal import Processes
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private let record = #"""
-    {"timezoneName":"","messageType":"Default","eventType":"logEvent","subsystem":"com.apple.coreanimation","category":"Brightness","processImagePath":"\/System\/Library\/PrivateFrameworks\/SkyLight.framework\/Versions\/A\/Resources\/WindowServer","senderImagePath":"\/System\/Library\/Frameworks\/QuartzCore.framework\/Versions\/A\/QuartzCore","timestamp":"2026-11-26 04:14:55.319344-0600","eventMessage":"Display 1 commitBrightness","processID":640}
-    """#
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogEntry.Update {
     fileprivate var message: String? {
@@ -23,6 +19,12 @@ extension LogEntry.Update {
         }
     }
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let record = #"""
+    {"timezoneName":"","messageType":"Default","eventType":"logEvent","subsystem":"com.apple.coreanimation","category":"Brightness","processImagePath":"\/System\/Library\/PrivateFrameworks\/SkyLight.framework\/Versions\/A\/Resources\/WindowServer","senderImagePath":"\/System\/Library\/Frameworks\/QuartzCore.framework\/Versions\/A\/QuartzCore","timestamp":"2026-11-26 04:14:55.319344-0600","eventMessage":"Display 1 commitBrightness","processID":640}
+    """#
 
 private func event(_ message: String, of pid: pid_t, in year: Int = 2126) -> String {
     [("2026", String(year)), ("Display 1 commitBrightness", message), ("640}", "\(pid)}")].reduce(record) { event, change in event.replacingOccurrences(of: change.0, with: change.1) }
@@ -60,6 +62,22 @@ struct LogEntryTests {
         levels: [LogEntry.Level], expected: String
     ) { expectNoDifference(LogEntry.Filter.matching(levels: Set(levels)).streamedLevel, expected) }
 
+    @Test(.timeLimit(.minutes(1))) func messagesOfAnotherProcessOrPastTheEndOfItsOwnAreLeftOut() async throws {
+        let input = try OwnedPipe()
+        defer { input.close() }
+        let (process, exit) = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", "read -r hold"], input: input.reader)
+        let (events, streamed) = AsyncStream<String>.makeStream()
+        [event("other", of: process.pid + 1), event("earlier", of: process.pid, in: 2016), event("own", of: process.pid), event("late", of: process.pid)].forEach { message in streamed.yield(message) }
+        streamed.finish()
+        var messages: [String?] = []
+        try await LogEntry.consume(events, from: .process(process)) { update async throws(ProcessError) in
+            messages.append(update.message)
+            input.close()
+            _ = await exit.wait()
+        }
+        expectNoDifference(messages, ["own"])
+    }
+
     @Test(arguments: [1, 3, 10]) func historyStopsAtItsLimitAcrossEmptyAndPartialPages(limit: Int) throws {
         let start = Date.testEpoch
         let rows = [-1, 0, 1, 6, 7].map { offset in
@@ -77,21 +95,5 @@ struct LogEntryTests {
         expectNoDifference(pages, limit == 1 ? [6...8] : [6...8, 2...6, 0...2])
         #expect(Set(boundaries).count == boundaries.count)
         #expect(boundaries.count { $0 == start.addingTimeInterval(6) } == 1)
-    }
-
-    @Test(.timeLimit(.minutes(1))) func messagesOfAnotherProcessOrPastTheEndOfItsOwnAreLeftOut() async throws {
-        let input = try OwnedPipe()
-        defer { input.close() }
-        let (process, exit) = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", "read -r hold"], input: input.reader)
-        let (events, streamed) = AsyncStream<String>.makeStream()
-        [event("other", of: process.pid + 1), event("earlier", of: process.pid, in: 2016), event("own", of: process.pid), event("late", of: process.pid)].forEach { message in streamed.yield(message) }
-        streamed.finish()
-        var messages: [String?] = []
-        try await LogEntry.consume(events, from: .process(process)) { update async throws(ProcessError) in
-            messages.append(update.message)
-            input.close()
-            _ = await exit.wait()
-        }
-        expectNoDifference(messages, ["own"])
     }
 }

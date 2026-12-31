@@ -19,6 +19,14 @@ public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
         case pointer
         case pixelLength
 
+        fileprivate var drivers: EffectDriver {
+            switch self {
+            case .time: .clock
+            case .pointer: [.hover, .drag]
+            case .value, .theme, .pixelLength: []
+            }
+        }
+
         fileprivate func resolved(in context: EffectContext) -> Shader.Argument {
             switch self {
             case .value(let argument): argument
@@ -26,14 +34,6 @@ public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
             case .time: .float(context.time)
             case .pointer: .float2(context.interaction.location().x, context.interaction.location().y)
             case .pixelLength: .float(context.pixelLength)
-            }
-        }
-
-        fileprivate var drivers: EffectDriver {
-            switch self {
-            case .time: .clock
-            case .pointer: [.hover, .drag]
-            case .value, .theme, .pixelLength: []
             }
         }
     }

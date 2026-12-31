@@ -26,37 +26,12 @@ public struct PassTiming: Equatable, Sendable {
     public var duration: Duration? { sample.duration(timestampFrequency: timestampFrequency) }
 }
 
-final class PassMeasurements: Sendable {
-    let heap: any MTL4CounterHeap
-    private let labels: [String]
-    private let pool: CounterHeapPool
-
-    init(labels: [String], device: any MTLDevice) throws(RenderingError) {
-        pool = .shared(for: device)
-        heap = try pool.acquire(slots: labels.count + 1)
-        self.labels = labels
-    }
-
-    deinit { pool.release(heap) }
-
-    func resolve() -> [PassTiming] {
-        let stride = MemoryLayout<MTL4TimestampHeapEntry>.stride
-        let frequency = pool.device.queryTimestampFrequency()
-        let ticks = (try? heap.resolveCounterRange(0..<(labels.count + 1))).map { data in
-            unsafe data.withUnsafeBytes { bytes in (0..<(bytes.count / stride)).map { index in unsafe bytes.loadUnaligned(fromByteOffset: index * stride, as: MTL4TimestampHeapEntry.self).timestamp } }
-        }
-        return zip(labels, (ticks ?? []).adjacentPairs()).compactMap { label, pair in
-            pair.0 > 0 && pair.1 >= pair.0 ? PassTiming(label: label, sample: TimestampSample(startTicks: pair.0, endTicks: pair.1), timestampFrequency: frequency) : nil
-        }
-    }
-}
-
 public final class CounterHeapPool: Sendable {
     public struct Configuration: Equatable, Sendable {
+        public static let standard = Self()
+
         public var slotsPerHeap: Int
         public var maxLiveHeaps: Int
-
-        public static let standard = Self()
 
         public init(slotsPerHeap: Int = 64, maxLiveHeaps: Int = 28) {
             self.slotsPerHeap = max(slotsPerHeap, 2)
@@ -80,9 +55,9 @@ public final class CounterHeapPool: Sendable {
         self.configuration = configuration
     }
 
-    public static func shared(for device: any MTLDevice) -> CounterHeapPool { pools.value(forKey: ObjectIdentifier(device)) { CounterHeapPool(device: device) } }
-
     public var liveCount: Int { state.withLock { held in held.available.count + held.lent.count } }
+
+    public static func shared(for device: any MTLDevice) -> CounterHeapPool { pools.value(forKey: ObjectIdentifier(device)) { CounterHeapPool(device: device) } }
 
     public func acquire(slots: Int = 0) throws(RenderingError) -> any MTL4CounterHeap {
         try state.withLock { held throws(RenderingError) in
@@ -111,6 +86,31 @@ public final class CounterHeapPool: Sendable {
                 held.available.append(heap)
             case nil: ()
             }
+        }
+    }
+}
+
+final class PassMeasurements: Sendable {
+    let heap: any MTL4CounterHeap
+    private let labels: [String]
+    private let pool: CounterHeapPool
+
+    init(labels: [String], device: any MTLDevice) throws(RenderingError) {
+        pool = .shared(for: device)
+        heap = try pool.acquire(slots: labels.count + 1)
+        self.labels = labels
+    }
+
+    deinit { pool.release(heap) }
+
+    func resolve() -> [PassTiming] {
+        let stride = MemoryLayout<MTL4TimestampHeapEntry>.stride
+        let frequency = pool.device.queryTimestampFrequency()
+        let ticks = (try? heap.resolveCounterRange(0..<(labels.count + 1))).map { data in
+            unsafe data.withUnsafeBytes { bytes in (0..<(bytes.count / stride)).map { index in unsafe bytes.loadUnaligned(fromByteOffset: index * stride, as: MTL4TimestampHeapEntry.self).timestamp } }
+        }
+        return zip(labels, (ticks ?? []).adjacentPairs()).compactMap { label, pair in
+            pair.0 > 0 && pair.1 >= pair.0 ? PassTiming(label: label, sample: TimestampSample(startTicks: pair.0, endTicks: pair.1), timestampFrequency: frequency) : nil
         }
     }
 }

@@ -13,46 +13,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [JSONValue]) {
-    let cause = reply["error"]
-    return switch (cause?["_tag"], cause?["data"]) {
-    case (.string("Cause"), .array(let reasons)): (reply["id"], reasons)
-    default: (nil, [])
-    }
-}
-
-private struct WideRequest: Decodable, Sendable {
-    let wide: Int128
-    let absent: UInt128?
-}
-
-private struct ObservedParams: Decodable, Sendable {
-    let member: Int?
-    let field: String?
-    let marker: String?
-
-    init(from decoder: any Decoder) throws {
-        let path = try decoder.container(keyedBy: StringCodingKey.self).codingPath
-        (member, field) = (path.first?.intValue, path.last?.stringValue)
-        marker = CodingUserInfoKey(rawValue: "marker").flatMap { key in decoder.userInfo[key] as? String }
-    }
-}
-
-private enum ObservedRequest: Decodable, Sendable {
-    case inspect(ObservedParams)
-    case require(count: Int)
-}
-
-private enum StreamRequest: Decodable, Sendable { case s }
-
-private struct SumRequest: Decodable, Sendable {
-    let sum: Int
-
-    private enum CodingKeys: CodingKey { case sum }
-
-    init(from decoder: any Decoder) throws { sum = try decoder.container(keyedBy: CodingKeys.self).decode(OneOrMany<Int>.self, forKey: .sum).elements.reduce(0, +) }
-}
-
 private let invalidRequest = JSONValue.object(["jsonrpc": .string("2.0"), "id": .null, "error": .object(["code": .integer(-32_600), "message": .string("Invalid Request")])])
 
 struct Session: Sendable {
@@ -70,7 +30,6 @@ struct Session: Sendable {
     }
 
     struct Limited: Decodable, Sendable { init(from _: any Decoder) throws { throw Errno.outOfRange } }
-
     struct Corrupted: Decodable, Sendable { init(from decoder: any Decoder) throws { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "corrupted")) } }
 
     enum Event: Equatable, Sendable {
@@ -167,6 +126,46 @@ struct Session: Sendable {
     }
 
     func ended(after replies: [JSONValue] = []) async throws -> Ending { Ending(replies: replies + (try await closed()), events: await Array(events)) }
+}
+
+private struct WideRequest: Decodable, Sendable {
+    let wide: Int128
+    let absent: UInt128?
+}
+
+private struct ObservedParams: Decodable, Sendable {
+    let member: Int?
+    let field: String?
+    let marker: String?
+
+    init(from decoder: any Decoder) throws {
+        let path = try decoder.container(keyedBy: StringCodingKey.self).codingPath
+        (member, field) = (path.first?.intValue, path.last?.stringValue)
+        marker = CodingUserInfoKey(rawValue: "marker").flatMap { key in decoder.userInfo[key] as? String }
+    }
+}
+
+private enum ObservedRequest: Decodable, Sendable {
+    case inspect(ObservedParams)
+    case require(count: Int)
+}
+
+private enum StreamRequest: Decodable, Sendable { case s }
+
+private struct SumRequest: Decodable, Sendable {
+    private enum CodingKeys: CodingKey { case sum }
+
+    let sum: Int
+
+    init(from decoder: any Decoder) throws { sum = try decoder.container(keyedBy: CodingKeys.self).decode(OneOrMany<Int>.self, forKey: .sum).elements.reduce(0, +) }
+}
+
+private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [JSONValue]) {
+    let cause = reply["error"]
+    return switch (cause?["_tag"], cause?["data"]) {
+    case (.string("Cause"), .array(let reasons)): (reply["id"], reasons)
+    default: (nil, [])
+    }
 }
 
 private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }

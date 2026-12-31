@@ -17,6 +17,15 @@ internal import Processes
 internal import System
 internal import WindowServer
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+extension ApplicationSession {
+    private enum AncestorScope: Sendable {
+        case open(Int)
+        case surface(Element)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
@@ -137,14 +146,10 @@ extension ElementSnapshot<ElementID> {
 }
 
 extension ApplicationSession {
-    private enum AncestorScope: Sendable {
-        case open(Int)
-        case surface(Element)
-    }
-
-    private static let unplacedRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal])
     static let contentRequest = ElementSnapshotRequest(
         attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], retryingOmissions: true, excludingProtectedContent: true)
+
+    private static let unplacedRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal])
 
     // --- [EVENTS]
 
@@ -220,6 +225,8 @@ extension ApplicationSession {
 
     // --- [CONTAINERS]
 
+    var hasPromptingContainer: Bool { open.values.contains { container in container.prompting && !container.closed } }
+
     func requireReachable(control: ElementReference?, window: CGWindowID?, point: CGPoint? = nil) throws(AutomationError) {
         let owner = owner(of: control)
         let container = owner.flatMap { ref in open[ref] }
@@ -237,8 +244,6 @@ extension ApplicationSession {
     func isUnopenedMenuItem(_ control: ElementReference) -> Bool {
         number(of: control).flatMap { ref in elementReferences.controls[ref] }.map { held in held.control.role == .menuItem && open[held.container]?.closed == true } == true
     }
-
-    var hasPromptingContainer: Bool { open.values.contains { container in container.prompting && !container.closed } }
 
     func container(of control: ElementReference?) -> Int? { number(of: control).flatMap { ref in elementReferences.controls[ref]?.container ?? elementReferences.optionOwners[ref]?.container } }
 
@@ -288,15 +293,14 @@ extension ApplicationSession {
     }
 
     private func enclosing(_ ref: Int) -> [Int] { Array(Swift.sequence(first: ref) { held in self.open[held]?.parent.flatMap { parent in parent == held ? nil : parent } }.prefix(open.count + 1)) }
-
     private func holder(_ ref: Int) -> Int? { (open[ref] ?? bars[ref])?.ref ?? elementReferences.controls[ref]?.container }
 
     // --- [REFERENCES]
 
+    var pasteboardReference: Int? { elementReferences.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
+
     func intern(_ element: AXUIElement) -> ElementID { elementReferences.intern(element) }
-
     func intern(_ element: Element) -> ElementID { elementReferences.intern(element) }
-
     func intern(_ locator: Locator) -> Int { elementReferences.intern(locator) }
 
     func intern(_ locators: [Locator]) -> [Int] {
@@ -305,8 +309,6 @@ extension ApplicationSession {
     }
 
     func saveLocators() { do throws(AutomationError) { try elementReferences.save() } catch { send(.failure(error)) } }
-
-    var pasteboardReference: Int? { elementReferences.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
 
     func number(of reference: ElementReference?) -> Int? {
         switch reference {
@@ -374,6 +376,11 @@ extension ApplicationSession {
             sent[ref] = nil
         }
         accessibility.forget(elements)
+    }
+
+    func invalidate(window number: CGWindowID?) {
+        let container = number.flatMap { number in open.values.first { container in container.window == number } }
+        reconciliation.invalidated.formUnion([container.flatMap { elementReferences.located[$0.ref] }].compactMap(\.self))
     }
 
     func collectNotifications() {
@@ -627,11 +634,6 @@ extension ApplicationSession {
         return marked.filter { element, _ in waiting.contains(element) }
     }
 
-    func invalidate(window number: CGWindowID?) {
-        let container = number.flatMap { number in open.values.first { container in container.window == number } }
-        reconciliation.invalidated.formUnion([container.flatMap { elementReferences.located[$0.ref] }].compactMap(\.self))
-    }
-
     // --- [ACTIVATION]
 
     func activationMessages(frontmost expected: Bool) throws(AutomationError) -> some AsyncSequence<Message, Never> & Sendable {
@@ -689,41 +691,6 @@ extension ApplicationSession {
 
     // --- [EXECUTION]
 
-    func press(_ element: Element, action: NSAccessibility.Action) async throws(AutomationError) {
-        let asked = accessibility.currentInstant()
-        let outcome = await Result { () async throws(AccessibilityError) in try await element.action(action)() }
-        let answered: Bool? =
-            switch outcome {
-            case _ where element.process != instance.process: nil
-            case .success: true
-            case .failure(let failure): failure.cause == .unansweredMayHaveRun ? false : nil
-            }
-        recordAccessibilityReply(answered, asked: asked)
-        try outcome.mapError(AutomationError.init).get()
-    }
-
-    func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
-        try requireOpen()
-        steps += 1
-        defer {
-            steps -= 1
-            pruneHandles()
-            await watch(mode)
-            channels.stepped.yield(())
-        }
-        channels.demanded.yield(())
-        reconciliation.stepWindows = []
-        await register()
-        channels.wake([.update])
-        let result = await Self.$stepping.withValue(true) {
-            await Result { () async throws(AutomationError) in
-                try requireOpen()
-                return try await body()
-            }
-        }
-        return try result.get()
-    }
-
     @concurrent public nonisolated func scriptingDictionary(within limit: Duration? = nil) async throws(AutomationError) -> ScriptingDictionary {
         let deadline = ContinuousClock.now.advanced(by: limit ?? policy.timing.foregroundHold)
         try await requireOpen()
@@ -773,13 +740,48 @@ extension ApplicationSession {
         try AutomationError.catching(access.requireAutomation)
     }
 
+    func press(_ element: Element, action: NSAccessibility.Action) async throws(AutomationError) {
+        let asked = accessibility.currentInstant()
+        let outcome = await Result { () async throws(AccessibilityError) in try await element.action(action)() }
+        let answered: Bool? =
+            switch outcome {
+            case _ where element.process != instance.process: nil
+            case .success: true
+            case .failure(let failure): failure.cause == .unansweredMayHaveRun ? false : nil
+            }
+        recordAccessibilityReply(answered, asked: asked)
+        try outcome.mapError(AutomationError.init).get()
+    }
+
+    func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+        try requireOpen()
+        steps += 1
+        defer {
+            steps -= 1
+            pruneHandles()
+            await watch(mode)
+            channels.stepped.yield(())
+        }
+        channels.demanded.yield(())
+        reconciliation.stepWindows = []
+        await register()
+        channels.wake([.update])
+        let result = await Self.$stepping.withValue(true) {
+            await Result { () async throws(AutomationError) in
+                try requireOpen()
+                return try await body()
+            }
+        }
+        return try result.get()
+    }
+
     // --- [DOCUMENTS]
+
+    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 
     func documents() -> [CGWindowID: URL] {
         Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { url in (window, url) } } }) { first, _ in first }
     }
 
     func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
-
-    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 }

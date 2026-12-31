@@ -37,13 +37,8 @@ public struct WindowSnapshot: Editable, Identifiable, Hashable, Codable, Sendabl
     public internal(set) var documentURL: URL?
 
     var isVisible: Bool { !isMinimized && !isHidden }
-
     var ruleTarget: RuleTarget { RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole) }
-
     var displayTitle: String { title.isEmpty ? appName : title }
-
-    // --- [IDENTITY]
-
     var hasIdentity: Bool { instance != nil && process?.pid == pid && ownerConnection.map { $0 != 0 } == true }
 
     func matches(_ other: Self) -> Bool {

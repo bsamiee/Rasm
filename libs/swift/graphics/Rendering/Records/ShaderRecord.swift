@@ -37,9 +37,9 @@ extension MTLResourceID { package var handle: UInt64 { withUnsafeBytes(of: self)
 extension shading_random_seed {
     package init(seed: some FixedWidthInteger, draw: UInt32 = 0, stream: String) { self.init(seed: Int32(truncatingIfNeeded: seed), draw: draw, stream: unsafe shading_seed_stream(stream)) }
 
-    package func use(_ number: UInt32, draw: UInt32 = 0) -> Self { Self(seed: seed, draw: draw, stream: shading_seed_use(stream, number)) }
-
     package var hashed: UInt32 { shading_seed_hashed(self) }
+
+    package func use(_ number: UInt32, draw: UInt32 = 0) -> Self { Self(seed: seed, draw: draw, stream: shading_seed_use(stream, number)) }
 }
 
 extension packed_float3x2 { public static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }

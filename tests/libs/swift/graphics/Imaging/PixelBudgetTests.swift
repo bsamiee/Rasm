@@ -20,8 +20,6 @@ struct PixelBudgetTests {
         #expect(admitted == expected)
     }
 
-    // --- [SHARING]
-
     @Test(arguments: [-1, 11]) func aShareTheWholeBudgetCannotHoldIsRefused(share: Int) async {
         await #expect(throws: RenderingError.unmet(.capacity(share, limit: 10))) { try await PixelBudget(bytes: 10).reserve(share) }
     }

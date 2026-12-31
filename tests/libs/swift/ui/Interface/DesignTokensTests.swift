@@ -17,7 +17,6 @@ private let mark = ColorToken(name: "note.accent", source: .fixed(AdaptiveColor(
 private let theme = ThemeDocument(name: "Calm", parent: UUID(), colors: [.dark: [.surface: ink]], seeds: [.accent: ink], metrics: MetricsOverride(radii: [.card: 4]))
 
 private func tokens(_ json: String) throws -> DesignTokens { try JSONDecoder().decode(DesignTokens.self, from: Data(json.utf8)) }
-
 private func exported() throws -> DesignTokens { try theme.resolve { id in id == theme.parent ? ThemeDocument(name: "Parent", id: id) : nil }.designTokens(identifier: identifier) }
 
 // --- [TESTS] ---------------------------------------------------------------------------

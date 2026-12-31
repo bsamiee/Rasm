@@ -30,6 +30,7 @@ public import SwiftUI
 
 public struct RulerDial: View {
     @Edited private var values: SIMD2<Double>
+
     private let part: AdjustableAxis
     private let tickColor: ((Double) -> PerceptualColor?)?
 

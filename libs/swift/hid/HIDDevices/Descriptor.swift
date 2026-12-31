@@ -54,6 +54,7 @@ extension HIDConnection {
             public let unitExponent: Int8?
             public let flags: UInt32
             public let usagePage: UInt16?
+
             fileprivate let usages: [Usages]
 
             public var isConstant: Bool { flags & 1 != 0 }
@@ -102,10 +103,13 @@ extension HIDConnection {
         public let modelNumber: String?
         public let serialNumber: String?
         public let uniqueID: String?
+
         public let fields: [Field]
         public let collections: [Collection]
         public let failure: Failure?
+
         package let hasCompleteInput: Bool
+
         private let coverage: [Layout: Int]
         private let sources: [Layout: Set<Int?>]
         private let declared: [HIDUsage]
@@ -131,16 +135,15 @@ extension HIDConnection {
             declared = Array((usages + [primaryUsage].compactMap(\.self) + parser.collections.compactMap(\.usage)).uniqued())
         }
 
+        var inputIDs: [HIDReportID?] { coverage.keys.filter { $0.type == .input }.map(\.id) }
+
         public func ancestry(of field: Field) -> [Collection] {
             let innermost = field.collection.flatMap { collections.indices.contains($0) ? collections[$0] : nil }
             return innermost.map { sequence(first: $0) { [collections] child in child.parent.map { collections[$0] } }.reversed() } ?? []
         }
 
         public func payloadLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { coverage[Layout(type: type, id: id)].map { bits in bits / 8 + (bits.isMultiple(of: 8) ? 0 : 1) } }
-
         public func wireLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { payloadLength(type, id: id).map { $0 + (id == nil ? 0 : 1) } }
-
-        var inputIDs: [HIDReportID?] { coverage.keys.filter { $0.type == .input }.map(\.id) }
 
         func application(of report: HIDReport) -> Int?? {
             let sources = self.sources[Layout(type: report.type, id: report.id)] ?? []
@@ -155,8 +158,6 @@ extension HIDConnection {
         func supports(_ usage: HIDUsage) -> Bool { declared.contains { $0.page == usage.page && (usage.usage == nil || $0.usage == usage.usage) } }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDConnection.Descriptor {
     private struct Parser {
@@ -201,7 +202,6 @@ extension HIDConnection.Descriptor {
             }
 
             func require(_ condition: Bool, _ cause: Failure.Cause) throws(Failure) { try Failure.require(condition, Failure(offset: offset, cause: cause)) }
-
             func require<Value>(_ value: Value?, or cause: Failure.Cause) throws(Failure) -> Value { try Failure.require(value, or: Failure(offset: offset, cause: cause)) }
         }
 

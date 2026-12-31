@@ -135,6 +135,12 @@ internal import Foundation
         }
     }
 
+    func detach() {
+        worker.take()?.cancel()
+        cache.removeAll()
+        (requested, awaited, parsed, shown, onChange) = (nil, nil, nil, nil, nil)
+    }
+
     private func publish(_ next: Display?) {
         let (runsBefore, spansBefore) = (markdownRuns, spans)
         shown = next
@@ -150,11 +156,5 @@ internal import Foundation
         let suffix = (0..<(shared - prefix)).first { offset in before[before.count - 1 - offset] != after[after.count - 1 - offset] } ?? shared - prefix
         let changed = [before, after].flatMap { runs in runs[prefix..<(runs.count - suffix)] }
         return RangeSet(changed.map { run in range(run).lowerBound..<range(run).upperBound })
-    }
-
-    func detach() {
-        worker.take()?.cancel()
-        cache.removeAll()
-        (requested, awaited, parsed, shown, onChange) = (nil, nil, nil, nil, nil)
     }
 }

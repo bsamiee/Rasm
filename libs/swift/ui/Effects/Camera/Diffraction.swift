@@ -22,6 +22,8 @@ internal import ShadingLayout
     public var share: Float = 1
     public var threshold: Float = 0
 
+    private var unbounded: RenderingError { .refused(.init(.unfit, at: "reach", stating: "A star of diffraction reaches a finite length")) }
+
     private func star(over picture: CGSize, in frame: EffectFrame) -> imaging_diffraction {
         let pixel = 1 / frame.pixels(1)
         let side = max(Double(min(picture.width, picture.height)), pixel)
@@ -34,8 +36,6 @@ internal import ShadingLayout
         star.iris.circumradius = imaging_iris_circumradius(star.iris.blades, star.iris.roundness)
         return star
     }
-
-    private var unbounded: RenderingError { .refused(.init(.unfit, at: "reach", stating: "A star of diffraction reaches a finite length")) }
 
     // --- [VIEWS]
 

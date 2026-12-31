@@ -18,6 +18,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let area = ElementSnapshot<ElementID>(id: ElementID(rawValue: 1), values: [.role: .text(value: NSAccessibility.Role.webAreaRole.rawValue)])
+
 private final class Assistance: Sendable {
     struct State: Sendable {
         var enhanced: Bool
@@ -81,8 +83,6 @@ private actor Borrower: AccessibilityAssistance {
         return ids.map { _ in .success(.init(answer: .success, fields: fields)) }
     }
 
-    private func isOn(_ kind: AccessibilitySwitch.Kind) -> Bool { assistance.state.withLock { held in kind == .manualAccessibility ? held.manual : held.enhanced } }
-
     func readAssistance(_ kinds: [AccessibilitySwitch.Kind]) throws(AutomationError) -> [Result<Bool, AccessibilityError>] {
         batches.append(kinds)
         return kinds.map { kind in .success(isOn(kind)) }
@@ -93,6 +93,8 @@ private actor Borrower: AccessibilityAssistance {
         return isOn(kind)
     }
 
+    private func isOn(_ kind: AccessibilitySwitch.Kind) -> Bool { assistance.state.withLock { held in kind == .manualAccessibility ? held.manual : held.enhanced } }
+
     func setAssistance(_: AccessibilitySwitch.Kind, enabled: Bool, ignoringCircuit: Bool) throws(AccessibilityError) {
         bypasses.append(ignoringCircuit)
         do throws(WindowServerError) { try assistance.set(enabled) } catch { throw .accessibility(AccessibilityStatus(.failure)) }
@@ -101,11 +103,12 @@ private actor Borrower: AccessibilityAssistance {
     func send(_: ApplicationSession.Message) {}
 }
 
-private let area = ElementSnapshot<ElementID>(id: ElementID(rawValue: 1), values: [.role: .text(value: NSAccessibility.Role.webAreaRole.rawValue)])
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct AccessibilitySwitchTests {
+
+    // --- [TRANSITIONS]
+
     @Test func onlyAnUnansweredActionMayHaveRun() {
         let read = AutomationError(AccessibilityError(.cannotComplete))
         let write = AutomationError(AccessibilityError(.cannotComplete, call: .action))

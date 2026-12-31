@@ -19,13 +19,6 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Sendable {
-    public let kind: Container.Kind
-    public var title: String? = nil
-
-    public var description: String { title ?? kind.rawValue }
-}
-
 @CasePathable @DomainError public enum AutomationError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
     case alreadyRunning
@@ -80,6 +73,29 @@ public import WindowServer
     case cancelled
     case unmatched(SearchError)
 
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as PrivacyError: .privacy(value)
+            case let value as AccessibilityError: Self(value)
+            case let value as AccessibilityStatus: .accessibility(value)
+            case let value as ApplicationError: Self(value)
+            case let value as WindowServerError: Self(value)
+            case let value as DesktopError: Self(value)
+            case let value as RenderingError: Self(value)
+            case let value as KeyboardError: Self(value)
+            case let value as ProcessError: .process(value)
+            case let value as FileError: .file(value)
+            case let value as SearchError: .unmatched(value)
+            case let value as CodingError: .coding(value)
+            case let value as DecodingError: .decoding(value)
+            case let value as EncodingError: .encoding(value)
+            case let value as Errno: .system(value)
+            default: .foundation(error as NSError)
+            }
+    }
+
     public var recoverySuggestion: String? {
         switch self {
         case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
@@ -117,36 +133,9 @@ public import WindowServer
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
-
-    public init(classifying error: any Error) {
-        self =
-            switch error {
-            case is CancellationError: .cancelled
-            case let value as PrivacyError: .privacy(value)
-            case let value as AccessibilityError: Self(value)
-            case let value as AccessibilityStatus: .accessibility(value)
-            case let value as ApplicationError: Self(value)
-            case let value as WindowServerError: Self(value)
-            case let value as DesktopError: Self(value)
-            case let value as RenderingError: Self(value)
-            case let value as KeyboardError: Self(value)
-            case let value as ProcessError: .process(value)
-            case let value as FileError: .file(value)
-            case let value as SearchError: .unmatched(value)
-            case let value as CodingError: .coding(value)
-            case let value as DecodingError: .decoding(value)
-            case let value as EncodingError: .encoding(value)
-            case let value as Errno: .system(value)
-            default: .foundation(error as NSError)
-            }
-    }
 }
 
 extension AutomationError {
-    var isUnanswered: Bool { accessibilityFailure?.isUnanswered == true }
-
-    static func notOpen(near container: Container?) -> Self { .notOpen(nearest: container.map { NearestContainer(kind: $0.kind, title: $0.title) }) }
-
     public init(_ error: PrivacyError) { self = .privacy(error) }
 
     public init(_ error: AccessibilityError) {
@@ -167,41 +156,6 @@ extension AutomationError {
             case .unresponsive(let stall): .unresponsive(stall: stall)
             case .circuitOpen(let delay): .circuitOpen(retryAfter: delay)
             case .cancelled: .cancelled
-            }
-    }
-
-    var accessibilityFailure: AccessibilityError? {
-        switch self {
-        case .accessibility(let status): AccessibilityError.accessibility(status)
-        case .accessibilityResponse(let error): error
-        case .unanswered: .unanswered
-        case .unansweredMayHaveRun: .unansweredMayHaveRun
-        case .unresponsive(let stall): .unresponsive(stall: stall)
-        case .circuitOpen(let wait): .circuitOpen(retryAfter: wait)
-        case .cancelled: .cancelled
-        case .aggregate(let errors): errors.lazy.compactMap(\.accessibilityFailure).first(where: \.isUnanswered)
-        case .undelivered(let routes): routes.lazy.compactMap(\.failure.accessibilityFailure).first(where: \.isUnanswered)
-        default: nil
-        }
-    }
-
-    init(_ error: ApplicationError) {
-        self =
-            switch error {
-            case .absent, .noExecutable: .absent
-            case .alreadyRunning, .multipleInstancesProhibited: .alreadyRunning
-            case .notRunning: .system(.noSuchProcess)
-            case .refused: .refused
-            case .cancelled: .cancelled
-            case .unmatched(let miss): .unmatched(miss)
-            case .system(let code): .system(code)
-            case .foundation(let cause): .foundation(cause)
-            case .file(let failure): .file(failure)
-            case .process(let failure): .process(failure)
-            case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
-            case .launchTimedOut, .terminationTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted,
-                .undelivered, .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint:
-                .event(error)
             }
     }
 
@@ -231,17 +185,6 @@ extension AutomationError {
             }
     }
 
-    init(_ error: DesktopError) {
-        self =
-            switch error {
-            case .cancelled: .cancelled
-            case .notOnConsole: .notOnConsole
-            case .screenLocked: .screenLocked
-            case .displayAsleep: .displayAsleep
-            default: .desktop(error)
-            }
-    }
-
     public init(_ error: RenderingError) {
         self =
             switch error {
@@ -258,7 +201,62 @@ extension AutomationError {
             }
     }
 
+    init(_ error: ApplicationError) {
+        self =
+            switch error {
+            case .absent, .noExecutable: .absent
+            case .alreadyRunning, .multipleInstancesProhibited: .alreadyRunning
+            case .notRunning: .system(.noSuchProcess)
+            case .refused: .refused
+            case .cancelled: .cancelled
+            case .unmatched(let miss): .unmatched(miss)
+            case .system(let code): .system(code)
+            case .foundation(let cause): .foundation(cause)
+            case .file(let failure): .file(failure)
+            case .process(let failure): .process(failure)
+            case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
+            case .launchTimedOut, .terminationTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted,
+                .undelivered, .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint:
+                .event(error)
+            }
+    }
+
+    init(_ error: DesktopError) {
+        self =
+            switch error {
+            case .cancelled: .cancelled
+            case .notOnConsole: .notOnConsole
+            case .screenLocked: .screenLocked
+            case .displayAsleep: .displayAsleep
+            default: .desktop(error)
+            }
+    }
+
     init(_ code: CGError) { self.init(WindowServerError(code)) }
+
+    var isUnanswered: Bool { accessibilityFailure?.isUnanswered == true }
+
+    var accessibilityFailure: AccessibilityError? {
+        switch self {
+        case .accessibility(let status): AccessibilityError.accessibility(status)
+        case .accessibilityResponse(let error): error
+        case .unanswered: .unanswered
+        case .unansweredMayHaveRun: .unansweredMayHaveRun
+        case .unresponsive(let stall): .unresponsive(stall: stall)
+        case .circuitOpen(let wait): .circuitOpen(retryAfter: wait)
+        case .cancelled: .cancelled
+        case .aggregate(let errors): errors.lazy.compactMap(\.accessibilityFailure).first(where: \.isUnanswered)
+        case .undelivered(let routes): routes.lazy.compactMap(\.failure.accessibilityFailure).first(where: \.isUnanswered)
+        default: nil
+        }
+    }
+
+    static func notOpen(near container: Container?) -> Self { .notOpen(nearest: container.map { NearestContainer(kind: $0.kind, title: $0.title) }) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+@MemberwiseInit(.public) public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Sendable {
+    public let kind: Container.Kind
+    public var title: String? = nil
+
+    public var description: String { title ?? kind.rawValue }
+}

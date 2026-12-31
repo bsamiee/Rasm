@@ -54,8 +54,6 @@ public struct WheelSequence<Position: Equatable>: Equatable {
 
     var isDirect: Bool { capture?.phase == .gesture }
 
-    func declines(_ sample: WheelSample) -> Bool { sample.timing.stage == .impulse && pendingPosition != nil && capture?.isExpired(at: sample.timestamp) != true }
-
     public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self {
         switch (sample.timing.stage, committed) {
         case (.impulse, false): self
@@ -88,6 +86,8 @@ public struct WheelSequence<Position: Equatable>: Equatable {
         case (true, .some(nil)), (_, nil): return next == self ? nil : (next, current, false)
         }
     }
+
+    func declines(_ sample: WheelSample) -> Bool { sample.timing.stage == .impulse && pendingPosition != nil && capture?.isExpired(at: sample.timestamp) != true }
 }
 
 extension WheelSequence: Sendable where Position: Sendable {}

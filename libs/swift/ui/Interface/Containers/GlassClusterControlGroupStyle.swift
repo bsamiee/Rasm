@@ -10,6 +10,7 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
     let isInteractive: Bool?
 
     @Environment(\.theme) private var theme
+
     @Namespace private var cluster
 
     public func makeBody(configuration: Configuration) -> some View {

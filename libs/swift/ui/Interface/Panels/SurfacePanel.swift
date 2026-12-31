@@ -126,10 +126,6 @@ public import SwiftUI
     @ObservationIgnored public var onClickOutsideTextInput: (@MainActor () -> Void)?
     @ObservationIgnored public var onInteractiveDismissRequest: (@MainActor (DismissReason) -> Void)?
     @ObservationIgnored public var onPinChanged: (@MainActor (Bool) -> Void)?
-    public var onMonitoringFailure: (@MainActor (DesktopError) -> Void)? {
-        get { sleepGate.onFailure }
-        set { sleepGate.onFailure = newValue }
-    }
     @ObservationIgnored package var onPresentationChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored var didChangePin: (@MainActor (Bool) -> Void)?
     @ObservationIgnored var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?
@@ -139,6 +135,7 @@ public import SwiftUI
     private let box: PanelContentBox<Content>
     private let host: PanelHost
     private let animator = SurfaceTransitionAnimator()
+
     @ObservationIgnored private var source: Source?
     @ObservationIgnored private var fit = FittedSize()
     @ObservationIgnored private var resize: Resize?
@@ -180,6 +177,11 @@ public import SwiftUI
     public var theme: Theme {
         get { box.theme }
         set { box.theme = newValue }
+    }
+
+    public var onMonitoringFailure: (@MainActor (DesktopError) -> Void)? {
+        get { sleepGate.onFailure }
+        set { sleepGate.onFailure = newValue }
     }
 
     public var isPresented: Bool {
@@ -241,6 +243,19 @@ public import SwiftUI
         }
     }
 
+    public func installDragOverlay(
+        for types: [NSPasteboard.PasteboardType], accepts: @escaping @MainActor (any NSDraggingInfo) -> NSDragOperation, updates: (@MainActor (any NSDraggingInfo) -> NSDragOperation)? = nil,
+        onEnd: (@MainActor (_ sequence: Int, _ accepted: Bool) -> Void)? = nil, performs: @escaping @MainActor (any NSDraggingInfo) -> Bool
+    ) {
+        mountWindow()?.install(PanelDropReceiver.Handling(accepts: accepts, updates: updates, performs: performs, onEnd: onEnd), for: types) { [weak self] frame in
+            PanelDropReceiver(frame: frame) {
+                self?.foldingNotch?.acquirePin()
+            } refreshPointer: {
+                self?.followPointer()
+            }
+        }
+    }
+
     private func reconfigure() {
         sleepGate.follow(profile)
         switch mount {
@@ -272,19 +287,6 @@ public import SwiftUI
         }
     }
 
-    public func installDragOverlay(
-        for types: [NSPasteboard.PasteboardType], accepts: @escaping @MainActor (any NSDraggingInfo) -> NSDragOperation, updates: (@MainActor (any NSDraggingInfo) -> NSDragOperation)? = nil,
-        onEnd: (@MainActor (_ sequence: Int, _ accepted: Bool) -> Void)? = nil, performs: @escaping @MainActor (any NSDraggingInfo) -> Bool
-    ) {
-        mountWindow()?.install(PanelDropReceiver.Handling(accepts: accepts, updates: updates, performs: performs, onEnd: onEnd), for: types) { [weak self] frame in
-            PanelDropReceiver(frame: frame) {
-                self?.foldingNotch?.acquirePin()
-            } refreshPointer: {
-                self?.followPointer()
-            }
-        }
-    }
-
     // --- [PLACEMENT]
 
     public func prepare(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) { place(at: placement, size: size, referenceScreen: referenceScreen) }
@@ -303,14 +305,14 @@ public import SwiftUI
 
     public func order(_ place: NSWindow.OrderingMode, relativeTo otherWindowNumber: Int) { mount?.window.order(place, relativeTo: otherWindowNumber) }
 
+    @discardableResult func refit(pressedAt point: CGPoint? = nil) -> CGRect? { source.flatMap { candidate(for: $0, pressedAt: point) }.flatMap(accept) }
+
     private func place(at placement: PanelPlacement, size: CGSize?, referenceScreen: NSScreen?) {
         switch resolved(placement, size: size, referenceScreen: referenceScreen).flatMap({ candidate(for: $0) }) {
         case let candidate?: accept(candidate)
         case nil: ()
         }
     }
-
-    @discardableResult func refit(pressedAt point: CGPoint? = nil) -> CGRect? { source.flatMap { candidate(for: $0, pressedAt: point) }.flatMap(accept) }
 
     private func resolved(_ placement: PanelPlacement, size: CGSize?, referenceScreen: NSScreen?, cascade: CGFloat = 0) -> Source? {
         switch placement {
@@ -387,7 +389,7 @@ public import SwiftUI
             }
     }
 
-    // --- [SIZE]
+    // --- [LAYOUT]
 
     private func size(within room: CGSize?) -> CGSize {
         measure(within: room)
@@ -802,6 +804,16 @@ public import SwiftUI
 
     // --- [HIT_TESTING]
 
+    private var ignoresPointer: Bool {
+        switch phase {
+        case .leaving: true
+        case .hidden, .presented: profile.ignoresMouseEvents
+        }
+    }
+
+    private var hasRegion: Bool { hitRegion != nil || box.notch != nil || profile.takesClicksOnCardsAlone }
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && hasRegion }
+
     public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
         let tracked = tracksPointer
         hitRegion = predicate
@@ -826,17 +838,6 @@ public import SwiftUI
         let isOnCard = !profile.takesClicksOnCardsAlone || overlays.hasCard(at: point)
         return isInOutline && isOnCard && (hitRegion?(point, bounds) ?? true)
     }
-
-    private var ignoresPointer: Bool {
-        switch phase {
-        case .leaving: true
-        case .hidden, .presented: profile.ignoresMouseEvents
-        }
-    }
-
-    private var hasRegion: Bool { hitRegion != nil || box.notch != nil || profile.takesClicksOnCardsAlone }
-
-    private var tracksPointer: Bool { !profile.ignoresMouseEvents && hasRegion }
 
     private func followPointer() {
         let point = NSEvent.mouseLocation

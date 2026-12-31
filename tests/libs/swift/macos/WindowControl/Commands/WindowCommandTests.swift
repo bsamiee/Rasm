@@ -13,9 +13,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowCommandTests {
-
-    // --- [REQUESTS]
-
     private static let requests: [(String, WindowControlRequest)] = [
         ("left-half", .execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))))),
         ("left-half?modifiers=Shift,control", .execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), modifiers: [.shift, .control])),
@@ -33,6 +30,14 @@ struct WindowCommandTests {
         ("query/windows", .query(kind: .windows)), ("focus", .execute(command: .focus())), ("focus?raises=false", .execute(command: .focus(raises: false))),
         ("moveToSpace/next?target=window:42", .execute(command: .moveToSpace(.next), target: .window(id: 42)))
     ]
+
+    private static let namedPresetCases: [(String, CGRect)] = [
+        ("center-two-thirds", CGRect(x: 120, y: 0, width: 480, height: 600)), ("top-right-third", CGRect(x: 240, y: 0, width: 480, height: 300)),
+        ("bottom-center-left-eighth", CGRect(x: 180, y: 300, width: 180, height: 300)), ("middle-center-right-twelfth", CGRect(x: 360, y: 200, width: 180, height: 200)),
+        ("lower-middle-left-sixteenth", CGRect(x: 0, y: 300, width: 180, height: 150))
+    ]
+
+    // --- [REQUESTS]
 
     @Test(arguments: Self.requests) func aLinkNamesItsCommandTargetAndValues(path: String, expected: WindowControlRequest) throws {
         expectNoDifference(try WindowControlRequest(#require(URL(string: "myapp-wm://\(path)")), scheme: "myapp-wm"), expected)
@@ -79,12 +84,6 @@ struct WindowCommandTests {
     @Test(arguments: [("fill empty", ["fill"]), ("MACOS CENTER", ["macos-center"]), ("warp", [])] as [(String, [String])]) func aSearchFindsCommandsByWordsOfTheirTitle(text: String, found: [String]) {
         expectNoDifference(WindowCommandEntityQuery().entities(matching: text).map(\.id), found)
     }
-
-    private static let namedPresetCases: [(String, CGRect)] = [
-        ("center-two-thirds", CGRect(x: 120, y: 0, width: 480, height: 600)), ("top-right-third", CGRect(x: 240, y: 0, width: 480, height: 300)),
-        ("bottom-center-left-eighth", CGRect(x: 180, y: 300, width: 180, height: 300)), ("middle-center-right-twelfth", CGRect(x: 360, y: 200, width: 180, height: 200)),
-        ("lower-middle-left-sixteenth", CGRect(x: 0, y: 300, width: 180, height: 150))
-    ]
 
     @Test(arguments: Self.namedPresetCases) func aNamedPresetIsTheCellItsNameSays(id: String, expected: CGRect) throws {
         let entry = try #require(PlacementPreset.catalog.first { $0.id == id })

@@ -82,14 +82,6 @@ internal import simd
     case window(columns: Int = 2, rows: Int = 2, bar: EffectLength = 4, wall: EffectLength = .share(1), inset: EffectLength = 0)
     case path(PathOutline)
 
-    public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) throws(RenderingError) -> Self {
-        try RenderingError.require(atlas.frames.indices.contains(glyph), .parameters)
-        let (tile, sheet) = (atlas.tile, atlas.texture)
-        let size = CGSize(width: CGFloat(tile.x) / CGFloat(sheet.width), height: CGFloat(tile.y) / CGFloat(sheet.height))
-        let part = CGRect(origin: CGPoint(x: CGFloat(glyph % atlas.columns) * size.width, y: CGFloat(glyph / atlas.columns) * size.height), size: size)
-        return .traced(.multichannel, range: .points(Double(min(frame.width / CGFloat(tile.x), frame.height / CGFloat(tile.y)))), part: part, within: frame, growth: growth)
-    }
-
     fileprivate var followsLayer: Bool {
         switch self {
         case .rounded(_, _, _, let part): part == nil
@@ -112,6 +104,14 @@ internal import simd
         case .drops(let drops): drops.center.drivers.union(drops.turnsPerSecond != .zero || drops.spreadsPerSecond != 0 ? .clock : [])
         case .beads(let beads): beads.life > 0 ? .clock : []
         }
+    }
+
+    public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) throws(RenderingError) -> Self {
+        try RenderingError.require(atlas.frames.indices.contains(glyph), .parameters)
+        let (tile, sheet) = (atlas.tile, atlas.texture)
+        let size = CGSize(width: CGFloat(tile.x) / CGFloat(sheet.width), height: CGFloat(tile.y) / CGFloat(sheet.height))
+        let part = CGRect(origin: CGPoint(x: CGFloat(glyph % atlas.columns) * size.width, y: CGFloat(glyph / atlas.columns) * size.height), size: size)
+        return .traced(.multichannel, range: .points(Double(min(frame.width / CGFloat(tile.x), frame.height / CGFloat(tile.y)))), part: part, within: frame, growth: growth)
     }
 
     fileprivate func edge(in frame: EffectFrame) -> LayerEdge {
@@ -148,10 +148,20 @@ internal import simd
 
     public static let picture = Self.figures([.traced()])
 
+    var drawing: FieldPicture? { stated.drawing }
+    var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
+    var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
+
+    private var stated: (source: effect_layer_outline_source, figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
+        switch self {
+        case .bounds: (.bounds, [], 0, nil)
+        case .content: (.alpha, [], 0, nil)
+        case .figures(let figures, let flow, let picture): (.regions, figures, flow, picture)
+        }
+    }
+
     public static func region(_ region: effect_layer_region) -> Self { .figures([.region(region)]) }
-
     public static func joined(_ regions: [effect_layer_region], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
-
     public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
 
     public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
@@ -163,20 +173,6 @@ internal import simd
     }
 
     public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self { .figures([range > 0 ? .traced(.level, range: .points(range)) : .traced()], picture: picture) }
-
-    private var stated: (source: effect_layer_outline_source, figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
-        switch self {
-        case .bounds: (.bounds, [], 0, nil)
-        case .content: (.alpha, [], 0, nil)
-        case .figures(let figures, let flow, let picture): (.regions, figures, flow, picture)
-        }
-    }
-
-    var drawing: FieldPicture? { stated.drawing }
-
-    var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
-
-    var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
 
     func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
 
@@ -234,15 +230,14 @@ extension effect_layer_region {
 
     public init(_ frame: CGRect, radius: CGFloat, smoothness: CGFloat = 1) { self.init(frame, radii: .init(even: radius), smoothness: smoothness) }
 
+    public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
+    var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
+
     public static func ring(center: CGPoint, radii: ClosedRange<CGFloat>, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) -> Self {
         let outer = radii.upperBound
         let frame = CGRect(x: center.x - outer, y: center.y - outer, width: 2 * outer, height: 2 * outer)
         return Self(frame, radii: .init(even: outer), smoothness: 0, hole: outer > 0 ? radii.lowerBound / outer : 0, arc: arc, rounding: rounding)
     }
-
-    public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
-
-    var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
 
     fileprivate func mirrored(in context: EffectContext) -> Self { context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self }
 }

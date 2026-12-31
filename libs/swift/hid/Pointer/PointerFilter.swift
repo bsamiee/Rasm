@@ -76,22 +76,6 @@ public struct PointerFilter: Equatable, Sendable {
         case array([Self])
         case dictionary([String: Self])
 
-        fileprivate static func decoded(_ property: Any) -> Self? {
-            switch property {
-            case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): return .boolean(number.boolValue)
-            case let number as NSNumber: return CFNumberIsFloatType(number) ? .real(number.doubleValue) : .integer(number.int64Value)
-            case let text as String: return .string(text)
-            case let bytes as Data: return .data(bytes)
-            case let items as [Any]:
-                let values = items.compactMap(decoded)
-                return values.count == items.count ? .array(values) : nil
-            case let fields as [String: Any]:
-                let values = fields.compactMapValues(decoded)
-                return values.count == fields.count ? .dictionary(values) : nil
-            default: return nil
-            }
-        }
-
         fileprivate var propertyList: Any {
             switch self {
             case .boolean(let flag): flag
@@ -116,6 +100,22 @@ public struct PointerFilter: Equatable, Sendable {
             switch self {
             case .integer(let word): Double(word) / Double.fixedPointScale
             default: nil
+            }
+        }
+
+        fileprivate static func decoded(_ property: Any) -> Self? {
+            switch property {
+            case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): return .boolean(number.boolValue)
+            case let number as NSNumber: return CFNumberIsFloatType(number) ? .real(number.doubleValue) : .integer(number.int64Value)
+            case let text as String: return .string(text)
+            case let bytes as Data: return .data(bytes)
+            case let items as [Any]:
+                let values = items.compactMap(decoded)
+                return values.count == items.count ? .array(values) : nil
+            case let fields as [String: Any]:
+                let values = fields.compactMapValues(decoded)
+                return values.count == fields.count ? .dictionary(values) : nil
+            default: return nil
             }
         }
     }
@@ -145,17 +145,13 @@ public struct PointerFilter: Equatable, Sendable {
         public let subject: Subject
         let observations: [Address: Observation]
 
-        public subscript(address: Address) -> Observation { observations[address] ?? .unavailable(nil) }
-
         public var userCurves: Observation { self[.service(subject.keys.userCurves)] }
         public var registryCurves: Observation { self[.registry(subject.keys.userCurves)] }
         public var diagnostic: Observation { self[.service(kIOHIDServiceFilterDebugKey)] }
         public var destination: String? { service(subject.keys.type)?.string }
         public var index: Double? { [destination, subject.keys.destinations[.mouse], subject.keys.destinations[.shared]].firstNonNil { name in name.flatMap(service)?.fixed } }
 
-        private func service(_ key: String) -> Value? { self[.service(key)].value }
-
-        // --- [PREDICTION]
+        public subscript(address: Address) -> Observation { observations[address] ?? .unavailable(nil) }
 
         public func pointerTransfer() throws(PointerError) -> PointerTransfer? {
             let keys = subject.keys
@@ -206,7 +202,7 @@ public struct PointerFilter: Equatable, Sendable {
             }
         }
 
-        // --- [ENCODING]
+        private func service(_ key: String) -> Value? { self[.service(key)].value }
 
         fileprivate func writes(for change: Change) throws(PointerError) -> (writes: [(address: Address, value: Value)], context: [Address]) {
             let keys = subject.keys

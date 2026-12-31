@@ -17,6 +17,7 @@ private func front() throws -> Camera {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ViewportTests {
+
     // --- [PLANES]
 
     @Test(arguments: [(1e300, 1e-300), (1e-300, 1e300), (2, 3)]) func aPlaneIsSquareWhateverTheLengthOfItsAxes(normal: Double, across: Double) throws {
@@ -59,6 +60,8 @@ struct ViewportTests {
         #expect(throws: RenderingError.unmet(reason)) { try camera.views(over: SIMD2(200, 150)) }
     }
 
+    // --- [RECORDS]
+
     @Test func sunsAtOrUnderTheHorizonSendNothing() throws {
         let exposure = viewport_exposure.standard
         let risen = try exposure.risen([(SIMD3(0, 0, -1), 1), (SIMD3(0, 3, 4), 2), (SIMD3(0, 0, 1), 0), (SIMD3(1, 0, 0), 1)])
@@ -67,8 +70,6 @@ struct ViewportTests {
         expectNoDifference(try exposure.risen([(SIMD3(0, 0, -1), 1)]).map(\.light), [0])
         #expect(throws: RenderingError.unmet(.parameters)) { try exposure.risen([(SIMD3(0, 0, -1), -1)]) }
     }
-
-    // --- [RECORDS]
 
     @Test func aStoredOcclusionKeepsAChangeInItsFilter() throws {
         var changed = viewport_occlusion.standard

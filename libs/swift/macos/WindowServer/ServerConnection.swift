@@ -12,42 +12,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class OwnedConnection: Sendable {
-    private let current: Mutex<(id: Int32, release: @Sendable () -> Void)?>
-
-    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, { release(id) })) }
-
-    deinit { close() }
-
-    var id: Int32? { current.withLock { $0?.id } }
-
-    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
-        try current.withLock { held throws(WindowServerError) in try operation(WindowServerError.require(held?.id, or: .notOpen)) }
-    }
-
-    func close() { current.withLock { $0.take() }?.release() }
-}
-
-final class FocusObservations: Sendable {
-    private let tasks = Mutex<[UUID: Task<Void, Never>]?>([:])
-
-    func start(of pid: pid_t, in client: AccessibilityClient) throws(WindowServerError) -> FocusObservation {
-        let id = UUID()
-        return try tasks.withLock { held throws(WindowServerError) in
-            try WindowServerError.require(held != nil, .cancelled)
-            let observation = FocusObservation(of: pid, in: client) { [weak self] in self?.tasks.withLock { $0?[id] = nil } }
-            held?[id] = observation.task
-            return observation
-        }
-    }
-
-    func cancel() -> [Task<Void, Never>] {
-        let active = Array((tasks.withLock { $0.take() } ?? [:]).values)
-        active.forEach { $0.cancel() }
-        return active
-    }
-}
-
 public final class ServerConnection: Sendable {
     @MemberwiseInit(.public) public struct WindowPolicy: Equatable, Sendable {
         @MemberwiseInit(.public) public struct HiddenWindowSearch: Equatable, Sendable {
@@ -71,7 +35,6 @@ public final class ServerConnection: Sendable {
         public func makeAsyncIterator() -> ThrowingStream<WindowServerEvent, WindowServerError>.AsyncIterator { events.makeAsyncIterator() }
 
         public func watch(_ windows: Set<CGWindowID>) throws(WindowServerError) { try connection.subscriptions.watch(windows, for: id) }
-
         public func cancel() { connection.subscriptions.cancel(id) }
     }
 
@@ -102,6 +65,7 @@ public final class ServerConnection: Sendable {
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: WindowTransaction] = [:]
 
     private static let notificationThread = DedicatedRunLoopThread(name: "WindowServer.notifications")
+
     let transport: ServerTransport
     public let accessibility: AccessibilityClient
     let windowAccess: WindowAccess
@@ -146,34 +110,36 @@ public final class ServerConnection: Sendable {
 
     deinit { close() }
 
+    public var isMissionControlActive: Bool { subscriptions.isMissionControlActive }
+
+    package var queryConnectionID: Int32? { queryConnection.id }
+    package var eventConnectionID: Int32? { eventConnection.id }
+
+    var stageManagerWindows: [CGRect] { (try? withQueryConnection(transport.stageManagerWindows)) ?? [] }
+
     // --- [CONNECTIONS]
+
+    package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
+        try transport.connectionIdentity(connectionID ?? sharedConnectionID)
+    }
 
     func requireOpen() throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(shutdown.withLock { $0 != nil }, .cancelled)
     }
 
-    package var queryConnectionID: Int32? { queryConnection.id }
-
-    package var eventConnectionID: Int32? { eventConnection.id }
-
     func withQueryConnection<Value>(_ body: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value { try queryConnection.access(body) }
-
     func withCaptureConnection<Value>(_ body: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value { try captureConnection.access(body) }
 
-    package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
-        try transport.connectionIdentity(connectionID ?? sharedConnectionID)
-    }
-
     // --- [PROCESSES]
+
+    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
 
     public func pendingEventAge(for process: ProcessInstance) throws(WindowServerError) -> Duration? {
         try requireOpen()
         try process.requireLiving()
         return try WindowServerError.require(ProcessSerial.of(process.pid), or: .absent).pendingEventAge(connectionID: sharedConnectionID)
     }
-
-    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
 
     public func processDisplayName(of pid: pid_t) -> String? { try? withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
 
@@ -199,7 +165,7 @@ public final class ServerConnection: Sendable {
         }
     }
 
-    // --- [NOTIFICATIONS]
+    // --- [OBSERVATIONS]
 
     public func notifications(for kinds: Set<WindowServerNotification>, windows: Set<CGWindowID> = []) throws(WindowServerError) -> Notifications {
         let (id, events) = try subscriptions.subscribe(
@@ -207,29 +173,21 @@ public final class ServerConnection: Sendable {
         return Notifications(connection: self, id: id, events: events)
     }
 
-    func observeFocus(of pid: pid_t) throws(WindowServerError) -> FocusObservation { try focusObservations.start(of: pid, in: accessibility) }
-
     package func forget(windowID id: CGWindowID) {
         let successor = (try? window(id: id, reading: [])).map { record in WindowOwner(record, process: try? transport.processInstance(record.ownerPID)) }
         spaceMembershipChanges.withLock { pending in pending[id] = successor.flatMap { owner in pending[id]?.kept(by: owner) } }
         frameWriter.invalidate(windowID: id, preserving: successor)
     }
 
-    // --- [MISSION_CONTROL]
-
-    public var isMissionControlActive: Bool { subscriptions.isMissionControlActive }
-
-    var stageManagerWindows: [CGRect] { (try? withQueryConnection(transport.stageManagerWindows)) ?? [] }
+    func observeFocus(of pid: pid_t) throws(WindowServerError) -> FocusObservation { try focusObservations.start(of: pid, in: accessibility) }
 
     // --- [EVENTS]
 
-    package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
-
     public func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
-
     public func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { SLEventSetWindowLocation?(event, location) }
+    package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
     // --- [CAPTURE_EXCLUSION]
 
@@ -247,5 +205,41 @@ public final class ServerConnection: Sendable {
             _ = await retired.wait()
             await ownedClient?.finish()
         }
+    }
+}
+
+final class OwnedConnection: Sendable {
+    private let current: Mutex<(id: Int32, release: @Sendable () -> Void)?>
+
+    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, { release(id) })) }
+
+    deinit { close() }
+
+    var id: Int32? { current.withLock { $0?.id } }
+
+    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+        try current.withLock { held throws(WindowServerError) in try operation(WindowServerError.require(held?.id, or: .notOpen)) }
+    }
+
+    func close() { current.withLock { $0.take() }?.release() }
+}
+
+final class FocusObservations: Sendable {
+    private let tasks = Mutex<[UUID: Task<Void, Never>]?>([:])
+
+    func start(of pid: pid_t, in client: AccessibilityClient) throws(WindowServerError) -> FocusObservation {
+        let id = UUID()
+        return try tasks.withLock { held throws(WindowServerError) in
+            try WindowServerError.require(held != nil, .cancelled)
+            let observation = FocusObservation(of: pid, in: client) { [weak self] in self?.tasks.withLock { $0?[id] = nil } }
+            held?[id] = observation.task
+            return observation
+        }
+    }
+
+    func cancel() -> [Task<Void, Never>] {
+        let active = Array((tasks.withLock { $0.take() } ?? [:]).values)
+        active.forEach { $0.cancel() }
+        return active
     }
 }

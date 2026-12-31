@@ -4,7 +4,7 @@ internal import Files
 internal import Foundation
 internal import JSONRPC
 
-// --- [INPUTS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct Addition: Codable, Sendable {
     let left: Int
@@ -12,8 +12,6 @@ private struct Addition: Codable, Sendable {
 }
 
 private enum Call: Decodable, Sendable { case add(left: Int, right: Int) }
-
-private let add = RemoteMethod<Addition, Int>("add")
 
 private struct Socket: Sendable {
     let requests: [Addition]
@@ -63,12 +61,15 @@ private struct Socket: Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+private let add = RemoteMethod<Addition, Int>("add")
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     let drain = { @Sendable (streams: [AsyncStream<Int>]) async in
         await streams.concurrentMap(maxConcurrent: streams.count) { stream in await stream.reduce(0) { next, message in message == next ? next + 1 : .min } }
     }
+
     [1, 16].forEach { count in
         BenchmarkCase(
             "broadcast-messages", "drained", count, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
@@ -82,6 +83,7 @@ let benchmarks: @Sendable () -> Void = {
             }
         ) { messages, read in read == Array(repeating: messages.count, count: count) }.register()
     }
+
     BenchmarkCase(
         "broadcast-messages", "slow-reader", 16, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
         run: .asynchronous { messages in
@@ -98,6 +100,7 @@ let benchmarks: @Sendable () -> Void = {
         answer.read == Array(repeating: messages.count, count: 15) && answer.kept.map(\.element) == messages.suffix(8)
             && answer.kept.map(\.missed) == [messages.count - 8] + Array(repeating: 0, count: 7)
     }.register()
+
     [1, 64].forEach { count in
         BenchmarkCase(
             "answer-requests", "socket", count, "concurrent", moves: [.timed], input: { count in try await Socket(concurrent: count) },

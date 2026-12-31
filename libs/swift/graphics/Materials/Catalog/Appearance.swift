@@ -20,13 +20,18 @@ public struct MaterialAppearance: Equatable, Sendable {
     public static func == (one: Self, other: Self) -> Bool { identical(one.record, other.record) }
 }
 
-@MemberwiseInit(.public) public struct MaterialLook: Equatable, Sendable {
-    public let appearance: MaterialAppearance
-    public var picture: URL? = nil
-    public var extent: SIMD2<Float> = .zero
+extension MaterialAppearance {
+    public init(colors swatches: [ImagePalette.Swatch]) {
+        let held = swatches.sorted { one, other in one.weight > other.weight }.prefix(Int(imaging_appearance_most_colors))
+        let whole = max(held.reduce(0) { sum, swatch in sum + swatch.weight }, .leastNormalMagnitude)
+        let rows = held.map { swatch in imaging_appearance_color(lab: shading_rgb_to_oklab(packed_float3(swatch.linearRGB)), share: swatch.weight / whole) }
+        var record = imaging_appearance_measurement()
+        record.finest = 1
+        record.color_count = UInt32(rows.count)
+        withUnsafeMutableBytes(of: &record.colors) { colors in rows.withUnsafeBytes { bytes in unsafe colors.copyMemory(from: bytes) } }
+        self.record = record
+    }
 }
-
-// --- [DOCUMENTS]
 
 extension MaterialAppearance: Codable {
     private enum CodingKeys: CodingKey { case colors, octaves, finest, width }
@@ -60,6 +65,12 @@ extension MaterialAppearance: Codable {
     }
 }
 
+@MemberwiseInit(.public) public struct MaterialLook: Equatable, Sendable {
+    public let appearance: MaterialAppearance
+    public var picture: URL? = nil
+    public var extent: SIMD2<Float> = .zero
+}
+
 extension MaterialLook {
     private struct Listing: Decodable {
         struct Row: Decodable {
@@ -83,22 +94,7 @@ extension MaterialLook {
     }
 }
 
-extension MaterialAppearance {
-    public init(colors swatches: [ImagePalette.Swatch]) {
-        let held = swatches.sorted { one, other in one.weight > other.weight }.prefix(Int(imaging_appearance_most_colors))
-        let whole = max(held.reduce(0) { sum, swatch in sum + swatch.weight }, .leastNormalMagnitude)
-        let rows = held.map { swatch in imaging_appearance_color(lab: shading_rgb_to_oklab(packed_float3(swatch.linearRGB)), share: swatch.weight / whole) }
-        var record = imaging_appearance_measurement()
-        record.finest = 1
-        record.color_count = UInt32(rows.count)
-        withUnsafeMutableBytes(of: &record.colors) { colors in rows.withUnsafeBytes { bytes in unsafe colors.copyMemory(from: bytes) } }
-        self.record = record
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [MEASURING]
 
 extension MaterialLibrary {
     private static let measuredSides = (shorter: 2 * Int(imaging_appearance_echo_side), longer: 6 * Int(imaging_appearance_echo_side))
@@ -115,14 +111,14 @@ extension MaterialLibrary {
         return try measured(pixels, columns: columns, rows: rows, spanning: width)
     }
 
+    public func difference(from one: MaterialAppearance, to other: MaterialAppearance, by comparison: imaging_appearance_comparison) -> imaging_appearance_difference {
+        withUnsafePointer(to: one.record) { one in withUnsafePointer(to: other.record) { other in unsafe runtime.appearance_compare(one, other, comparison) } }
+    }
+
     private func measured(_ pixels: [SIMD4<Float>], columns: Int, rows: Int, spanning width: Float) throws(RenderingError) -> MaterialAppearance {
         var record = imaging_appearance_measurement()
         try unsafe runtime.settled { error in unsafe runtime.appearance_measure(pixels, UInt32(columns), UInt32(rows), width, &record, error) }
         return MaterialAppearance(record: record)
-    }
-
-    public func difference(from one: MaterialAppearance, to other: MaterialAppearance, by comparison: imaging_appearance_comparison) -> imaging_appearance_difference {
-        withUnsafePointer(to: one.record) { one in withUnsafePointer(to: other.record) { other in unsafe runtime.appearance_compare(one, other, comparison) } }
     }
 }
 

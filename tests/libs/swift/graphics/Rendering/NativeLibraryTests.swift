@@ -13,6 +13,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let unreadable = RenderingError.functionNotFound(["denoising_interface_read"])
+
 struct Provider: Codable {
     enum Kind: String, Codable {
         case complete
@@ -68,8 +70,6 @@ struct Provider: Codable {
             "denoising", for: .denoiser, in: paths, verifier: denoising_interface_verifier.self, reader: denoising_interface_reader.self, verify: { $0(7) }, read: { unsafe $0().pointee })
     }
 }
-
-private let unreadable = RenderingError.functionNotFound(["denoising_interface_read"])
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

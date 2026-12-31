@@ -10,23 +10,17 @@ public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
     case down
 
     public var step: (dx: Int, dy: Int) { traits.step }
-
     public var opposite: Self { traits.opposite }
-
     public var axis: LayoutAxis { step.dx == 0 ? .vertical : .horizontal }
-
     public var rectEdge: CGRectEdge { traits.rectEdge }
 
     var sign: Int { step.dx + step.dy }
-
     var coordinate: KeyPath<CGRect, CGFloat> { traits.coordinate }
 
     var outward: CGAffineTransform {
         let (x, y) = step
         return CGAffineTransform(a: CGFloat(x), b: CGFloat(abs(y)), c: CGFloat(y), d: CGFloat(abs(x)), tx: 0, ty: 0)
     }
-
-    package func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
 
     private var traits: (step: (dx: Int, dy: Int), opposite: Self, rectEdge: CGRectEdge, coordinate: KeyPath<CGRect, CGFloat>) {
         switch self {
@@ -36,6 +30,8 @@ public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
         case .down: ((0, 1), .up, .maxYEdge, \.maxY)
         }
     }
+
+    package func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
 }
 
 public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
@@ -58,9 +54,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
     }
 
     package var length: KeyPath<CGSize, CGFloat> { traits.length }
-
     package var center: KeyPath<CGRect, CGFloat> { traits.center }
-
     package var edges: (near: Direction, far: Direction) { traits.edges }
 
     private var traits: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
@@ -98,7 +92,6 @@ extension CGPoint {
     public var isFinite: Bool { x.isFinite && y.isFinite }
 
     public func clamped(to limits: CGRect) -> CGPoint { CGPoint(x: min(max(x, limits.minX), limits.maxX), y: min(max(y, limits.minY), limits.maxY)) }
-
     public func pixelAligned(scale: CGFloat) -> CGPoint { CGPoint(x: x.pixelAligned(scale: scale), y: y.pixelAligned(scale: scale)) }
 }
 
@@ -106,7 +99,6 @@ extension CGVector { public var finiteOrZero: CGVector { CGVector(dx: dx.isFinit
 
 extension CGSize {
     public var isFinite: Bool { width.isFinite && height.isFinite }
-
     public var isPositiveFinite: Bool { isFinite && width > 0 && height > 0 }
 }
 
@@ -184,10 +176,10 @@ extension CGRect {
     }
 }
 
+extension CGAffineTransform { public static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }
+
 extension Collection<Double> {
     func stacked(from origin: Double = 0, gap: Double = 0) -> [(start: Double, length: Double)] {
         zip(lazy.reductions(origin) { start, length in start + (length + gap) }, self).map { start, length in (start: start, length: length) }
     }
 }
-
-extension CGAffineTransform { public static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }

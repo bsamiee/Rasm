@@ -11,16 +11,6 @@ internal import Synchronization
 
 @MainActor final class HotKeyDispatcher {
     @MainActor struct Operations {
-        let install: @MainActor (inout (@MainActor () -> Void)?) -> Int32
-        let register: @MainActor (SystemShortcut, GlobalHotKey.Options.Sharing, UInt32, inout (@MainActor () -> Int32)?) -> Int32
-        let local: @MainActor (@escaping @MainActor (NSEvent) -> Bool) -> (@MainActor () -> Void)?
-        let tracking: @MainActor (@escaping @MainActor () -> Void) -> (@MainActor () -> Void)?
-        let nextEvent: @MainActor (Bool) -> NSEvent?
-        let heldModifiers: @MainActor () -> NSEvent.ModifierFlags
-        let repeating: @MainActor (@escaping @MainActor @Sendable () -> Void) -> (@MainActor () -> Void)?
-        let layouts: @MainActor () -> [KeyboardLayout]
-        let notifications: @MainActor () -> AsyncStream<Void>
-
         static let live = Self(
             install: { remove in
                 let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
@@ -54,17 +44,28 @@ internal import Synchronization
                     return { @MainActor in timer.invalidate() }
                 }
             }, layouts: { KeyboardLayout.layouts() }, notifications: { KeyboardLayout.inputSourceNotifications })
+
+        let install: @MainActor (inout (@MainActor () -> Void)?) -> Int32
+        let register: @MainActor (SystemShortcut, GlobalHotKey.Options.Sharing, UInt32, inout (@MainActor () -> Int32)?) -> Int32
+        let local: @MainActor (@escaping @MainActor (NSEvent) -> Bool) -> (@MainActor () -> Void)?
+        let tracking: @MainActor (@escaping @MainActor () -> Void) -> (@MainActor () -> Void)?
+        let nextEvent: @MainActor (Bool) -> NSEvent?
+        let heldModifiers: @MainActor () -> NSEvent.ModifierFlags
+        let repeating: @MainActor (@escaping @MainActor @Sendable () -> Void) -> (@MainActor () -> Void)?
+        let layouts: @MainActor () -> [KeyboardLayout]
+        let notifications: @MainActor () -> AsyncStream<Void>
     }
 
     @MemberwiseInit(.internal) @MainActor final class Listener {
         let shortcut: SystemShortcut
         let options: GlobalHotKey.Options
         let handler: @MainActor @Sendable (GlobalHotKey.Phase) -> Void
+
         @Init(.ignore) var availability = GlobalHotKey.Availability.unmapped
+
         @Init(.ignore) private var isDown = false
 
         var repeats: Bool { options.repeats == .systemCadence }
-
         var takesMenuKeys: Bool { options.menu == .appLocalWhileTracking }
 
         func receive(_ phase: GlobalHotKey.Phase) {
@@ -98,7 +99,6 @@ internal import Synchronization
         }
 
         fileprivate func reload() { layouts = read() }
-
         fileprivate func move() { GlobalHotKey.move(keys.compactMap { key in key() }, to: layouts) }
     }
 
@@ -128,7 +128,9 @@ internal import Synchronization
 
     static let shared = HotKeyDispatcher()
     nonisolated static let acceptsInput = Mutex(true)
+
     private nonisolated static let signature: OSType = 0x4B4C_5954
+
     private nonisolated static let callback: EventHandlerUPP = { _, event, _ in
         var target = EventHotKeyID()
         unsafe GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &target)
@@ -138,6 +140,7 @@ internal import Synchronization
 
     let operations: Operations
     var suspensions = 0 { didSet { transition() } }
+
     private var trackingMenus: Set<ObjectIdentifier> = [] { didSet { transition() } }
     private var mode = Mode.global
     private var issued: UInt32 = 0
@@ -147,6 +150,7 @@ internal import Synchronization
     private var registrations: [SystemShortcut: Registration] = [:]
     private var work = SerialQueue<@MainActor @Sendable () -> Void>()
     private weak var followers: Followers?
+
     private lazy var menuKeys = MenuKeyTracker(
         operations: operations, accepts: { [weak self] shortcut in self?.registrations[shortcut]?.listeners.contains(where: \.takesMenuKeys) == true },
         send: { [weak self] phase, shortcut in self?.receive(phase, for: shortcut, in: .menu) })
@@ -353,6 +357,5 @@ internal import Synchronization
     // --- [DELIVERY]
 
     private func post(_ phase: GlobalHotKey.Phase, to listeners: [Listener]) { listeners.forEach { listener in work.append { listener.receive(phase) } } }
-
     private func deliver() { sequence(state: false) { [self] owns in work.next(&owns) }.forEach { operation in operation() } }
 }

@@ -11,9 +11,6 @@ public final class Call<Input: Sendable, Output: Sendable>: Sendable {
 
     deinit { reply.resolve(with: .failure(CancellationError())) }
 
-    public func answer(_ output: Output) { reply.resolve(output) }
-    public func refuse(_ failure: any Error) { reply.resolve(with: .failure(failure)) }
-
     public static func held() -> (calls: AsyncStream<Call>, dependency: @Sendable (Input) async throws -> Output) {
         let (calls, call) = AsyncStream<Call>.makeStream()
         let writer = Mutex<AsyncStream<Call>.Continuation?>(call)
@@ -29,6 +26,9 @@ public final class Call<Input: Sendable, Output: Sendable>: Sendable {
         }
         return (calls, dependency)
     }
+
+    public func answer(_ output: Output) { reply.resolve(output) }
+    public func refuse(_ failure: any Error) { reply.resolve(with: .failure(failure)) }
 }
 
 extension Call where Output == Void { public func answer() { answer(()) } }

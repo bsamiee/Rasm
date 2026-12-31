@@ -9,21 +9,43 @@ internal import Testing
 
 @testable internal import Automation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-private func at(_ event: CGEvent) -> SIMD2<Double> { SIMD2(event.location.x, event.location.y) }
+private let downs: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+private let ups: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
+private let moves: Set<CGEventType> = [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved]
 
-private func field(_ field: CGEventField, of events: [CGEvent]) -> [Int64] { events.map { (event: CGEvent) -> Int64 in event.getIntegerValueField(field) } }
+private let modifierKeys: [Modifier: (code: Int64, flag: CGEventFlags)] = [
+    .command: (55, .maskCommand), .shift: (56, .maskShift), .option: (58, .maskAlternate), .control: (59, .maskControl), .function: (63, .maskSecondaryFn)
+]
 
-private func events(_ timed: [InputTimeline.TimedEvent], among types: Set<CGEventType>) -> [InputTimeline.TimedEvent] { timed.filter { sample in types.contains(sample.event.type) } }
+private let keys: [(key: Key, strokes: Int)] = [(.character("a"), 1), (.character("A"), 1), (.character("é"), 2), (.code(48), 1)]
 
-private func scrolls(of wheel: Input<ActionStep.Sample>, _ host: Host) throws(AutomationError) -> [[CGEvent]] {
-    let scrolled: [CGEvent] = events(try timeline(of: wheel, host), among: [.scrollWheel]).map(\.event)
-    let each: Int = max(scrolled.count / wheel.pacing.count, 1)
-    return stride(from: 0, to: scrolled.count, by: each).map { (start: Int) -> [CGEvent] in Array(scrolled[start..<min(start + each, scrolled.count)]) }
+private let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = { character, _ in
+    switch character {
+    case "a": [Stroke(code: 0, flags: [], text: .unicode("a"))]
+    case "A": [Stroke(code: 0, flags: .maskShift, text: .unicode("A"))]
+    case "é": [Stroke(code: 14, flags: .maskAlternate, text: .deadKey), Stroke(code: 14, flags: [], text: .unicode("é"))]
+    default: nil
+    }
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+private let buttons: [InputContact] = [.button(.left), .button(.right), .button(.center)]
+private let edges: [ActionStep.Edge?] = [nil, .down, .up]
+
+private let pressureStep: Double = 1.0 / 255
+private let tiltStep: Double = 1.0 / 32767
+
+private let draws = zip(
+    Gen.int(in: 0...11), Gen.int(in: 0...800), Gen.int(in: 1...4), Gen.int(in: 0...600).optional, Gen.int(in: 0...120), Gen.double(in: -400...400).simd2.array(of: 2...10),
+    Gen<Modifier>.case.set(ofAtMost: 0...3)
+).map { (draw: (Int, Int, Int, Int?, Int, [SIMD2<Double>], Set<Modifier>)) -> Draw in
+    Draw(variant: draw.0, hold: draw.1, count: draw.2, extra: draw.3, jitter: draw.4, points: draw.5, modifiers: draw.6)
+}
+
+private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(in: 15...100), Gen.int(in: 4...34), Gen.uint64()).map { (host: (Int, Int, Int, Int, UInt64)) -> Host in
+    Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), seed: host.4)
+}
 
 enum Shape: CaseIterable, Sendable {
     case clicks
@@ -51,38 +73,6 @@ struct Host: Sendable {
     let repeatInterval: Duration
     let frame: Duration
     let seed: UInt64
-}
-
-private let downs: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-private let ups: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
-private let moves: Set<CGEventType> = [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved]
-private let modifierKeys: [Modifier: (code: Int64, flag: CGEventFlags)] = [
-    .command: (55, .maskCommand), .shift: (56, .maskShift), .option: (58, .maskAlternate), .control: (59, .maskControl), .function: (63, .maskSecondaryFn)
-]
-private let keys: [(key: Key, strokes: Int)] = [(.character("a"), 1), (.character("A"), 1), (.character("é"), 2), (.code(48), 1)]
-private let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = { character, _ in
-    switch character {
-    case "a": [Stroke(code: 0, flags: [], text: .unicode("a"))]
-    case "A": [Stroke(code: 0, flags: .maskShift, text: .unicode("A"))]
-    case "é": [Stroke(code: 14, flags: .maskAlternate, text: .deadKey), Stroke(code: 14, flags: [], text: .unicode("é"))]
-    default: nil
-    }
-}
-private let buttons: [InputContact] = [.button(.left), .button(.right), .button(.center)]
-private let pressureStep: Double = 1.0 / 255
-private let tiltStep: Double = 1.0 / 32767
-
-private let edges: [ActionStep.Edge?] = [nil, .down, .up]
-
-private let draws = zip(
-    Gen.int(in: 0...11), Gen.int(in: 0...800), Gen.int(in: 1...4), Gen.int(in: 0...600).optional, Gen.int(in: 0...120), Gen.double(in: -400...400).simd2.array(of: 2...10),
-    Gen<Modifier>.case.set(ofAtMost: 0...3)
-).map { (draw: (Int, Int, Int, Int?, Int, [SIMD2<Double>], Set<Modifier>)) -> Draw in
-    Draw(variant: draw.0, hold: draw.1, count: draw.2, extra: draw.3, jitter: draw.4, points: draw.5, modifiers: draw.6)
-}
-
-private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(in: 15...100), Gen.int(in: 4...34), Gen.uint64()).map { (host: (Int, Int, Int, Int, UInt64)) -> Host in
-    Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), seed: host.4)
 }
 
 private func input(_ shape: Shape, _ draw: Draw, edge: ActionStep.Edge? = nil) -> Input<ActionStep.Sample> {
@@ -114,52 +104,21 @@ private func timeline(of input: Input<ActionStep.Sample>, _ host: Host) throws(A
     return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: { _ in host.frame }, layout: layout, clickState: 1, using: &generator).events
 }
 
+private func at(_ event: CGEvent) -> SIMD2<Double> { SIMD2(event.location.x, event.location.y) }
+private func field(_ field: CGEventField, of events: [CGEvent]) -> [Int64] { events.map { (event: CGEvent) -> Int64 in event.getIntegerValueField(field) } }
+private func events(_ timed: [InputTimeline.TimedEvent], among types: Set<CGEventType>) -> [InputTimeline.TimedEvent] { timed.filter { sample in types.contains(sample.event.type) } }
+
+private func scrolls(of wheel: Input<ActionStep.Sample>, _ host: Host) throws(AutomationError) -> [[CGEvent]] {
+    let scrolled: [CGEvent] = events(try timeline(of: wheel, host), among: [.scrollWheel]).map(\.event)
+    let each: Int = max(scrolled.count / wheel.pacing.count, 1)
+    return stride(from: 0, to: scrolled.count, by: each).map { (start: Int) -> [CGEvent] in Array(scrolled[start..<min(start + each, scrolled.count)]) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct InputTests {
-    @Test func releasesTheHeldPressWithItsClickState() throws {
-        let release = Input(.button(.left), along: [ActionStep.Sample(at: SIMD2(40, 25))], pacing: ActionStep.Pacing(hold: .milliseconds(30), edge: .up))
-        var generator = Xoshiro(seed: (1, 2, 3, 4))
-        let timed = try release.timeline(
-            doubleClick: .milliseconds(500), keyRepeat: (.milliseconds(250), .milliseconds(33)), frame: { _ in .seconds(1) / 120 }, layout: layout, clickState: 2, using: &generator
-        ).events
-        let released: [CGEvent] = events(timed, among: ups).map(\.event)
-        expectNoDifference(events(timed, among: downs).count, 0)
-        expectNoDifference(field(.mouseEventClickState, of: released), [2])
-    }
 
-    @Test func aPenEasesPressureAndTiltBetweenItsPointsAndLiftsWhereItEnded() throws {
-        let path = [ActionStep.Sample(at: SIMD2(0, 0), pressure: 0.25), ActionStep.Sample(at: SIMD2(8, 0), pressure: 0.75, tilt: SIMD2(0.5, -0.25)), ActionStep.Sample(at: SIMD2(16, 0), pressure: 1)]
-        var generator = Xoshiro(seed: (1, 2, 3, 4))
-        let timed = try Input(.button(.left), along: path).timeline(
-            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: layout, clickState: 1, using: &generator,
-            timing: ActionPolicy.InputTiming(dragStepPoints: 1, dragStepRange: 8...8)
-        ).events
-        let touching: [CGEvent] = events(timed, among: downs.union(moves)).map(\.event)
-        let readings: [[Double]] = [0, 2, 4, 6, 8].map { (index: Int) -> [Double] in
-            [CGEventField.mouseEventPressure, .tabletEventTiltX, .tabletEventTiltY].map { (field: CGEventField) -> Double in touching[index].getDoubleValueField(field) }
-        }
-        let expected: [[Double]] = [[0.25, 0, 0], [0.5, 0.25, -0.125], [0.75, 0.5, -0.25], [0.875, 0.25, -0.125], [1, 0, 0]]
-        let isEased: Bool = zip(readings.joined(), expected.joined()).allSatisfy { (reading: Double, expected: Double) -> Bool in (reading - expected).magnitude <= pressureStep }
-        #expect(isEased, "readings \(readings)")
-        let lifted: [CGEvent] = events(timed, among: ups.union([.tabletProximity])).map(\.event)
-        expectNoDifference(lifted.map(at), [SIMD2(0, 0), SIMD2(16, 0), SIMD2(16, 0)])
-        expectNoDifference(field(.tabletProximityEventEnterProximity, of: lifted), [1, 0, 0])
-    }
-
-    @Test(arguments: edges) func postsOnlyTheEdgesAStrokeHolds(edge: ActionStep.Edge?) async {
-        await propertyCheck(
-            input: draws, hosts,
-            perform: { (draw: Draw, host: Host) in
-                let posted: [CGEvent] = try timeline(of: input(.stroke, draw, edge: edge), host).map(\.event)
-                let (down, up): (Int, Int) = (edge == .up ? 0 : 1, edge == .down ? 0 : 1)
-                let proximity: [Int64] = field(.tabletProximityEventEnterProximity, of: posted.filter { (event: CGEvent) -> Bool in event.type == .tabletProximity })
-                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseDown }, down)
-                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseUp }, up)
-                expectNoDifference(proximity, Array(repeating: 1, count: down) + Array(repeating: 0, count: up))
-                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .flagsChanged }, draw.modifiers.count * (down + up))
-            }, sourceLocation: #Testing::sourceLocation)
-    }
+    // --- [TIMELINE]
 
     @Test(arguments: Shape.allCases) func everyControlATimelineHoldsItPressedBeforeAndReleasesAfter(shape: Shape) async {
         await propertyCheck(
@@ -175,6 +134,47 @@ struct InputTests {
                 }
                 expectNoDifference([held.count, strayed], [0, 0])
             }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: Shape.allCases) func neverStepsBackInTime(shape: Shape) async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let offsets: [Duration] = try timeline(of: input(shape, draw), host).map(\.offset)
+                expectNoDifference(offsets, offsets.sorted())
+                expectNoDifference(offsets.first, .zero)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: Shape.allCases) func bracketsHeldModifiersWithFlagsChanged(shape: Shape) async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let posted: [CGEvent] = try timeline(of: input(shape, draw), host).map(\.event)
+                let held: [(code: Int64, flag: CGEventFlags)] = draw.modifiers.compactMap { (modifier: Modifier) -> (code: Int64, flag: CGEventFlags)? in modifierKeys[modifier] }
+                let flags = CGEventFlags(held.map(\.flag))
+                let codes: Set<Int64> = Set(held.map(\.code))
+                let (opening, closing): ([CGEvent], [CGEvent]) = (Array(posted.prefix(held.count)), Array(posted.suffix(held.count)))
+                let inner: [CGEvent] = Array(posted.dropFirst(held.count).dropLast(held.count))
+                expectNoDifference(Set((opening + closing).map(\.type)).subtracting([.flagsChanged]), [])
+                expectNoDifference(Set(field(.keyboardEventKeycode, of: opening)), codes)
+                expectNoDifference(Set(field(.keyboardEventKeycode, of: closing)), codes)
+                #expect(inner.allSatisfy { (event: CGEvent) -> Bool in event.flags.contains(flags) })
+                #expect(closing.last.map { (event: CGEvent) -> Bool in event.flags.isDisjoint(with: flags) } ?? true)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    // --- [POINTER]
+
+    @Test func releasesTheHeldPressWithItsClickState() throws {
+        let release = Input(.button(.left), along: [ActionStep.Sample(at: SIMD2(40, 25))], pacing: ActionStep.Pacing(hold: .milliseconds(30), edge: .up))
+        var generator = Xoshiro(seed: (1, 2, 3, 4))
+        let timed = try release.timeline(
+            doubleClick: .milliseconds(500), keyRepeat: (.milliseconds(250), .milliseconds(33)), frame: { _ in .seconds(1) / 120 }, layout: layout, clickState: 2, using: &generator
+        ).events
+        let released: [CGEvent] = events(timed, among: ups).map(\.event)
+        expectNoDifference(events(timed, among: downs).count, 0)
+        expectNoDifference(field(.mouseEventClickState, of: released), [2])
     }
 
     @Test(arguments: [Shape.clicks, .stroke, .drag]) func pairsEveryPressWithOneReleaseAndNoEventNumber(shape: Shape) async {
@@ -245,13 +245,69 @@ struct InputTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: Shape.allCases) func neverStepsBackInTime(shape: Shape) async {
+    @Test(arguments: [Shape.stroke, .drag, .hover]) func movesThroughEveryPointOfThePathNoTwoMovesInsideOneFrame(shape: Shape) async {
         await propertyCheck(
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
-                let offsets: [Duration] = try timeline(of: input(shape, draw), host).map(\.offset)
-                expectNoDifference(offsets, offsets.sorted())
-                expectNoDifference(offsets.first, .zero)
+                let moving = input(shape, draw)
+                let pointed: [InputTimeline.TimedEvent] = events(try timeline(of: moving, host), among: downs.union(moves))
+                let reached: [SIMD2<Double>] = pointed.map { sample in at(sample.event) }
+                let visits: [Int?] = moving.path.map { (sample: ActionStep.Sample) -> Int? in
+                    reached.firstIndex { (point: SIMD2<Double>) -> Bool in ((point - sample.at) * (point - sample.at)).sum() < 1e-12 }
+                }
+                let offsets: [Duration] = pointed.map(\.offset)
+                let gaps: [Duration] = zip(offsets.dropFirst(), offsets).map { (later: Duration, earlier: Duration) -> Duration in later - earlier }
+                #expect(visits.allSatisfy { (visit: Int?) -> Bool in visit != nil }, "path \(moving.path.map(\.at)) against moves \(reached)")
+                expectNoDifference(visits.compactMap(\.self), visits.compactMap(\.self).sorted())
+                #expect(gaps.allSatisfy { (gap: Duration) -> Bool in gap >= host.frame - .nanoseconds(1) }, "gaps \(gaps) under the frame \(host.frame)")
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: [Shape.stroke, .drag, .hover]) func carriesThePointerDeltaOfEachMoveSummingToThePath(shape: Shape) async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let moving = input(shape, draw)
+                let pointed: [CGEvent] = events(try timeline(of: moving, host), among: downs.union(moves).union(ups)).map(\.event)
+                let ends: (first: SIMD2<Double>, last: SIMD2<Double>) = (try #require(moving.path.first).at, try #require(moving.path.last).at)
+                let travelled: SIMD2<Double> = ends.last.rounded(.toNearestOrAwayFromZero) - ends.first.rounded(.toNearestOrAwayFromZero)
+                let summed: [Int64] = [field(.mouseEventDeltaX, of: pointed).reduce(0, +), field(.mouseEventDeltaY, of: pointed).reduce(0, +)]
+                expectNoDifference(summed, [Int64(travelled.x), Int64(travelled.y)])
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    // --- [PEN]
+
+    @Test func aPenEasesPressureAndTiltBetweenItsPointsAndLiftsWhereItEnded() throws {
+        let path = [ActionStep.Sample(at: SIMD2(0, 0), pressure: 0.25), ActionStep.Sample(at: SIMD2(8, 0), pressure: 0.75, tilt: SIMD2(0.5, -0.25)), ActionStep.Sample(at: SIMD2(16, 0), pressure: 1)]
+        var generator = Xoshiro(seed: (1, 2, 3, 4))
+        let timed = try Input(.button(.left), along: path).timeline(
+            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: layout, clickState: 1, using: &generator,
+            timing: ActionPolicy.InputTiming(dragStepPoints: 1, dragStepRange: 8...8)
+        ).events
+        let touching: [CGEvent] = events(timed, among: downs.union(moves)).map(\.event)
+        let readings: [[Double]] = [0, 2, 4, 6, 8].map { (index: Int) -> [Double] in
+            [CGEventField.mouseEventPressure, .tabletEventTiltX, .tabletEventTiltY].map { (field: CGEventField) -> Double in touching[index].getDoubleValueField(field) }
+        }
+        let expected: [[Double]] = [[0.25, 0, 0], [0.5, 0.25, -0.125], [0.75, 0.5, -0.25], [0.875, 0.25, -0.125], [1, 0, 0]]
+        let isEased: Bool = zip(readings.joined(), expected.joined()).allSatisfy { (reading: Double, expected: Double) -> Bool in (reading - expected).magnitude <= pressureStep }
+        #expect(isEased, "readings \(readings)")
+        let lifted: [CGEvent] = events(timed, among: ups.union([.tabletProximity])).map(\.event)
+        expectNoDifference(lifted.map(at), [SIMD2(0, 0), SIMD2(16, 0), SIMD2(16, 0)])
+        expectNoDifference(field(.tabletProximityEventEnterProximity, of: lifted), [1, 0, 0])
+    }
+
+    @Test(arguments: edges) func postsOnlyTheEdgesAStrokeHolds(edge: ActionStep.Edge?) async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let posted: [CGEvent] = try timeline(of: input(.stroke, draw, edge: edge), host).map(\.event)
+                let (down, up): (Int, Int) = (edge == .up ? 0 : 1, edge == .down ? 0 : 1)
+                let proximity: [Int64] = field(.tabletProximityEventEnterProximity, of: posted.filter { (event: CGEvent) -> Bool in event.type == .tabletProximity })
+                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseDown }, down)
+                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseUp }, up)
+                expectNoDifference(proximity, Array(repeating: 1, count: down) + Array(repeating: 0, count: up))
+                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .flagsChanged }, draw.modifiers.count * (down + up))
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -288,54 +344,7 @@ struct InputTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [Shape.stroke, .drag, .hover]) func movesThroughEveryPointOfThePathNoTwoMovesInsideOneFrame(shape: Shape) async {
-        await propertyCheck(
-            input: draws, hosts,
-            perform: { (draw: Draw, host: Host) in
-                let moving = input(shape, draw)
-                let pointed: [InputTimeline.TimedEvent] = events(try timeline(of: moving, host), among: downs.union(moves))
-                let reached: [SIMD2<Double>] = pointed.map { sample in at(sample.event) }
-                let visits: [Int?] = moving.path.map { (sample: ActionStep.Sample) -> Int? in
-                    reached.firstIndex { (point: SIMD2<Double>) -> Bool in ((point - sample.at) * (point - sample.at)).sum() < 1e-12 }
-                }
-                let offsets: [Duration] = pointed.map(\.offset)
-                let gaps: [Duration] = zip(offsets.dropFirst(), offsets).map { (later: Duration, earlier: Duration) -> Duration in later - earlier }
-                #expect(visits.allSatisfy { (visit: Int?) -> Bool in visit != nil }, "path \(moving.path.map(\.at)) against moves \(reached)")
-                expectNoDifference(visits.compactMap(\.self), visits.compactMap(\.self).sorted())
-                #expect(gaps.allSatisfy { (gap: Duration) -> Bool in gap >= host.frame - .nanoseconds(1) }, "gaps \(gaps) under the frame \(host.frame)")
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: [Shape.stroke, .drag, .hover]) func carriesThePointerDeltaOfEachMoveSummingToThePath(shape: Shape) async {
-        await propertyCheck(
-            input: draws, hosts,
-            perform: { (draw: Draw, host: Host) in
-                let moving = input(shape, draw)
-                let pointed: [CGEvent] = events(try timeline(of: moving, host), among: downs.union(moves).union(ups)).map(\.event)
-                let ends: (first: SIMD2<Double>, last: SIMD2<Double>) = (try #require(moving.path.first).at, try #require(moving.path.last).at)
-                let travelled: SIMD2<Double> = ends.last.rounded(.toNearestOrAwayFromZero) - ends.first.rounded(.toNearestOrAwayFromZero)
-                let summed: [Int64] = [field(.mouseEventDeltaX, of: pointed).reduce(0, +), field(.mouseEventDeltaY, of: pointed).reduce(0, +)]
-                expectNoDifference(summed, [Int64(travelled.x), Int64(travelled.y)])
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: Shape.allCases) func bracketsHeldModifiersWithFlagsChanged(shape: Shape) async {
-        await propertyCheck(
-            input: draws, hosts,
-            perform: { (draw: Draw, host: Host) in
-                let posted: [CGEvent] = try timeline(of: input(shape, draw), host).map(\.event)
-                let held: [(code: Int64, flag: CGEventFlags)] = draw.modifiers.compactMap { (modifier: Modifier) -> (code: Int64, flag: CGEventFlags)? in modifierKeys[modifier] }
-                let flags = CGEventFlags(held.map(\.flag))
-                let codes: Set<Int64> = Set(held.map(\.code))
-                let (opening, closing): ([CGEvent], [CGEvent]) = (Array(posted.prefix(held.count)), Array(posted.suffix(held.count)))
-                let inner: [CGEvent] = Array(posted.dropFirst(held.count).dropLast(held.count))
-                expectNoDifference(Set((opening + closing).map(\.type)).subtracting([.flagsChanged]), [])
-                expectNoDifference(Set(field(.keyboardEventKeycode, of: opening)), codes)
-                expectNoDifference(Set(field(.keyboardEventKeycode, of: closing)), codes)
-                #expect(inner.allSatisfy { (event: CGEvent) -> Bool in event.flags.contains(flags) })
-                #expect(closing.last.map { (event: CGEvent) -> Bool in event.flags.isDisjoint(with: flags) } ?? true)
-            }, sourceLocation: #Testing::sourceLocation)
-    }
+    // --- [KEYBOARD]
 
     @Test func stampsOnlyAdditionalHeldKeyDownsAsAutorepeat() async {
         await propertyCheck(
@@ -361,6 +370,8 @@ struct InputTests {
         let pressed: [Duration] = events(timed, among: [.keyDown]).map(\.offset)
         expectNoDifference(zip(pressed.dropFirst(), pressed).map { (later: Duration, earlier: Duration) -> Duration in later - earlier }, [.milliseconds(33), .milliseconds(33)])
     }
+
+    // --- [SCROLL]
 
     @Test(
         arguments: [(.pixels, .scrollWheelEventPointDeltaAxis2, .scrollWheelEventPointDeltaAxis1), (.lines, .scrollWheelEventDeltaAxis2, .scrollWheelEventDeltaAxis1)]

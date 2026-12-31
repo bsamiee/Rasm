@@ -114,6 +114,9 @@ extension HIDConnection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDConnection {
+
+    // --- [CAPTURE]
+
     public func events() throws(DeviceError) -> some AsyncSequence<Event, DeviceError> & Sendable {
         let events = try state.withLock { state throws(DeviceError) in
             try DeviceError.require(state.stopped == nil || state.interruption != nil, .closed)
@@ -202,7 +205,6 @@ extension HIDConnection {
     // --- [ACCESS]
 
     func seized() { changeAccess(.seized, replacement: nil) }
-
     func unseized(descriptor: Descriptor, elements: [Element], transport: Transport) { changeAccess(.unseized, replacement: (descriptor, elements, transport)) }
 
     private func changeAccess(_ input: Event.Input, replacement: (descriptor: Descriptor, elements: [Element], transport: Transport)?) {

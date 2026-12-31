@@ -45,24 +45,26 @@ internal import SwiftUI
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Strip: Equatable, Sendable {
+        public static let negative = Self()
+        public static let print = Self(film: .init(.vision_2383), grain: .zero, marks: [.dust, .lint, .scratches, .chips])
+
         public var film: imaging_film_stage = .init(.vision3_500t)
         public var grain: SIMD3<Float> = SIMD3(repeating: 1)
         public var chroma: Float = 1
         public var wear: imaging_film_damage = .print
         public var marks: Marks = []
         public var advance: Advance = .every(1)
-
-        public static let negative = Self()
-        public static let print = Self(film: .init(.vision_2383), grain: .zero, marks: [.dust, .lint, .scratches, .chips])
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Gate: Equatable, Sendable {
+        public static let projector = Self()
+
         public var motion: imaging_film_gate = .projector
         public var marks: Marks = []
         public var advance: Advance = .every(1)
-
-        public static let projector = Self()
     }
+
+    private static let gateMembers = MemoryLayout<effect_worn_film>.place(of: \.gate).map { start in start..<(start + MemoryLayout<imaging_film_gate>.size) }
 
     public var gauge: imaging_film_gauge = .super35
     public var reel: UInt32 = 0
@@ -86,15 +88,7 @@ internal import SwiftUI
         }
     }
 
-    public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
-        let isBefore = MemoryLayout<effect_worn_film>.place(of: member).flatMap { place in Self.gateMembers.map { members in place < members.lowerBound } } ?? false
-        let reach: field_reach = isBefore ? .element : following.reach
-        return with { film in film.members.append(.varying(member, following: following.with { each in each.reach = reach })) }
-    }
-
     private var isVisible: Bool { !leaks.isEmpty || camera != nil || print != nil || gate != nil }
-
-    private static let gateMembers = MemoryLayout<effect_worn_film>.place(of: \.gate).map { start in start..<(start + MemoryLayout<imaging_film_gate>.size) }
 
     private var excess: RenderingError? {
         let crowded = RenderingError.Refusal.count(leaks.count, within: 0...Int(imaging_light_leak_limit.leaks.rawValue), at: "leaks")
@@ -102,20 +96,24 @@ internal import SwiftUI
         return (crowded ?? marked.first).map(RenderingError.refused)
     }
 
+    public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
+        let isBefore = MemoryLayout<effect_worn_film>.place(of: member).flatMap { place in Self.gateMembers.map { members in place < members.lowerBound } } ?? false
+        let reach: field_reach = isBefore ? .element : following.reach
+        return with { film in film.members.append(.varying(member, following: following.with { each in each.reach = reach })) }
+    }
+
     // --- [TIME]
 
     private var pace: (speed: Double, direction: Double) { (Double(abs(gauge.rate)), gauge.rate < 0 ? -1 : 1) }
 
     public func index(at time: Double) -> Int32 { gauge.index(at: time - (stop?.stood(at: time) ?? 0) + pace.direction * start) }
+    public func sceneTime(at time: Double) -> Double { pace.speed > 0 ? sceneTime(of: index(at: time)) : time - (stop?.stood(at: time) ?? 0) }
+    public func sourceTime(at time: Double) -> Double { pace.direction * sceneTime(at: time) }
 
     public func time(of index: Int32) -> Double {
         let running = pace.direction * sceneTime(of: index)
         return running + (stop.map { stop in running > Double(stop.start) ? Double(stop.length) : 0 } ?? 0)
     }
-
-    public func sceneTime(at time: Double) -> Double { pace.speed > 0 ? sceneTime(of: index(at: time)) : time - (stop?.stood(at: time) ?? 0) }
-
-    public func sourceTime(at time: Double) -> Double { pace.direction * sceneTime(at: time) }
 
     private func sceneTime(of index: Int32) -> Double { pace.speed > 0 ? Double(index) / pace.speed - start : 0 }
 
@@ -148,6 +146,14 @@ internal import SwiftUI
     }
 }
 
+extension WornFilm.Leak {
+    fileprivate func record(on shown: imaging_film_frame) -> imaging_light_leak {
+        var lit = light
+        lit.frame = advance.frame(shown, on: .camera)
+        return lit
+    }
+}
+
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
 
@@ -177,14 +183,6 @@ extension WornFilm.Marks: ExpressibleByArrayLiteral {
             return mark
         }
         return RecordRows(placed) + RecordRows(events) + RecordRows(points)
-    }
-}
-
-extension WornFilm.Leak {
-    fileprivate func record(on shown: imaging_film_frame) -> imaging_light_leak {
-        var lit = light
-        lit.frame = advance.frame(shown, on: .camera)
-        return lit
     }
 }
 

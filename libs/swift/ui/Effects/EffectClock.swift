@@ -19,15 +19,13 @@ struct EffectClock: Editable, Equatable, Sendable {
     func moment(of time: Double) -> Double? { resumed.map { start in start + time - elapsed } }
 
     func holding(_ time: Double?) -> Self { with { clock in clock.held = time } }
-
     func reaching(_ moment: Double) -> Self { with { clock in clock.boundary = max(boundary, moment) } }
+    func resting() -> Self { isRunning ? running(false, at: last ?? 0) : self }
 
     func running(_ isRunning: Bool, at moment: Double) -> Self {
         let now = max(moment, boundary)
         return with { clock in (clock.elapsed, clock.resumed) = (time(at: now), isRunning ? now : nil) }
     }
-
-    func resting() -> Self { isRunning ? running(false, at: last ?? 0) : self }
 
     func showing(at moment: Double, isRunning: Bool) -> (clock: Self, step: Double) {
         let next = isRunning ? self.isRunning ? self : running(true, at: moment) : resting()

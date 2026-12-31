@@ -26,7 +26,6 @@ internal import simd
     }
 
     private func light(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
-
     private func depth(_ second: Float = 0.2) throws -> any MTLTexture { try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : second } }
 
     @Test func aStillViewIsTheMeanOfItsSamplesAndAMovedSurfaceStartsAgain() async throws {

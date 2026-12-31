@@ -17,6 +17,7 @@ extension Overlay {
 
 private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
     @Environment(\.theme) private var theme
+
     @State private var selection: Item.ID?
 
     let title: LocalizedStringResource

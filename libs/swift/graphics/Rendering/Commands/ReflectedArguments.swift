@@ -69,6 +69,8 @@ struct ReflectedArguments: Sendable {
 
     var usages: [PassResourceUsage] { bindings.flatMap(\.usages) + reached }
 
+    // --- [GRID]
+
     var gridOrigin: (index: Int, value: SIMD3<UInt32>)? {
         bindings.enumerated().firstNonNil { index, binding in
             switch binding.value {
@@ -91,6 +93,8 @@ struct ReflectedArguments: Sendable {
         return moved
     }
 
+    // --- [MEMORY]
+
     var threadgroupMemory: [Memory] {
         bindings.compactMap { binding in
             switch binding.value {
@@ -104,6 +108,8 @@ struct ReflectedArguments: Sendable {
         let (total, limit) = (threadgroupMemory.reduce(held) { total, memory in total + memory.length }, device.maxThreadgroupMemoryLength)
         try RenderingError.require(total <= limit, .capacity(total, limit: limit))
     }
+
+    // --- [TABLES]
 
     func table(in frame: inout FrameSlot, residency: inout RecordingResidency) throws(RenderingError) -> (any MTL4ArgumentTable)? {
         switch slots {
@@ -130,6 +136,8 @@ struct ReflectedArguments: Sendable {
             return table
         }
     }
+
+    // --- [BINDING]
 
     private static func implied(by binding: any MTLBinding) -> Pass.Argument? { binding.type == .buffer && binding.index == Int(shading_grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil }
 

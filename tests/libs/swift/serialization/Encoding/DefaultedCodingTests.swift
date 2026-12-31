@@ -35,6 +35,7 @@ private enum WriteScope { @TaskLocal static var writes: Recorded<Int>? }
     var command: String? = "maximize"
     var title: String?
     @Positive var columns = 4
+
     var area: Double { nested.width * nested.gap }
 }
 

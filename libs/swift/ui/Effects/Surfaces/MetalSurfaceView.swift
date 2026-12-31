@@ -34,10 +34,12 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
     private let events: AsyncStream<SurfaceEvent<State>>.Continuation
     private let renderer: SurfaceRenderer<State>
     private var lead: SurfaceLead?
+
     var isInView = true
     var clock: EffectClock?
     var onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
     var onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
+
     public private(set) var metalLayer: CAMetalLayer?
     public private(set) var computeSession: ComputeEffectSession?
     public private(set) var capabilities: SurfaceCapabilities?
@@ -72,7 +74,6 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
     }
 
     public var lastPipelineError: RenderingError? { preparation.failure ?? ring?.failure ?? renderer.error }
-
     public var currentPacing: FramePacing { renderer.pacing }
 
     private var isShown: Bool {
@@ -173,21 +174,7 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         reconcile(.look)
     }
 
-    // --- [STATE]
-
-    private func reconcile(_ change: SurfaceDemand.Change = .unchanged) {
-        enter(retention.next(isShown: isShown, permitsShaders: budget.permitsShaders, hiddenRetention: configuration.hiddenRetention))
-        switch metalLayer {
-        case let layer?:
-            configure(layer)
-            attach(layer)
-        case nil: break
-        }
-        prepare(again: change != .unchanged)
-        renderer.update(snapshot, change, on: mount)
-        publishStatus()
-        (renderer.awaitsFrame ? nil : lead)?.present()
-    }
+    // --- [RECONCILIATION]
 
     private var mount: (layer: CAMetalLayer, ring: FrameRing, session: ComputeEffectSession)? {
         switch (metalLayer, ring?.success, computeSession) {
@@ -211,6 +198,26 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         return SurfaceSnapshot(
             content: content, configuration: shown, context: drawn, budget: budget, activity: renderActivity, clock: clock, lead: lead, playback: SurfaceLink.Playback(range: range, latency: latency),
             interval: interval, extent: canSubmit ? drawableSize : nil, referencePeak: peak, size: bounds.size, drawn: drawnSize, layer: layerCount, isObserved: isObserved)
+    }
+
+    private func reconcile(_ change: SurfaceDemand.Change = .unchanged) {
+        enter(retention.next(isShown: isShown, permitsShaders: budget.permitsShaders, hiddenRetention: configuration.hiddenRetention))
+        switch metalLayer {
+        case let layer?:
+            configure(layer)
+            attach(layer)
+        case nil: break
+        }
+        prepare(again: change != .unchanged)
+        renderer.update(snapshot, change, on: mount)
+        publishStatus()
+        (renderer.awaitsFrame ? nil : lead)?.present()
+    }
+
+    private func prepare(again: Bool) {
+        let device = pipelines.isEmpty || ring?.success == nil ? nil : metalLayer?.device
+        let format = (capabilities?.referenceHeadroom ?? 0) > 0 ? shown.pixels.pixelFormat(for: .working) : shown.pixels.drawablePixelFormat
+        preparation.prepare(pipelines, on: device, as: format, again: again) { [weak self] in self?.reconcile() }
     }
 
     // --- [LAYER]
@@ -304,14 +311,6 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         metalLayer.take()?.removeFromSuperlayer()
         (drawableSize, drawnSize, layerCount, lastPresented) = (.zero, .zero, layerCount &+ 1, nil)
         shownObserver.take()?(nil)
-    }
-
-    // --- [PREPARATION]
-
-    private func prepare(again: Bool) {
-        let device = pipelines.isEmpty || ring?.success == nil ? nil : metalLayer?.device
-        let format = (capabilities?.referenceHeadroom ?? 0) > 0 ? shown.pixels.pixelFormat(for: .working) : shown.pixels.drawablePixelFormat
-        preparation.prepare(pipelines, on: device, as: format, again: again) { [weak self] in self?.reconcile() }
     }
 
     // --- [EVENTS]

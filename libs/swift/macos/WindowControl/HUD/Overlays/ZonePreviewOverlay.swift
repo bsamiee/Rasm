@@ -13,6 +13,8 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONFIGURATION]
+
 public enum ZonePart: Equatable, Sendable {
     public enum State: Hashable, Sendable {
         case resting
@@ -138,6 +140,8 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     }
 }
 
+// --- [PRESENTATION]
+
 public struct ZonePreviewSnapshot: Editable, Equatable, Sendable {
     public let displayID: Desktop.Display.ID
     public let canvasBounds: CGRect
@@ -178,6 +182,35 @@ extension ZonePreviewSnapshot {
         self.init(
             displayID: display.id, canvasBounds: display.bounds, zoneRects: [target], activeIndices: isSpanning ? [] : [0], spannedIndices: isSpanning ? [0] : [], windowFrame: window?.frame,
             windowCornerRadii: window?.cornerRadii, displays: displays, isSnapping: true)
+    }
+
+    func groups(placing zone: CGRect, in canvas: CGRect, _ configuration: ZonePreviewConfiguration, appearance: OverlayAppearance = .standard) -> [RegionGroup] {
+        let target = target
+        let (width, height): (CGFloat, CGFloat) = (target.width > 0 ? zone.width / target.width : 1, target.height > 0 ? zone.height / target.height : 1)
+        let still = CGAffineTransform(translationX: -canvas.minX, y: -canvas.minY)
+        let moved = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width, ty: zone.minY - target.minY * height).concatenating(still)
+        let radii = (configuration.matchesWindowCornerRadii ? windowCornerRadii : nil) ?? configuration.cornerRadii
+        let merges = spannedIndices.count > 1
+        let zones = zoneRects.enumerated().filter { _, rect in rect.isFiniteNonEmpty }.map { index, rect -> (index: Int, state: ZonePart.State, region: effect_layer_region) in
+            let state: ZonePart.State = spannedIndices.contains(index) ? .spanned : activeIndices.contains(index) ? .active : .resting
+            let moves = merges ? state == .spanned : state != .resting
+            return (index, state, effect_layer_region(rect.applying(moves ? moved : still), radii: radii.rectangle, smoothness: configuration.continuousCorners ? 1 : 0))
+        }
+        let (apart, joined) = zones.partitioned { zone in merges && zone.state == .spanned }
+        let single = apart.flatMap { zone in appearance.zone(.zone(zone.index, zone.state), configuration).map { layer in RegionGroup(zone.region, layer: layer) } }
+        let together = joined.first.map { first in
+            appearance.zone(.zone(first.index, .spanned), configuration).map { layer in RegionGroup(joined.map(\.region), flow: CGFloat(configuration.mergeDistance), layer: layer) }
+        }
+        let sides = guide?.sides(inset: CGFloat(configuration.borderWidth) / 2, radii: radii, placed: still).flatMap { side in
+            appearance.zone(.drop(side.edge, isChosen: side.isChosen), configuration).map { layer in RegionGroup(side.region, layer: layer) }
+        }
+        let shown: [[RegionGroup]?] = [single, together, sides]
+        return shown.flatMap { groups in groups ?? [] }
+    }
+
+    fileprivate func spread(_ configuration: ZonePreviewConfiguration, appearance: OverlayAppearance) -> CGFloat {
+        let thrown: CGFloat = groups(placing: target, in: .zero, configuration, appearance: appearance).map { group in group.spread() }.max() ?? 0
+        return spannedIndices.count > 1 ? thrown + CGFloat(configuration.mergeDistance) : thrown
     }
 }
 
@@ -225,6 +258,12 @@ struct ZonePreviewEntrance {
         }
     }
 
+    public func dismiss(animated: Bool = false) {
+        preview = nil
+        entrance = nil
+        panels.dismiss(animated: animated)
+    }
+
     private func refresh() {
         var style = configuration
         style.clamp()
@@ -254,16 +293,11 @@ struct ZonePreviewEntrance {
             panels.dismiss(animated: false)
         }
     }
-
-    public func dismiss(animated: Bool = false) {
-        preview = nil
-        entrance = nil
-        panels.dismiss(animated: animated)
-    }
 }
 
 struct ZonePreviewOverlayView: View {
     @Environment(\.themeAccent) private var inheritedAccent
+
     @State private var entered: UUID?
 
     let snapshot: ZonePreviewSnapshot
@@ -292,39 +326,6 @@ struct ZonePreviewOverlayView: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [REGIONS]
-
-extension ZonePreviewSnapshot {
-    func groups(placing zone: CGRect, in canvas: CGRect, _ configuration: ZonePreviewConfiguration, appearance: OverlayAppearance = .standard) -> [RegionGroup] {
-        let target = target
-        let (width, height): (CGFloat, CGFloat) = (target.width > 0 ? zone.width / target.width : 1, target.height > 0 ? zone.height / target.height : 1)
-        let still = CGAffineTransform(translationX: -canvas.minX, y: -canvas.minY)
-        let moved = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width, ty: zone.minY - target.minY * height).concatenating(still)
-        let radii = (configuration.matchesWindowCornerRadii ? windowCornerRadii : nil) ?? configuration.cornerRadii
-        let merges = spannedIndices.count > 1
-        let zones = zoneRects.enumerated().filter { _, rect in rect.isFiniteNonEmpty }.map { index, rect -> (index: Int, state: ZonePart.State, region: effect_layer_region) in
-            let state: ZonePart.State = spannedIndices.contains(index) ? .spanned : activeIndices.contains(index) ? .active : .resting
-            let moves = merges ? state == .spanned : state != .resting
-            return (index, state, effect_layer_region(rect.applying(moves ? moved : still), radii: radii.rectangle, smoothness: configuration.continuousCorners ? 1 : 0))
-        }
-        let (apart, joined) = zones.partitioned { zone in merges && zone.state == .spanned }
-        let single = apart.flatMap { zone in appearance.zone(.zone(zone.index, zone.state), configuration).map { layer in RegionGroup(zone.region, layer: layer) } }
-        let together = joined.first.map { first in
-            appearance.zone(.zone(first.index, .spanned), configuration).map { layer in RegionGroup(joined.map(\.region), flow: CGFloat(configuration.mergeDistance), layer: layer) }
-        }
-        let sides = guide?.sides(inset: CGFloat(configuration.borderWidth) / 2, radii: radii, placed: still).flatMap { side in
-            appearance.zone(.drop(side.edge, isChosen: side.isChosen), configuration).map { layer in RegionGroup(side.region, layer: layer) }
-        }
-        let shown: [[RegionGroup]?] = [single, together, sides]
-        return shown.flatMap { groups in groups ?? [] }
-    }
-
-    fileprivate func spread(_ configuration: ZonePreviewConfiguration, appearance: OverlayAppearance) -> CGFloat {
-        let thrown: CGFloat = groups(placing: target, in: .zero, configuration, appearance: appearance).map { group in group.spread() }.max() ?? 0
-        return spannedIndices.count > 1 ? thrown + CGFloat(configuration.mergeDistance) : thrown
-    }
-}
 
 extension DragDropTarget {
     func sides(inset: CGFloat, radii: BezelRadii, placed: CGAffineTransform) -> [(edge: Direction?, isChosen: Bool, region: effect_layer_region)] {

@@ -52,17 +52,25 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
     }
 
     public var description: String { id }
-
     public var isRequestable: Bool { ask != nil }
 }
 
 extension Permission: Hashable {
     public static func == (left: Self, right: Self) -> Bool { left.id == right.id }
-
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 extension Permission.Status {
+    init(preflighting service: String?, for process: audit_token_t? = nil) {
+        let access: tcc_access_preflight_result? =
+            switch (service, process) {
+            case (let service?, nil): if #_hasSymbol(TCCAccessPreflight) { TCCAccessPreflight(service as CFString, nil) } else { nil }
+            case (let service?, let token?): if #_hasSymbol(TCCAccessPreflightWithAuditToken) { TCCAccessPreflightWithAuditToken(service as CFString, token, nil) } else { nil }
+            case (nil, _): nil
+            }
+        self.init(preflight: access)
+    }
+
     init(preflight access: tcc_access_preflight_result?) {
         self =
             switch access {
@@ -72,16 +80,6 @@ extension Permission.Status {
             case nil: .unavailable
             @unknown default: .unavailable
             }
-    }
-
-    init(preflighting service: String?, for process: audit_token_t? = nil) {
-        let access: tcc_access_preflight_result? =
-            switch (service, process) {
-            case (let service?, nil): if #_hasSymbol(TCCAccessPreflight) { TCCAccessPreflight(service as CFString, nil) } else { nil }
-            case (let service?, let token?): if #_hasSymbol(TCCAccessPreflightWithAuditToken) { TCCAccessPreflightWithAuditToken(service as CFString, token, nil) } else { nil }
-            case (nil, _): nil
-            }
-        self.init(preflight: access)
     }
 
     init(screenCapture isGranted: Bool, stored: @autoclosure () -> Self) { self = isGranted ? .granted : stored().contradicted(as: .unavailable) }
@@ -128,7 +126,6 @@ extension Permission.Status {
     }
 
     func contradicted(as answer: Self) -> Self { self == .granted ? answer : self }
-
     func restricting(if isRestricted: @autoclosure () -> Bool) -> Self { (self == .denied || self == .notDetermined) && isRestricted() ? .restricted : self }
 }
 
@@ -141,12 +138,21 @@ extension Permission {
     private static let responsibleProcess = try? ProcessInstance(of: ProcessInstance.responsible(for: getpid()))
 
     private static let prompting = AsyncLock()
-
     private static let promptQueue = DispatchSerialQueue(label: String(reflecting: Permission.self))
 
     // --- [INPUT]
 
     public static let accessibility = accessibility(of: [])
+
+    public static let postEvent = Self(
+        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
+        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
+
+    public static let listenEvent = Self(
+        "listenEvent", .listen_event, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
+        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
+
+    private static var allApplications: String? { if #available(macOS 27.3, *) { kAXTrustedCheckTargetAllApplications as String } else { nil } }
 
     public static func accessibility(of applications: [String]) -> Self {
         let targets = Set(applications).sorted()
@@ -168,16 +174,6 @@ extension Permission {
         if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = targets.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : targets }
         return check(options as CFDictionary)
     }
-
-    private static var allApplications: String? { if #available(macOS 27.3, *) { kAXTrustedCheckTargetAllApplications as String } else { nil } }
-
-    public static let postEvent = Self(
-        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
-        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
-
-    public static let listenEvent = Self(
-        "listenEvent", .listen_event, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
-        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
 
     // --- [CAPTURE]
 
@@ -204,10 +200,6 @@ extension Permission {
             requestPaste(pasteboard.accessBehavior, firstType: pasteboard.types?.first, read: pasteboard.data(forType:))
         })
 
-    @discardableResult static func requestPaste(
-        _ behavior: NSPasteboard.AccessBehavior, firstType: @autoclosure () -> NSPasteboard.PasteboardType?, read: (NSPasteboard.PasteboardType) -> Data?
-    ) -> Data? { behavior == .default ? firstType().flatMap(read) : nil }
-
     public static let developerTool = Self(
         "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { _ in Status(EPDeveloperTool().authorizationStatus) },
         request: {
@@ -215,6 +207,10 @@ extension Permission {
             _ = await tool.requestAccess()
             extendLifetime(tool)
         })
+
+    @discardableResult static func requestPaste(
+        _ behavior: NSPasteboard.AccessBehavior, firstType: @autoclosure () -> NSPasteboard.PasteboardType?, read: (NSPasteboard.PasteboardType) -> Data?
+    ) -> Data? { behavior == .default ? firstType().flatMap(read) : nil }
 
     // --- [FILES]
 
@@ -238,12 +234,11 @@ extension Permission {
     // --- [STATUS]
 
     public var isRestricted: Bool { service.map { service in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(service as CFString) } else { false } } ?? false }
+    public var missing: PrivacyError? { missing(to: Self.responsible()?.name) }
 
     public func status(for process: audit_token_t? = nil) -> Status { restricting(process == nil ? read() : Status(preflighting: isNamed ? nil : service, for: process)) }
 
     package func restricting(_ status: Status) -> Status { status.restricting(if: isRestricted) }
-
-    public var missing: PrivacyError? { missing(to: Self.responsible()?.name) }
 
     func missing(to name: @autoclosure () -> String?) -> PrivacyError? {
         switch status() {
@@ -275,20 +270,20 @@ extension Permission {
         return (changes, unobserved)
     }
 
-    private static func notificationName(for service: String) -> String? {
-        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
-        case (let lookup?, let read?):
-            unsafe lookup(service as CFString).flatMap { singleton in notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) } }
-        default: nil
-        }
-    }
-
     static func notificationName(length count: Int32, fill: (inout [CChar], Int) -> Int32) -> String? {
         let length = Int(count)
         var bytes = [CChar](repeating: 0, count: (1..<512).contains(length) ? length + 1 : 0)
         let capacity = bytes.count
         let isWhole = capacity > 0 && fill(&bytes, capacity) == count && bytes.firstIndex(of: 0) == length
         return isWhole ? String(validating: bytes.prefix(length), as: UTF8.self) : nil
+    }
+
+    private static func notificationName(for service: String) -> String? {
+        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
+        case (let lookup?, let read?):
+            unsafe lookup(service as CFString).flatMap { singleton in notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) } }
+        default: nil
+        }
     }
 
     // --- [REQUESTS]

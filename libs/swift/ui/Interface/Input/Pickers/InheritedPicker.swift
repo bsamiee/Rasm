@@ -5,7 +5,9 @@ public import SwiftUI
 
 public struct InheritedPicker<Value: Hashable>: View {
     private let title: LocalizedStringResource
+
     @Binding private var selection: Value?
+
     private let inherited: Value?
     private let values: [Value]
     private let label: (Value) -> Text

@@ -12,6 +12,22 @@ public import SwiftUI
     public var eyeDistance: CGFloat = 1_000
 }
 
+public struct SpreadStack<Layers: View>: View {
+    private let spread: LayerSpread
+    private let alignment: Alignment
+    private let layers: Layers
+
+    public init(_ spread: LayerSpread, alignment: Alignment = .center, @ContentBuilder layers: () -> Layers) { (self.spread, self.alignment, self.layers) = (spread, alignment, layers()) }
+
+    public var body: some View {
+        Group(subviews: layers) { parts in
+            ZStack(alignment: alignment) {
+                ForEach(parts.enumerated(), id: \.element.id) { index, part in part.modifier(LayerPlacement(spread: spread, level: CGFloat(index) - CGFloat(parts.count - 1) / 2)) }
+            }
+        }
+    }
+}
+
 nonisolated struct LayerPlacement: GeometryEffect {
     var spread: LayerSpread
     let level: CGFloat
@@ -30,21 +46,5 @@ nonisolated struct LayerPlacement: GeometryEffect {
         let coefficients = [projection.m11, projection.m12, projection.m13, projection.m21, projection.m22, projection.m23, projection.m31, projection.m32, projection.m33]
         let depths = product([0, size.width], [0, size.height]).lazy.map { x, y in x * projection.m13 + y * projection.m23 + projection.m33 }
         return coefficients.allSatisfy(\.isFinite) && depths.allSatisfy { depth in depth > 0 } ? projection : ProjectionTransform()
-    }
-}
-
-public struct SpreadStack<Layers: View>: View {
-    private let spread: LayerSpread
-    private let alignment: Alignment
-    private let layers: Layers
-
-    public init(_ spread: LayerSpread, alignment: Alignment = .center, @ContentBuilder layers: () -> Layers) { (self.spread, self.alignment, self.layers) = (spread, alignment, layers()) }
-
-    public var body: some View {
-        Group(subviews: layers) { parts in
-            ZStack(alignment: alignment) {
-                ForEach(parts.enumerated(), id: \.element.id) { index, part in part.modifier(LayerPlacement(spread: spread, level: CGFloat(index) - CGFloat(parts.count - 1) / 2)) }
-            }
-        }
     }
 }

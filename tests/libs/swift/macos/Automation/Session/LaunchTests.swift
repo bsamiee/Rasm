@@ -24,19 +24,6 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
 
     // --- [READINESS]
 
-    private func launched(_ initial: InstanceState, then updates: [InstanceState] = [], clock: HeldClock = .stopped, isAnswered: Bool) async -> (states: [InstanceState], roleReads: Int) {
-        let (emitted, reads) = (Recorded<LaunchEvent>(), Recorded<Void>())
-        let (states, state) = AsyncStream<InstanceState>.makeStream()
-        await ApplicationSession.launchState(
-            initial: initial, updates: states, until: clock.now.advanced(by: .seconds(1)), clock: clock, emitting: emitted.append,
-            readingRole: {
-                reads.append(())
-                updates.forEach { update in state.yield(update) }
-                return isAnswered
-            })
-        return (emitted.elements.compactMap { event in event[case: \.state] }, reads.elements.count)
-    }
-
     @Test func aRefusedRoleReplyLeavesReadinessToTheNextPrompt() async {
         let (launching, prompting) = (running(.launching), running(.launching, prompting: true))
         let refused = await launched(launching, then: [prompting], isAnswered: false)
@@ -51,6 +38,19 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
     @Test func anApplicationThatNeverAnswersEndsItsWaitAtTheLimit() async {
         let silent = await launched(running(.launching), clock: HeldClock(), isAnswered: false)
         expectNoDifference(silent.states, [running(.launching)])
+    }
+
+    private func launched(_ initial: InstanceState, then updates: [InstanceState] = [], clock: HeldClock = .stopped, isAnswered: Bool) async -> (states: [InstanceState], roleReads: Int) {
+        let (emitted, reads) = (Recorded<LaunchEvent>(), Recorded<Void>())
+        let (states, state) = AsyncStream<InstanceState>.makeStream()
+        await ApplicationSession.launchState(
+            initial: initial, updates: states, until: clock.now.advanced(by: .seconds(1)), clock: clock, emitting: emitted.append,
+            readingRole: {
+                reads.append(())
+                updates.forEach { update in state.yield(update) }
+                return isAnswered
+            })
+        return (emitted.elements.compactMap { event in event[case: \.state] }, reads.elements.count)
     }
 
     // --- [CONSENT]

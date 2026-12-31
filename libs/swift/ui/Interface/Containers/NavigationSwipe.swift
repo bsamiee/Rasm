@@ -13,14 +13,13 @@ struct NavigationSwipe: Equatable {
     let sign: CGFloat
     var travelled: CGFloat
 
+    var offset: CGFloat { sign * CGFloat(RubberBand.standard.clampedOffset(travelled * sign, within: 0...distance, dimension: distance)) }
+    var completes: Bool { travelled * sign >= distance / 2 }
+
     static func starting(_ delta: CGVector, over distance: CGFloat, layoutDirection: LayoutDirection, canStep: (NavigationDirection) -> Bool) -> Self? {
         let direction: NavigationDirection = (delta.dx > 0) == (layoutDirection == .leftToRight) ? .back : .forward
         return abs(delta.dx) > abs(delta.dy) && canStep(direction) ? Self(direction: direction, distance: max(1, distance), sign: delta.dx > 0 ? 1 : -1, travelled: delta.dx) : nil
     }
-
-    var offset: CGFloat { sign * CGFloat(RubberBand.standard.clampedOffset(travelled * sign, within: 0...distance, dimension: distance)) }
-
-    var completes: Bool { travelled * sign >= distance / 2 }
 
     func moved(by delta: CGFloat) -> Self {
         var next = self
@@ -43,6 +42,7 @@ struct NavigationSwipeModifier: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme.motion) private var motion
+
     @State private var swipe: NavigationSwipe?
 
     func body(content: Content) -> some View {

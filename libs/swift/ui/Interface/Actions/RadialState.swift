@@ -4,6 +4,8 @@ internal import Desktop
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RadialMetrics: Hashable, Codable, Sendable {
+    public static let standard = Self()
+
     public let outerRadius: Double
     public let innerRadius: Double
     public let deadzoneRadius: Double
@@ -15,8 +17,6 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     public let originCrossingDegrees: Double
     public let swipeStepThreshold: Double
     public let magnifyStepThreshold: Double
-
-    public static let standard = Self()
 
     public init(
         outerRadius: Double? = nil, innerRadius: Double? = nil, deadzoneRadius: Double? = nil, commitRadius: Double? = nil, cancelRadius: Double? = nil, ringStepWidth: Double? = nil,
@@ -194,6 +194,11 @@ public struct RadialState: Hashable, Sendable {
         }
     }
 
+    static func degrees(of vector: CGVector) -> Double {
+        let degrees = Double(atan2(vector.dx, -vector.dy)) * (180 / .pi)
+        return degrees < 0 ? degrees + 360 : degrees
+    }
+
     private func ring(offsetBy delta: Int128) -> Int { Int(clamping: max(0, Int128(ringIndex) + delta)) }
 
     private func candidates(in slots: [Int]?) -> [Int] {
@@ -207,11 +212,6 @@ public struct RadialState: Hashable, Sendable {
         (state.lastAngleDegrees, state.unwrappedAngleDegrees) = (angle, angle ?? unwrappedAngleDegrees)
         (state.currentSlot, state.ringIndex, state.maxVisitedRing, state.cancelled) = (slot, ring, reach, false)
         return state
-    }
-
-    static func degrees(of vector: CGVector) -> Double {
-        let degrees = Double(atan2(vector.dx, -vector.dy)) * (180 / .pi)
-        return degrees < 0 ? degrees + 360 : degrees
     }
 
     private func slotIndex(at degrees: Double, metrics: RadialMetrics) -> Int {

@@ -52,6 +52,7 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
         public var attribute: NSAccessibility.Attribute { field.name }
         public var count: Int? { field.count }
         public var offset: Int { field.offset }
+
         public var references: [Reference?] {
             switch field.observation {
             case .value(.element(let target)): [target]
@@ -60,6 +61,7 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
             default: []
             }
         }
+
         public var elements: [Reference] { references.compactMap(\.self) }
     }
 
@@ -90,8 +92,9 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
         positions = Dictionary(nodes.enumerated().map { index, node in (node.id, index) }) { first, _ in first }
     }
 
-    public subscript(_ reference: Reference) -> Node? { positions[reference].map { nodes[$0] } }
     public var rootNode: Node? { self[root] }
+
+    public subscript(_ reference: Reference) -> Node? { positions[reference].map { nodes[$0] } }
 }
 
 private struct HierarchyReader: Sendable {
@@ -134,6 +137,8 @@ private struct HierarchyReader: Sendable {
         showsRole = !request.excludingAttributes.contains(.role) && (request.element.attributes?.contains(.role) ?? true || request.requiredAttributes.contains(.role))
     }
 
+    func isExpired(at now: ContinuousClock.Instant) -> Bool { deadline.map { $0 <= now } == true }
+
     private func makeDecoding(width: Int) -> AttributeDecoding { .init(arrayLimit: width, depthLimit: request.bounds.valueDepth, itemLimit: request.bounds.valueItems) }
 
     private func selection(_ names: [NSAccessibility.Attribute]) -> (fields: [NSAccessibility.Attribute], occurrences: [NSAccessibility.Attribute], truncated: Bool) {
@@ -161,8 +166,6 @@ private struct HierarchyReader: Sendable {
         default: AXUIElement.isCollection(name) || offsets[name] != nil
         }
     }
-
-    func isExpired(at now: ContinuousClock.Instant) -> Bool { deadline.map { $0 <= now } == true }
 
     // --- [TRAVERSAL]
 

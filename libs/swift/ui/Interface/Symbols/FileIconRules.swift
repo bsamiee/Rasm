@@ -10,11 +10,6 @@ public import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FileIconRules: Equatable, Sendable {
-    private let types: [UTType: Artwork]
-    private let filenames: [String: Artwork]
-    private let folders: [String: Folder]
-    private let defaultFolder: Folder?
-
     public struct Folder: Equatable, Sendable {
         public var collapsed: Artwork
         public var expanded: Artwork
@@ -24,6 +19,11 @@ public struct FileIconRules: Equatable, Sendable {
             self.expanded = expanded ?? collapsed
         }
     }
+
+    private let types: [UTType: Artwork]
+    private let filenames: [String: Artwork]
+    private let folders: [String: Folder]
+    private let defaultFolder: Folder?
 
     public init(types: [UTType: Artwork] = [:], filenames: [String: Artwork] = [:], folders: [String: Folder] = [:], defaultFolder: Folder? = nil) {
         func folded<Value>(_ rules: [String: Value]) -> [String: Value] {
@@ -59,14 +59,6 @@ public enum SymbolSource: Equatable, Sendable {
     case file(URL, as: Representation = .icon, isExpanded: Bool = false)
     case contentType(UTType, isExpanded: Bool = false)
 
-    public static func system(_ name: String, variableValue: Double? = nil, fallback: ImageResource? = nil) -> Self {
-        .artwork(.symbol(SystemSymbol(name, variableValue: variableValue, fallback: fallback)))
-    }
-
-    public static func image(_ image: Image) -> Self { .artwork(.image(image)) }
-
-    private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
-
     var placeholder: Artwork {
         let expanded: Bool?
         switch self {
@@ -76,6 +68,12 @@ public enum SymbolSource: Equatable, Sendable {
         }
         return .symbol(SystemSymbol(expanded.map { $0 ? "folder.fill" : "folder" } ?? "doc"))
     }
+
+    public static func system(_ name: String, variableValue: Double? = nil, fallback: ImageResource? = nil) -> Self {
+        .artwork(.symbol(SystemSymbol(name, variableValue: variableValue, fallback: fallback)))
+    }
+
+    public static func image(_ image: Image) -> Self { .artwork(.image(image)) }
 
     @concurrent func artwork(by rules: FileIconRules, size: CGFloat, scale: CGFloat) async -> Artwork? {
         switch self {
@@ -91,6 +89,8 @@ public enum SymbolSource: Equatable, Sendable {
             }
         }
     }
+
+    private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
 
     private static func thumbnail(of url: URL, type: UTType?, as representation: Representation, size: CGFloat, scale: CGFloat) async -> CGImage? {
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: representation == .icon ? .icon : .all)

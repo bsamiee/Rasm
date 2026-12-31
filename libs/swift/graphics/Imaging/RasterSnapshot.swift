@@ -10,15 +10,6 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct TileCoordinate: Hashable, Sendable {
-    public let x: Int32
-    public let y: Int32
-    public var level: UInt16 = 0
-
-    fileprivate var left: Int { Int(x) * RasterSnapshot.tileDimension }
-    fileprivate var top: Int { Int(y) * RasterSnapshot.tileDimension }
-}
-
 public struct RasterSnapshot: Equatable, Sendable {
     public enum Patch: Sendable {
         case replace(Data)
@@ -26,6 +17,7 @@ public struct RasterSnapshot: Equatable, Sendable {
     }
 
     public static let tileDimension = 256
+
     public let pixelWidth: Int
     public let pixelHeight: Int
     public let pixelFormat: MTLPixelFormat
@@ -45,22 +37,21 @@ public struct RasterSnapshot: Equatable, Sendable {
         (pixelWidth, pixelHeight, pixelFormat, self.bytesPerPixel, self.colorSpace, self.tiles) = (width, height, format, bytesPerPixel, colorSpace, tiles)
     }
 
-    private func holding(_ tiles: [TileCoordinate: Data], width: Int? = nil, height: Int? = nil) -> Self {
-        Self(width: width ?? pixelWidth, height: height ?? pixelHeight, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles)
-    }
-
     public var coordinates: Set<TileCoordinate> { Set(tiles.keys) }
 
     public func tile(at coordinate: TileCoordinate) -> Data? { tiles[coordinate] }
-
-    private func extent(at level: UInt16) -> (width: Int, height: Int) { (min(pixelWidth, max(1, pixelWidth >> level)), min(pixelHeight, max(1, pixelHeight >> level))) }
-
-    private func holds(_ level: UInt16) -> Bool { Int(level) < MipPyramid.levelCount(width: pixelWidth, height: pixelHeight) }
 
     public static func == (left: Self, right: Self) -> Bool {
         left.revisionID == right.revisionID
             || (left.pixelWidth == right.pixelWidth && left.pixelHeight == right.pixelHeight && left.pixelFormat == right.pixelFormat && left.colorSpace == right.colorSpace
                 && left.tiles == right.tiles)
+    }
+
+    private func extent(at level: UInt16) -> (width: Int, height: Int) { (min(pixelWidth, max(1, pixelWidth >> level)), min(pixelHeight, max(1, pixelHeight >> level))) }
+    private func holds(_ level: UInt16) -> Bool { Int(level) < MipPyramid.levelCount(width: pixelWidth, height: pixelHeight) }
+
+    private func holding(_ tiles: [TileCoordinate: Data], width: Int? = nil, height: Int? = nil) -> Self {
+        Self(width: width ?? pixelWidth, height: height ?? pixelHeight, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles)
     }
 
     // --- [RENDERING]
@@ -181,4 +172,13 @@ public struct RasterSnapshot: Equatable, Sendable {
             return texels
         }
     }
+}
+
+@MemberwiseInit(.public) public struct TileCoordinate: Hashable, Sendable {
+    public let x: Int32
+    public let y: Int32
+    public var level: UInt16 = 0
+
+    fileprivate var left: Int { Int(x) * RasterSnapshot.tileDimension }
+    fileprivate var top: Int { Int(y) * RasterSnapshot.tileDimension }
 }

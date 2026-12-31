@@ -64,6 +64,8 @@ internal import SwiftUI
         return (glare, stated.map(\.cause), min(reach, longest), stated.flatMap(\.refusals), excess)
     }
 
+    // --- [VIEWS]
+
     public func draw(in frame: EffectFrame) -> EffectDraw { frame.context.reduceHighlightingEffects ? .unchanged : spread(in: frame) }
 
     private func spread(in frame: EffectFrame) -> EffectDraw {
@@ -78,16 +80,6 @@ internal import SwiftUI
     private var fields: [imaging_glare_role: Following] {
         let stated: [imaging_glare_role: Following?] = [.coverage: from, .distance: air?.depth, .dirt: dirt.follows]
         return stated.compactMapValues(\.self)
-    }
-
-    private func plan(
-        in frame: EffectFrame, stored encoding: shading_color_encoding = .init(), size: SIMD2<Int>? = nil, over whole: SIMD2<Int>? = nil, halved halvings: Int = 0,
-        reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
-    ) throws(RenderingError) -> Pass.Plan {
-        let (glare, causes, _, _, excess) = record(in: frame, stored: encoding)
-        try excess?.raise()
-        let part = frame.part ?? (.init(), whole.map { size in shading_kernel_origin(size) } ?? .init())
-        return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -121,6 +113,16 @@ internal import SwiftUI
             case (nil, _), (_, nil): [.plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))]
             }
         }
+    }
+
+    private func plan(
+        in frame: EffectFrame, stored encoding: shading_color_encoding = .init(), size: SIMD2<Int>? = nil, over whole: SIMD2<Int>? = nil, halved halvings: Int = 0,
+        reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
+    ) throws(RenderingError) -> Pass.Plan {
+        let (glare, causes, _, _, excess) = record(in: frame, stored: encoding)
+        try excess?.raise()
+        let part = frame.part ?? (.init(), whole.map { size in shading_kernel_origin(size) } ?? .init())
+        return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
     }
 }
 

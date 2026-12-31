@@ -5,8 +5,18 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func bytes(_ word: some FixedWidthInteger) -> [UInt8] { withUnsafeBytes(of: word.bigEndian) { bytes in unsafe Array(bytes) } }
+private let intervals: [(elapsed: Duration?, rate: Double?, multiplier: Double, points: Double)] = [
+    (.milliseconds(20), 100, 1, 8 * 96 / 67), (.zero, 100, 1, 16 * 96 / 67), (nil, nil, 1, 16 * 96 / 67), (nil, 100, 1.5, 24 * 96 / 67)
+]
 
+private let malformedTables: [(bytes: [UInt8], offset: Int, fault: PointerError.TableFault)] = [
+    (Array(tableBytes([(0, [(1, 2)])]).dropLast()), 20, .truncated), (tableBytes(signature: "BAD!", [(0, [(1, 2)])]), 4, .signature), (tableBytes([]), 8, .empty), (tableBytes([(0, [])]), 14, .empty),
+    (tableBytes([(0, [(1, 2)]), (0, [(1, 2)])]), 24, .order), (tableBytes([(0, [(1, 2), (1, 4)])]), 24, .order), (tableBytes([(0, [(1, 2)])]) + [0], 24, .trailing)
+]
+
+func accelerationTable(_ rows: [(selector: Double, points: [(Double, Double)])]) throws -> AccelerationTable { try AccelerationTable(parsing: tableBytes(rows).span.bytes) }
+
+private func bytes(_ word: some FixedWidthInteger) -> [UInt8] { withUnsafeBytes(of: word.bigEndian) { bytes in unsafe Array(bytes) } }
 private func fixed(_ value: Double) -> [UInt8] { bytes(Int32(value * 65_536)) }
 
 private func tableBytes(signature: String = "@200", _ rows: [(selector: Double, points: [(Double, Double)])]) -> [UInt8] {
@@ -14,19 +24,12 @@ private func tableBytes(signature: String = "@200", _ rows: [(selector: Double, 
     return fixed(1) + Array(signature.utf8) + bytes(UInt16(rows.count)) + body.joined()
 }
 
-func accelerationTable(_ rows: [(selector: Double, points: [(Double, Double)])]) throws -> AccelerationTable { try AccelerationTable(parsing: tableBytes(rows).span.bytes) }
-
-private let malformedTables: [(bytes: [UInt8], offset: Int, fault: PointerError.TableFault)] = [
-    (Array(tableBytes([(0, [(1, 2)])]).dropLast()), 20, .truncated), (tableBytes(signature: "BAD!", [(0, [(1, 2)])]), 4, .signature), (tableBytes([]), 8, .empty), (tableBytes([(0, [])]), 14, .empty),
-    (tableBytes([(0, [(1, 2)]), (0, [(1, 2)])]), 24, .order), (tableBytes([(0, [(1, 2), (1, 4)])]), 24, .order), (tableBytes([(0, [(1, 2)])]) + [0], 24, .trailing)
-]
-private let intervals: [(elapsed: Duration?, rate: Double?, multiplier: Double, points: Double)] = [
-    (.milliseconds(20), 100, 1, 8 * 96 / 67), (.zero, 100, 1, 16 * 96 / 67), (nil, nil, 1, 16 * 96 / 67), (nil, 100, 1.5, 24 * 96 / 67)
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TransferTests {
+
+    // --- [TABLES]
+
     @Test(arguments: malformedTables) func aMalformedTableNamesItsFirstWrongWord(bytes: [UInt8], offset: Int, fault: PointerError.TableFault) {
         #expect(throws: PointerError.malformedTable(offset: offset, fault)) { try AccelerationTable(parsing: bytes.span.bytes) }
     }
@@ -63,6 +66,8 @@ struct TransferTests {
         #expect(throws: PointerError.missingInterval) { try transfer.displacement(for: SIMD2(4, 0), elapsed: nil) }
         #expect(throws: PointerError.reversedInterval(.milliseconds(-1))) { try transfer.displacement(for: SIMD2(4, 0), elapsed: .milliseconds(-1)) }
     }
+
+    // --- [WHEEL]
 
     @Test(arguments: [1.0, -1.0]) func oneWheelCountKeepsItsSignAndUnroundedLines(count: Double) throws {
         let transfer = try WheelTransfer(.parametric(ParametricCurve(linear: 1)), resolution: 9, reportRate: 67)

@@ -33,8 +33,6 @@ internal import ShadingLayout
         return stated.compactMapValues(\.self)
     }
 
-    private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] mosh in changes?(&mosh, at: context.looped(time)) } }
-
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let mosh = moved(at: frame.context.time, in: frame.context)
         return AuthoredRecord(mosh.stream, mosh.members).refusals
@@ -61,6 +59,8 @@ internal import ShadingLayout
             { step, _, stream, read, made throws(RenderingError) in try stated(read, step, stream, made) })
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
+
+    private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] mosh in changes?(&mosh, at: context.looped(time)) } }
 
     private func plan(
         of picture: any MTLTexture, holding pixels: shading_color_pixel, reading given: [imaging_codec_role: any MTLTexture]?, at step: SimulationStep, in context: EffectContext,

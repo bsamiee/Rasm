@@ -44,11 +44,14 @@ public struct MonthDatePickerStyle<Day: View>: DatePickerStyle {
 
 public struct DateRangePicker<Day: View>: View {
     private let title: LocalizedStringResource
+
     @Binding private var selection: ClosedRange<Date>
+
     private let bounds: ClosedRange<Date>
     private let day: (Date) -> Day
 
     @Environment(\.displayedCalendar) private var calendar
+
     @State private var opened: ClosedRange<Date>?
 
     public init(_ title: LocalizedStringResource, selection: Binding<ClosedRange<Date>>, in bounds: ClosedRange<Date>? = nil, @ContentBuilder day: @escaping (Date) -> Day = { _ in EmptyView() }) {
@@ -77,9 +80,12 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
     @Environment(\.displayedCalendar) private var calendar
     @Environment(\.today) private var today
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var now = Date.now
     @State private var cursor: Date?
+
     @FocusState private var isFocused: Bool
+
     @AccessibilityFocusState private var spoken: Date?
 
     private var format: Date.FormatStyle { Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone) }
@@ -184,7 +190,6 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DatePickerStyle where Self == MonthDatePickerStyle<EmptyView> { public static var month: Self { Self { _ in EmptyView() } } }
-
 extension DatePickerStyle { public static func month<Day: View>(@ContentBuilder day: @escaping (Date) -> Day) -> Self where Self == MonthDatePickerStyle<Day> { Self(day: day) } }
 
 extension EnvironmentValues { @Entry public var today: Date? }
@@ -194,9 +199,9 @@ extension ClosedRange<Date> {
 }
 
 extension Calendar {
-    func days(in range: ClosedRange<Date>) -> ClosedRange<Date> { startOfDay(for: range.lowerBound)...startOfDay(for: range.upperBound) }
-
     var weekdays: [Int] { Array(chain(firstWeekday...weekdaySymbols.count, 1..<firstWeekday)) }
+
+    func days(in range: ClosedRange<Date>) -> ClosedRange<Date> { startOfDay(for: range.lowerBound)...startOfDay(for: range.upperBound) }
 
     func month(containing date: Date) -> (days: Range<Date>, weeks: [[Date]])? {
         dateInterval(of: .month, for: date).map { month in
@@ -205,13 +210,13 @@ extension Calendar {
         }
     }
 
-    fileprivate func day(matching day: Date, inWeekContaining date: Date) -> Date? { days(inWeekContaining: date).first { component(.weekday, from: $0) == component(.weekday, from: day) } }
-
     func date(on day: Date, atTimeOf date: Date) -> Date {
         let time = dateComponents([.hour, .minute, .second, .nanosecond], from: date)
         let moved = self.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: time.second ?? 0, of: day)
         return moved?.addingTimeInterval(Double(time.nanosecond ?? 0) * 1e-9) ?? day
     }
+
+    fileprivate func day(matching day: Date, inWeekContaining date: Date) -> Date? { days(inWeekContaining: date).first { component(.weekday, from: $0) == component(.weekday, from: day) } }
 }
 
 extension RovingDelta {

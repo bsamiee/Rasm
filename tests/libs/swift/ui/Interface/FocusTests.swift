@@ -10,10 +10,10 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class Control: NSView {
+    convenience init(row: Int) { self.init(frame: CGRect(x: 10, y: 150 - 30 * row, width: 80, height: 24)) }
+
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
-
-    convenience init(row: Int) { self.init(frame: CGRect(x: 10, y: 150 - 30 * row, width: 80, height: 24)) }
 }
 
 @MainActor private func window(holding views: [NSView]) -> NSWindow {

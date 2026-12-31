@@ -43,10 +43,12 @@ public struct LaunchdService: Sendable {
         var status: @Sendable (Kind) -> SMAppService.Status = { $0.service.status }
         var register: @Sendable (Kind) throws(any Error) -> Void = { try $0.service.register() }
         var unregister: @Sendable (Kind) async throws(any Error) -> Void = { try await $0.service.unregister() }
+
         var codeIdentity: @Sendable (URL) async throws(any Error) -> Data = { executable in
             let installed = try executable.canonical()
             return try await CodeSignature(of: installed.localPath)?.uniqueHash ?? Data(SHA256.hash(data: Data(contentsOf: installed, options: .mappedIfSafe)))
         }
+
         var stored: @Sendable (String) -> Data? = { key in UserDefaults.standard.data(forKey: key) }
         var save: @Sendable (Data?, String) -> Void = { fingerprint, key in UserDefaults.standard.set(fingerprint, forKey: key) }
     }
@@ -102,26 +104,20 @@ public struct LaunchdService: Sendable {
     public var status: SMAppService.Status { kind.service.status }
 
     var startsCurrentProcess: Bool { kind == .mainApp || declaration.map { declared in declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable } ?? false }
-
     var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.plist.exitTimeout : nil }
 
     @MainActor public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(
         refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
     ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable { merge(NotificationCenter.default.signals(of: NSApplication.self, for: .didBecomeActive), events).readings { status } }
 
-    @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
-
     // --- [REGISTRATION]
-
-    @discardableResult public func register() async throws(HostingError) -> Registration { try await register(using: Operations()) }
-
-    public func unregister() async throws(HostingError) { try await unregister(using: Operations()) }
 
     private var fingerprintKey: String { "launchd.registered.\(label)" }
 
-    private func changing<Value>(_ mutation: () async throws(HostingError) -> Value) async throws(HostingError) -> Value {
-        try await Self.locks.withLock(for: kind) { () async throws(HostingError) in try await withTaskCancellationShield(operation: mutation) }
-    }
+    @discardableResult public func register() async throws(HostingError) -> Registration { try await register(using: Operations()) }
+    public func unregister() async throws(HostingError) { try await unregister(using: Operations()) }
+
+    @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     func register(using operations: Operations) async throws(HostingError) -> Registration {
         try await changing { () async throws(HostingError) in
@@ -138,13 +134,22 @@ public struct LaunchdService: Sendable {
         }
     }
 
+    func unregister(using operations: Operations) async throws(HostingError) { try await changing { () async throws(HostingError) in try await remove(using: operations) } }
+
+    static func requirePermanentPlace(of bundle: URL, isReadOnly: (URL) throws(any Error) -> Bool) throws(HostingError) {
+        try HostingError.require(!bundle.pathComponents.contains("AppTranslocation"), .temporaryPlace(bundle))
+        try HostingError.require(!HostingError.catching(at: bundle) { try isReadOnly(bundle) }, .temporaryPlace(bundle))
+    }
+
+    private func changing<Value>(_ mutation: () async throws(HostingError) -> Value) async throws(HostingError) -> Value {
+        try await Self.locks.withLock(for: kind) { () async throws(HostingError) in try await withTaskCancellationShield(operation: mutation) }
+    }
+
     private func replace(with fingerprint: Data?, using operations: Operations) async throws(HostingError) -> Registration {
         try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
         try await remove(using: operations)
         return try install(fingerprint, using: operations)
     }
-
-    func unregister(using operations: Operations) async throws(HostingError) { try await changing { () async throws(HostingError) in try await remove(using: operations) } }
 
     private func install(_ fingerprint: Data?, using operations: Operations) throws(HostingError) -> Registration {
         try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
@@ -169,17 +174,12 @@ public struct LaunchdService: Sendable {
         operations.save(nil, fingerprintKey)
     }
 
-    static func requirePermanentPlace(of bundle: URL, isReadOnly: (URL) throws(any Error) -> Bool) throws(HostingError) {
-        try HostingError.require(!bundle.pathComponents.contains("AppTranslocation"), .temporaryPlace(bundle))
-        try HostingError.require(!HostingError.catching(at: bundle) { try isReadOnly(bundle) }, .temporaryPlace(bundle))
+    private func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> HostingError {
+        status == .requiresApproval ? .requiresApproval(kind, failure) : .registrationStatus(kind, status, underlying: failure)
     }
 
     private static func matches(_ failure: any Error, _ code: Int) -> Bool {
         let error = failure as NSError
         return error.domain == SMAppServiceErrorDomain && error.code == code
-    }
-
-    private func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> HostingError {
-        status == .requiresApproval ? .requiresApproval(kind, failure) : .registrationStatus(kind, status, underlying: failure)
     }
 }

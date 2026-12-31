@@ -89,8 +89,6 @@ public import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Following {
-    private var isWhole: Bool { lane == .x && response == FieldResponse() }
-
     fileprivate var stated: Field { isWhole ? field : answered }
 
     fileprivate var matte: (any MTLTexture)? {
@@ -99,4 +97,6 @@ extension Following {
         case .some, nil: nil
         }
     }
+
+    private var isWhole: Bool { lane == .x && response == FieldResponse() }
 }

@@ -13,13 +13,18 @@ struct ZoneLayoutEditorView: View {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.undoManager) private var undoManager
+
     @Binding var model: ZoneEditorModel
+
     @State private var axis = LayoutAxis.horizontal
     @State private var undoTarget = NSObject()
     @State private var held: ZoneEditorModel?
+
     @Namespace private var canvasSpace
 
     init(model: Binding<ZoneEditorModel>) { _model = model }
+
+    // --- [CONTENT]
 
     var body: some View {
         let metrics = model.metrics
@@ -133,8 +138,6 @@ struct ZoneLayoutEditorView: View {
         }
     }
 
-    private func zoneActions(_ zone: Int) -> [ZoneEdit] { [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove([zone])].filter(model.offers) }
-
     private func zoneTile(_ zone: Int, size: CGSize, merging merge: [ZoneEdit]) -> some View {
         let toggle = ZoneEdit.toggle(zone)
         let edits = zoneActions(zone) + merge
@@ -184,6 +187,20 @@ struct ZoneLayoutEditorView: View {
         return accessible.contextMenu { actions(edits + [toggle]) }
     }
 
+    private func actions(_ edits: [ZoneEdit]) -> some View {
+        ForEach(edits, id: \.self) { edit in
+            Button(role: edit.traits.role) {
+                apply(edit)
+            } label: {
+                Text(edit.traits.title)
+            }
+        }
+    }
+
+    // --- [EDITING]
+
+    private func zoneActions(_ zone: Int) -> [ZoneEdit] { [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove([zone])].filter(model.offers) }
+
     private func apply(_ edit: ZoneEdit, undoingTo origin: ZoneEditorModel?) {
         let next = model.applying(edit)
         (model, held) = (next, origin == nil ? next : nil)
@@ -194,16 +211,6 @@ struct ZoneLayoutEditorView: View {
     }
 
     private func apply(_ edit: ZoneEdit) { apply(edit, undoingTo: model) }
-
-    private func actions(_ edits: [ZoneEdit]) -> some View {
-        ForEach(edits, id: \.self) { edit in
-            Button(role: edit.traits.role) {
-                apply(edit)
-            } label: {
-                Text(edit.traits.title)
-            }
-        }
-    }
 }
 
 private struct ZoneGeometryHandle: View {
@@ -224,6 +231,7 @@ private struct ZoneGeometryHandle: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
+
     @FocusState private var focused: Bool
     @State private var started: (adjust: (CGSize, _ isFinal: Bool) -> Void, restore: () -> Void)?
 
@@ -268,6 +276,16 @@ private struct ZoneGeometryHandle: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension UndoManager {
+    @MainActor func registerUndo<Value: Sendable>(of value: Binding<Value>, from previous: Value, to next: Value, named name: LocalizedStringResource, on target: NSObject) {
+        registerUndo(withTarget: target) { [weak self] target in
+            value.wrappedValue = previous
+            self?.registerUndo(of: value, from: next, to: previous, named: name, on: target)
+        }
+        setActionName(name)
+    }
+}
+
 extension ZoneEdit {
     fileprivate var traits: (title: LocalizedStringResource, role: ButtonRole?) {
         switch self {
@@ -284,16 +302,6 @@ extension ZoneEdit {
         case .convert(to: .canvas): (LocalizedStringResource("Canvas", bundle: .module), nil)
         case .resetGrid: (LocalizedStringResource("Reset as Grid", bundle: .module), .destructive)
         }
-    }
-}
-
-extension UndoManager {
-    @MainActor func registerUndo<Value: Sendable>(of value: Binding<Value>, from previous: Value, to next: Value, named name: LocalizedStringResource, on target: NSObject) {
-        registerUndo(withTarget: target) { [weak self] target in
-            value.wrappedValue = previous
-            self?.registerUndo(of: value, from: next, to: previous, named: name, on: target)
-        }
-        setActionName(name)
     }
 }
 

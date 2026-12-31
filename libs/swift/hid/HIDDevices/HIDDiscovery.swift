@@ -54,6 +54,7 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
         }
 
         static let live = Registry()
+
         let state = Mutex(State())
     }
 
@@ -133,20 +134,20 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
             stop?()
         }
 
-        fileprivate func conclusion(isExhausted: Bool) -> Result<Void, any Error>? {
-            let (failure, isEnded) = state.withLock { state in
-                let isEnded = isExhausted || state.isDiscarding
-                return (isEnded ? state.failure.take() : nil, isEnded)
-            }
-            return failure.map(Result.failure) ?? (Task.isCancelled ? .failure(CancellationError()) : isEnded ? .success(()) : nil)
-        }
-
         func presence(of attachment: Attachment) throws(DeviceError) -> Presence {
             try state.withLock { state throws(DeviceError) in
                 let presence = try DeviceError.require(state.present[attachment.key].flatMap { $0.attachment.id == attachment.id ? $0 : nil }, or: .closed)
                 try DeviceError.require(state.present.keys.count(where: { $0.service == attachment.key.service }) == 1, .busy)
                 return presence
             }
+        }
+
+        fileprivate func conclusion(isExhausted: Bool) -> Result<Void, any Error>? {
+            let (failure, isEnded) = state.withLock { state in
+                let isEnded = isExhausted || state.isDiscarding
+                return (isEnded ? state.failure.take() : nil, isEnded)
+            }
+            return failure.map(Result.failure) ?? (Task.isCancelled ? .failure(CancellationError()) : isEnded ? .success(()) : nil)
         }
 
         private func connection(for presence: Presence?) -> HIDConnection? {
@@ -156,8 +157,6 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
 
     let watch: Watch
     private let changes: Reader<Change, any Error>
-
-    package var revision: UInt64? { watch.state.withLock(\.revision) }
 
     init<C: Clock>(registry: Registry = .live, clock: C = ContinuousClock(), cancel: @escaping @Sendable () -> Void = {}) where C.Instant == ContinuousClock.Instant {
         let (changes, continuation) = AsyncStream<Change>.makeStream()
@@ -187,11 +186,11 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
         watch.install(producer.cancel)
     }
 
+    package var revision: UInt64? { watch.state.withLock(\.revision) }
+
     public func makeAsyncIterator() -> some AsyncIteratorProtocol<Change, any Error> { changes.makeAsyncIterator() }
 
     public func cancel() { watch.finish(discarding: true) }
-
-    // --- [EXCLUSION]
 
     public static func exclude(_ reference: HIDDeviceClient.DeviceReference) -> Exclusion { exclude(deviceID: reference.deviceID) }
 

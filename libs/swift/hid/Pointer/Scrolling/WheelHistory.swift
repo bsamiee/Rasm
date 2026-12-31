@@ -37,7 +37,6 @@ internal import MemberwiseInit
     private let sign: FloatingPointSign
 
     public init() { self.init(entries: [], sign: .plus) }
-
     init(steadyGap gap: Duration) { self.init(entries: Array(repeating: Entry(gap: gap, magnitude: 1), count: Self.capacity), sign: .plus) }
 
     public func receiving(

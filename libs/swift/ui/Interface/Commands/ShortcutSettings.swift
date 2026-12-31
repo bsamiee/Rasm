@@ -9,8 +9,11 @@ public import Tagged
 
 public struct ShortcutSettings: View {
     @Environment(\.theme) private var theme
+
     @Binding private var shortcuts: [Command.ID: [CommandShortcut]]
+
     @State private var layout: KeyboardLayout?
+
     private let catalog: [CommandSection]
 
     public init(_ shortcuts: Binding<[Command.ID: [CommandShortcut]]>, of catalog: [CommandSection]) { (_shortcuts, self.catalog) = (shortcuts, catalog) }
@@ -57,8 +60,6 @@ public struct ShortcutSettings: View {
         }
     }
 
-    // --- [ASSIGNMENTS]
-
     private func edited(_ held: CommandShortcut?, of command: Command, at position: Int, to next: CommandShortcut?) -> [CommandShortcut]? {
         var stated = shortcuts[command.id] ?? command.shortcuts
         let slot = min(position, stated.count)..<min(position + 1, stated.count)
@@ -82,45 +83,6 @@ public struct ShortcutSettings: View {
             inventory[collision.command == command.id ? collision.blocked : collision.command]
         }
         return rivals.isEmpty ? .valid : .conflict(rivals.map { String(localized: $0.title) }.formatted(.list(type: .and)))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var commandShortcuts: [Command.ID: [CommandShortcut]] = [:] }
-
-extension CommandShortcut {
-    fileprivate var keyChord: KeyChord? {
-        switch self {
-        case .keyboard(let shortcut): KeyChord(ShortcutDisplayFormatter.equivalents[shortcut.key].map(Key.special) ?? Key(shortcut.key.character), shortcut.modifiers.modifiers)
-        case .physical(let shortcut): shortcut.systemShortcut?.chord
-        }
-    }
-
-    @MainActor fileprivate init?(_ chord: KeyChord) {
-        let modifiers = EventModifiers(chord.modifiers)
-        let key: KeyEquivalent? =
-            switch chord.key {
-            case .special(let special): ShortcutDisplayFormatter.equivalents.first { equivalent in equivalent.value == special }?.key
-            case .character(let character): KeyEquivalent(character)
-            case .code(let code) where Key.keypad.contains(code): nil
-            case .code(let code):
-                KeyboardLayout.current(from: .asciiCapable).flatMap { layout in
-                    let legend = layout.legend(for: code)?.lowercased()
-                    return switch legend?.first {
-                    case let key? where legend?.count == 1 && (try? KeyChord(.character(key), chord.modifiers).shortcut(on: [layout]).chord) == chord: KeyEquivalent(key)
-                    default: nil
-                    }
-                }
-            }
-        switch key {
-        case let key? where modifiers.modifiers == chord.modifiers: self = .key(key, modifiers: modifiers)
-        default:
-            switch try? PhysicalShortcut(chord.shortcut()) {
-            case let shortcut?: self = .physical(shortcut)
-            case nil: return nil
-            }
-        }
     }
 }
 
@@ -154,6 +116,45 @@ extension CommandShortcut: Codable {
         case .physical(let shortcut):
             try fields.encode(shortcut.keyCodes.sorted(), forKey: .keyCodes)
             try fields.encode(shortcut.modifiers.rawValue, forKey: .modifiers)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var commandShortcuts: [Command.ID: [CommandShortcut]] = [:] }
+
+extension CommandShortcut {
+    @MainActor fileprivate init?(_ chord: KeyChord) {
+        let modifiers = EventModifiers(chord.modifiers)
+        let key: KeyEquivalent? =
+            switch chord.key {
+            case .special(let special): ShortcutDisplayFormatter.equivalents.first { equivalent in equivalent.value == special }?.key
+            case .character(let character): KeyEquivalent(character)
+            case .code(let code) where Key.keypad.contains(code): nil
+            case .code(let code):
+                KeyboardLayout.current(from: .asciiCapable).flatMap { layout in
+                    let legend = layout.legend(for: code)?.lowercased()
+                    return switch legend?.first {
+                    case let key? where legend?.count == 1 && (try? KeyChord(.character(key), chord.modifiers).shortcut(on: [layout]).chord) == chord: KeyEquivalent(key)
+                    default: nil
+                    }
+                }
+            }
+        switch key {
+        case let key? where modifiers.modifiers == chord.modifiers: self = .key(key, modifiers: modifiers)
+        default:
+            switch try? PhysicalShortcut(chord.shortcut()) {
+            case let shortcut?: self = .physical(shortcut)
+            case nil: return nil
+            }
+        }
+    }
+
+    fileprivate var keyChord: KeyChord? {
+        switch self {
+        case .keyboard(let shortcut): KeyChord(ShortcutDisplayFormatter.equivalents[shortcut.key].map(Key.special) ?? Key(shortcut.key.character), shortcut.modifiers.modifiers)
+        case .physical(let shortcut): shortcut.systemShortcut?.chord
         }
     }
 }

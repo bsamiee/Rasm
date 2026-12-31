@@ -96,6 +96,13 @@ public struct TileStack<WindowID: Hashable & Sendable>: Hashable, Sendable {
     func focusing(_ id: WindowID) -> Self { Self(chain(members, [id]), recent: [id] + recent) }
 }
 
+extension TileStack: Codable where WindowID: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(fields.decode([WindowID].self, forKey: .members), recent: fields.decode(forKey: .recent))
+    }
+}
+
 public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public struct Container: Hashable, Sendable {
         public struct Child: Hashable, Sendable {
@@ -122,13 +129,6 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     case stack(TileStack<WindowID>)
     case container(Container)
-
-    public static func split(axis: LayoutAxis, ratio: Double = 0.5, first: Self, second: Self, activeIndex: Int = 0) -> Self {
-        let share = splitRatio(ratio)
-        return .container(Container(.split(axis), children: [.init(first, weight: share), .init(second, weight: 1 - share)], activeIndex: activeIndex))
-    }
-
-    static func splitRatio(_ ratio: Double) -> Double { min(max(ratio, 0.01), 0.99) }
 
     public var windowIDs: [WindowID] {
         switch self {
@@ -160,6 +160,13 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
         return Dictionary(tabs(of: self)) { first, _ in first }
     }
+
+    public static func split(axis: LayoutAxis, ratio: Double = 0.5, first: Self, second: Self, activeIndex: Int = 0) -> Self {
+        let share = splitRatio(ratio)
+        return .container(Container(.split(axis), children: [.init(first, weight: share), .init(second, weight: 1 - share)], activeIndex: activeIndex))
+    }
+
+    static func splitRatio(_ ratio: Double) -> Double { min(max(ratio, 0.01), 0.99) }
 
     public func stack(holding id: WindowID) -> TileStack<WindowID>? {
         switch self {
@@ -311,13 +318,6 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
 extension TilingNode: Codable where WindowID: Codable {}
 
-extension TileStack: Codable where WindowID: Codable {
-    public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(fields.decode([WindowID].self, forKey: .members), recent: fields.decode(forKey: .recent))
-    }
-}
-
 extension TilingNode.Container: Codable where WindowID: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -334,27 +334,7 @@ extension TilingNode.Container.Child: Codable where WindowID: Codable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayoutAxis {
-    fileprivate var token: String { self == .vertical ? "v_" : "" }
-
-    fileprivate static func naming(_ text: String) -> (axis: Self, name: String) {
-        switch text.prefix(2) {
-        case "v_": (.vertical, String(text.dropFirst(2)))
-        case "h_": (.horizontal, String(text.dropFirst(2)))
-        default: (.horizontal, text)
-        }
-    }
-}
-
 extension TilingNode.Container {
-    fileprivate func replacing(_ index: Int, with node: TilingNode<WindowID>) -> Self {
-        var children = children
-        children[index] = Child(node, weight: children[index].weight)
-        return Self(arrangement, children: children, activeIndex: index).joined()
-    }
-
     func appending(_ node: TilingNode<WindowID>) -> Self {
         let largest = children.lazy.map(\.weight).max() ?? 1
         let mean = children.reduce(0) { total, child in total + child.weight / largest / Double(children.count) }
@@ -365,8 +345,13 @@ extension TilingNode.Container {
         .container(Self(arrangement, children: children.indexed().map { index, child in transform(index, child) }, activeIndex: activeIndex))
     }
 
-    fileprivate func index(holding side: Set<WindowID>) -> Int? { children.firstIndex { child in side.isSubset(of: child.node.windowIDs) } }
+    fileprivate func replacing(_ index: Int, with node: TilingNode<WindowID>) -> Self {
+        var children = children
+        children[index] = Child(node, weight: children[index].weight)
+        return Self(arrangement, children: children, activeIndex: index).joined()
+    }
 
+    fileprivate func index(holding side: Set<WindowID>) -> Int? { children.firstIndex { child in side.isSubset(of: child.node.windowIDs) } }
     fileprivate func shares(among members: Set<WindowID>) -> [Double] { children.map { child in members.isDisjoint(with: child.node.windowIDs) ? 0 : child.weight }.distributing(1) }
 
     fileprivate func joined() -> Self {
@@ -386,5 +371,19 @@ extension TilingNode.Container {
             }
         }
         return positions.element(at: activeIndex) ?? 0
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LayoutAxis {
+    fileprivate var token: String { self == .vertical ? "v_" : "" }
+
+    fileprivate static func naming(_ text: String) -> (axis: Self, name: String) {
+        switch text.prefix(2) {
+        case "v_": (.vertical, String(text.dropFirst(2)))
+        case "h_": (.horizontal, String(text.dropFirst(2)))
+        default: (.horizontal, text)
+        }
     }
 }

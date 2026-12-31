@@ -44,13 +44,13 @@ struct PictureFile: Sendable {
 }
 
 struct ExchangePicture: Sendable {
-    static func relief(_ name: String) -> Self { Self(suffix: name, isDeep: true, second: .span) { point in SIMD4(0, point.height, 0, 1) } }
-
     enum Fit: Sendable {
         case unit
         case peak
         case span
     }
+
+    static let level = SIMD4<Float>(0.5, 0.5, 1, 1)
 
     let suffix: String
     var isColor = false
@@ -63,7 +63,7 @@ struct ExchangePicture: Sendable {
     var unfactored: (lanes: ClosedRange<Int>, usual: SIMD4<Float>)? = nil
     let pack: @Sendable (material_exchange) -> SIMD4<Float>
 
-    static let level = SIMD4<Float>(0.5, 0.5, 1, 1)
+    static func relief(_ name: String) -> Self { Self(suffix: name, isDeep: true, second: .span) { point in SIMD4(0, point.height, 0, 1) } }
 
     static func facing(_ slope: packed_float2) -> SIMD4<Float> {
         let normal = SIMD3(material_slope_normal(slope))
@@ -101,9 +101,11 @@ struct MeasuredPicture: Sendable {
     var color: SIMD3<Float> { SIMD3(most.x, most.y, most.z) }
     var turned: SIMD3<Float> { color * 2 - 1 }
     var mean: SIMD4<Float> { SIMD4<Float>(bounds.sum / max(bounds.count, 1)) }
+    var offset: SIMD4<Float> { SIMD4(0, picture.second == .span ? bounds.least.y : 0, 0, 0) }
+
     var isMap: Bool { picture.isWritten && (0..<4).contains(where: needsTexture) }
     var isColorful: Bool { (0..<3).contains(where: varies) }
-    var offset: SIMD4<Float> { SIMD4(0, picture.second == .span ? bounds.least.y : 0, 0, 0) }
+
     var scale: SIMD4<Float> {
         let whole = picture.colors == .peak && color.max() > 0 ? color.max() : 1
         let second: Float =
@@ -116,9 +118,7 @@ struct MeasuredPicture: Sendable {
     }
 
     func varies(_ lane: Int) -> Bool { bounds.least[lane] != most[lane] }
-
     func needsTexture(_ lane: Int) -> Bool { varies(lane) || picture.unfactored.map { stated in stated.lanes.contains(lane) && most[lane] != stated.usual[lane] } ?? false }
-
     func factor(_ lane: Int) -> Float { varies(lane) ? scale[lane] : most[lane] }
 
     func file(of stem: String) -> PictureFile {
@@ -130,8 +130,6 @@ struct MeasuredPicture: Sendable {
             texel: bounds.least == most ? most : nil)
     }
 }
-
-// --- [GEOMETRY]
 
 struct ShapeVertices: Sendable {
     private struct Corner: Hashable {
@@ -147,18 +145,6 @@ struct ShapeVertices: Sendable {
     let triangles: [Int]
     private let mirrored: [Bool]
 
-    var bounds: (least: SIMD3<Float>, most: SIMD3<Float>) { (positions.reduce(SIMD3<Float>(repeating: .infinity), simd_min), positions.reduce(SIMD3<Float>(repeating: -.infinity), simd_max)) }
-
-    private init(_ corners: [Corner], isOriented: Bool) {
-        var held = OrderedSet<Corner>()
-        triangles = stride(from: 0, to: corners.count, by: 3).flatMap { first in
-            let sides = (1...2).map { corner in corners[first + corner].coordinate - corners[first].coordinate }
-            let isMirrored = isOriented && sides[0].x * sides[1].y < sides[1].x * sides[0].y
-            return corners[first..<(first + 3)].map { corner in held.append(Corner(position: corner.position, normal: corner.normal, coordinate: corner.coordinate, isMirrored: isMirrored)).index }
-        }
-        (positions, normals, coordinates, mirrored) = (held.map(\.position), held.map(\.normal), held.map(\.coordinate), held.map(\.isMirrored))
-    }
-
     init(_ shape: MaterialShape, over domain: MaterialProgram.Domain, isOriented: Bool = false) throws(RenderingError) {
         switch shape {
         case .sheet(let across, let down):
@@ -170,6 +156,16 @@ struct ShapeVertices: Sendable {
             self.init(corners.map { at in Corner(position: SIMD3((at - 0.5) * size, 0), normal: SIMD3(0, 0, 1), coordinate: at * repeats) }, isOriented: isOriented)
         case .mesh(let mesh): try self.init(mesh, isOriented: isOriented)
         }
+    }
+
+    private init(_ corners: [Corner], isOriented: Bool) {
+        var held = OrderedSet<Corner>()
+        triangles = stride(from: 0, to: corners.count, by: 3).flatMap { first in
+            let sides = (1...2).map { corner in corners[first + corner].coordinate - corners[first].coordinate }
+            let isMirrored = isOriented && sides[0].x * sides[1].y < sides[1].x * sides[0].y
+            return corners[first..<(first + 3)].map { corner in held.append(Corner(position: corner.position, normal: corner.normal, coordinate: corner.coordinate, isMirrored: isMirrored)).index }
+        }
+        (positions, normals, coordinates, mirrored) = (held.map(\.position), held.map(\.normal), held.map(\.coordinate), held.map(\.isMirrored))
     }
 
     private init(_ mesh: MaterialScene.Mesh, isOriented: Bool) throws(RenderingError) {
@@ -200,6 +196,8 @@ struct ShapeVertices: Sendable {
             }, isOriented: isOriented)
     }
 
+    var bounds: (least: SIMD3<Float>, most: SIMD3<Float>) { (positions.reduce(SIMD3<Float>(repeating: .infinity), simd_min), positions.reduce(SIMD3<Float>(repeating: -.infinity), simd_max)) }
+
     var tangents: [SIMD4<Float>] {
         let sums = stride(from: 0, to: triangles.count, by: 3).reduce(into: [SIMD3<Float>](repeating: .zero, count: positions.count)) { sums, first in
             let corners = triangles[first..<(first + 3)]
@@ -221,9 +219,9 @@ struct ShapeVertices: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
-    func daylight(_ surface: shading_surface_properties) -> packed_float3 {
-        var body = surface
-        return unsafe surface.fluorescence.w > 0 ? runtime.daylight_read(&body) : packed_float3()
+    var exchangedRows: UInt64 {
+        let relief: [material_property] = [.height, .coat_height, .visibility, .slope, .slope_variance, .slope_covariance, .coat_slope, .coat_slope_variance, .coat_slope_covariance]
+        return MaterialMaps.surface | rows(of: relief)
     }
 
     public func response(of surfaces: [shading_surface_properties], at temperature: Float) throws(RenderingError) -> (gains: [SIMD3<Float>], colors: shading_lamp_colors) {
@@ -239,12 +237,12 @@ extension MaterialLibrary {
         return (surfaces.indices.map { body in SIMD3(gains[3 * body], gains[3 * body + 1], gains[3 * body + 2]) }, colors)
     }
 
-    func exchanged(_ texel: material_texel) -> material_exchange { material_exchanged(texel, daylight(texel.surface)) }
-
-    var exchangedRows: UInt64 {
-        let relief: [material_property] = [.height, .coat_height, .visibility, .slope, .slope_variance, .slope_covariance, .coat_slope, .coat_slope_variance, .coat_slope_covariance]
-        return MaterialMaps.surface | rows(of: relief)
+    func daylight(_ surface: shading_surface_properties) -> packed_float3 {
+        var body = surface
+        return unsafe surface.fluorescence.w > 0 ? runtime.daylight_read(&body) : packed_float3()
     }
+
+    func exchanged(_ texel: material_texel) -> material_exchange { material_exchanged(texel, daylight(texel.surface)) }
 }
 
 extension MaterialBake {

@@ -15,18 +15,23 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+private let corner = CGPoint(x: 960, y: 560)
 private let screen = DesktopFixtures.primaryDisplay.usableBounds
 private let standing = CGRect(x: 200, y: 180, width: 700, height: 500)
-private let corner = CGPoint(x: 960, y: 560)
+
 private let quarters = [
     DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520)),
     DesktopFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
 ]
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 private func resize(_ phase: GesturePhase, to cursor: CGPoint) -> DesktopEvent { quarters[0].hover(at: cursor, phase: phase, kind: .resize(edges: [.right, .down]), isModifierDrag: true) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DraggingTests {
+
     // --- [RESIZING]
 
     @Test func fourWindowsMeetWhereTheirCornerIsDragged() async {
@@ -67,7 +72,7 @@ struct DraggingTests {
         expectNoDifference(state.windows[2]?.frame, frame)
     }
 
-    // --- [DRAG]
+    // --- [DRAGGING]
 
     @Test(arguments: [GesturePhase.ended, .cancelled]) func aWindowThatWasSeeThroughIsSoAgainAfterItsDrag(ending: GesturePhase) throws {
         var policy = DesktopPolicy.standard

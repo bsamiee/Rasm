@@ -51,10 +51,12 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
 
 struct MultitouchClient: Sendable {
     var attachedDevices: @Sendable () throws(TrackpadError) -> [MultitouchDevice] = { () throws(TrackpadError) in throw .unavailable }
+
     var startDevice:
         @Sendable (MultitouchDevice, @escaping @Sendable () -> @Sendable (MultitouchDevice.Frame?) -> Void) throws(WindowControlError) -> (senderID: UInt64?, close: @Sendable () -> Void) = {
             _, _ throws(WindowControlError) in throw .trackpad(.unavailable)
         }
+
     var actuateHaptic: @Sendable (MultitouchDevice.Haptic, MultitouchDevice, @escaping @Sendable () -> Bool) -> Void = { _, _, _ in }
     var confirms: @Sendable (TrackpadGestureEvent.Origin) async -> Bool = { _ in false }
     var uptime: @Sendable () -> Duration = EventTapClient.live.uptime
@@ -355,6 +357,14 @@ final class MultitouchRecognizer: Sendable {
 
     // --- [SENDERS]
 
+    func claim(of sender: GestureSender) -> GestureClaim? {
+        let isCurrent = watch?.isCurrent ?? true
+        let stream = registry.withLock { registry in
+            isCurrent && registry.senders[sender.id] == sender ? registry.streams.values.first { stream in stream.session.registrationID == sender.registrationID } : nil
+        }
+        return stream?.session.claim
+    }
+
     private func claims(among listed: [MultitouchDevice]) -> [UInt64: UUID] {
         let streams = registry.withLock(\.streams).values
         let opened = Dictionary(grouping: streams.filter { stream in stream.opened?.senderID != nil }) { stream in stream.opened?.senderID ?? 0 }
@@ -381,14 +391,6 @@ final class MultitouchRecognizer: Sendable {
         case let senders?: sendersChanged(senders)
         case nil: ()
         }
-    }
-
-    func claim(of sender: GestureSender) -> GestureClaim? {
-        let isCurrent = watch?.isCurrent ?? true
-        let stream = registry.withLock { registry in
-            isCurrent && registry.senders[sender.id] == sender ? registry.streams.values.first { stream in stream.session.registrationID == sender.registrationID } : nil
-        }
-        return stream?.session.claim
     }
 
     // --- [INPUT]

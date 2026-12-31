@@ -53,8 +53,6 @@ public struct WorkbenchPaneSize: Equatable, Sendable {
 
     var closeTitle: LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
 
-    // --- [CLOSING]
-
     private var question: CloseQuestion? {
         let cancel = Overlay.Answer(LocalizedStringResource.cancel, role: .cancel, value: CloseAnswer.cancel)
         return switch (isDirty, closePrompt) {

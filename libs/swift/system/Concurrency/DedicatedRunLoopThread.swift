@@ -22,9 +22,9 @@ public final class DedicatedRunLoopThread: Sendable {
         thread.start()
     }
 
-    public var runLoop: CFRunLoop { ready.wait().get() }
-
     deinit { perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+
+    public var runLoop: CFRunLoop { ready.wait().get() }
 
     package func perform(_ work: @escaping @Sendable () -> Void) { submissions.async { [ready] in ready.wait().get().perform(work) } }
 }

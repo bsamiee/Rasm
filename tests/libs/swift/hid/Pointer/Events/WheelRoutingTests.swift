@@ -18,7 +18,6 @@ private struct Step: Sendable {
     }
 
     static func change(at time: Double, owner: String) -> Self { Self(timing: .direct(.changed, at: time), owner: owner, capture: held(owner, .gesture, at: time)) }
-
     static func lift(at time: Double, owner: String) -> Self { Self(timing: .direct(.ended, at: time), owner: owner, capture: held(owner, .handoff, at: time)) }
 
     static func momentum(_ phase: NSEvent.Phase, at time: Double, owner: String?) -> Self {
@@ -34,7 +33,6 @@ private struct Gesture: CustomTestStringConvertible, Sendable {
 
 extension WheelEvent.Timing {
     fileprivate static func direct(_ phase: NSEvent.Phase, at time: Double) -> Self { Self(direct: phase, timestamp: .milliseconds(time)) }
-
     fileprivate static func momentum(_ phase: NSEvent.Phase, at time: Double) -> Self { Self(direct: [], timestamp: .milliseconds(time), momentum: phase) }
 }
 

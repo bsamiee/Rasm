@@ -29,21 +29,6 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
 
         init(limit: Int) { self.limit = limit }
 
-        private mutating func takeColor() -> Int {
-            defer { colorCount += 1 }
-            return colorCount
-        }
-
-        private mutating func open(_ id: ID) -> Lane? {
-            switch waiting.firstIndex(where: { $0 == nil }) ?? waiting.endIndex {
-            case let column where column < limit:
-                let lane = Lane(column: column, color: takeColor())
-                waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
-                return lane
-            default: return nil
-            }
-        }
-
         mutating func row(_ id: ID, parents: [ID]) -> Row {
             let active = waiting.enumerated().compactMap { column, held in held.map { Lane(column: column, color: $0.color) } }
             let (passing, reached) = active.partitioned { waiting[$0.column]?.id == id }
@@ -57,6 +42,21 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
             return Row(
                 lane: lane, isContinued: !reached.isEmpty, ending: Array(reached.dropFirst()), passing: passing, parents: (heir == nil ? [] : [lane]) + merged.compacted(),
                 hiddenParentCount: merged.count { $0 == nil })
+        }
+
+        private mutating func takeColor() -> Int {
+            defer { colorCount += 1 }
+            return colorCount
+        }
+
+        private mutating func open(_ id: ID) -> Lane? {
+            switch waiting.firstIndex(where: { $0 == nil }) ?? waiting.endIndex {
+            case let column where column < limit:
+                let lane = Lane(column: column, color: takeColor())
+                waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
+                return lane
+            default: return nil
+            }
         }
     }
 
@@ -73,6 +73,7 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
 public struct LaneRail<ID: Hashable & Sendable>: View {
     @Environment(\.graphStyle.lane) private var style
     @Environment(\.resolvedPalette) private var palette
+
     private let row: LaneLayout<ID>.Row
 
     public init(_ row: LaneLayout<ID>.Row) { self.row = row }

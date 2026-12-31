@@ -70,6 +70,7 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
     @Environment(\.keyboardShortcut) private var shortcut
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.motionPolicy) private var motionPolicy
+
     @State private var isHovered = false
 
     public init(tier: SurfaceStyle.Tier? = nil, in outline: Outline) {
@@ -138,6 +139,13 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
     }
 }
 
+extension SurfaceButtonStyle where Outline == ConcentricRectangle {
+    public init(tier: SurfaceStyle.Tier? = nil) {
+        explicitTier = tier
+        outline = nil
+    }
+}
+
 private struct SquareControlLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let finiteProposal = ProposedViewSize(width: proposal.width.flatMap { width in width.isFinite ? width : nil }, height: proposal.height.flatMap { height in height.isFinite ? height : nil })
@@ -176,13 +184,6 @@ extension EnvironmentValues {
 }
 
 extension View { public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) } }
-
-extension SurfaceButtonStyle where Outline == ConcentricRectangle {
-    public init(tier: SurfaceStyle.Tier? = nil) {
-        explicitTier = tier
-        outline = nil
-    }
-}
 
 extension ButtonStyle where Self == SurfaceButtonStyle<ConcentricRectangle> {
     public static var surface: Self { Self() }

@@ -80,10 +80,6 @@ public struct RecordLayout: Equatable, Sendable {
             return stored(stated.lowerBound)...stored(stated.upperBound)
         }
 
-        func refusal(of number: Double, in record: String) -> RenderingError.Refusal? {
-            scalar == .real && limits.contains(stored(number)) ? nil : parameter.flatMap { parameter in parameter.refusal(of: .number(number), at: "\(record).\(parameter.name)") }
-        }
-
         private func stored(_ value: Double) -> Double {
             switch (scalar, length) {
             case (.real, 2): Double(Float16(value))
@@ -112,8 +108,6 @@ public struct RecordLayout: Equatable, Sendable {
             default: false
             }
         }
-
-        // --- [VALUES]
 
         @unsafe func value(in record: UnsafeRawBufferPointer, from start: Int = 0) -> JSONValue {
             let at = (offset - start)..<(offset - start + length)
@@ -166,6 +160,10 @@ public struct RecordLayout: Equatable, Sendable {
             return try RenderingError.require(value, or: .refused(.init(.unfit, at: place, stating: "\(place) takes \(taken), and \(stated.text) is none")))
         }
 
+        func refusal(of number: Double, in record: String) -> RenderingError.Refusal? {
+            scalar == .real && limits.contains(stored(number)) ? nil : parameter.flatMap { parameter in parameter.refusal(of: .number(number), at: "\(record).\(parameter.name)") }
+        }
+
         @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer, of name: () -> String) -> RenderingError.Refusal? {
             let value = unsafe value(in: UnsafeRawBufferPointer(record))
             let (number, limits) = (value.double ?? 0, limits)
@@ -204,8 +202,6 @@ public struct RecordLayout: Equatable, Sendable {
 
     static func joined(_ record: String, _ member: String) -> String { record.isEmpty || member.isEmpty || member.hasPrefix("[") ? record + member : "\(record).\(member)" }
 }
-
-// --- [COMPOSITION]
 
 extension RecordLayout {
     init(_ scalar: Scalar, width: Int, count: Int = 1, size: Int? = nil, alignment: Int? = nil) {
@@ -262,11 +258,9 @@ extension RecordLayout {
         layout.parameters = named
         return layout
     }
-}
 
-// --- [LANES]
+    // --- [INSPECTION]
 
-extension RecordLayout {
     func lanes(in place: Range<Int>) -> ArraySlice<Field> {
         fields[fields.partitioningIndex { field in field.offset >= place.lowerBound }..<fields.partitioningIndex { field in field.offset >= place.upperBound }]
     }

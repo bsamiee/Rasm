@@ -17,6 +17,72 @@ public import SwiftUI
     @Init(default: nil) public let label: LocalizedStringResource?
 }
 
+@MemberwiseInit(.public) public struct ActivityHeatmap: View {
+    @Init(.ignore) @Environment(\.chartDescription) private var description
+    @Init(.ignore) @Environment(\.chartStyle.heatmap.fillRatio) private var fillRatio
+    @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
+    @Init(.ignore) @Environment(\.locale) private var locale
+    @Init(.ignore) @Environment(\.displayedCalendar) private var environmentCalendar
+
+    @Init(.ignore) @State private var model: (input: ActivityCalendar.Input, calendar: ActivityCalendar?)? = nil
+    @Init(.ignore) @State private var pinned: Date? = nil
+    @Init(.ignore) @State private var scrollWeek = 0.0
+
+    @Init(.public, label: "_") private let days: [ActivityDay]
+    @Init(.public) private let range: ClosedRange<Date>
+    @Init(.public, default: nil) private let calendar: Calendar?
+    @Init(.public, default: []) private let colors: [SwiftUI.Color]
+    @Init(.public, default: nil) private let selection: Binding<Date?>?
+    @Init(.public, default: nil) private let scroll: Binding<Double>?
+
+    public var body: some View {
+        let input = ActivityCalendar.Input(days: days, range: range, calendar: self.calendar ?? environmentCalendar)
+        let calendar = model.flatMap { model -> ActivityCalendar?? in model.input == input ? .some(model.calendar) : nil } ?? ActivityCalendar(input)
+        Group {
+            switch calendar {
+            case let calendar?: heatmap(ActivityReadings(model: calendar, locale: calendar.calendar.locale ?? locale, ratio: min(1, max(0, fillRatio))))
+            case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "calendar")
+            }
+        }.onChange(of: input, initial: true) { model = (input, calendar) }
+    }
+
+    private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Activity Heatmap", bundle: .module) }
+
+    private func heatmap(_ readings: ActivityReadings) -> some View {
+        let stored = selection ?? $pinned
+        let selected = Binding(get: { stored.wrappedValue.map(readings.model.calendar.startOfDay(for:)) }, set: { date in stored.wrappedValue = date })
+        return ActivityViewport(readings: readings, colors: colors, selected: selected, scroll: scroll ?? $scrollWeek).accessibilityChartDescriptor(speech(readings)).chartExport(
+            title, table: table(readings)
+        ) { ActivityMarks(readings: readings, colors: colors, weeks: 0...readings.model.weekCount - 1) }
+    }
+
+    private func table(_ readings: ActivityReadings) -> @Sendable () -> [[String]] {
+        let titles = [LocalizedStringResource("Date", bundle: .module), LocalizedStringResource("Activity", bundle: .module)].map { title in title.resolved(in: locale) }
+        return { [model = readings.model] in
+            let style = Date.ISO8601FormatStyle(timeZone: model.calendar.timeZone).year().month().day()
+            return [titles] + model.entries.map { date, day in [date.formatted(style), String(describing: day.count)] }
+        }
+    }
+
+    private func speech(_ readings: ActivityReadings) -> ChartSpeech {
+        let model = readings.model
+        let count = LocalizedStringResource("Activity", bundle: .module).resolved(in: locale)
+        let highest = model.entries.max { lhs, rhs in lhs.value.count < rhs.value.count }
+        let summary = highest.map { date, day in LocalizedStringResource("Most on \(readings.label(of: date)): \(day.count.formatted(.number.locale(locale)))", bundle: .module) }
+        return ChartSpeech(
+            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(max(1, highest?.value.count ?? 1)), valueText: { [locale] value in value.formatted(.number.locale(locale)) },
+            layoutDirection: layoutDirection,
+            content: { [locale, description] in
+                let start = model.dates.lowerBound
+                let points = model.entries.map { date, day in AXDataPoint(x: date.timeIntervalSince(start), y: Double(day.count)) }
+                let axis = ChartSpeech.numbers(LocalizedStringResource("Date", bundle: .module).resolved(in: locale), over: 0...model.lastDay.timeIntervalSince(start)) { offset in
+                    readings.label(of: model.calendar.startOfDay(for: start + offset))
+                }
+                return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))
+            })
+    }
+}
+
 struct ActivityCalendar: Equatable, Sendable {
     struct Input: Equatable, Sendable {
         let days: [ActivityDay]
@@ -29,6 +95,7 @@ struct ActivityCalendar: Equatable, Sendable {
     let lastDay: Date
     let weekCount: Int
     let entries: OrderedDictionary<Date, ActivityDay>
+
     private let active: [Int]
     private let firstWeek: DateInterval
 
@@ -69,7 +136,6 @@ struct ActivityCalendar: Equatable, Sendable {
     }
 
     func date(week: Double, weekday: Int) -> Date? { week >= 0 && week < Double(weekCount) ? days(inWeek: Int(week)).first { date in calendar.component(.weekday, from: date) == weekday } : nil }
-
     func moved(_ date: Date, byDays days: Int) -> Date? { calendar.date(byAdding: .day, value: days, to: date).flatMap { date in dates.contains(date) ? calendar.startOfDay(for: date) : nil } }
 
     func levels(steps: Int, thresholds: [Int]?) -> (Int) -> Int {
@@ -79,25 +145,14 @@ struct ActivityCalendar: Equatable, Sendable {
     }
 }
 
-private struct ActivityCell {
-    let week: Int
-    let weekday: Int
-    let color: SwiftUI.Color
-    let date: Date
-    let readings: ActivityReadings
-
-    var start: Double { readings.span(of: week).lowerBound }
-    var end: Double { readings.span(of: week).upperBound }
-    var isHidden: Bool { readings.exposed(week) == nil }
-    var label: String { readings.label(of: date) }
-    var value: String { readings.value(of: date) }
-}
-
 struct ActivityReadings: ChartReadings {
     let model: ActivityCalendar
     let locale: Locale
     var ratio = 1.0
     var window = -Double.infinity...Double.infinity
+
+    var axes: Axis.Set { [.horizontal, .vertical] }
+    var positions: [Date] { model.dates.lowerBound == model.lastDay ? [model.lastDay] : [model.dates.lowerBound, model.lastDay] }
 
     func span(of week: Int) -> ClosedRange<Double> { Double(week) + (1 - ratio) / 2...Double(week) + (1 + ratio) / 2 }
 
@@ -105,9 +160,6 @@ struct ActivityReadings: ChartReadings {
         let shown = span(of: week).clamped(to: window)
         return shown.lowerBound < shown.upperBound ? shown : nil
     }
-
-    var axes: Axis.Set { [.horizontal, .vertical] }
-    var positions: [Date] { model.dates.lowerBound == model.lastDay ? [model.lastDay] : [model.dates.lowerBound, model.lastDay] }
 
     func position(at point: CGPoint, in proxy: ChartProxy) -> Date? {
         proxy.value(at: point, as: (Double, Int).self).flatMap { week, weekday in
@@ -146,84 +198,17 @@ struct ActivityReadings: ChartReadings {
     func value(of date: Date) -> String { model.entries[date]?.count.formatted(.number.locale(locale)) ?? LocalizedStringResource("No Activity", bundle: .module).resolved(in: locale) }
 }
 
-@MemberwiseInit(.public) public struct ActivityHeatmap: View {
-    @Init(.ignore) @Environment(\.chartDescription) private var description
-    @Init(.ignore) @Environment(\.chartStyle.heatmap.fillRatio) private var fillRatio
-    @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
-    @Init(.ignore) @Environment(\.locale) private var locale
-    @Init(.ignore) @Environment(\.displayedCalendar) private var environmentCalendar
-    @Init(.ignore) @State private var model: (input: ActivityCalendar.Input, calendar: ActivityCalendar?)? = nil
-    @Init(.ignore) @State private var pinned: Date? = nil
-    @Init(.ignore) @State private var scrollWeek = 0.0
-
-    @Init(.public, label: "_") private let days: [ActivityDay]
-    @Init(.public) private let range: ClosedRange<Date>
-    @Init(.public, default: nil) private let calendar: Calendar?
-    @Init(.public, default: []) private let colors: [SwiftUI.Color]
-    @Init(.public, default: nil) private let selection: Binding<Date?>?
-    @Init(.public, default: nil) private let scroll: Binding<Double>?
-
-    private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Activity Heatmap", bundle: .module) }
-
-    public var body: some View {
-        let input = ActivityCalendar.Input(days: days, range: range, calendar: self.calendar ?? environmentCalendar)
-        let calendar = model.flatMap { model -> ActivityCalendar?? in model.input == input ? .some(model.calendar) : nil } ?? ActivityCalendar(input)
-        Group {
-            switch calendar {
-            case let calendar?: heatmap(ActivityReadings(model: calendar, locale: calendar.calendar.locale ?? locale, ratio: min(1, max(0, fillRatio))))
-            case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "calendar")
-            }
-        }.onChange(of: input, initial: true) { model = (input, calendar) }
-    }
-
-    private func heatmap(_ readings: ActivityReadings) -> some View {
-        let stored = selection ?? $pinned
-        let selected = Binding(get: { stored.wrappedValue.map(readings.model.calendar.startOfDay(for:)) }, set: { date in stored.wrappedValue = date })
-        return ActivityViewport(readings: readings, colors: colors, selected: selected, scroll: scroll ?? $scrollWeek).accessibilityChartDescriptor(speech(readings)).chartExport(
-            title, table: table(readings)
-        ) { ActivityMarks(readings: readings, colors: colors, weeks: 0...readings.model.weekCount - 1) }
-    }
-
-    private func table(_ readings: ActivityReadings) -> @Sendable () -> [[String]] {
-        let titles = [LocalizedStringResource("Date", bundle: .module), LocalizedStringResource("Activity", bundle: .module)].map { title in title.resolved(in: locale) }
-        return { [model = readings.model] in
-            let style = Date.ISO8601FormatStyle(timeZone: model.calendar.timeZone).year().month().day()
-            return [titles] + model.entries.map { date, day in [date.formatted(style), String(describing: day.count)] }
-        }
-    }
-
-    private func speech(_ readings: ActivityReadings) -> ChartSpeech {
-        let model = readings.model
-        let count = LocalizedStringResource("Activity", bundle: .module).resolved(in: locale)
-        let highest = model.entries.max { lhs, rhs in lhs.value.count < rhs.value.count }
-        let summary = highest.map { date, day in LocalizedStringResource("Most on \(readings.label(of: date)): \(day.count.formatted(.number.locale(locale)))", bundle: .module) }
-        return ChartSpeech(
-            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(max(1, highest?.value.count ?? 1)), valueText: { [locale] value in value.formatted(.number.locale(locale)) },
-            layoutDirection: layoutDirection,
-            content: { [locale, description] in
-                let start = model.dates.lowerBound
-                let points = model.entries.map { date, day in AXDataPoint(x: date.timeIntervalSince(start), y: Double(day.count)) }
-                let axis = ChartSpeech.numbers(LocalizedStringResource("Date", bundle: .module).resolved(in: locale), over: 0...model.lastDay.timeIntervalSince(start)) { offset in
-                    readings.label(of: model.calendar.startOfDay(for: start + offset))
-                }
-                return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))
-            })
-    }
-}
-
 private struct ActivityViewport: View {
     @Environment(\.chartStyle.heatmap) private var heatmap
     @Environment(\.theme) private var theme
+
     @State private var capacity = 1
 
     let readings: ActivityReadings
     let colors: [SwiftUI.Color]
     let selected: Binding<Date?>
-    @Binding var scroll: Double
 
-    private var weekCount: Int { readings.model.weekCount }
-    private var visibleCount: Int { min(capacity, weekCount) }
-    private var left: Double { min(max(0, scroll.isFinite ? scroll : 0), Double(weekCount - visibleCount)) }
+    @Binding var scroll: Double
 
     var body: some View {
         let weekWidth = max(theme.spacing.sm, heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1))
@@ -241,6 +226,10 @@ private struct ActivityViewport: View {
                 of: visibleCount, initial: true
             ) { reveal(selected.wrappedValue) }
     }
+
+    private var weekCount: Int { readings.model.weekCount }
+    private var visibleCount: Int { min(capacity, weekCount) }
+    private var left: Double { min(max(0, scroll.isFinite ? scroll : 0), Double(weekCount - visibleCount)) }
 
     private func status(of readings: ActivityReadings) -> Text {
         let weeks = (Int(left)...min(weekCount - 1, Int(left) + visibleCount)).filter { week in readings.exposed(week) != nil }
@@ -263,13 +252,6 @@ private struct ActivityMarks: View {
     let colors: [SwiftUI.Color]
     let weeks: ClosedRange<Int>
 
-    private var model: ActivityCalendar { readings.model }
-
-    private var ramp: [SwiftUI.Color] {
-        let mixed = chartStyle.heatmap.usableStops.map { stop in palette[.surface].mixed(with: palette[.accent], ratio: stop, in: .oklab).swiftUIColor }
-        return colors.isEmpty ? mixed : colors
-    }
-
     var body: some View {
         let ramp = ramp
         let week = Text("Week", bundle: .module)
@@ -280,6 +262,24 @@ private struct ActivityMarks: View {
                     .foregroundStyle(\.color).accessibilityLabel(\.label).accessibilityValue(\.value).accessibilityHidden(\.isHidden)
             }.chartXScale(domain: 0...Double(model.weekCount), range: .plotDimension(padding: 0), type: .linear).chartYScale(domain: Array(model.weekdays.reversed()), type: .category)
         ).chartLegend(position: .bottom, alignment: .trailing) { chartStyle.legend == .hidden ? nil : legend(ramp) }.background(theme.colors.canvas)
+    }
+
+    private var model: ActivityCalendar { readings.model }
+
+    private var ramp: [SwiftUI.Color] {
+        let mixed = chartStyle.heatmap.usableStops.map { stop in palette[.surface].mixed(with: palette[.accent], ratio: stop, in: .oklab).swiftUIColor }
+        return colors.isEmpty ? mixed : colors
+    }
+
+    private var months: OrderedDictionary<Double, Date> {
+        let starts = (weeks.lowerBound - 1...weeks.upperBound).map { week in (week: week, day: model.days(inWeek: week).first) }
+        let changes = starts.adjacentPairs().compactMap { previous, current -> (Double, Date)? in
+            current.day.flatMap { day in
+                let continues = previous.day.map { earlier in model.calendar.isDate(earlier, equalTo: day, toGranularity: .month) } == true
+                return continues ? nil : (Double(current.week) + 0.5, day)
+            }
+        }
+        return OrderedDictionary(uniqueKeysWithValues: changes)
     }
 
     private func cells(ramp: [SwiftUI.Color]) -> [ActivityCell] {
@@ -313,17 +313,6 @@ private struct ActivityMarks: View {
         }
     }
 
-    private var months: OrderedDictionary<Double, Date> {
-        let starts = (weeks.lowerBound - 1...weeks.upperBound).map { week in (week: week, day: model.days(inWeek: week).first) }
-        let changes = starts.adjacentPairs().compactMap { previous, current -> (Double, Date)? in
-            current.day.flatMap { day in
-                let continues = previous.day.map { earlier in model.calendar.isDate(earlier, equalTo: day, toGranularity: .month) } == true
-                return continues ? nil : (Double(current.week) + 0.5, day)
-            }
-        }
-        return OrderedDictionary(uniqueKeysWithValues: changes)
-    }
-
     private func legend(_ ramp: [SwiftUI.Color]) -> some View {
         let heatmap = chartStyle.heatmap
         let side = max(theme.spacing.sm, heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1) * heatmap.legendSwatchScale)
@@ -334,4 +323,18 @@ private struct ActivityMarks: View {
             Text("More", bundle: .module)
         }.font(theme.typography.caption2).accessibilityHidden(true)
     }
+}
+
+private struct ActivityCell {
+    let week: Int
+    let weekday: Int
+    let color: SwiftUI.Color
+    let date: Date
+    let readings: ActivityReadings
+
+    var start: Double { readings.span(of: week).lowerBound }
+    var end: Double { readings.span(of: week).upperBound }
+    var isHidden: Bool { readings.exposed(week) == nil }
+    var label: String { readings.label(of: date) }
+    var value: String { readings.value(of: date) }
 }

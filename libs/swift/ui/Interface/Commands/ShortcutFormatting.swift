@@ -12,10 +12,18 @@ enum ShortcutDisplayFormatter: Sendable {
         .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
     ]
 
-    private static func keyLabel(for keyCode: CGKeyCode, on layout: KeyboardLayout?) -> String {
-        var printed: String? { layout?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
-        return Key.Special.byCode[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
-            ?? String(localized: "Key \(Int(keyCode))", bundle: .module)
+    @MainActor static func format(_ shortcut: CommandShortcut, on layout: KeyboardLayout? = .current(from: .asciiCapable)) -> String {
+        switch shortcut {
+        case .keyboard(let shortcut): format(shortcut)
+        case .physical(let shortcut): format(shortcut, on: layout)
+        }
+    }
+
+    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key]?.label ?? String(shortcut.key.character).uppercased()) }
+
+    static func format(_ shortcut: PhysicalShortcut, on layout: KeyboardLayout?) -> String {
+        let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: code, on: layout) }.joined(separator: "+")
+        return symbols(shortcut.modifiers) + keys
     }
 
     static func format(_ shortcut: SystemShortcut, on layout: KeyboardLayout?) -> String { (shortcut.capsLock ? Key.Special.capsLock.label : "") + format(shortcut.chord, on: layout) }
@@ -43,19 +51,11 @@ enum ShortcutDisplayFormatter: Sendable {
         return lock + symbols.joined()
     }
 
-    static func format(_ shortcut: PhysicalShortcut, on layout: KeyboardLayout?) -> String {
-        let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: code, on: layout) }.joined(separator: "+")
-        return symbols(shortcut.modifiers) + keys
+    private static func keyLabel(for keyCode: CGKeyCode, on layout: KeyboardLayout?) -> String {
+        var printed: String? { layout?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+        return Key.Special.byCode[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
+            ?? String(localized: "Key \(Int(keyCode))", bundle: .module)
     }
-
-    @MainActor static func format(_ shortcut: CommandShortcut, on layout: KeyboardLayout? = .current(from: .asciiCapable)) -> String {
-        switch shortcut {
-        case .keyboard(let shortcut): format(shortcut)
-        case .physical(let shortcut): format(shortcut, on: layout)
-        }
-    }
-
-    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key]?.label ?? String(shortcut.key.character).uppercased()) }
 }
 
 extension Key.Special {

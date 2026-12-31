@@ -7,6 +7,8 @@ CF_ASSUME_NONNULL_BEGIN
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+// --- [KEYS]
+
 #define kIOPSAccessoryType "Accessory Source"
 #define kIOPSAccessoryCategoryKey "Accessory Category"
 #define kIOPSAccessoryIdentifierKey "Accessory Identifier"
@@ -14,9 +16,12 @@ CF_ASSUME_NONNULL_BEGIN
 #define kIOPSPartIdentifierKey "Part Identifier"
 #define kIOPSPartNameKey "Part Name"
 #define kIOPSCombinedPartsKey "Combined Parts"
+
+// --- [NOTIFICATIONS]
+
 #define kIOPSAccNotifyAttach "com.apple.system.accpowersources.attach"
-#define kIOPSAccNotifyTimeRemaining "com.apple.system.accpowersources.timeremaining"
 #define kIOPSAccNotifyPowerSource "com.apple.system.accpowersources.source"
+#define kIOPSAccNotifyTimeRemaining "com.apple.system.accpowersources.timeremaining"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

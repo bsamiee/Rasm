@@ -48,7 +48,6 @@ struct RenderAttachments: Sendable {
 
 extension MTL4RenderPassDescriptor {
     fileprivate var colors: [MTLRenderPassAttachmentDescriptor?] { (0..<Int(scheduling_color_limit)).map { index in colorAttachments[index] } }
-
     fileprivate var attachments: [MTLRenderPassAttachmentDescriptor] { colors.compactMap(\.self) + [depthAttachment, stencilAttachment].compactMap(\.self) }
 
     func continueDrawing(isFirst: Bool, isLast: Bool) throws(RenderingError) {

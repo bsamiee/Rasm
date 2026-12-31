@@ -8,5 +8,4 @@ private let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FormatStyle where Self == FloatingPointFormatStyle<Double> { public static var roundTripping: Self { decimal } }
-
 extension FormatStyle where Self == Date.ISO8601FormatStyle { public static var fractionalISO8601: Self { timestamp } }

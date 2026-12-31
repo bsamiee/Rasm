@@ -18,6 +18,7 @@ public import SwiftUI
 
 public struct StarRating: View {
     @Edited private var values: SIMD2<Double>
+
     private let part: AdjustableAxis
     private let maximum: Int
     private let isReadOnly: Bool
@@ -27,6 +28,7 @@ public struct StarRating: View {
     @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var hovered: Double?
 
     public init(
@@ -44,6 +46,8 @@ public struct StarRating: View {
     }
 
     private var isEditable: Bool { isEnabled && !isReadOnly && !$values.isActive }
+    private var size: CGFloat { theme.rating.symbolSize ?? theme.spacing.lg }
+    private var gap: CGFloat { theme.rating.spacing ?? theme.spacing.xxs }
 
     public var body: some View {
         let rating = part.scale.clamp(values.x)
@@ -65,11 +69,6 @@ public struct StarRating: View {
         hovered = nil
         (isEditable ? $values : nil)?.set(SIMD2(rating, 0))
     }
-
-    // --- [STARS]
-
-    private var size: CGFloat { theme.rating.symbolSize ?? theme.spacing.lg }
-    private var gap: CGFloat { theme.rating.spacing ?? theme.spacing.xxs }
 
     private func stars(_ rating: Double) -> some View {
         HStack(spacing: gap) {

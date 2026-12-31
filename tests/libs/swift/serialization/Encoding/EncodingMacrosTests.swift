@@ -10,6 +10,15 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let conditionalTag = """
+    enum Event: Encodable {
+        case open
+        #if os(Linux)
+        case Open
+        #endif
+    }
+    """
+
 private struct Finding: Sendable {
     let id: String
     let message: String
@@ -50,14 +59,7 @@ private struct Expansion: CustomTestStringConvertible, Sendable {
     }
 }
 
-private let conditionalTag = """
-    enum Event: Encodable {
-        case open
-        #if os(Linux)
-        case Open
-        #endif
-    }
-    """
+// --- [EXPANSIONS]
 
 private let expansions = [
     Expansion(
@@ -309,6 +311,8 @@ private let expansions = [
             """
         ])
 ]
+
+// --- [REFUSALS]
 
 private let refusals = [
     Expansion(

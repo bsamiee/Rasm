@@ -15,6 +15,7 @@ extension HIDPP {
             public let sector: UInt16
             public let status: UInt8
             public let reserved: UInt8
+
             public var enabled: Bool { status != 0 }
             public var index: UInt8? { sector & 0xFF == 0 ? nil : UInt8(truncatingIfNeeded: sector) }
         }
@@ -49,6 +50,7 @@ extension HIDPP {
     public struct DPIIndex: FeatureReading {
         public let reading: Reading
         let revision: Int
+
         public var index: UInt8 { reading[0] }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.dpiIndex() }
@@ -91,6 +93,7 @@ extension HIDPP {
         public let image: Data
         public let unit: Identity.Unit?
         public let receivedAt: ContinuousClock.Instant
+
         public var isFactory: Bool { onboard.isFactory }
         public var target: HIDConnection.Target { onboard.target }
         public var validChecksum: Bool { image.count >= 2 && image.suffix(2).elementsEqual(Self.checksum(image.dropLast(2)).bytesBE) }
@@ -100,23 +103,11 @@ extension HIDPP {
                 && image.count == Int(onboard.sectorSize) && image.count >= 15 && validChecksum
         }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.profile(index) }
-
         public func fit(_ changes: [Change]) -> [Issue] { patch(changes).issues }
 
-        static func checksum(_ bytes: Data) -> UInt16 { bytes.reduce(UInt16.max) { crc, byte in (0..<8).reduce(crc ^ UInt16(byte) << 8) { crc, _ in crc << 1 ^ (crc & 0x8000 == 0 ? 0 : 0x1021) } } }
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.profile(index) }
 
-        private func place(_ change: Change) -> (offset: Int, bytes: [UInt8], isValid: Bool, isSupported: Bool) {
-            switch change {
-            case .reportInterval(let interval): (0, [interval], (1...8).contains(interval), true)
-            case .defaultDPIIndex(let index): (1, [index], index < 5, true)
-            case .shiftedDPIIndex(let index): (2, [index], index < 5, onboard.mechanicalLayout >> 2 & 3 == 2)
-            case .resolution(let index, let dpi): (3 + Int(index) * 2, dpi.bytesLE, index < 5 && dpi != 0, true)
-            case .name(let name): (160, name.utf16.flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
-            case .button(let index, let shifted, let assignment):
-                ((shifted ? 96 : 32) + Int(index) * 4, assignment.bytes, true, index < min(16, onboard.buttonCount) && (!shifted || onboard.mechanicalLayout & 3 == 2))
-            }
-        }
+        static func checksum(_ bytes: Data) -> UInt16 { bytes.reduce(UInt16.max) { crc, byte in (0..<8).reduce(crc ^ UInt16(byte) << 8) { crc, _ in crc << 1 ^ (crc & 0x8000 == 0 ? 0 : 0x1021) } } }
 
         fileprivate func patch(_ changes: [Change]) -> (bytes: Data, issues: [Issue]) {
             let places = changes.map(place)
@@ -132,6 +123,18 @@ extension HIDPP {
             }
             let issues = isWritable ? verdicts.compactMap(\.self) + unresolved.map(Issue.invalid) : [.image(slot: index)]
             return (issues.isEmpty ? edited.dropLast(2) + Self.checksum(edited.dropLast(2)).bytesBE : image, issues)
+        }
+
+        private func place(_ change: Change) -> (offset: Int, bytes: [UInt8], isValid: Bool, isSupported: Bool) {
+            switch change {
+            case .reportInterval(let interval): (0, [interval], (1...8).contains(interval), true)
+            case .defaultDPIIndex(let index): (1, [index], index < 5, true)
+            case .shiftedDPIIndex(let index): (2, [index], index < 5, onboard.mechanicalLayout >> 2 & 3 == 2)
+            case .resolution(let index, let dpi): (3 + Int(index) * 2, dpi.bytesLE, index < 5 && dpi != 0, true)
+            case .name(let name): (160, name.utf16.flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
+            case .button(let index, let shifted, let assignment):
+                ((shifted ? 96 : 32) + Int(index) * 4, assignment.bytes, true, index < min(16, onboard.buttonCount) && (!shifted || onboard.mechanicalLayout & 3 == 2))
+            }
         }
     }
 }
@@ -176,8 +179,6 @@ extension HIDPP.Device {
         }
     }
 
-    // --- [PROFILES]
-
     public func profile(at index: UInt8, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Profile {
         try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.profile(index) }
     }
@@ -214,8 +215,6 @@ extension HIDConnection.Edit where Value == HIDPP.Profile, Request == [HIDPP.Pro
 }
 
 extension HIDConnection.Turn {
-    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex { HIDPP.DPIIndex(reading: try await query(require(0x8100), 0x0B), revision: try directory(target) { $0.profileRevision }) }
-
     fileprivate func onboard() async throws(DeviceError) -> HIDPP.Onboard {
         let info = try await query(require(0x8100), 0, isLong: true)
         let mode = try await query(info.feature, 2)[0]
@@ -226,6 +225,8 @@ extension HIDConnection.Turn {
         return HIDPP.Onboard(
             reading: info, modeByte: mode, rawSelection: selection, entries: factory ?? user, isFactory: isFactory && factory?.failure == nil, revision: try directory(target) { $0.profileRevision })
     }
+
+    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex { HIDPP.DPIIndex(reading: try await query(require(0x8100), 0x0B), revision: try directory(target) { $0.profileRevision }) }
 
     fileprivate func profile(_ index: UInt8) async throws(DeviceError) -> HIDPP.Profile {
         let state = try await onboard()

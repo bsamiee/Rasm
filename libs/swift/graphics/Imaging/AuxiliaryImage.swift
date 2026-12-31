@@ -18,6 +18,7 @@ public struct AuxiliaryImageKind: Hashable, Sendable {
     public static let isoGainMap = Self(kCGImageAuxiliaryDataTypeISOGainMap)
 
     static let gainMaps: Set<Self> = [.hdrGainMap, .isoGainMap]
+
     static let semanticMattes: Set<Self> = [
         .semanticSegmentationSkinMatte, .semanticSegmentationHairMatte, .semanticSegmentationTeethMatte, .semanticSegmentationGlassesMatte, .semanticSegmentationSkyMatte
     ]
@@ -51,14 +52,14 @@ public struct AuxiliaryImage: Sendable {
         }
     }
 
-    var metadata: CGImageMetadata? { tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) } }
-
     public var info: CFDictionary {
         var info: [CFString: Any] = [kCGImageAuxiliaryDataInfoData: pixels, kCGImageAuxiliaryDataInfoDataDescription: layout]
         info[kCGImageAuxiliaryDataInfoMetadata] = metadata
         info[kCGImageAuxiliaryDataInfoColorSpace] = colorSpace
         return info as CFDictionary
     }
+
+    var metadata: CGImageMetadata? { tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) } }
 
     func turned(by orientation: CGImagePropertyOrientation, as kind: AuxiliaryImageKind) -> Self? {
         let own = info as? [AnyHashable: Any] ?? [:]

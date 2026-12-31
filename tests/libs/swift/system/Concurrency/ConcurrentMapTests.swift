@@ -8,6 +8,38 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ConcurrentMapTests {
+    private func refusesFurtherWork(
+        _ run: @escaping @Sendable (@escaping @Sendable (Int) async throws(Refusal) -> Void) async throws(Refusal) -> Void, sourceLocation: SourceLocation = #Testing::sourceLocation
+    ) async {
+        let starts = Mutex<Set<Int>>([])
+        let waiting = Deferred<Void, Never>()
+        let cancelled = Deferred<Bool, Never>()
+        let release = Deferred<Void, Never>()
+        let returned = Deferred<Void, Never>()
+        async let outcome = Result { () async throws(Refusal) in
+            defer { returned.resolve() }
+            try await run { index async throws(Refusal) in
+                starts.withLock { started in _ = started.insert(index) }
+                switch index {
+                case 1:
+                    _ = await waiting.outcome()
+                    throw Refusal("1")
+                default:
+                    waiting.resolve()
+                    _ = await Result(catching: Task.waitForCancellation)
+                    cancelled.resolve(Task.isCancelled)
+                    _ = await release.wait()
+                }
+            }
+        }
+        #expect(await cancelled.outcome() == .success(true), sourceLocation: sourceLocation)
+        #expect(!returned.isResolved, sourceLocation: sourceLocation)
+        release.resolve()
+        let finished = await outcome
+        #expect(throws: Refusal("1"), sourceLocation: sourceLocation) { try finished.get() }
+        #expect(starts.withLock(\.self) == [0, 1], sourceLocation: sourceLocation)
+    }
+
     @Test func mapsInInputOrderWithinItsLimit() async {
         let values: [Int?] = [0, 10, nil, 30, 40]
         let gates = values.map { _ in Deferred<Void, Never>() }
@@ -49,37 +81,5 @@ internal import Testing
         let seen = Recorded<Int>()
         await values.concurrentForEach(maxConcurrent: 2) { value in seen.append(value) }
         expectNoDifference(seen.elements.sorted(), values)
-    }
-
-    private func refusesFurtherWork(
-        _ run: @escaping @Sendable (@escaping @Sendable (Int) async throws(Refusal) -> Void) async throws(Refusal) -> Void, sourceLocation: SourceLocation = #Testing::sourceLocation
-    ) async {
-        let starts = Mutex<Set<Int>>([])
-        let waiting = Deferred<Void, Never>()
-        let cancelled = Deferred<Bool, Never>()
-        let release = Deferred<Void, Never>()
-        let returned = Deferred<Void, Never>()
-        async let outcome = Result { () async throws(Refusal) in
-            defer { returned.resolve() }
-            try await run { index async throws(Refusal) in
-                starts.withLock { started in _ = started.insert(index) }
-                switch index {
-                case 1:
-                    _ = await waiting.outcome()
-                    throw Refusal("1")
-                default:
-                    waiting.resolve()
-                    _ = await Result(catching: Task.waitForCancellation)
-                    cancelled.resolve(Task.isCancelled)
-                    _ = await release.wait()
-                }
-            }
-        }
-        #expect(await cancelled.outcome() == .success(true), sourceLocation: sourceLocation)
-        #expect(!returned.isResolved, sourceLocation: sourceLocation)
-        release.resolve()
-        let finished = await outcome
-        #expect(throws: Refusal("1"), sourceLocation: sourceLocation) { try finished.get() }
-        #expect(starts.withLock(\.self) == [0, 1], sourceLocation: sourceLocation)
     }
 }

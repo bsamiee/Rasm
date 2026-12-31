@@ -10,29 +10,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct LumaHysteresis: Equatable, Sendable {
-    public let deadband: ClosedRange<Double>
-    public private(set) var polarity: ColorScheme
-
-    public init(initial: ColorScheme = .dark, deadband: ClosedRange<Double> = 0.4...0.6) {
-        self.deadband = deadband.clamped(to: 0...1)
-        polarity = initial
-    }
-
-    public mutating func update(luminance: Double) -> ColorScheme {
-        polarity = resolved(for: luminance)
-        return polarity
-    }
-
-    public func resolved(for luminance: Double) -> ColorScheme {
-        switch luminance {
-        case deadband.upperBound...: .light
-        case ...deadband.lowerBound: .dark
-        default: polarity
-        }
-    }
-}
-
 public struct SurfaceLumaSensor: Sendable {
     public enum Sampling: Sendable {
         case bounded
@@ -109,5 +86,28 @@ public struct SurfaceLumaSensor: Sendable {
         levels.coverage = 1
         let reading = try await PictureMeasurement(rows: [levels]).answers(of: light, using: renderer).readings.first
         return reading.flatMap { reading in reading.weight > 0 ? Double(max(reading.mean.x, 0)) : nil }
+    }
+}
+
+public struct LumaHysteresis: Equatable, Sendable {
+    public let deadband: ClosedRange<Double>
+    public private(set) var polarity: ColorScheme
+
+    public init(initial: ColorScheme = .dark, deadband: ClosedRange<Double> = 0.4...0.6) {
+        self.deadband = deadband.clamped(to: 0...1)
+        polarity = initial
+    }
+
+    public mutating func update(luminance: Double) -> ColorScheme {
+        polarity = resolved(for: luminance)
+        return polarity
+    }
+
+    public func resolved(for luminance: Double) -> ColorScheme {
+        switch luminance {
+        case deadband.upperBound...: .light
+        case ...deadband.lowerBound: .dark
+        default: polarity
+        }
     }
 }

@@ -110,7 +110,9 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
     @Environment(\.accessibilityPlayAnimatedImages) private var playsMotion
     @Environment(\.continuousClock) private var clock
+
     @FocusState private var isFocused: Bool
+
     @State private var isHovered = false
     @State private var isScrolling = false
     @State private var isPlaying = true
@@ -131,10 +133,10 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     }
 
     private var selection: Binding<Item.ID?> { given ?? $chosen }
-
     private var current: PageStrip<Item>.Stop? { strip.stop(for: selection.wrappedValue, nearest: held) }
-
     private var index: Int { current.flatMap { stop in strip.items.index(id: stop.id) } ?? 0 }
+
+    // --- [RENDERING]
 
     public var body: some View {
         let shown = current
@@ -155,6 +157,21 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
             } catch { return }
             turn(to: next == advance(from: current) ? next?.destination : nil)
         }.accessibilityElement(children: .contain)
+    }
+
+    private var playback: some View {
+        let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, "pause.fill") : (.play, "play.fill")
+        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(title))
+    }
+
+    private var arrows: some View {
+        let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
+        return AnyLayout(along: axis, spacing: theme.spacing.sm) {
+            PageArrow(offset: -1, axis: axis) { turn(to: page(-1)) }.disabled(page(-1) == nil)
+            Spacer(minLength: 0)
+            PageArrow(offset: 1, axis: axis) { turn(to: page(1)) }.disabled(page(1) == nil)
+        }.buttonStyle(.bordered).padding(theme.spacing.sm).disabled(!isVisible).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).accessibilityHidden(!isVisible).motionAnimation(
+            .snappy, value: isVisible, fallback: .fade)
     }
 
     private func scroller(at stop: PageStrip<Item>.Stop?) -> some View {
@@ -190,21 +207,6 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
         }
     }
 
-    private var playback: some View {
-        let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, "pause.fill") : (.play, "play.fill")
-        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(title))
-    }
-
-    private var arrows: some View {
-        let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
-        return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            PageArrow(offset: -1, axis: axis) { turn(to: page(-1)) }.disabled(page(-1) == nil)
-            Spacer(minLength: 0)
-            PageArrow(offset: 1, axis: axis) { turn(to: page(1)) }.disabled(page(1) == nil)
-        }.buttonStyle(.bordered).padding(theme.spacing.sm).disabled(!isVisible).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).accessibilityHidden(!isVisible).motionAnimation(
-            .snappy, value: isVisible, fallback: .fade)
-    }
-
     // --- [PAGING]
 
     private func advance(from current: PageStrip<Item>.Stop?) -> Advance? {
@@ -216,7 +218,6 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     }
 
     private func page(_ offset: Int) -> PageStrip<Item>.Stop? { current.flatMap { stop in strip.stop(offset, from: stop) } }
-
     private func stop(at index: Int) -> PageStrip<Item>.Stop? { strip.items.indices.contains(index) ? strip.stop(for: strip.items[index].id, nearest: current) : nil }
 
     private func show(_ stop: PageStrip<Item>.Stop?) {

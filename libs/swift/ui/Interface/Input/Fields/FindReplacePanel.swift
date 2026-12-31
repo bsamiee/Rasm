@@ -101,48 +101,32 @@ public struct FindQuery: Hashable, Sendable {
         self.pasteboard = pasteboard
     }
 
-    @MainActor public mutating func adoptSharedPattern() { pattern = pattern.isEmpty ? pasteboard?.searchString ?? "" : pattern }
-
-    @MainActor public func sharePattern() { pasteboard?.share(pattern) }
-
-    private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
+    public var matches: [NSRange] { currentSearch?.matches ?? [] }
+    public var patternError: InterfaceError? { currentSearch?.error }
+    public var activeIndex: Int? { currentSearch.flatMap { _ in selectedIndex } }
 
     fileprivate var currentSearch: Search? {
         lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.hasSameBytes(as: pattern) && search.input.options == matchOptions && search.input.limit == timeLimit ? search : nil }
     }
 
-    public var matches: [NSRange] { currentSearch?.matches ?? [] }
-    public var patternError: InterfaceError? { currentSearch?.error }
-    public var activeIndex: Int? { currentSearch.flatMap { _ in selectedIndex } }
+    private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
+
+    // --- [PASTEBOARD]
+
+    @MainActor public mutating func adoptSharedPattern() { pattern = pattern.isEmpty ? pasteboard?.searchString ?? "" : pattern }
+    @MainActor public func sharePattern() { pasteboard?.share(pattern) }
+
+    // --- [SEARCH]
+
+    public mutating func search(_ text: String, in ranges: [NSRange]? = nil) { publish(resolve(input(for: text, ranges: ranges))) }
+    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input) }
+
+    public mutating func step(by offset: Int) { selectedIndex = RovingFocus.step(in: matches.indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp) }
 
     func presentation(in text: String, selections: [NSRange]) -> Presentation? {
         currentSearch.flatMap { search in
             let current = search.input.text.hasSameBytes(as: text) && (!options.contains(.inSelection) || search.input.ranges == input(for: text, ranges: selections).ranges)
             return current ? Presentation(matches: search.matches, active: selectedIndex.map { search.matches[$0] }) : nil
-        }
-    }
-
-    public mutating func search(_ text: String, in ranges: [NSRange]? = nil) { publish(resolve(input(for: text, ranges: ranges))) }
-
-    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input) }
-
-    public mutating func step(by offset: Int) { selectedIndex = RovingFocus.step(in: matches.indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp) }
-
-    @discardableResult public mutating func replace(in text: inout String, scope: Replacement = .active) -> (count: Int, lastInsertion: NSRange?) {
-        let ranges = lastSearch.flatMap { search in
-            let prior = search.input
-            let sameScope = prior.options.contains(.inSelection) == options.contains(.inSelection)
-            return sameScope ? prior.ranges.map { prior.text.hasSameBytes(as: text) ? $0 : [] } : nil
-        }
-        let input = input(for: text, ranges: ranges)
-        publish(resolve(input))
-        switch plan(for: input, replacing: scope) {
-        case let plan?:
-            text = plan.edit.applying(to: text)
-            let ranges = input.ranges?.map { plan.edit.translate($0, start: .before) }
-            publish(resolve(self.input(for: text, ranges: ranges)), advancing: plan)
-            return (plan.count, plan.lastInsertion)
-        case nil: return (0, nil)
         }
     }
 
@@ -178,6 +162,21 @@ public struct FindQuery: Hashable, Sendable {
         }
     }
 
+    fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {
+        let previous = currentSearch
+        let anchor = previous.flatMap { search in selectedIndex.map { search.matches[$0].location } }
+        let keepSelection = search === previous && plan == nil
+        lastSearch = search
+        switch keepSelection ? nil : plan?.lastInsertion.upperBound ?? anchor {
+        case let location?:
+            let ranges = matches
+            let skipped = plan?.replacedInsertionPoint == true ? NSRange(location: location, length: 0) : nil
+            let index = ranges.partitioningIndex { $0.location >= location && $0 != skipped }
+            selectedIndex = ranges.indices.contains(index) ? index : options.contains(.wrapAround) ? ranges.indices.first { ranges[$0] != skipped } : nil
+        case nil: selectedIndex = keepSelection ? selectedIndex : nil
+        }
+    }
+
     private static func expressionPattern(for input: SearchInput) -> String {
         let pattern = input.pattern
         switch (input.options.contains(.regularExpression), input.options.contains(.wholeWord)) {
@@ -208,18 +207,23 @@ public struct FindQuery: Hashable, Sendable {
             clock: clock)
     }
 
-    fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {
-        let previous = currentSearch
-        let anchor = previous.flatMap { search in selectedIndex.map { search.matches[$0].location } }
-        let keepSelection = search === previous && plan == nil
-        lastSearch = search
-        switch keepSelection ? nil : plan?.lastInsertion.upperBound ?? anchor {
-        case let location?:
-            let ranges = matches
-            let skipped = plan?.replacedInsertionPoint == true ? NSRange(location: location, length: 0) : nil
-            let index = ranges.partitioningIndex { $0.location >= location && $0 != skipped }
-            selectedIndex = ranges.indices.contains(index) ? index : options.contains(.wrapAround) ? ranges.indices.first { ranges[$0] != skipped } : nil
-        case nil: selectedIndex = keepSelection ? selectedIndex : nil
+    // --- [REPLACEMENT]
+
+    @discardableResult public mutating func replace(in text: inout String, scope: Replacement = .active) -> (count: Int, lastInsertion: NSRange?) {
+        let ranges = lastSearch.flatMap { search in
+            let prior = search.input
+            let sameScope = prior.options.contains(.inSelection) == options.contains(.inSelection)
+            return sameScope ? prior.ranges.map { prior.text.hasSameBytes(as: text) ? $0 : [] } : nil
+        }
+        let input = input(for: text, ranges: ranges)
+        publish(resolve(input))
+        switch plan(for: input, replacing: scope) {
+        case let plan?:
+            text = plan.edit.applying(to: text)
+            let ranges = input.ranges?.map { plan.edit.translate($0, start: .before) }
+            publish(resolve(self.input(for: text, ranges: ranges)), advancing: plan)
+            return (plan.count, plan.lastInsertion)
+        case nil: return (0, nil)
         }
     }
 
@@ -291,15 +295,18 @@ public struct FindReplacePanel: View {
     }
 
     @Binding private var query: FindQuery
+
     private let document: Document
     private let onDismiss: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.findReplacePanelMetrics) private var metrics
     @Environment(\.locale) private var locale
+
     @State private var isReplaceExpanded = true
     @State private var request: Request?
     @State private var written: (text: String, plan: FindQuery.ReplacementPlan)?
+
     @FocusState private var isFindFocused: Bool
     @FocusState private var isDismissFocused: Bool
 
@@ -433,9 +440,7 @@ public struct FindReplacePanel: View {
 
 extension FindReplacePanel {
     public init(query: Binding<FindQuery>, text: Binding<String>, onDismiss: @escaping @MainActor () -> Void) { self.init(query: query, document: .editable(text), onDismiss: onDismiss) }
-
     public init(query: Binding<FindQuery>, text: String, onDismiss: @escaping @MainActor () -> Void) { self.init(query: query, document: .readOnly(text), onDismiss: onDismiss) }
-
     public init(query: Binding<FindQuery>, session: EditorSession, onDismiss: @escaping @MainActor () -> Void) { self.init(query: query, document: .session(session), onDismiss: onDismiss) }
 }
 

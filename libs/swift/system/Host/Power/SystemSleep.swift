@@ -58,7 +58,6 @@ public struct SystemSleep: Equatable, Sendable {
         deinit { _ = HostError.failure(of: allow) }
 
         public func allow() throws(HostError) { try answer(.allow) }
-
         public func vetoIdleSleep() throws(HostError) { try answer(.veto) }
 
         private func answer(_ answer: Answer) throws(HostError) {
@@ -86,17 +85,21 @@ public struct SystemSleep: Equatable, Sendable {
                 context, &port, { context, _, message, argument in unsafe SystemSleep.receive(message, Int(bitPattern: argument), in: context) }, &notifier)
             return (connection, UInt(bitPattern: port), notifier)
         }
+
         var schedule: @Sendable (UInt, DispatchQueue) -> Void = { port, queue in unsafe IONotificationPortSetDispatchQueue(OpaquePointer(bitPattern: port), queue) }
+
         var answer: @Sendable (io_connect_t, PowerChange.Answer, Int) -> IOReturn = { connection, answer, id in
             switch answer {
             case .allow: IOAllowPowerChange(connection, id)
             case .veto: IOCancelPowerChange(connection, id)
             }
         }
+
         var deregister: @Sendable (io_object_t) -> Void = { notifier in
             var notifier = notifier
             _ = unsafe IODeregisterForSystemPower(&notifier)
         }
+
         var destroy: @Sendable (UInt) -> Void = { port in unsafe IONotificationPortDestroy(OpaquePointer(bitPattern: port)) }
         var close: @Sendable (io_connect_t) -> Void = { connection in _ = IOServiceClose(connection) }
     }
@@ -139,6 +142,8 @@ extension SystemSleep {
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }
 
+    // --- [REQUESTS]
+
     public static func request() throws(HostError) { try request(connect: { IOPMFindPowerManagement(kIOMainPortDefault) }, sleep: IOPMSleepSystem, close: IOServiceClose) }
 
     static func request(connect: () -> io_connect_t, sleep: (io_connect_t) -> IOReturn, close: (io_connect_t) -> IOReturn) throws(HostError) {
@@ -152,7 +157,7 @@ extension SystemSleep {
         }
     }
 
-    // --- [POWER_CHANGES]
+    // --- [OBSERVATION]
 
     public static func powerChanges(
         acknowledgment: Acknowledgment = .automatic, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy = .bufferingNewest(16)

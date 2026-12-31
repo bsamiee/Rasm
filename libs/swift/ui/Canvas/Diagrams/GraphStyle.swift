@@ -39,7 +39,6 @@ public import SwiftUI
         public var maximumRouteSteps: Int = 100_000
 
         var searchMargin: CGFloat { routingMargin.isFinite ? max(0, routingMargin) : 0 }
-
         var portClearance: CGFloat { obstacleClearance.isFinite ? max(0, obstacleClearance) : 0 }
 
         var routing: Self {
@@ -104,6 +103,10 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
+
+extension View { public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) } }
+
 extension PointerStyle {
     static func interactive(isEnabled: Bool, canActivate: Bool, canDrag: Bool = false, isDragging: Bool = false) -> Self? {
         switch (isEnabled, canDrag, isDragging, canActivate) {
@@ -114,7 +117,3 @@ extension PointerStyle {
         }
     }
 }
-
-extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
-
-extension View { public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) } }

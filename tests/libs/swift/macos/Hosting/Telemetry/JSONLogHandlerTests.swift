@@ -14,6 +14,10 @@ internal import struct os.OSLogType
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let acceptances: [(level: Logging.Logger.Level, stated: Logging.Logger.Level?, isUnified: Bool, reads: Int, exported: Int, unified: Int)] = [
+    (.notice, nil, true, 1, 0, 1), (.notice, .warning, true, 0, 0, 0), (.notice, nil, false, 0, 0, 0), (.notice, .notice, false, 1, 1, 0), (.warning, nil, false, 1, 1, 0)
+]
+
 private func handler(
     file: RotatingFile? = nil, export: InMemoryLogHandler? = nil, terminal: InMemoryLogHandler? = nil, level: Logging.Logger.Level = .trace, metadata: Logging.Logger.MetadataProvider? = nil,
     unified: @Sendable (String?, String) -> UnifiedLogSink = { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in }) }
@@ -24,10 +28,6 @@ private func handler(
 }
 
 private func records(_ text: String) throws -> [[String: JSONValue]] { try text.split(separator: "\n").map { line in try JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)) } }
-
-private let acceptances: [(level: Logging.Logger.Level, stated: Logging.Logger.Level?, isUnified: Bool, reads: Int, exported: Int, unified: Int)] = [
-    (.notice, nil, true, 1, 0, 1), (.notice, .warning, true, 0, 0, 0), (.notice, nil, false, 0, 0, 0), (.notice, .notice, false, 1, 1, 0), (.warning, nil, false, 1, 1, 0)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

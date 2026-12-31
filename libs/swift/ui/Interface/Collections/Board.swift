@@ -45,18 +45,8 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     public subscript(card: Card.ID) -> Card? { locations[card].map { columns[$0.column].cards[$0.row] } }
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
-
+    public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
     public func cards(_ ids: Set<Card.ID>) -> [Card] { ordered(ids).cards }
-
-    private func ordered(_ ids: Set<Card.ID>) -> (places: [Location], cards: [Card]) {
-        let places = ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
-        return (places, places.map { columns[$0.column].cards[$0.row] })
-    }
-
-    func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
-        let index = Int(exactly: ((leading + spacing / 2) / max(1, width + spacing)).rounded(.down))
-        return index.flatMap { index in columns.indices.contains(index) ? columns[index] : nil }
-    }
 
     public func card(nearest place: Location) -> Card.ID? {
         let target = max(columns.startIndex, place.column)
@@ -66,7 +56,10 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
         }
     }
 
-    public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
+    func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
+        let index = Int(exactly: ((leading + spacing / 2) / max(1, width + spacing)).rounded(.down))
+        return index.flatMap { index in columns.indices.contains(index) ? columns[index] : nil }
+    }
 
     func stepping(_ delta: RovingDelta, from card: Card.ID) -> Card.ID? {
         locations[card].flatMap { place in
@@ -82,6 +75,11 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
             case .pageUp, .pageDown: nil
             }
         }
+    }
+
+    private func ordered(_ ids: Set<Card.ID>) -> (places: [Location], cards: [Card]) {
+        let places = ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
+        return (places, places.map { columns[$0.column].cards[$0.row] })
     }
 
     // --- [CONTENT]

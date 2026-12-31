@@ -18,10 +18,9 @@ internal import ShadingLayout
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24, loopOverlap: 0)
 
     public var drivers: EffectDriver { echo.count > 1 && echo.decay > 0 ? .clock : [] }
+    public var authoredColors: [EffectColor] { echo.key == .color ? [key] : [] }
 
     private var key: EffectColor { color ?? .light(echo.color, opacity: 1) }
-
-    public var authoredColors: [EffectColor] { echo.key == .color ? [key] : [] }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { echo.refusals }
 

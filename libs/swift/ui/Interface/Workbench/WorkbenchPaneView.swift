@@ -22,6 +22,7 @@ struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
+
     @FocusState private var isHeaderFocused: Bool
 
     var body: some View {

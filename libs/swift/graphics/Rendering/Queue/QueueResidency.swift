@@ -38,20 +38,17 @@ public struct RecordingResidency: ~Copyable, ~Sendable {
     }
 
     public mutating func retain(_ allocations: some Sequence<any MTLAllocation>) { allocations.forEach { retain($0) } }
-
     public mutating func retain(_ counterHeap: any MTL4CounterHeap) { counterHeaps[ObjectIdentifier(counterHeap)] = counterHeap }
-
     public mutating func retain(_ table: any MTL4ArgumentTable) { argumentTables[ObjectIdentifier(table)] = table }
-
     public mutating func retain(object: any AnyObject & Sendable) { objects[ObjectIdentifier(object)] = object }
 }
 
 public final class QueueResidency: Sendable {
     public struct Configuration: Equatable, Sendable {
+        public static let standard = Self()
+
         public var initialCapacity: Int
         public var memoryLimit: Int?
-
-        public static let standard = Self()
 
         public init(initialCapacity: Int = 64, memoryLimit: Int? = nil) {
             self.initialCapacity = max(initialCapacity, 0)
@@ -159,6 +156,8 @@ public final class QueueResidency: Sendable {
 
     // --- [PERSISTENT_ALLOCATIONS]
 
+    public var persistentUsage: (allocations: Int, bytes: UInt64) { state.withLock { held in (held.persistentSet.allocationCount, held.persistentSet.allocatedSize) } }
+
     public func registerPersistent(_ allocations: some Collection<any MTLAllocation>) throws(RenderingError) {
         try RenderingError.require(allocations.allSatisfy { allocation in allocation.owningDevice.map { device in device === queue.device } ?? true }, .sameDevice)
         updatePersistent(adding: allocations)
@@ -200,8 +199,6 @@ public final class QueueResidency: Sendable {
         }
     }
 
-    public var persistentUsage: (allocations: Int, bytes: UInt64) { state.withLock { held in (held.persistentSet.allocationCount, held.persistentSet.allocatedSize) } }
-
     package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] { Array(allocations.lazy.flatMap(\.residentAllocations).uniqued(on: ObjectIdentifier.init)) }
 
     // --- [ATTACHED_SETS]
@@ -235,7 +232,6 @@ public final class QueueResidency: Sendable {
     }
 
     public func detachLayer(_ layer: CAMetalLayer) { state.withLock { held in held.attachedSets.elements.first { $0.value.layer?.object === layer }.map { detach($0.key, in: &held) } } }
-
     public func detachSet(_ residencySet: any MTLResidencySet) { state.withLock { held in detach(ObjectIdentifier(residencySet), in: &held) } }
 
     private func detach(_ id: ObjectIdentifier, in held: inout State) { held.attachedSets.removeValue(forKey: id).map { entry in queue.removeResidencySet(entry.residencySet) } }

@@ -10,167 +10,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @dynamicMemberLookup enum InputContact: Hashable, Sendable, CustomStringConvertible {
-    case button(MouseButton)
-    case hover
-    case wheel(by: SIMD2<Double>, unit: CGScrollEventUnit)
-    case key(Key)
-    case text(String)
-    case modifiers
-
-    var isKeyboard: Bool { self.key != nil || self.text != nil || self == .modifiers }
-
-    var description: String {
-        switch self {
-        case .button(.left): "left button"
-        case .button(.right): "right button"
-        case .button(.center): "middle button"
-        case .button(let button): "button \(button.rawValue)"
-        case .hover: "hover"
-        case .wheel(let by, let unit): "scroll \(by.coordinates) \(unit == .line ? "lines" : "pixels")"
-        case .key(.special(let special)): "key \(special.rawValue)"
-        case .key(.character(let character)): "key \(String(character).debugDescription)"
-        case .key(.code(let code)): "key code \(code)"
-        case .text(let text): "text \(text.debugDescription)"
-        case .modifiers: "modifier hold"
-        }
-    }
-}
-
-struct InputTimeline: ~Copyable {
-    enum Control: Hashable, Sendable {
-        case key(CGKeyCode)
-        case modifier(CGKeyCode)
-        case button(MouseButton)
-        case wheel
-        case pen
-
-        var code: CGKeyCode? {
-            switch self {
-            case .key(let code), .modifier(let code): code
-            case .button, .wheel, .pen: nil
-            }
-        }
-
-        fileprivate func release(from event: CGEvent, source: CGEventSource) -> CGEvent? {
-            let (point, flags) = (SIMD2(Double(event.location.x), Double(event.location.y)), event.flags)
-            switch self {
-            case .key(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point)
-            case .modifier(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point, as: .flagsChanged)
-            case .button(let button):
-                return event.copy()?.stamped(
-                    flags: flags, at: point, as: button.eventTypes.up, integers: [(.mouseEventDeltaX, 0), (.mouseEventDeltaY, 0), (.tabletEventPointButtons, 0)],
-                    doubles: [(.mouseEventPressure, 0), (.tabletEventPointPressure, 0)])
-            case .wheel:
-                return CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0)?.stamped(
-                    flags: flags, at: point, integers: [(.scrollWheelEventScrollPhase, Int64(CGScrollPhase.cancelled.rawValue))])
-            case .pen: return event.copy()?.stamped(flags: flags, at: point, integers: [(.tabletProximityEventEnterProximity, 0)])
-            }
-        }
-    }
-
-    enum Transition {
-        case press(Control)
-        case update(Control)
-        case release(Control)
-
-        var control: Control {
-            switch self {
-            case .press(let control), .update(let control), .release(let control): control
-            }
-        }
-
-        var isRelease: Bool {
-            switch self {
-            case .release: true
-            case .press, .update: false
-            }
-        }
-    }
-
-    struct Partial: Sendable {
-        let contact: InputContact
-        let stroke: Stroke?
-        let modifiers: Set<Modifier>
-        let clickState: Int64
-    }
-
-    struct TimedEvent {
-        let offset: Duration
-        let event: CGEvent
-        let transition: Transition?
-    }
-
-    let owed: PendingReleases
-    let events: [TimedEvent]
-    let partials: [Partial]
-    let dwellAfterLastEvent: Duration
-}
-
-struct PendingReleases: ~Copyable {
-    struct Terminal {
-        let control: InputTimeline.Control
-        let stamp: Int64
-        let event: CGEvent
-    }
-
-    let source: CGEventSource
-    private var terminals: OrderedDictionary<InputTimeline.Control, Terminal> = [:]
-    private var flags: CGEventFlags = []
-
-    init(source: CGEventSource) { self.source = source }
-
-    var isEmpty: Bool { terminals.isEmpty }
-
-    var holdsPen: Bool { terminals[.pen] != nil }
-
-    func terminal(after transition: InputTimeline.Transition?, posting event: CGEvent, stamp: Int64) throws(AutomationError) -> Terminal? {
-        let control: InputTimeline.Control? =
-            switch transition {
-            case .press(let control)?: control
-            case .update(let control)? where terminals[control] != nil: control
-            case .update?, .release?, nil: nil
-            }
-        return try control.map { control throws(AutomationError) in
-            Terminal(control: control, stamp: stamp, event: try AutomationError.require(control.release(from: event, source: source), or: .refused))
-        }
-    }
-
-    mutating func commit(_ transition: InputTimeline.Transition?, _ event: CGEvent, owing terminal: Terminal?) {
-        let discharged = transition.flatMap { $0.isRelease ? $0.control : nil }
-        terminals = terminals.filter { control, _ in control != discharged }
-        terminals.merge(terminal.map { [($0.control, $0)] } ?? []) { _, latest in latest }
-        terminals[.pen]?.event.location = event.location
-        flags = event.flags
-    }
-
-    mutating func drain(delivering deliver: (CGEvent, Int64) throws(AutomationError) -> Void) -> [AutomationError] {
-        let owed = Array(exchange(&terminals, with: [:]).values.reversed())
-        let lowered = owed.reductions(flags) { held, terminal in terminal.control.code.map(held.releasing) ?? held }.dropFirst()
-        return zip(owed, lowered).compactMap { terminal, flags in
-            terminal.event.flags = flags.union(terminal.event.flags.intersection(.fixed))
-            return AutomationError.failure { () throws(AutomationError) in try deliver(terminal.event, terminal.stamp) }
-        }
-    }
-}
-
-extension InputTimeline {
-    fileprivate static let tablet: Int64 = 1
-    fileprivate static let tabletPoint: [(CGEventField, Int64)] = [(.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue))]
-    fileprivate static let penProximity: [(CGEventField, Int64)] = [
-        (.tabletProximityEventPointerType, Int64(NX_TABLET_POINTER_PEN)), (.tabletProximityEventDeviceID, tablet),
-        (
-            .tabletProximityEventCapabilityMask,
-            Int64(NX_TABLET_CAPABILITY_ABSXMASK | NX_TABLET_CAPABILITY_ABSYMASK | NX_TABLET_CAPABILITY_PRESSUREMASK | NX_TABLET_CAPABILITY_TILTXMASK | NX_TABLET_CAPABILITY_TILTYMASK)
-        )
-    ]
-}
-
-extension InputTimeline.TimedEvent {
-    fileprivate init(at offset: Duration, _ transition: InputTimeline.Transition?, posting event: CGEvent?) throws(AutomationError) {
-        self.init(offset: offset, event: try AutomationError.require(event, or: .refused), transition: transition)
-    }
-}
+// --- [GESTURES]
 
 struct Input<Point: Hashable & Sendable>: Hashable, Sendable {
     let contact: InputContact
@@ -183,7 +23,6 @@ struct Input<Point: Hashable & Sendable>: Hashable, Sendable {
     }
 
     var isStationaryHover: Bool { contact == .hover && path.count == 1 }
-
     var isPixelLift: Bool { contact.wheel?.unit == .pixel && pacing.edge == .up && pacing.count == 1 }
 
     func along<Aimed: Hashable & Sendable>(_ path: [Aimed]) -> Input<Aimed> { Input<Aimed>(contact, along: path, modifiers: modifiers, pacing: pacing) }
@@ -420,6 +259,170 @@ extension Input<ActionStep.Sample> {
             return event
         }
         return try InputTimeline.TimedEvent(at: offset, transition, posting: made)
+    }
+}
+
+@CasePathable @dynamicMemberLookup enum InputContact: Hashable, Sendable, CustomStringConvertible {
+    case button(MouseButton)
+    case hover
+    case wheel(by: SIMD2<Double>, unit: CGScrollEventUnit)
+    case key(Key)
+    case text(String)
+    case modifiers
+
+    var isKeyboard: Bool { self.key != nil || self.text != nil || self == .modifiers }
+
+    var description: String {
+        switch self {
+        case .button(.left): "left button"
+        case .button(.right): "right button"
+        case .button(.center): "middle button"
+        case .button(let button): "button \(button.rawValue)"
+        case .hover: "hover"
+        case .wheel(let by, let unit): "scroll \(by.coordinates) \(unit == .line ? "lines" : "pixels")"
+        case .key(.special(let special)): "key \(special.rawValue)"
+        case .key(.character(let character)): "key \(String(character).debugDescription)"
+        case .key(.code(let code)): "key code \(code)"
+        case .text(let text): "text \(text.debugDescription)"
+        case .modifiers: "modifier hold"
+        }
+    }
+}
+
+// --- [EVENTS]
+
+struct InputTimeline: ~Copyable {
+    enum Control: Hashable, Sendable {
+        case key(CGKeyCode)
+        case modifier(CGKeyCode)
+        case button(MouseButton)
+        case wheel
+        case pen
+
+        var code: CGKeyCode? {
+            switch self {
+            case .key(let code), .modifier(let code): code
+            case .button, .wheel, .pen: nil
+            }
+        }
+
+        fileprivate func release(from event: CGEvent, source: CGEventSource) -> CGEvent? {
+            let (point, flags) = (SIMD2(Double(event.location.x), Double(event.location.y)), event.flags)
+            switch self {
+            case .key(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point)
+            case .modifier(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point, as: .flagsChanged)
+            case .button(let button):
+                return event.copy()?.stamped(
+                    flags: flags, at: point, as: button.eventTypes.up, integers: [(.mouseEventDeltaX, 0), (.mouseEventDeltaY, 0), (.tabletEventPointButtons, 0)],
+                    doubles: [(.mouseEventPressure, 0), (.tabletEventPointPressure, 0)])
+            case .wheel:
+                return CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0)?.stamped(
+                    flags: flags, at: point, integers: [(.scrollWheelEventScrollPhase, Int64(CGScrollPhase.cancelled.rawValue))])
+            case .pen: return event.copy()?.stamped(flags: flags, at: point, integers: [(.tabletProximityEventEnterProximity, 0)])
+            }
+        }
+    }
+
+    enum Transition {
+        case press(Control)
+        case update(Control)
+        case release(Control)
+
+        var control: Control {
+            switch self {
+            case .press(let control), .update(let control), .release(let control): control
+            }
+        }
+
+        var isRelease: Bool {
+            switch self {
+            case .release: true
+            case .press, .update: false
+            }
+        }
+    }
+
+    struct Partial: Sendable {
+        let contact: InputContact
+        let stroke: Stroke?
+        let modifiers: Set<Modifier>
+        let clickState: Int64
+    }
+
+    struct TimedEvent {
+        let offset: Duration
+        let event: CGEvent
+        let transition: Transition?
+    }
+
+    let owed: PendingReleases
+    let events: [TimedEvent]
+    let partials: [Partial]
+    let dwellAfterLastEvent: Duration
+}
+
+extension InputTimeline {
+    fileprivate static let tablet: Int64 = 1
+    fileprivate static let tabletPoint: [(CGEventField, Int64)] = [(.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue))]
+
+    fileprivate static let penProximity: [(CGEventField, Int64)] = [
+        (.tabletProximityEventPointerType, Int64(NX_TABLET_POINTER_PEN)), (.tabletProximityEventDeviceID, tablet),
+        (
+            .tabletProximityEventCapabilityMask,
+            Int64(NX_TABLET_CAPABILITY_ABSXMASK | NX_TABLET_CAPABILITY_ABSYMASK | NX_TABLET_CAPABILITY_PRESSUREMASK | NX_TABLET_CAPABILITY_TILTXMASK | NX_TABLET_CAPABILITY_TILTYMASK)
+        )
+    ]
+}
+
+extension InputTimeline.TimedEvent {
+    fileprivate init(at offset: Duration, _ transition: InputTimeline.Transition?, posting event: CGEvent?) throws(AutomationError) {
+        self.init(offset: offset, event: try AutomationError.require(event, or: .refused), transition: transition)
+    }
+}
+
+struct PendingReleases: ~Copyable {
+    struct Terminal {
+        let control: InputTimeline.Control
+        let stamp: Int64
+        let event: CGEvent
+    }
+
+    let source: CGEventSource
+    private var terminals: OrderedDictionary<InputTimeline.Control, Terminal> = [:]
+    private var flags: CGEventFlags = []
+
+    init(source: CGEventSource) { self.source = source }
+
+    var isEmpty: Bool { terminals.isEmpty }
+    var holdsPen: Bool { terminals[.pen] != nil }
+
+    func terminal(after transition: InputTimeline.Transition?, posting event: CGEvent, stamp: Int64) throws(AutomationError) -> Terminal? {
+        let control: InputTimeline.Control? =
+            switch transition {
+            case .press(let control)?: control
+            case .update(let control)? where terminals[control] != nil: control
+            case .update?, .release?, nil: nil
+            }
+        return try control.map { control throws(AutomationError) in
+            Terminal(control: control, stamp: stamp, event: try AutomationError.require(control.release(from: event, source: source), or: .refused))
+        }
+    }
+
+    mutating func commit(_ transition: InputTimeline.Transition?, _ event: CGEvent, owing terminal: Terminal?) {
+        let discharged = transition.flatMap { $0.isRelease ? $0.control : nil }
+        terminals = terminals.filter { control, _ in control != discharged }
+        terminals.merge(terminal.map { [($0.control, $0)] } ?? []) { _, latest in latest }
+        terminals[.pen]?.event.location = event.location
+        flags = event.flags
+    }
+
+    mutating func drain(delivering deliver: (CGEvent, Int64) throws(AutomationError) -> Void) -> [AutomationError] {
+        let owed = Array(exchange(&terminals, with: [:]).values.reversed())
+        let lowered = owed.reductions(flags) { held, terminal in terminal.control.code.map(held.releasing) ?? held }.dropFirst()
+        return zip(owed, lowered).compactMap { terminal, flags in
+            terminal.event.flags = flags.union(terminal.event.flags.intersection(.fixed))
+            return AutomationError.failure { () throws(AutomationError) in try deliver(terminal.event, terminal.stamp) }
+        }
     }
 }
 

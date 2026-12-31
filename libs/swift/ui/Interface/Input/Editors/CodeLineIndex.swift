@@ -4,83 +4,6 @@ internal import _RopeModule
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CodeLinePosition: Hashable, Sendable {
-    public let line: Int
-    public let column: Int
-
-    public init(line: Int, column: Int) {
-        self.line = max(0, line)
-        self.column = max(0, column)
-    }
-}
-
-private struct LineSummary: RopeSummary {
-    static let maxNodeSize = 16
-    static let zero = Self(lineCount: 0, utf16Length: 0)
-
-    var lineCount: Int
-    var utf16Length: Int
-
-    var isZero: Bool { lineCount == 0 && utf16Length == 0 }
-
-    mutating func add(_ other: Self) {
-        lineCount += other.lineCount
-        utf16Length += other.utf16Length
-    }
-
-    mutating func subtract(_ other: Self) {
-        lineCount -= other.lineCount
-        utf16Length -= other.utf16Length
-    }
-}
-
-private struct LineBlock: RopeElement, Equatable, Sendable {
-    static let maxCount = 64
-    static let minCount = 32
-
-    let lengths: [Int]
-    let summary: LineSummary
-
-    init(lengths: some Collection<Int>) {
-        self.lengths = Array(lengths)
-        summary = LineSummary(lineCount: lengths.count, utf16Length: lengths.reduce(0) { sum, length in sum + length })
-    }
-
-    var isEmpty: Bool { lengths.isEmpty }
-    var isUndersized: Bool { lengths.count < Self.minCount }
-
-    func invariantCheck() {}
-
-    mutating func split(at index: Int) -> Self {
-        let right = Self(lengths: lengths[index...])
-        self = Self(lengths: lengths[..<index])
-        return right
-    }
-
-    mutating func rebalance(nextNeighbor right: inout Self) -> Bool {
-        let combined = lengths + right.lengths
-        let middle = combined.count <= Self.maxCount ? combined.count : combined.count / 2
-        (self, right) = (Self(lengths: combined[..<middle]), Self(lengths: combined[middle...]))
-        return right.isEmpty
-    }
-
-    func prefixUTF16(upTo localLine: Int) -> Int { lengths.prefix(localLine).reduce(0) { sum, length in sum + length } }
-
-    func lineOffset(containingUTF16 offset: Int) -> Int { lengths.lazy.reductions(0, +).dropFirst().prefix { end in end <= offset }.count }
-}
-
-private struct LineCountMetric: RopeMetric {
-    func size(of summary: LineSummary) -> Int { summary.lineCount }
-
-    func index(at offset: Int, in _: LineBlock) -> Int { offset }
-}
-
-private struct UTF16Metric: RopeMetric {
-    func size(of summary: LineSummary) -> Int { summary.utf16Length }
-
-    func index(at offset: Int, in element: LineBlock) -> Int { offset >= element.summary.utf16Length ? element.lengths.count : element.lineOffset(containingUTF16: offset) }
-}
-
 struct CodeLineIndex: Equatable, Sendable {
     private var rope: Rope<LineBlock>
 
@@ -235,4 +158,81 @@ extension CodeLineIndex {
         }
         return (EditorChange(edit: edit, text: next, lines: index), EditorSession.Position(folds: Set(folds)).selecting(selections, in: next))
     }
+}
+
+public struct CodeLinePosition: Hashable, Sendable {
+    public let line: Int
+    public let column: Int
+
+    public init(line: Int, column: Int) {
+        self.line = max(0, line)
+        self.column = max(0, column)
+    }
+}
+
+private struct LineSummary: RopeSummary {
+    static let maxNodeSize = 16
+    static let zero = Self(lineCount: 0, utf16Length: 0)
+
+    var lineCount: Int
+    var utf16Length: Int
+
+    var isZero: Bool { lineCount == 0 && utf16Length == 0 }
+
+    mutating func add(_ other: Self) {
+        lineCount += other.lineCount
+        utf16Length += other.utf16Length
+    }
+
+    mutating func subtract(_ other: Self) {
+        lineCount -= other.lineCount
+        utf16Length -= other.utf16Length
+    }
+}
+
+private struct LineBlock: RopeElement, Equatable, Sendable {
+    static let maxCount = 64
+    static let minCount = 32
+
+    let lengths: [Int]
+    let summary: LineSummary
+
+    init(lengths: some Collection<Int>) {
+        self.lengths = Array(lengths)
+        summary = LineSummary(lineCount: lengths.count, utf16Length: lengths.reduce(0) { sum, length in sum + length })
+    }
+
+    var isEmpty: Bool { lengths.isEmpty }
+    var isUndersized: Bool { lengths.count < Self.minCount }
+
+    func invariantCheck() {}
+
+    mutating func split(at index: Int) -> Self {
+        let right = Self(lengths: lengths[index...])
+        self = Self(lengths: lengths[..<index])
+        return right
+    }
+
+    mutating func rebalance(nextNeighbor right: inout Self) -> Bool {
+        let combined = lengths + right.lengths
+        let middle = combined.count <= Self.maxCount ? combined.count : combined.count / 2
+        (self, right) = (Self(lengths: combined[..<middle]), Self(lengths: combined[middle...]))
+        return right.isEmpty
+    }
+
+    func prefixUTF16(upTo localLine: Int) -> Int { lengths.prefix(localLine).reduce(0) { sum, length in sum + length } }
+
+    func lineOffset(containingUTF16 offset: Int) -> Int { lengths.lazy.reductions(0, +).dropFirst().prefix { end in end <= offset }.count }
+}
+
+private struct LineCountMetric: RopeMetric {
+    func size(of summary: LineSummary) -> Int { summary.lineCount }
+
+    func index(at offset: Int, in _: LineBlock) -> Int { offset }
+}
+
+private struct UTF16Metric: RopeMetric {
+    func size(of summary: LineSummary) -> Int { summary.utf16Length }
+
+    func index(at offset: Int, in element: LineBlock) -> Int { offset >= element.summary.utf16Length ? element.lengths.count : element.lineOffset(containingUTF16: offset) }
 }

@@ -17,6 +17,7 @@ public import SwiftUI
 
 public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
     @Binding private var query: FilterQuery<FieldID>
+
     private let fields: IdentifiedArrayOf<FilterField<Record, FieldID>>
     private let isSearchable: Bool
     private let prompt: LocalizedStringResource?
@@ -26,6 +27,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
     @Environment(\.today) private var today
     @Environment(\.locale) private var locale
     @Environment(\.displayedCalendar) private var calendar
+
     @State private var editing: FilterQuery<FieldID>.Criterion.ID?
 
     public init(
@@ -108,7 +110,9 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
 
 public struct FilterEditor: View {
     private let title: LocalizedStringResource
+
     @Binding private var condition: FilterCondition
+
     private let kind: FilterCondition.Kind
     private let isLocked: Bool
 
@@ -228,13 +232,50 @@ extension FilterCondition {
 
 extension FilterCondition.Comparison { fileprivate func summary(_ text: (Value) -> Text) -> Text { relation == .between ? Text("\(text(value))–\(text(upperValue))", bundle: .module) : text(value) } }
 
-extension Bool { fileprivate var exclusionLabel: LocalizedStringResource { self ? LocalizedStringResource("is not", bundle: .module) : LocalizedStringResource("is", bundle: .module) } }
-
 extension FilterCondition.Kind {
     fileprivate func options(in locale: Locale) -> [(id: String, title: String)] {
         switch self {
         case .choice(let options): Outline(options, children: \.children).rows.filter { !$0.isBranch }.map { ($0.id, $0.item.title.resolved(in: locale)) }
         case .text, .number, .date, .flag: []
+        }
+    }
+}
+
+extension FilterCondition.Match.Relation {
+    fileprivate var label: LocalizedStringResource {
+        switch self {
+        case .contains: LocalizedStringResource("contains", bundle: .module)
+        case .doesNotContain: LocalizedStringResource("does not contain", bundle: .module)
+        case .equals: LocalizedStringResource("is", bundle: .module)
+        case .startsWith: LocalizedStringResource("starts with", bundle: .module)
+        case .endsWith: LocalizedStringResource("ends with", bundle: .module)
+        case .isEmpty: LocalizedStringResource("is empty", bundle: .module)
+        }
+    }
+}
+
+extension FilterRelation {
+    fileprivate var label: LocalizedStringResource {
+        switch self {
+        case .equal: LocalizedStringResource("is", bundle: .module)
+        case .notEqual: LocalizedStringResource("is not", bundle: .module)
+        case .less: LocalizedStringResource("is less than", bundle: .module)
+        case .atMost: LocalizedStringResource("is at most", bundle: .module)
+        case .greater: LocalizedStringResource("is greater than", bundle: .module)
+        case .atLeast: LocalizedStringResource("is at least", bundle: .module)
+        case .between: LocalizedStringResource("is between", bundle: .module)
+        }
+    }
+
+    fileprivate var dateLabel: LocalizedStringResource {
+        switch self {
+        case .equal: LocalizedStringResource("is on", bundle: .module)
+        case .notEqual: LocalizedStringResource("is not on", bundle: .module)
+        case .less: LocalizedStringResource("is before", bundle: .module)
+        case .atMost: LocalizedStringResource("is on or before", bundle: .module)
+        case .greater: LocalizedStringResource("is after", bundle: .module)
+        case .atLeast: LocalizedStringResource("is on or after", bundle: .module)
+        case .between: LocalizedStringResource("is between", bundle: .module)
         }
     }
 }
@@ -283,41 +324,4 @@ extension DatePeriod.Unit {
     }
 }
 
-extension FilterCondition.Match.Relation {
-    fileprivate var label: LocalizedStringResource {
-        switch self {
-        case .contains: LocalizedStringResource("contains", bundle: .module)
-        case .doesNotContain: LocalizedStringResource("does not contain", bundle: .module)
-        case .equals: LocalizedStringResource("is", bundle: .module)
-        case .startsWith: LocalizedStringResource("starts with", bundle: .module)
-        case .endsWith: LocalizedStringResource("ends with", bundle: .module)
-        case .isEmpty: LocalizedStringResource("is empty", bundle: .module)
-        }
-    }
-}
-
-extension FilterRelation {
-    fileprivate var label: LocalizedStringResource {
-        switch self {
-        case .equal: LocalizedStringResource("is", bundle: .module)
-        case .notEqual: LocalizedStringResource("is not", bundle: .module)
-        case .less: LocalizedStringResource("is less than", bundle: .module)
-        case .atMost: LocalizedStringResource("is at most", bundle: .module)
-        case .greater: LocalizedStringResource("is greater than", bundle: .module)
-        case .atLeast: LocalizedStringResource("is at least", bundle: .module)
-        case .between: LocalizedStringResource("is between", bundle: .module)
-        }
-    }
-
-    fileprivate var dateLabel: LocalizedStringResource {
-        switch self {
-        case .equal: LocalizedStringResource("is on", bundle: .module)
-        case .notEqual: LocalizedStringResource("is not on", bundle: .module)
-        case .less: LocalizedStringResource("is before", bundle: .module)
-        case .atMost: LocalizedStringResource("is on or before", bundle: .module)
-        case .greater: LocalizedStringResource("is after", bundle: .module)
-        case .atLeast: LocalizedStringResource("is on or after", bundle: .module)
-        case .between: LocalizedStringResource("is between", bundle: .module)
-        }
-    }
-}
+extension Bool { fileprivate var exclusionLabel: LocalizedStringResource { self ? LocalizedStringResource("is not", bundle: .module) : LocalizedStringResource("is", bundle: .module) } }

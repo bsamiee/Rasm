@@ -122,14 +122,14 @@ struct TransientPool: ~Copyable, Sendable {
         }
     }
 
-    mutating func giveBack(_ resource: any MTLResource) {
-        buffers.giveBack(resource)
-        textures.giveBack(resource)
-    }
-
     mutating func intermediates(for pipeline: any MTL4MachineLearningPipelineState) throws(RenderingError) -> any MTLHeap {
         let bytes = max(pipeline.intermediatesHeapSize, 1)
         return try heaps.lend(bytes, shared: true) { [device] () throws(RenderingError) in try device.heap(bytes: bytes) }
+    }
+
+    mutating func giveBack(_ resource: any MTLResource) {
+        buffers.giveBack(resource)
+        textures.giveBack(resource)
     }
 
     mutating func beginFrame(after frames: UInt64 = 1) {

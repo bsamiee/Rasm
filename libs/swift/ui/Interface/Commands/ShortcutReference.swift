@@ -10,25 +10,16 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct ShortcutListing: Identifiable {
-    let command: Command
-    let section: LocalizedStringResource
-    let sectionOffset: Int
-    let shortcuts: [(offset: Int, printed: String)]
-    let taken: [(offset: Int, printed: String, owner: LocalizedStringResource)]
-    let candidate: SearchableCandidate
-
-    var id: Command.ID { command.id }
-}
-
 public struct ShortcutReference: View {
     private let columnWidth: CGFloat?
 
     @Environment(\.commandCenter) private var center
     @Environment(\.overlayPresentation) private var overlay
     @Environment(\.theme) private var theme
+
     @State private var query = ""
     @State private var layout: KeyboardLayout?
+
     @FocusState private var isSearching: Bool
 
     public init(columnWidth: CGFloat? = nil) { self.columnWidth = columnWidth }
@@ -78,6 +69,17 @@ public struct ShortcutReference: View {
             }
         }.accessibilityElement(children: .combine)
     }
+}
+
+private struct ShortcutListing: Identifiable {
+    let command: Command
+    let section: LocalizedStringResource
+    let sectionOffset: Int
+    let shortcuts: [(offset: Int, printed: String)]
+    let taken: [(offset: Int, printed: String, owner: LocalizedStringResource)]
+    let candidate: SearchableCandidate
+
+    var id: Command.ID { command.id }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

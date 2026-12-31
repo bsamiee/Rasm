@@ -65,6 +65,7 @@ enum AccessibilitySwitch: Sendable {
 
 protocol AccessibilityAssistance: Actor {
     associatedtype Timing: Clock<Duration>
+
     var assistanceClock: Timing { get }
     var webContentCompletes: Timing.Instant? { get set }
     var webContentDelay: Duration { get }
@@ -73,6 +74,7 @@ protocol AccessibilityAssistance: Actor {
     var launched: Bool { get }
     var switches: [AccessibilitySwitch.Kind: AccessibilitySwitch] { get set }
     var assisting: ApplicationAssistance { get }
+
     func webAreaReadings(_ ids: [ElementID]) async -> [Result<AXUIElement.Attributes, AccessibilityError>]
     func readAssistance(_ kinds: [AccessibilitySwitch.Kind]) async throws(AutomationError) -> [Result<Bool, AccessibilityError>]
     func readAssistance(_ kind: AccessibilitySwitch.Kind, ignoringCircuit: Bool) async throws(AccessibilityError) -> Bool
@@ -82,7 +84,6 @@ protocol AccessibilityAssistance: Actor {
 
 extension AccessibilityAssistance {
     private var needsAssistance: Bool { !closed && tracking == .active }
-
     private var completesWebContent: Bool { switches[.manualAccessibility]?.isServed != true && (switches[.enhancedUserInterface] == .available || assisting.restorationPending) }
 
     func report(_ failure: AutomationError?) {
@@ -163,7 +164,7 @@ extension AccessibilityAssistance {
         return acknowledged.failure.flatMap { failure in !enabled && failure == .system(.noSuchProcess) ? nil : failure }
     }
 
-    // --- [WEB_CONTENT]
+    // --- [MONITORING]
 
     func completeWebContent(of elements: some Sequence<ElementSnapshot<ElementID>>) async {
         let isEligible = needsAssistance && completesWebContent

@@ -41,6 +41,7 @@ enum PassProgram {
     case sharesOnePlaceOfAHeap
 
     private static let side = 256
+
     private static let spun: (gain: UInt32, offset: UInt32) = (0..<16_384.trailingZeroBitCount).reduce((gain: 2_654_435_761, offset: 12_345)) { step, _ in
         let offset = step.gain &* step.offset &+ step.offset
         return (step.gain &* step.gain, offset)

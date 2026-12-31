@@ -39,6 +39,16 @@ internal import WindowServer
 }
 
 @CasePathable enum DesktopEvent: Equatable, Sendable {
+    enum CoalescingKey: Hashable, Sendable {
+        case geometry(CGWindowID)
+        case title(CGWindowID)
+        case windowOrder
+        case applications
+        case pointer
+        case drag(CGWindowID, Duration)
+        case hotKeyAvailability
+    }
+
     case execute(command: WindowCommand, target: WindowTarget = .focused, window: WindowSnapshot? = nil, shiftHeld: Bool = false, preview: WindowController.Preview? = nil)
     case input(InputEvent)
     case windowServer(WindowServerEvent)
@@ -50,9 +60,11 @@ internal import WindowServer
     case keyboardLayoutChanged([KeyboardLayout])
     case frontmostChanged(Result<RunningApplication?, ApplicationError>)
     case focusObserved(Result<WindowSnapshot.ID?, WindowControlError>)
+
     case displaysChanged(
         displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [], dock: ProcessInstance? = nil,
         observation: Display.Observation? = nil)
+
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
     case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
     case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)
@@ -63,16 +75,6 @@ internal import WindowServer
     case stashRevealDue(window: WindowSnapshot)
     case hoverFocusDue(window: WindowSnapshot, isReachable: Bool)
     case shutdown
-
-    enum CoalescingKey: Hashable, Sendable {
-        case geometry(CGWindowID)
-        case title(CGWindowID)
-        case windowOrder
-        case applications
-        case pointer
-        case drag(CGWindowID, Duration)
-        case hotKeyAvailability
-    }
 
     init(_ topology: DisplayTopology) {
         let surfaces = topology.managedSpaces.flatMap { uuid, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: uuid, spaceID: space) } }
@@ -197,17 +199,12 @@ struct DesktopState: Equatable, Sendable {
     // --- [DISPLAYS]
 
     var activeDisplay: Display? { activeDisplayID.flatMap(display(id:)) ?? displays.first(where: \.isMain) ?? displays.first }
-
     var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } }
 
     func display(id: Display.ID) -> Display? { displays[id: id] }
-
     func display(uuid: UUID) -> Display? { displays[uuid: uuid] }
-
     func display(containing point: CGPoint) -> Display? { displays.display(at: point) ?? activeDisplay }
-
     func display(for window: WindowSnapshot) -> Display? { display(id: window.displayID) ?? displays.display(holding: window.frame) ?? activeDisplay }
-
     func surfaceKey(for display: Display) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
     // --- [MANAGEMENT]
@@ -215,9 +212,7 @@ struct DesktopState: Equatable, Sendable {
     var parkedWindows: Set<WindowSnapshot.ID> { Set(managed.filter { _, window in window.isParked }.keys) }
 
     func isParked(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.isParked == true }
-
     func isScratchpad(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.scratchpads.isEmpty == false }
-
     func isSetAside(_ id: WindowSnapshot.ID) -> Bool { isParked(id) || stash[id: id] != nil }
 
     func scratchpad(named name: String) -> WindowSnapshot? { managed.first { _, window in window.scratchpads.contains(name) }.flatMap { id, _ in windows[id] } }
@@ -238,12 +233,10 @@ struct DesktopState: Equatable, Sendable {
     // --- [WINDOWS]
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
+    var frontmostWindow: WindowSnapshot? { firstWindow { _ in true } }
+    var focusedWindow: WindowSnapshot? { focusedWindowID.flatMap { id in windows[id] } }
 
     static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
-
-    var frontmostWindow: WindowSnapshot? { firstWindow { _ in true } }
-
-    var focusedWindow: WindowSnapshot? { focusedWindowID.flatMap { id in windows[id] } }
 
     func current(_ window: WindowSnapshot) -> WindowSnapshot? { windows[window.id].flatMap { live in live.matches(window) ? live : nil } }
 
@@ -260,7 +253,7 @@ struct DesktopState: Equatable, Sendable {
 
     private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? { projectedWindows(where: predicate).min { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder } }
 
-    // --- [TIMERS]
+    // --- [SUBSCRIPTIONS]
 
     var timers: Set<DesktopTimer> {
         let motions = layoutWorkspaces.compactMap { key, workspace in workspace.stripMotion.map { motion in DesktopTimer.stripMotion(key, revision: motion.revision) } }

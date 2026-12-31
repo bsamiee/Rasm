@@ -122,7 +122,15 @@ internal import Synchronization
 
     // --- [SOLVING]
 
-    private func refresh() { revision += 1 }
+    nonisolated func settle() async {
+        while let batch = state.withLock({ state in state.next() }) {
+            await batch.concurrentForEach { reading, frame in
+                let answer = await Result { () async throws(RenderingError) in try await self.solve(reading, in: frame) }
+                self.state.withLock { state in state.take(answer, of: reading, in: frame) }
+            }
+            await refresh()
+        }
+    }
 
     private nonisolated func perform(_ work: Work) async {
         switch work {
@@ -130,16 +138,6 @@ internal import Synchronization
         case .lookups(let waits, let reader):
             let error = await RenderingError.failure { () async throws(RenderingError) in try await waits.arrive() }
             state.withLock { state in state.settle(reader, by: error) }
-            await refresh()
-        }
-    }
-
-    nonisolated func settle() async {
-        while let batch = state.withLock({ state in state.next() }) {
-            await batch.concurrentForEach { reading, frame in
-                let answer = await Result { () async throws(RenderingError) in try await self.solve(reading, in: frame) }
-                self.state.withLock { state in state.take(answer, of: reading, in: frame) }
-            }
             await refresh()
         }
     }
@@ -156,6 +154,8 @@ internal import Synchronization
         _ = try await ticket.completion()
         return Solved(grid: try Grid(target), frame: frame, target: target)
     }
+
+    private func refresh() { revision += 1 }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

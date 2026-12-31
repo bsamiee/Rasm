@@ -19,7 +19,6 @@ enum PendingSpaceMembership: Sendable {
         let observed: [SpaceRecord.ID]
 
         var current: Set<SpaceRecord.ID> { Set(observed) }
-
         var owner: WindowOwner { WindowOwner(record, process: process) }
 
         func observing(_ spaces: [SpaceRecord.ID]?, expecting goal: Set<SpaceRecord.ID>) -> Self? {
@@ -120,8 +119,6 @@ extension ServerConnection {
             }
         }
     }
-
-    // --- [MEMBERSHIP_PHASES]
 
     private func changeSpaceMembership(
         of windows: [WindowRecord], by change: skylight_space_membership, including destination: SpaceRecord.ID? = nil, leaving sources: Set<SpaceRecord.ID>? = [], settlingWithin timeout: Duration,

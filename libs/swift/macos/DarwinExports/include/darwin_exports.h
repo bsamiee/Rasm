@@ -66,21 +66,17 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(UnifiedLogPrivacy
 [[gnu::nothrow]] void darwin_notify_relay(void* _Nullable context) CF_SWIFT_NAME(relayNotification(_:));
 
 [[gnu::nothrow]] bool darwin_low_power_mode_read(void) CF_SWIFT_NAME(readLowPowerMode());
-
 [[gnu::nothrow]] struct darwin_power_observation* _Nullable darwin_low_power_mode_observe(const char* notification) CF_SWIFT_NAME(observeLowPowerMode(notification:));
-
 [[gnu::nothrow]] void darwin_low_power_mode_stop(struct darwin_power_observation* observation) CF_SWIFT_NAME(stopLowPowerModeObservation(_:));
 
 // --- [NUMBERS]
 
 [[gnu::nothrow]] CFNumberRef darwin_cf_number_create_uint64(uint64_t value) CF_RETURNS_RETAINED CF_SWIFT_NAME(createNumber(_:));
-
 [[gnu::nothrow]] darwin_cf_integer_representation darwin_cf_number_read_integer(CFNumberRef number, uint64_t* bits) CF_SWIFT_NAME(readInteger(_:bits:));
 
 // --- [LOGS]
 
 [[gnu::nothrow]] struct darwin_unified_log* _Nullable darwin_unified_log_open(const char* subsystem, const char* category) CF_SWIFT_NAME(openUnifiedLog(subsystem:category:));
-
 [[gnu::nothrow]] bool darwin_unified_log_is_enabled(struct darwin_unified_log* log, os_log_type_t severity) CF_SWIFT_NAME(isUnifiedLogEnabled(_:severity:));
 
 [[gnu::nothrow]] bool darwin_unified_log_write(struct darwin_unified_log* log, os_log_type_t severity, const char* message, darwin_unified_log_privacy privacy)

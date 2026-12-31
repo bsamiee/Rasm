@@ -24,12 +24,15 @@ public import ShadingLayout
     }
 }
 
+@MemberwiseInit(.public) public struct EffectShare: Sendable {
+    public var value: Double = 1
+    public var picture: (any MTLTexture)? = nil
+}
+
 public struct Limited<Base: Effect>: EffectGroup {
     public var base: Base
     public var limit: EffectLimit
     var name: String?
-
-    private var isShown: Bool { limit.mix.value != 0 }
 
     public var drivers: EffectDriver { isShown ? base.drivers.union(limit.mix.drivers) : [] }
     public var authoredColors: [EffectColor] { base.authoredColors + limit.mix.authoredColors }
@@ -37,23 +40,16 @@ public struct Limited<Base: Effect>: EffectGroup {
     public var withoutFlashes: Self { with { limited in limited.base = base.withoutFlashes } }
     public var withoutTransparency: Self { with { limited in limited.base = base.withoutTransparency } }
 
+    private var isShown: Bool { limit.mix.value != 0 }
+
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let (own, followed) = (effect_placement.refusals(of: limit.mix.value, at: \.mix), limit.mix.follows?.field.refusals ?? [])
         return base.refusals(in: frame) + own + followed
     }
 }
 
-@MemberwiseInit(.public) public struct EffectShare: Sendable {
-    public var value: Double = 1
-    public var picture: (any MTLTexture)? = nil
-}
-
-extension Limited: WrappedEffect { var layer: EffectLayer { .limit(limit) } }
-
-// --- [VIEWS]
-
 extension Limited: Equatable where Base: Equatable {}
-
+extension Limited: WrappedEffect { var layer: EffectLayer { .limit(limit) } }
 extension Limited: SurfaceEffect where Base: SurfaceEffect { public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] } }
 
 extension Limited: FiniteSurfaceEffect where Base: SurfaceEffect {
@@ -76,14 +72,10 @@ extension Limited: DrawnEffect where Base: DrawnEffect {
     public func draws(in frame: EffectFrame) -> [EffectDraw] { isShown ? base.draws(in: frame).map { draw in draw.limited(by: limit) } : [] }
 }
 
-// --- [TEXTURES]
-
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
 
     public func sourceTime(at time: Double) -> Double { isShown ? base.sourceTime(at: time) : time }
-
-    private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         try isShown ? base.reach(in: frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)) + maskReach(in: frame) : .zero
@@ -98,6 +90,8 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
         case (true, _): try limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
         }
     }
+
+    private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
 }
 
 extension Limited: SweptEffect where Base: ComputeEffect {
@@ -142,8 +136,6 @@ extension EffectTextures {
         return EffectShare(value: whole.value, picture: drawn)
     }
 
-    // --- [MIXING]
-
     public func drawing(
         share number: Varying = 1, in frame: EffectFrame, into graph: inout PassGraph, _ draw: (EffectShare, Self, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) {
@@ -160,14 +152,6 @@ extension EffectTextures {
         }
     }
 
-    private func settledCoverage(of limit: EffectLimit, sharing number: Varying, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (limit: EffectLimit, share: Varying) {
-        let mask = try limit.mix.control.map { mask throws(RenderingError) in
-            Following(frame.laid(try graph.picture(of: mask, over: self, in: frame)).combined(.least, with: .value(1)).combined(.greatest, with: .value(0)))
-        }
-        let covered = mask.map { mask in Varying(1, follows: Following(mask.field.combined(.quotient, with: mask.field))) } ?? 1
-        return (limit: limit.with { limit in limit.mix = covered }, share: number.times(Varying(mask == nil ? min(max(limit.mix.value, 0), 1) : 1, follows: mask)))
-    }
-
     func mixed(in frame: EffectFrame, into graph: inout PassGraph, _ draw: (Self, EffectFrame, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
         switch limit {
         case nil: try draw(self, frame, &graph)
@@ -179,5 +163,13 @@ extension EffectTextures {
             try draw(with { held in (held.destination, held.limit) = (altered, nil) }, frame.with { working in working.context.destination = form }, &graph)
             try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered)).encode(self, in: frame, into: &graph)
         }
+    }
+
+    private func settledCoverage(of limit: EffectLimit, sharing number: Varying, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (limit: EffectLimit, share: Varying) {
+        let mask = try limit.mix.control.map { mask throws(RenderingError) in
+            Following(frame.laid(try graph.picture(of: mask, over: self, in: frame)).combined(.least, with: .value(1)).combined(.greatest, with: .value(0)))
+        }
+        let covered = mask.map { mask in Varying(1, follows: Following(mask.field.combined(.quotient, with: mask.field))) } ?? 1
+        return (limit: limit.with { limit in limit.mix = covered }, share: number.times(Varying(mask == nil ? min(max(limit.mix.value, 0), 1) : 1, follows: mask)))
     }
 }

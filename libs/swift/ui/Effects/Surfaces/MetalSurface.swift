@@ -93,7 +93,6 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
         case .worker(_, let build): return try build(frame, drawing)
         }
     }
-
 }
 
 @MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
@@ -120,15 +119,17 @@ public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {
 @MemberwiseInit(.public) public struct SurfacePresentation<State: Sendable>: Sendable {
     public let state: State
     public let frame: EffectFrame
-    public var context: EffectContext { frame.context }
-    public var time: Double { context.time }
     public let target: TimeInterval
     public let presented: TimeInterval?
     public let gpu: Duration?
+
+    public var context: EffectContext { frame.context }
+    public var time: Double { context.time }
 }
 
 public struct MetalSurface<State: Equatable & Sendable>: View {
     @SwiftUI.State private var isInView = true
+
     private var host: MetalSurfaceHost<State>
 
     public init(
@@ -177,6 +178,7 @@ extension MetalSurface where State == EmptySurfaceState {
 
 private struct MetalSurfaceFallback<State: Equatable & Sendable, Fallback: View>: View {
     @SwiftUI.State private var status: MetalSurfaceStatus = .idle
+
     let surface: MetalSurface<State>
     let isShown: @Sendable (MetalSurfaceStatus) -> Bool
     let content: (MetalSurfaceStatus) -> Fallback
@@ -191,7 +193,9 @@ private struct MetalSurfaceFallback<State: Equatable & Sendable, Fallback: View>
 
 private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentable {
     var policy = EffectPolicy()
+
     @Environment(\.showsSurfaces) private var showsSurfaces
+
     let content: MetalSurfaceContent<State>
     let configuration: MetalSurfaceConfiguration
     let colors: [EffectColor]

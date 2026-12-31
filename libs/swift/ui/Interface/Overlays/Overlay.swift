@@ -55,8 +55,6 @@ public struct Overlay: Sendable {
         change(&self)
     }
 
-    // --- [PRESETS]
-
     public static let dialog = Self(Self(lane: .dialog)) { ($0.interaction, $0.transition) = (.modal(Backdrop(dismissesOnTap: false)), { AnyTransition(GrowTransition.growing()) }) }
     public static let palette = Self(Self(lane: .palette)) { ($0.placement, $0.interaction) = (.window(.top), .modal()) }
     public static let drawer = Self(Self(lane: .drawer)) { ($0.placement, $0.interaction) = (.window(.bottom), .modal()) }
@@ -215,7 +213,7 @@ extension Overlay {
     }
 }
 
-// --- [LIFECYCLE]
+// --- [PHASES]
 
 extension Overlay {
     public enum Reach: Hashable, Sendable {
@@ -253,6 +251,8 @@ extension Overlay {
         public var endReason: EndReason? { self[case: \.dismissing] ?? self[case: \.finished] }
     }
 }
+
+// --- [EVENTS]
 
 extension Overlay {
     public enum Event: Hashable, Sendable {

@@ -11,6 +11,10 @@ internal import Synchronization
 internal import System
 public import UniformTypeIdentifiers
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let catalog = Mutex<[URL: Installation]>([:])
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Installation {
@@ -49,8 +53,6 @@ extension Installation {
         public var fileEventLatency: Duration = .zero
     }
 }
-
-private let catalog = Mutex<[URL: Installation]>([:])
 
 private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     static var name: Notification.Name { .NSMetadataQueryDidUpdate }
@@ -117,6 +119,28 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
+    @concurrent fileprivate static func read(_ candidates: [URL]) async throws(ApplicationError) -> (listing: Listing, resolved: [Result<URL, Listing.Unreadable>]) {
+        @Sendable func reading<Value: Sendable>(_ url: URL, _ read: @Sendable () throws(ApplicationError) -> Value) async -> Result<Value, Listing.Unreadable> {
+            await Result { () async throws(ApplicationError) in try await blocking(read) }.mapError { failure in Listing.Unreadable(url: url, failure: failure) }
+        }
+        let resolved = await Array(candidates.uniqued()).concurrentMap { candidate in await reading(candidate) { () throws(ApplicationError) in try resolvedBundle(candidate) } }
+        let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
+        let kept = catalog.withLock(\.self)
+        let reads = await bundles.concurrentMap { bundle in
+            await reading(bundle) { () throws(ApplicationError) in
+                let held = kept[bundle].flatMap { installation in installation.isCurrent ? installation : nil }
+                let isPresent = try ApplicationError.catching(bundle.status(), as: ApplicationError.file) != nil
+                return try held == nil && isPresent ? Self(resolvedDirectory: bundle) : held
+            }
+        }
+        try ApplicationError.checkCancellation()
+        let available = reads.compactMap { $0[case: \.success].flatMap(\.self) }
+        catalog.withLock { held in
+            bundles.forEach { bundle in held[bundle] = nil }
+            available.forEach { held[$0.url] = $0 }
+        }
+        return (Listing(installations: available, unreadable: resolved.compactMap { $0[case: \.failure] } + reads.compactMap { $0[case: \.failure] }), resolved)
+    }
 
     // --- [SEARCH]
 
@@ -188,11 +212,6 @@ extension Installation {
         return try await openers(preferring: NSWorkspace.shared.urlForApplication(toOpen: document), among: NSWorkspace.shared.urlsForApplications(toOpen: document))
     }
 
-    private static func openers(preferring preferred: URL?, among suitable: [URL]) async throws(ApplicationError) -> Openers {
-        let (listing, resolved) = try await read([preferred].compactMap(\.self) + suitable)
-        return Openers(defaultURL: preferred.map { url in resolved.first?[case: \.success] ?? url }, listing: listing)
-    }
-
     public func makeDefault(for contentType: UTType) async throws(ApplicationError) {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpen: contentType) }
     }
@@ -201,27 +220,9 @@ extension Installation {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme) }
     }
 
-    @concurrent fileprivate static func read(_ candidates: [URL]) async throws(ApplicationError) -> (listing: Listing, resolved: [Result<URL, Listing.Unreadable>]) {
-        @Sendable func reading<Value: Sendable>(_ url: URL, _ read: @Sendable () throws(ApplicationError) -> Value) async -> Result<Value, Listing.Unreadable> {
-            await Result { () async throws(ApplicationError) in try await blocking(read) }.mapError { failure in Listing.Unreadable(url: url, failure: failure) }
-        }
-        let resolved = await Array(candidates.uniqued()).concurrentMap { candidate in await reading(candidate) { () throws(ApplicationError) in try resolvedBundle(candidate) } }
-        let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
-        let kept = catalog.withLock(\.self)
-        let reads = await bundles.concurrentMap { bundle in
-            await reading(bundle) { () throws(ApplicationError) in
-                let held = kept[bundle].flatMap { installation in installation.isCurrent ? installation : nil }
-                let isPresent = try ApplicationError.catching(bundle.status(), as: ApplicationError.file) != nil
-                return try held == nil && isPresent ? Self(resolvedDirectory: bundle) : held
-            }
-        }
-        try ApplicationError.checkCancellation()
-        let available = reads.compactMap { $0[case: \.success].flatMap(\.self) }
-        catalog.withLock { held in
-            bundles.forEach { bundle in held[bundle] = nil }
-            available.forEach { held[$0.url] = $0 }
-        }
-        return (Listing(installations: available, unreadable: resolved.compactMap { $0[case: \.failure] } + reads.compactMap { $0[case: \.failure] }), resolved)
+    private static func openers(preferring preferred: URL?, among suitable: [URL]) async throws(ApplicationError) -> Openers {
+        let (listing, resolved) = try await read([preferred].compactMap(\.self) + suitable)
+        return Openers(defaultURL: preferred.map { url in resolved.first?[case: \.success] ?? url }, listing: listing)
     }
 }
 

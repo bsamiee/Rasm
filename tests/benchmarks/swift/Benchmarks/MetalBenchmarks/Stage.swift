@@ -13,6 +13,7 @@ struct Stage: Sendable {
 
     static let fullHD = SIMD2(1_920, 1_080)
     private static let clipping = 0.1...100.0
+
     let size: SIMD2<Int>
     let renderer: Renderer
     private let photographs: [2 of any MTLTexture]
@@ -46,7 +47,6 @@ struct Stage: Sendable {
     }
 
     func expansion() async throws(any Error) -> any MTLTexture { try await picture(.rg16) { place in SIMD2<Float16>(0.02 * (place - 0.5)) } }
-
     func vortex(turning way: Float = 1) async throws(any Error) -> any MTLTexture { try await picture(.rg16) { place in SIMD2<Float16>(way * SIMD2(0.5 - place.y, place.x - 0.5)) } }
 
     func shear(side: Int = 32) async throws(any Error) -> any MTLTexture {
@@ -69,7 +69,7 @@ struct Stage: Sendable {
         return try await picture(.rgba16) { place in value(simd_distance(place * extent, extent / 2) - 0.3 * extent.min()) }
     }
 
-    // --- [CAMERA]
+    // --- [SCENE]
 
     func camera(moved: Double = 0) throws(RenderingError) -> Camera {
         let (near, far, focal) = (Self.clipping.lowerBound, Self.clipping.upperBound, 3.0.squareRoot())
@@ -102,6 +102,12 @@ struct Stage: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Renderer {
+    func reading(_ picture: any MTLTexture) async throws(any Error) -> Raster<SIMD4<Float16>> {
+        let copy = try device.texture(.rgba16Float, picture.width, picture.height)
+        _ = try await run([.copy(from: picture, to: copy)])
+        return try copy.raster(.rgba16)
+    }
+
     fileprivate func picture<Value>(_ texels: Texels<Value>, _ size: SIMD2<Int>, _ value: (_ place: SIMD2<Float>) -> Value) async throws(any Error) -> any MTLTexture {
         let written = try device.texture(texels, size.x, size.y, usage: .shaderRead) { x, y in value((SIMD2(Float(x), Float(y)) + 0.5) / SIMD2<Float>(size)) }
         let kept = try device.texture(texels.format, size.x, size.y, storage: .private)
@@ -126,15 +132,7 @@ extension Renderer {
             return SIMD4<Float16>(cover * SIMD4(isWarm ? SIMD3(color.z, color.y, color.x) : color, 1))
         }
     }
-
-    func reading(_ picture: any MTLTexture) async throws(any Error) -> Raster<SIMD4<Float16>> {
-        let copy = try device.texture(.rgba16Float, picture.width, picture.height)
-        _ = try await run([.copy(from: picture, to: copy)])
-        return try copy.raster(.rgba16)
-    }
 }
-
-// --- [MEASURES]
 
 extension Raster<SIMD4<Float16>> {
     var light: Double {

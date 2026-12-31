@@ -251,6 +251,7 @@ private struct WheelInput: ViewModifier {
     let input: WheelTarget.Input
 
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var attachment = WheelAttachment()
 
     func body(content: Content) -> some View { content.windowAnchor { [attachment, input, isEnabled] view, window in attachment.follow(view, in: isEnabled ? window : nil, input: input) } }
@@ -301,14 +302,6 @@ private struct WheelSteps: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NSView {
-    fileprivate var ancestry: some Sequence<NSView> { sequence(first: self) { view in unsafe view.superview } }
-
-    fileprivate func reachable(in window: NSWindow?) -> NSView? { (unsafe self.window) === window && window?.isBlockedByModalInput == false && !isHiddenOrHasHiddenAncestor ? self : nil }
-}
-
-extension NSEvent { @MainActor var hitView: NSView? { window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(locationInWindow, from: nil) ?? locationInWindow) } } }
-
 extension View {
     public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {
         onRoutedWheel { delivery in
@@ -319,11 +312,19 @@ extension View {
         }
     }
 
-    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { modifier(WheelInput(input: WheelTarget.Input(receive: receive))) }
-
     public func onSmartMagnify(_ perform: @escaping @MainActor (_ location: CGPoint) -> Bool) -> some View { modifier(WheelInput(input: WheelTarget.Input(magnify: perform))) }
 
     public func onWheelSteps(of distance: CGFloat, axis: Axis = .vertical, perform: @escaping @MainActor (Int) -> Bool) -> some View {
         modifier(WheelSteps(distance: distance, axis: axis, perform: perform))
     }
+
+    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { modifier(WheelInput(input: WheelTarget.Input(receive: receive))) }
+}
+
+extension NSEvent { @MainActor var hitView: NSView? { window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(locationInWindow, from: nil) ?? locationInWindow) } } }
+
+extension NSView {
+    fileprivate var ancestry: some Sequence<NSView> { sequence(first: self) { view in unsafe view.superview } }
+
+    fileprivate func reachable(in window: NSWindow?) -> NSView? { (unsafe self.window) === window && window?.isBlockedByModalInput == false && !isHiddenOrHasHiddenAncestor ? self : nil }
 }

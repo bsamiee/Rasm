@@ -123,29 +123,8 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
     var writes: [CGWindowID: Int] = [:]
 
     var hasPending: Bool { phases.contains(where: \.pending) }
-
     var progress: WorkspacePlacementProgress { summarize(supersededBy: nil) }
-
     var expired: Self { settling { _, _, phase in phase.pending ? .expired : phase } }
-
-    fileprivate func settling(_ next: (Self, Int, Phase) -> Phase) -> Self {
-        var plan = self
-        plan.phases = phases.indexed().map { index, phase in next(self, index, phase) }
-        return plan
-    }
-
-    fileprivate func summarize(supersededBy revision: UInt64?) -> WorkspacePlacementProgress {
-        let initial = (placed: 0, failed: 0, expired: 0)
-        let (placed, failed, expired) = phases.reduce(initial) { counts, phase in
-            switch phase {
-            case .placed: (counts.placed + 1, counts.failed, counts.expired)
-            case .failed: (counts.placed, counts.failed + 1, counts.expired)
-            case .expired: (counts.placed, counts.failed + 1, counts.expired + 1)
-            case .resolving, .launching, .waiting, .writing: counts
-            }
-        }
-        return WorkspacePlacementProgress(revision: self.revision, layoutID: layout.id, total: phases.count, placed: placed, failed: failed, expired: expired, supersededBy: revision)
-    }
 
     var expected: (bundleIDs: Set<String>, pids: Set<pid_t>) {
         (
@@ -161,6 +140,20 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
     }
 
     func expectsWindow(bundleID: String? = nil, pid: pid_t) -> Bool { expected.pids.contains(pid) || bundleID.map(expected.bundleIDs.contains) == true }
+
+    func launch(for index: Int) -> Launch {
+        let app = layout.apps[index]
+        return Launch(target: app.launchTarget ?? .appBundle(bundleID: app.bundleID), bundleID: app.bundleID)
+    }
+
+    func write(settledBy request: FrameWriteRequest) -> (index: Int, source: WindowSnapshot, isRequested: Bool)? {
+        writes[request.windowID].flatMap { index in
+            switch phases[index] {
+            case .writing(let expected, let source): (index, source, expected == request)
+            case .resolving, .launching, .waiting, .placed, .failed, .expired: nil
+            }
+        }
+    }
 
     fileprivate func candidates(in windows: [WindowSnapshot]) -> [Match] {
         let byBundle = Dictionary(grouping: windows, by: \.bundleID)
@@ -210,18 +203,23 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
         return best.flatMap { match in candidates.lazy.filter { $0.evidence == match.evidence }.dropFirst().first == nil ? match : nil }
     }
 
-    func launch(for index: Int) -> Launch {
-        let app = layout.apps[index]
-        return Launch(target: app.launchTarget ?? .appBundle(bundleID: app.bundleID), bundleID: app.bundleID)
+    fileprivate func settling(_ next: (Self, Int, Phase) -> Phase) -> Self {
+        var plan = self
+        plan.phases = phases.indexed().map { index, phase in next(self, index, phase) }
+        return plan
     }
 
-    func write(settledBy request: FrameWriteRequest) -> (index: Int, source: WindowSnapshot, isRequested: Bool)? {
-        writes[request.windowID].flatMap { index in
-            switch phases[index] {
-            case .writing(let expected, let source): (index, source, expected == request)
-            case .resolving, .launching, .waiting, .placed, .failed, .expired: nil
+    fileprivate func summarize(supersededBy revision: UInt64?) -> WorkspacePlacementProgress {
+        let initial = (placed: 0, failed: 0, expired: 0)
+        let (placed, failed, expired) = phases.reduce(initial) { counts, phase in
+            switch phase {
+            case .placed: (counts.placed + 1, counts.failed, counts.expired)
+            case .failed: (counts.placed, counts.failed + 1, counts.expired)
+            case .expired: (counts.placed, counts.failed + 1, counts.expired + 1)
+            case .resolving, .launching, .waiting, .writing: counts
             }
         }
+        return WorkspacePlacementProgress(revision: self.revision, layoutID: layout.id, total: phases.count, placed: placed, failed: failed, expired: expired, supersededBy: revision)
     }
 }
 
@@ -246,10 +244,6 @@ extension DesktopState {
         return (isOpen ? layout : nil).map { layout in saveWorkspaceLayout(layout) + [captured(layout)] } ?? []
     }
 
-    private func captured(_ layout: WorkspaceLayoutSnapshot) -> DesktopEffect {
-        .flashToast(title: layout.name, subtitle: String(localized: "Captured \(layout.apps.count) windows", bundle: .module), displayID: activeDisplayID)
-    }
-
     mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
         let snapshot = captureModel(named: name, id: id).snapshot
         return saveWorkspaceLayout(snapshot) + [captured(snapshot)]
@@ -260,6 +254,10 @@ extension DesktopState {
         let capture = captureModel(named: name, id: id)
         interactionMode = .capturingWorkspace(capture)
         return teardown
+    }
+
+    private func captured(_ layout: WorkspaceLayoutSnapshot) -> DesktopEffect {
+        .flashToast(title: layout.name, subtitle: String(localized: "Captured \(layout.apps.count) windows", bundle: .module), displayID: activeDisplayID)
     }
 
     private func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {

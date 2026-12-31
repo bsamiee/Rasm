@@ -23,9 +23,13 @@ internal import Trackpad
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct WindowExecutionTests {
+    enum Route: CaseIterable { case link, message, intent, shortcut, gesture }
+    enum Ending: CaseIterable { case expiry, closure }
+
     private static let window = DesktopFixtures.makeWindow(id: 77, pid: 700)
     private static let usable = DesktopFixtures.primaryDisplay.usableBounds
     private static let spaces: [SpaceRecord.ID] = [10, 30]
+    private static let instance = "57494E44-0000-4000-8000-00000000004D"
 
     private func controller(
         _ state: DesktopState = DesktopFixtures.makeState(windows: [window]), layouts: LayoutPersistence? = nil, answering operations: WindowController.Operations = .obliging,
@@ -63,8 +67,6 @@ internal import Trackpad
         let writes = requested.elements.compactMap { effect in effect[case: \.writeFrames]?.map(\.targetFrame) }
         expectNoDifference(writes, [[Self.usable]] + (refusal == nil ? [[Self.window.frame]] : []))
     }
-
-    enum Route: CaseIterable { case link, message, intent, shortcut, gesture }
 
     @Test(arguments: Route.allCases) func theLeftHalfIsOneFrameHoweverItIsAskedFor(route: Route) async throws {
         let binding = BindingLink(trigger: SystemShortcut(keyCode: 123, modifiers: [.control]), command: WindowCommand.place(.half(.left)))
@@ -197,8 +199,6 @@ internal import Trackpad
         expectNoDifference(stored.elements.map(\.name), ["Daily"])
     }
 
-    enum Ending: CaseIterable { case expiry, closure }
-
     @Test(arguments: Ending.allCases) func applyingALayoutLastsUntilItsLastWindowIsPlacedOrGivenUp(ending: Ending) async throws {
         let apps = ["com.example.Editor", "com.example.Missing"].map { bundleID in
             WorkspaceAppSnapshot(bundleID: bundleID, displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1))
@@ -251,8 +251,6 @@ internal import Trackpad
     }
 
     // --- [SOCKET]
-
-    private static let instance = "57494E44-0000-4000-8000-00000000004D"
 
     @Test(
         .socketFolder,

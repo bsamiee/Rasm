@@ -62,6 +62,7 @@ public struct KeyboardReport: Sendable {
         public let standardType: StandardType?
         public let capsLockLEDs: [HIDConnection.Element]
         public private(set) var swappingISO = false
+
         private let output: Set<HIDUsage>?
         private let fields: [HIDConnection.Descriptor.Field]
         private let reports: [HIDReportID: [Int]]
@@ -93,17 +94,6 @@ public struct KeyboardReport: Sendable {
             routes = sources.flatMap(\.routes).keyed(by: \.id)
             (self.output, fields) = (output, descriptor.fields)
             try setSwappingISO(swappingISO)
-        }
-
-        public mutating func setSwappingISO(_ enabled: Bool) throws(DeviceError) {
-            try DeviceError.require(!enabled || output?.isSuperset(of: Self.swapped.keys) != false, .unsupportedReport)
-            swappingISO = enabled
-        }
-
-        public func capsLock(_ enabled: Bool, on id: HIDConnection.Element.ID) throws(DeviceError) -> HIDConnection.Update {
-            let element = try DeviceError.require(capsLockLEDs.first { element in element.id == id }, or: .unsupportedReport)
-            let value = try DeviceError.require(enabled ? element.logicalMaximum : element.logicalMinimum, or: .unsupportedReport)
-            return .write([id: Data((0..<(element.reportSize + 7) / 8).map { index in UInt8(truncatingIfNeeded: value >> (8 * index)) })])
         }
 
         // --- [SOURCES]
@@ -188,6 +178,19 @@ public struct KeyboardReport: Sendable {
             default: return [(index, 0, .unknown)]
             }
         }
+
+        // --- [OUTPUT]
+
+        public mutating func setSwappingISO(_ enabled: Bool) throws(DeviceError) {
+            try DeviceError.require(!enabled || output?.isSuperset(of: Self.swapped.keys) != false, .unsupportedReport)
+            swappingISO = enabled
+        }
+
+        public func capsLock(_ enabled: Bool, on id: HIDConnection.Element.ID) throws(DeviceError) -> HIDConnection.Update {
+            let element = try DeviceError.require(capsLockLEDs.first { element in element.id == id }, or: .unsupportedReport)
+            let value = try DeviceError.require(enabled ? element.logicalMaximum : element.logicalMinimum, or: .unsupportedReport)
+            return .write([id: Data((0..<(element.reportSize + 7) / 8).map { index in UInt8(truncatingIfNeeded: value >> (8 * index)) })])
+        }
     }
 
     public let event: HIDConnection.Event
@@ -196,16 +199,6 @@ public struct KeyboardReport: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension HIDConnection.Descriptor.Field {
-    fileprivate var keys: Set<HIDUsage> {
-        let selectors = Int((logicalMaximum ?? 1) - (logicalMinimum ?? 0)) + 1
-        let usages = (0..<(isVariable ? count : max(0, selectors))).map { position in usage(at: position)?.canonical }
-        let isKeyed = !isRelative && (1...32).contains(size) && count > 0 && (!isVariable || (logicalMinimum ?? 0) == 0 && selectors == 2)
-        let isReadable = isKeyed && usages.allSatisfy { usage in usage.map { usage in usage.isKey || usage.usage == 0 || usage.isKeyboardError } == true }
-        return isReadable ? Set(usages.compactMap(\.self).filter(\.isKey)) : []
-    }
-}
 
 extension HIDUsage {
     var isKeyboardError: Bool { page == KeyboardOrKeypadUsage.page && (KeyboardOrKeypadUsage.errorRollOver.rawValue...KeyboardOrKeypadUsage.errorUndefined.rawValue).contains(usage ?? 0) }
@@ -217,6 +210,16 @@ extension HIDUsage {
         case (GenericDesktopUsage.page, let usage): usage > GenericDesktopUsage.systemControl.rawValue
         default: page == ConsumerUsage.page || page == 0xFF || page >= 0xFF00
         }
+    }
+}
+
+extension HIDConnection.Descriptor.Field {
+    fileprivate var keys: Set<HIDUsage> {
+        let selectors = Int((logicalMaximum ?? 1) - (logicalMinimum ?? 0)) + 1
+        let usages = (0..<(isVariable ? count : max(0, selectors))).map { position in usage(at: position)?.canonical }
+        let isKeyed = !isRelative && (1...32).contains(size) && count > 0 && (!isVariable || (logicalMinimum ?? 0) == 0 && selectors == 2)
+        let isReadable = isKeyed && usages.allSatisfy { usage in usage.map { usage in usage.isKey || usage.usage == 0 || usage.isKeyboardError } == true }
+        return isReadable ? Set(usages.compactMap(\.self).filter(\.isKey)) : []
     }
 }
 

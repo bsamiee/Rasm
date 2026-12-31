@@ -124,6 +124,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     public let zoomedPane: PaneID?
 
     public init() { self.init(admitted: .empty, zoomedPane: nil) }
+    public init(pane: PaneID) { self.init(admitted: .leaf(pane), zoomedPane: nil) }
 
     public init?(root: Node, zoomedPane: PaneID? = nil) {
         let nodes = Array(root.nodes())
@@ -140,25 +141,19 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         self.zoomedPane = zoomedPane.flatMap { pane in root.nodes().contains(.leaf(pane)) ? pane : nil }
     }
 
-    public init(pane: PaneID) { self.init(admitted: .leaf(pane), zoomedPane: nil) }
-
     // --- [TOPOLOGY]
 
     public var isEmpty: Bool { root == .empty }
-
     public var leaves: [PaneID] { leafIdentities(visibleOnly: false) }
-
     public var count: Int { root.nodes().count { node in node.leaf != nil } }
 
     var visiblePanes: [PaneID] { zoomedPane.map { [$0] } ?? leafIdentities(visibleOnly: true) }
 
-    private func leafIdentities(visibleOnly: Bool) -> [PaneID] { root.nodes(visibleOnly: visibleOnly).compactMap(\.leaf) }
-
     public func contains(_ pane: PaneID) -> Bool { root.nodes().contains(.leaf(pane)) }
-
     public func path(to pane: PaneID) -> [Branch]? { root.path(to: pane) }
-
     public func hasSameTopology(as other: Self) -> Bool { zoomedPane == other.zoomedPane && root.hasSameTopology(as: other.root) }
+
+    private func leafIdentities(visibleOnly: Bool) -> [PaneID] { root.nodes(visibleOnly: visibleOnly).compactMap(\.leaf) }
 
     // --- [EDITS]
 
@@ -270,22 +265,8 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         zoomedPane.map { [$0: bounds] } ?? OrderedDictionary(uniqueKeysWithValues: Self.frameEntries(node: root, bounds: bounds))
     }
 
-    private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
-        sequence(state: [(node, bounds)]) { pending -> (Node, CGRect)? in
-            pending.popLast().map { node, bounds in
-                switch node {
-                case .split(let split):
-                    let (first, second) = split.partition(bounds)
-                    pending.append((split.second, second))
-                    pending.append((split.first, first))
-                case .empty, .leaf: ()
-                }
-                return (node, bounds)
-            }
-        }.lazy.compactMap { node, rect in node.leaf.map { ($0, rect) } }
-    }
-
     public func neighbor(of pane: PaneID, direction: MoveCommandDirection) -> PaneID? { Self.neighbor(of: pane, direction: direction, in: normalizedFrames()) }
+    public func orderedNeighbor(of pane: PaneID?, direction: NavigationDirection) -> PaneID? { FocusTrap.nextTarget(in: visiblePanes, current: pane, backward: direction == .back) }
 
     static func neighbor(of pane: PaneID, direction: MoveCommandDirection, in frames: OrderedDictionary<PaneID, CGRect>) -> PaneID? {
         switch (Direction(direction), frames[pane]) {
@@ -302,7 +283,20 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
-    public func orderedNeighbor(of pane: PaneID?, direction: NavigationDirection) -> PaneID? { FocusTrap.nextTarget(in: visiblePanes, current: pane, backward: direction == .back) }
+    private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
+        sequence(state: [(node, bounds)]) { pending -> (Node, CGRect)? in
+            pending.popLast().map { node, bounds in
+                switch node {
+                case .split(let split):
+                    let (first, second) = split.partition(bounds)
+                    pending.append((split.second, second))
+                    pending.append((split.first, first))
+                case .empty, .leaf: ()
+                }
+                return (node, bounds)
+            }
+        }.lazy.compactMap { node, rect in node.leaf.map { ($0, rect) } }
+    }
 }
 
 extension SplitTree.Split: Codable where PaneID: Codable {

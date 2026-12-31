@@ -34,14 +34,6 @@ final class InstalledFonts: Observable, Sendable {
         return state.withLock(\.self)
     }
 
-    private func keep(_ change: (inout Known) -> Void, from set: UUID) {
-        state.withLock { current in
-            var updated = current
-            change(&updated)
-            current = current.set == set ? updated : current
-        }
-    }
-
     func isFixedPitch(_ name: String) -> Bool? {
         let known = known
         return known.pitches[name]
@@ -62,6 +54,14 @@ final class InstalledFonts: Observable, Sendable {
                 keep({ $0.names[listing] = names }, from: known.set)
                 return names
             }()
+    }
+
+    private func keep(_ change: (inout Known) -> Void, from set: UUID) {
+        state.withLock { current in
+            var updated = current
+            change(&updated)
+            current = current.set == set ? updated : current
+        }
     }
 
     private func refresh() { registrar.withMutation(of: self, keyPath: \.known) { state.withLock { known in known = Known() } } }

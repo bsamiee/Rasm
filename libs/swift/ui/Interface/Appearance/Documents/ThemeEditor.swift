@@ -8,39 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum EditedColor: Hashable {
-    case role(SolvedColorScheme.Role)
-    case token(ColorToken)
-
-    var title: Text {
-        switch self {
-        case .role(let role): Text(role.title)
-        case .token(let token): token.title.map { title in Text(title) } ?? Text(verbatim: token.name)
-        }
-    }
-
-    func drawn(in environment: EnvironmentValues) -> DrawnColor {
-        let palette = environment.resolvedPalette
-        switch self {
-        case .role(let role):
-            let fill = SolvedColorScheme.Role.fills.first { fill in fill.label == role }.map { fill in palette[fill.rest].composited(over: palette.visibleCanvas) }
-            return DrawnColor(color: palette[role], adjustment: palette.adjustments[role], ground: fill ?? palette.visibleCanvas, requirement: palette.requirements[role])
-        case .token(let token):
-            let drawn = palette.drawn(token, in: environment)
-            return DrawnColor(color: drawn.color, adjustment: drawn.adjustment.flatMap { $0.isVisible ? $0 : nil }, ground: drawn.ground, requirement: palette.requirement(of: token))
-        }
-    }
-}
-
-private struct DrawnColor {
-    let color: PerceptualColor
-    let adjustment: ResolvedPalette.Adjustment?
-    let ground: PerceptualColor
-    let requirement: Contrast?
-
-    var options: ColorOptions { ColorOptions(backdrop: requirement == nil ? nil : ground, contrast: requirement ?? .text) }
-}
-
 public struct ThemeEditor<Preview: View>: View {
     @Environment(\.theme) private var inherited
     @Environment(\.colorScheme) private var systemScheme
@@ -66,9 +33,7 @@ public struct ThemeEditor<Preview: View>: View {
     public init(_ session: ThemeEditorSession, tokens: [ColorToken] = []) where Preview == ThemePreview { self.init(session, tokens: tokens) { ThemePreview() } }
 
     private var appearance: (scheme: ColorScheme, contrast: ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
-
     private var transparency: Binding<Bool> { $reducesTransparency[default: systemReducesTransparency] }
-
     private var draft: Binding<ThemeDocument> { Binding(get: { session.draft }, set: { updated in session.edit(undoManager: undoManager) { $0 = updated } }) }
 
     public var body: some View {
@@ -151,7 +116,7 @@ public struct ThemeEditor<Preview: View>: View {
         }
     }
 
-    // --- [FIELDS]
+    // --- [CONTROLS]
 
     private static var metricFields: [(LocalizedStringResource, WritableKeyPath<MetricsOverride, CGFloat?>, KeyPath<Theme, CGFloat>)] {
         [
@@ -202,6 +167,48 @@ public struct ThemeEditor<Preview: View>: View {
             InheritedPicker(LocalizedStringResource("Line Height", bundle: .module), selection: style.lineHeight, inherited: followed.styles[role]?.lineHeight, values: heights) { Text($0.title) }
             Text("The quick brown fox jumps over the lazy dog.", bundle: .module).textRole(role).environment(\.configuredTheme.typography, preview)
         }
+    }
+}
+
+public struct ThemePreview: View {
+    @Environment(\.theme) private var theme
+
+    @State private var text = ""
+
+    public init() {}
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: theme.spacing.section) {
+            card
+            HStack(spacing: theme.spacing.item) {
+                ForEach([SolvedColorScheme.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in Badge(role.title, tone: role, showsStatusDot: true) }
+            }
+            HStack(spacing: theme.spacing.section) {
+                ForEach(Elevation.Level.allCases, id: \.self) { level in
+                    SwiftUI.Color.clear.frame(width: theme.spacing.xxl, height: theme.spacing.xxl).surface(.opaque(.panel), in: theme.surfaceShape(.card), elevation: level)
+                }
+            }.accessibilityHidden(true)
+        }.foregroundStyle(theme.colors.primary).padding(theme.spacing.section).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(theme.colors.canvas)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
+            HStack(spacing: theme.spacing.item) {
+                VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                    Text("Theme Preview", bundle: .module).textRole(.headline)
+                    Text("Secondary text", bundle: .module).textRole(.callout).foregroundStyle(theme.colors.secondary)
+                }
+                Spacer()
+                Badge(LocalizedStringResource("Selected", bundle: .module), tone: .accent, isSelected: true)
+            }
+            TextField(LocalizedStringResource("Field", bundle: .module), text: $text).textFieldStyle(.framed)
+            HStack(spacing: theme.spacing.item) {
+                Button(LocalizedStringResource("Continue", bundle: .module)) {}.actionPresentation(ActionPresentation(prominence: .prominent))
+                Button(LocalizedStringResource("Cancel", bundle: .module)) {}
+                Button(LocalizedStringResource("Delete", bundle: .module), role: .destructive) {}
+                Button(LocalizedStringResource("Disabled", bundle: .module)) {}.disabled(true)
+            }.buttonStyle(.surface)
+        }.padding(theme.spacing.contentPadding).surface(.panel, in: theme.surfaceShape(.panel))
     }
 }
 
@@ -264,13 +271,6 @@ private struct ThemeColorSection: View {
 
     @Environment(\.self) private var environment
 
-    private func drawing(in traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)) -> EnvironmentValues {
-        var drawing = environment
-        drawing.show(traits, reducesTransparency: transparency.wrappedValue)
-        drawing.theme = document?.applying(to: environment.theme) ?? environment.theme
-        return drawing
-    }
-
     var body: some View {
         let layers = layer.wrappedValue == .all ? ThemeDocument.Appearance.resolvedCases : [layer.wrappedValue]
         let shown = layers.compactMap { appearance in appearance.traits.map { traits in (appearance: appearance, environment: drawing(in: traits)) } }
@@ -304,6 +304,13 @@ private struct ThemeColorSection: View {
         }
     }
 
+    private func drawing(in traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)) -> EnvironmentValues {
+        var drawing = environment
+        drawing.show(traits, reducesTransparency: transparency.wrappedValue)
+        drawing.theme = document?.applying(to: environment.theme) ?? environment.theme
+        return drawing
+    }
+
     private func correction(_ adjustment: ResolvedPalette.Adjustment, in appearance: ThemeDocument.Appearance) -> some View {
         let color = adjustment.solution.color
         return LabeledContent {
@@ -319,45 +326,37 @@ private struct ThemeColorSection: View {
     }
 }
 
-public struct ThemePreview: View {
-    @Environment(\.theme) private var theme
-    @State private var text = ""
+private enum EditedColor: Hashable {
+    case role(SolvedColorScheme.Role)
+    case token(ColorToken)
 
-    public init() {}
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.section) {
-            card
-            HStack(spacing: theme.spacing.item) {
-                ForEach([SolvedColorScheme.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in Badge(role.title, tone: role, showsStatusDot: true) }
-            }
-            HStack(spacing: theme.spacing.section) {
-                ForEach(Elevation.Level.allCases, id: \.self) { level in
-                    SwiftUI.Color.clear.frame(width: theme.spacing.xxl, height: theme.spacing.xxl).surface(.opaque(.panel), in: theme.surfaceShape(.card), elevation: level)
-                }
-            }.accessibilityHidden(true)
-        }.foregroundStyle(theme.colors.primary).padding(theme.spacing.section).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(theme.colors.canvas)
+    var title: Text {
+        switch self {
+        case .role(let role): Text(role.title)
+        case .token(let token): token.title.map { title in Text(title) } ?? Text(verbatim: token.name)
+        }
     }
 
-    private var card: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.item) {
-            HStack(spacing: theme.spacing.item) {
-                VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                    Text("Theme Preview", bundle: .module).textRole(.headline)
-                    Text("Secondary text", bundle: .module).textRole(.callout).foregroundStyle(theme.colors.secondary)
-                }
-                Spacer()
-                Badge(LocalizedStringResource("Selected", bundle: .module), tone: .accent, isSelected: true)
-            }
-            TextField(LocalizedStringResource("Field", bundle: .module), text: $text).textFieldStyle(.framed)
-            HStack(spacing: theme.spacing.item) {
-                Button(LocalizedStringResource("Continue", bundle: .module)) {}.actionPresentation(ActionPresentation(prominence: .prominent))
-                Button(LocalizedStringResource("Cancel", bundle: .module)) {}
-                Button(LocalizedStringResource("Delete", bundle: .module), role: .destructive) {}
-                Button(LocalizedStringResource("Disabled", bundle: .module)) {}.disabled(true)
-            }.buttonStyle(.surface)
-        }.padding(theme.spacing.contentPadding).surface(.panel, in: theme.surfaceShape(.panel))
+    func drawn(in environment: EnvironmentValues) -> DrawnColor {
+        let palette = environment.resolvedPalette
+        switch self {
+        case .role(let role):
+            let fill = SolvedColorScheme.Role.fills.first { fill in fill.label == role }.map { fill in palette[fill.rest].composited(over: palette.visibleCanvas) }
+            return DrawnColor(color: palette[role], adjustment: palette.adjustments[role], ground: fill ?? palette.visibleCanvas, requirement: palette.requirements[role])
+        case .token(let token):
+            let drawn = palette.drawn(token, in: environment)
+            return DrawnColor(color: drawn.color, adjustment: drawn.adjustment.flatMap { $0.isVisible ? $0 : nil }, ground: drawn.ground, requirement: palette.requirement(of: token))
+        }
     }
+}
+
+private struct DrawnColor {
+    let color: PerceptualColor
+    let adjustment: ResolvedPalette.Adjustment?
+    let ground: PerceptualColor
+    let requirement: Contrast?
+
+    var options: ColorOptions { ColorOptions(backdrop: requirement == nil ? nil : ground, contrast: requirement ?? .text) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -405,18 +404,6 @@ extension AttributedString.LineHeight {
     }
 }
 
-extension Density {
-    fileprivate var title: LocalizedStringResource {
-        let title: String.LocalizationValue =
-            switch self {
-            case .compact: "Compact"
-            case .regular: "Regular"
-            case .comfortable: "Comfortable"
-            }
-        return LocalizedStringResource(title, bundle: .module)
-    }
-}
-
 extension CornerRadii.Tier {
     fileprivate var title: LocalizedStringResource {
         let title: String.LocalizationValue =
@@ -431,17 +418,13 @@ extension CornerRadii.Tier {
     }
 }
 
-extension ThemeDocument.Seed {
+extension Density {
     fileprivate var title: LocalizedStringResource {
         let title: String.LocalizationValue =
             switch self {
-            case .light: "Light Seed"
-            case .dark: "Dark Seed"
-            case .accent: "Accent Seed"
-            case .success: "Success Seed"
-            case .warning: "Warning Seed"
-            case .destructive: "Destructive Seed"
-            case .info: "Information Seed"
+            case .compact: "Compact"
+            case .regular: "Regular"
+            case .comfortable: "Comfortable"
             }
         return LocalizedStringResource(title, bundle: .module)
     }
@@ -515,6 +498,22 @@ extension ThemeDocument.Appearance {
             case .dark: "Dark"
             case .lightIncreasedContrast: "Light with Increased Contrast"
             case .darkIncreasedContrast: "Dark with Increased Contrast"
+            }
+        return LocalizedStringResource(title, bundle: .module)
+    }
+}
+
+extension ThemeDocument.Seed {
+    fileprivate var title: LocalizedStringResource {
+        let title: String.LocalizationValue =
+            switch self {
+            case .light: "Light Seed"
+            case .dark: "Dark Seed"
+            case .accent: "Accent Seed"
+            case .success: "Success Seed"
+            case .warning: "Warning Seed"
+            case .destructive: "Destructive Seed"
+            case .info: "Information Seed"
             }
         return LocalizedStringResource(title, bundle: .module)
     }

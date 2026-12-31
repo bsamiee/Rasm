@@ -12,6 +12,43 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@CasePathable enum InputEvent: Hashable, Sendable {
+    case hotKeyAvailabilityChanged
+    case eventTapCutOff(until: Duration)
+    case eventTapRestored
+    case hotKey(BindingLink<SystemShortcut>, phase: GlobalHotKey.Phase)
+    case keyChord(SystemShortcut, match: BindingLink<SystemShortcut>?)
+    indirect case targeted(WindowSnapshot, InputEvent)
+    case switcher(SwitcherEvent)
+    case radial(RadialInput)
+    case trackpadGesture(TrackpadGestureEvent)
+    case dragHover(DragHoverEvent)
+    case pointerMoved(location: CGPoint, timestamp: Duration)
+
+    private var press: (link: BindingLink<SystemShortcut>, chord: SystemShortcut?)? {
+        switch self {
+        case .hotKey(let link, .pressed): (link, nil)
+        case .keyChord(let chord, let link?): (link, chord)
+        default: nil
+        }
+    }
+
+    func targeted(at focus: WindowSnapshot?) -> InputEvent? { press?.link.requiresWindow == true ? focus.flatMap { window in window.hasIdentity ? .targeted(window, self) : nil } : self }
+
+    func keyPress(in bindings: BindingStore<SystemShortcut>, windows: [WindowSnapshot.ID: WindowSnapshot]) -> (link: BindingLink<SystemShortcut>, target: WindowSnapshot?)? {
+        let (event, target): (InputEvent, WindowSnapshot?) =
+            switch self {
+            case .targeted(let target, let event): (event, target)
+            default: (self, nil)
+            }
+        return event.press.flatMap { link, chord in
+            let winner = chord.map(bindings.link(matching:)) ?? bindings.link(for: link.trigger)
+            let live = target.flatMap { target in windows[target.id].flatMap { window in window.matches(target) ? window : nil } }
+            return winner == link && link.requiresWindow == (target != nil) && (live != nil) == (target != nil) ? (link, live) : nil
+        }
+    }
+}
+
 // --- [SWITCHER]
 
 struct SwitcherHold: Hashable, Sendable {
@@ -183,10 +220,6 @@ struct GestureSender: Hashable, Sendable {
             }
         }
 
-        private func retainsSurface(of origin: Origin) -> Bool {
-            origin.display.map { display in displays[id: display.id] == display && surfaces[display.id] == origin.surface && !display.isRetired } ?? true
-        }
-
         func accepts(_ origin: Origin) -> Bool {
             let retained = origin.target.flatMap { target in
                 windows[target.id].flatMap { current in current.matches(target) && (current.displayID, current.spaceID) == (target.displayID, target.spaceID) ? target : nil }
@@ -204,6 +237,10 @@ struct GestureSender: Hashable, Sendable {
                 origin.region == .anywhere && !command.requiresTargetWindow(shiftHeld: origin.shiftHeld) || accepts(origin)
             case .binding(_, .stripViewport(nil), _): false
             }
+        }
+
+        private func retainsSurface(of origin: Origin) -> Bool {
+            origin.display.map { display in displays[id: display.id] == display && surfaces[display.id] == origin.surface && !display.isRetired } ?? true
         }
     }
 
@@ -259,12 +296,11 @@ struct DragGrip: Hashable, Sendable {
     var windowID: WindowSnapshot.ID { WindowSnapshot.ID(rawValue: window.id) }
 
     func matches(_ snapshot: WindowSnapshot) -> Bool { snapshot.matches(window) && retains { target in snapshot.matches(target) } }
-
     func matches(_ record: WindowRecord) -> Bool { window.sameOwner(as: record) && retains { target in target.matches(record) } }
 
-    private func retains(_ matches: (WindowSnapshot) -> Bool) -> Bool { target.map { target in creationRank == target.creationRank && matches(target) } ?? (beganAt == nil && creationRank == nil) }
-
     func travel(to cursor: CGPoint) -> CGVector { CGVector(dx: cursor.x - origin.x, dy: cursor.y - origin.y) }
+
+    private func retains(_ matches: (WindowSnapshot) -> Bool) -> Bool { target.map { target in creationRank == target.creationRank && matches(target) } ?? (beganAt == nil && creationRank == nil) }
 }
 
 struct DragHoverEvent: Hashable, Sendable {
@@ -336,56 +372,11 @@ struct DragConfirmation: Sendable {
     }
 }
 
-// --- [INPUT]
-
-@CasePathable enum InputEvent: Hashable, Sendable {
-    case hotKeyAvailabilityChanged
-    case eventTapCutOff(until: Duration)
-    case eventTapRestored
-    case hotKey(BindingLink<SystemShortcut>, phase: GlobalHotKey.Phase)
-    case keyChord(SystemShortcut, match: BindingLink<SystemShortcut>?)
-    indirect case targeted(WindowSnapshot, InputEvent)
-    case switcher(SwitcherEvent)
-    case radial(RadialInput)
-    case trackpadGesture(TrackpadGestureEvent)
-    case dragHover(DragHoverEvent)
-    case pointerMoved(location: CGPoint, timestamp: Duration)
-
-    private var press: (link: BindingLink<SystemShortcut>, chord: SystemShortcut?)? {
-        switch self {
-        case .hotKey(let link, .pressed): (link, nil)
-        case .keyChord(let chord, let link?): (link, chord)
-        default: nil
-        }
-    }
-
-    func targeted(at focus: WindowSnapshot?) -> InputEvent? { press?.link.requiresWindow == true ? focus.flatMap { window in window.hasIdentity ? .targeted(window, self) : nil } : self }
-
-    func keyPress(in bindings: BindingStore<SystemShortcut>, windows: [WindowSnapshot.ID: WindowSnapshot]) -> (link: BindingLink<SystemShortcut>, target: WindowSnapshot?)? {
-        let (event, target): (InputEvent, WindowSnapshot?) =
-            switch self {
-            case .targeted(let target, let event): (event, target)
-            default: (self, nil)
-            }
-        return event.press.flatMap { link, chord in
-            let winner = chord.map(bindings.link(matching:)) ?? bindings.link(for: link.trigger)
-            let live = target.flatMap { target in windows[target.id].flatMap { window in window.matches(target) ? window : nil } }
-            return winner == link && link.requiresWindow == (target != nil) && (live != nil) == (target != nil) ? (link, live) : nil
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension GesturePhase { var isTerminal: Bool { self == .ended || self == .cancelled } }
 
 extension SystemWindowCommand {
-    static func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, Self> {
-        OrderedDictionary(
-            allCases.compactMap { command in command.switcherShortcut.flatMap { binding in (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) } } },
-            uniquingKeysWith: { first, _ in first })
-    }
-
     var switcherShortcut: (key: Character, modifiers: Set<Modifier>)? {
         switch self {
         case .close: ("w", [.command])
@@ -396,5 +387,11 @@ extension SystemWindowCommand {
         case .hide: ("h", [.command])
         case .quit: ("q", [.command])
         }
+    }
+
+    static func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, Self> {
+        OrderedDictionary(
+            allCases.compactMap { command in command.switcherShortcut.flatMap { binding in (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) } } },
+            uniquingKeysWith: { first, _ in first })
     }
 }

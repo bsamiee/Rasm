@@ -104,18 +104,9 @@ public actor ClipDecoder {
 
     deinit { earlier?.cancel() }
 
-    private static func frames(of track: AVAssetTrack, in asset: AVURLAsset, within range: CMTimeRange) async throws(any Error) -> [(stamp: CMTime, isWhole: Bool)] {
-        let references = try AVAssetReaderSampleReferenceOutput(track: track).samples(of: asset)
-        var frames: [(stamp: CMTime, isWhole: Bool)] = []
-        while let buffer = try await references.next() { frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) }) }
-        let shown = frames.filter { frame in frame.stamp.isNumeric && range.containsTime(frame.stamp) }.sorted { left, right in left.stamp < right.stamp }
-        return shown.chunked { left, right in left.stamp == right.stamp }.map { same in (same[same.startIndex].stamp, same.contains(where: \.isWhole)) }
-    }
-
     // --- [FRAMES]
 
     public nonisolated var length: Duration { timeline.start + timeline.span }
-
     public nonisolated var sound: ClipSound { ClipSound(url) }
 
     public nonisolated func index(at time: Duration) -> Int { timeline.index(at: time) }
@@ -130,7 +121,6 @@ public actor ClipDecoder {
     nonisolated func made(_ look: Look) -> ImageTexture? { looks[look] }
 
     nonisolated func latest(_ reading: ClipEdit.Reading, eye: ImageFrame.Eye?) -> ClipEdit.Shot? { shown.withLock { shown in shown[Fallback(reading: reading, eye: eye)] } }
-
     nonisolated func show(_ shot: ClipEdit.Shot, for look: Look) { shown.withLock { shown in shown[Fallback(reading: look.reading, eye: look.eye)] = shot } }
 
     nonisolated func look(_ look: Look, backward: Bool = false) async throws(RenderingError) -> ImageTexture {
@@ -243,6 +233,14 @@ public actor ClipDecoder {
         let samples = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a clip") }, { try AVAssetReaderTrackOutput(track: track, outputSettings: settings).samples(of: asset, in: range) })
         return ClipRun(samples, of: url, from: index, among: stamps, layers: layers)
     }
+
+    private static func frames(of track: AVAssetTrack, in asset: AVURLAsset, within range: CMTimeRange) async throws(any Error) -> [(stamp: CMTime, isWhole: Bool)] {
+        let references = try AVAssetReaderSampleReferenceOutput(track: track).samples(of: asset)
+        var frames: [(stamp: CMTime, isWhole: Bool)] = []
+        while let buffer = try await references.next() { frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) }) }
+        let shown = frames.filter { frame in frame.stamp.isNumeric && range.containsTime(frame.stamp) }.sorted { left, right in left.stamp < right.stamp }
+        return shown.chunked { left, right in left.stamp == right.stamp }.map { same in (same[same.startIndex].stamp, same.contains(where: \.isWhole)) }
+    }
 }
 
 extension ClipDecoder: MemoryPressureResponder {
@@ -254,11 +252,8 @@ extension ClipDecoder: MemoryPressureResponder {
 
 extension ClipDecoder: Hashable {
     public static func == (left: ClipDecoder, right: ClipDecoder) -> Bool { left === right }
-
     public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
-
-// --- [SAMPLES]
 
 private struct ClipSample: Sendable {
     let index: Int
@@ -355,7 +350,6 @@ actor ClipSamples {
     isolated deinit { reader.cancelReading() }
 
     func next() async throws(RenderingError) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? { try await RenderingError.bridging(as: RenderingError.interrupted) { try await provider.next() } }
-
     func cancel() { reader.cancelReading() }
 }
 
@@ -372,6 +366,12 @@ extension AVAssetReaderOutput {
 }
 
 extension RenderingError { static func interrupted(_ error: NSError) -> Self { Task.isCancelled ? .cancelled : .operationFailed(.failed, error) } }
+
+extension CMTime {
+    init(_ time: Duration) { self.init(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC)) }
+
+    var duration: Duration? { isNumeric && timescale > 0 ? Duration.seconds(1) * value / Int64(timescale) : nil }
+}
 
 extension CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
     fileprivate func views(by layers: [Int64: ImageFrame.Eye]) throws(RenderingError) -> [ImageFrame.Eye?: CVReadOnlyPixelBuffer] {
@@ -421,10 +421,4 @@ extension CMFormatDescription {
         }
         return Dictionary(named) { first, _ in first }
     }
-}
-
-extension CMTime {
-    init(_ time: Duration) { self.init(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC)) }
-
-    var duration: Duration? { isNumeric && timescale > 0 ? Duration.seconds(1) * value / Int64(timescale) : nil }
 }

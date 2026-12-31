@@ -93,6 +93,8 @@ public final class CaptureTurns: Sendable {
         set { state.withLock { held in held.policy = newValue } }
     }
 
+    // --- [REQUESTS]
+
     public func take<Value>(_ capture: () async throws(WindowServerError) -> Value) async throws(WindowServerError) -> Value {
         let turn = try await acquire(reading: nil)
         let deadline = state.withLock { held in
@@ -131,34 +133,6 @@ public final class CaptureTurns: Sendable {
 
     package func requireAccess(reading missing: @escaping @Sendable () -> PrivacyError? = { Permission.screenCapture.missing }) async throws(WindowServerError) {
         leave(try await acquire(reading: missing))
-    }
-
-    private func ask(for turn: Deferred<Void, WindowServerError>, until deadline: Duration, reading missing: (@Sendable () -> PrivacyError?)?) async -> Result<Void, WindowServerError> {
-        let answer = Deferred<Void, WindowServerError>()
-        state.withLock { held in held.phase = .permission(answer) }
-        let watch = watch(answer, until: deadline)
-        checks.async { [self] in
-            defer { watch.cancel() }
-            let outcome: Result<Void, WindowServerError> =
-                switch missing {
-                case let read?: read().map { .failure(.privacy($0)) } ?? .success(())
-                case nil: .success(check())
-                }
-            let (reply, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
-                let now = elapsed()
-                switch held.phase {
-                case .permission(let pending)? where pending === answer && now < deadline:
-                    (held.phase, held.checkedAt) = (nil, now)
-                    return (Reply(recipients: [answer], outcome: outcome), nil)
-                default:
-                    let refusal = held.interrupt(answer, at: now)
-                    return (refusal, held.leave(turn))
-                }
-            }
-            reply?.send()
-            following?.resolve()
-        }
-        return await answer.wait()
     }
 
     private func acquire(reading missing: (@Sendable () -> PrivacyError?)?) async throws(WindowServerError) -> Deferred<Void, WindowServerError> {
@@ -202,7 +176,35 @@ public final class CaptureTurns: Sendable {
         }
     }
 
-    // --- [TURNS]
+    private func ask(for turn: Deferred<Void, WindowServerError>, until deadline: Duration, reading missing: (@Sendable () -> PrivacyError?)?) async -> Result<Void, WindowServerError> {
+        let answer = Deferred<Void, WindowServerError>()
+        state.withLock { held in held.phase = .permission(answer) }
+        let watch = watch(answer, until: deadline)
+        checks.async { [self] in
+            defer { watch.cancel() }
+            let outcome: Result<Void, WindowServerError> =
+                switch missing {
+                case let read?: read().map { .failure(.privacy($0)) } ?? .success(())
+                case nil: .success(check())
+                }
+            let (reply, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
+                let now = elapsed()
+                switch held.phase {
+                case .permission(let pending)? where pending === answer && now < deadline:
+                    (held.phase, held.checkedAt) = (nil, now)
+                    return (Reply(recipients: [answer], outcome: outcome), nil)
+                default:
+                    let refusal = held.interrupt(answer, at: now)
+                    return (refusal, held.leave(turn))
+                }
+            }
+            reply?.send()
+            following?.resolve()
+        }
+        return await answer.wait()
+    }
+
+    // --- [QUEUE]
 
     private func watch(_ pending: Deferred<Void, WindowServerError>, until deadline: Duration) -> Task<Void, Never> {
         Task { [self] in

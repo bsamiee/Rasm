@@ -18,9 +18,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public static var defaultClosedScale: CGFloat { Motion().scaleFadeFactor }
 
     public static let standard = resolved(for: .system)
-
     public static let reduced = resolved(for: .reduced)
-
     public static let instant = Self(openDuration: 0, closeDuration: 0, closedScale: 1, curve: .linear)
 
     public let openDuration: TimeInterval
@@ -153,6 +151,8 @@ extension SurfaceTransitionConfiguration {
 
     func cancel() { active.take()?.stop() }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
     @MainActor fileprivate func apply(_ base: CATransform3D, scale: CGFloat = 1, anchorAtTop: Bool = false) {

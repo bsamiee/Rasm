@@ -6,16 +6,13 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable {
-    let request: Request
-    let scale: CGFloat
-}
-
 public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Content: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
+
     @State private var answer: (key: ImageFetchKey<Request>, outcome: Result<Image, Failure>, shown: (request: Request, image: Image)?)?
+
     private let request: Request?
     private let scale: CGFloat?
     private let retains: (Request, Request) -> Bool
@@ -73,4 +70,9 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
                 return previous == next || retainsPreviousImage && previous.isReusable && next.isReusable
             }, held: { wanted, scale in wanted.heldPicture?.image(scale: scale) }, fetch: { wanted, scale throws(RenderingError) in try await wanted.picture().image(scale: scale) }, content: content)
     }
+}
+
+private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable {
+    let request: Request
+    let scale: CGFloat
 }

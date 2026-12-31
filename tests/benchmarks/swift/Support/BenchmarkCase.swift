@@ -56,6 +56,13 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
         package init(_ name: String, _ value: @escaping @Sendable (Output) -> Int) { (metric, self.value) = (.custom(name, useScalingFactor: false), value) }
     }
 
+    private enum Failure: Error {
+        case missingFixture(String)
+        case operation(String)
+        case wrongAnswer(name: String, answer: String)
+        case teardown(error: any Error, cleanup: any Error)
+    }
+
     private let name: String
     private let costs: Set<Measurement>
     private let readings: [Reading]
@@ -103,12 +110,5 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
         let output = try await run.answer(for: fixture)
         let verdict: Result<Void, Failure> = try await check(fixture, output) ? .success(()) : .failure(.wrongAnswer(name: name, answer: String(describing: output)))
         try verdict.get()
-    }
-
-    private enum Failure: Error {
-        case missingFixture(String)
-        case operation(String)
-        case wrongAnswer(name: String, answer: String)
-        case teardown(error: any Error, cleanup: any Error)
     }
 }

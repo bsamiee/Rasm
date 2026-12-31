@@ -79,7 +79,7 @@ extension LogLine {
         } ?? []
     }
 
-    // --- [FOLLOWING]
+    // --- [STREAM]
 
     public static func follow<Value, Failure: Error>(
         in folder: Folder, maxLineBytes: Int = Configuration.outputByteLimit, openFiles: Int = 64, _ body: (any AsyncSequence<Result<Self, FileError>, Never> & Sendable) async throws(Failure) -> Value

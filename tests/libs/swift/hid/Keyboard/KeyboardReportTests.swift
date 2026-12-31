@@ -9,15 +9,35 @@ internal import Testing
 @testable internal import HIDDevices
 @testable internal import Keyboard
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension KeyboardReport {
+    fileprivate var edges: [(press: Press, change: Change)]? {
+        samples.reduce([]) { edges, entry in
+            switch (edges, entry.sample) {
+            case (let edges?, .changes(let changes)): edges + changes
+            case (nil, _), (_, .unknown): nil
+            }
+        }
+    }
+}
+
+extension KeyboardReport.Decoder {
+    fileprivate init(_ descriptor: String, replacing output: Set<HIDUsage>? = nil, swappingISO: Bool = false) throws(DeviceError) {
+        try self.init(HIDConnection.Descriptor(bytes: bytes(descriptor)), elements: [], replacing: output, swappingISO: swappingISO)
+    }
+}
+
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+let (keyA, keyB, acBack) = (HIDUsage.keyboardOrKeypad(.keyboardA), HIDUsage.keyboardOrKeypad(.keyboardB), HIDUsage.consumer(.acBack))
+
+private let (leftControl, grave, section) = (key(0xE0), key(0x35), key(0x64))
+private let everyKey = Set((Array(0x04...0x65) + Array(0xE0...0xE7)).map(key))
 
 func bytes(_ text: String) -> Data { Data(text.split(separator: " ").compactMap { byte in UInt8(byte, radix: 16) }) }
 
 private func key(_ usage: UInt16) -> HIDUsage { HIDUsage(page: HIDUsage.KeyboardOrKeypadUsage.page, usage: usage) }
-
-let (keyA, keyB, acBack) = (HIDUsage.keyboardOrKeypad(.keyboardA), HIDUsage.keyboardOrKeypad(.keyboardB), HIDUsage.consumer(.acBack))
-private let (leftControl, grave, section) = (key(0xE0), key(0x35), key(0x64))
-private let everyKey = Set((Array(0x04...0x65) + Array(0xE0...0xE7)).map(key))
 
 // --- [DESCRIPTORS]
 
@@ -25,10 +45,11 @@ private let bootKeyboard = """
     05 01 09 06 A1 01 85 01 05 07 19 E0 29 E7 15 00 25 01 75 01 95 08 81 02 75 08 95 01 81 01 05 07 19 00 29 65 15 00 25 65 75 08 95 06 81 00 \
     05 08 19 01 29 05 15 00 25 01 75 01 95 05 91 02 75 03 95 01 91 01 C0
     """
-private let repeatedKey = "05 01 09 06 A1 01 85 01 05 07 09 04 09 04 15 00 25 01 75 01 95 02 81 02 75 06 95 01 81 01 C0"
+
 private let consumerArray = "05 0C 09 01 A1 01 85 01 0A E9 00 0A 24 02 15 01 25 02 75 08 95 01 81 00 C0"
-private let pointerKeys = "05 01 09 02 A1 01 85 01 05 07 19 04 29 07 15 00 25 01 75 01 95 04 81 02 75 04 95 01 81 01 05 01 09 30 09 31 15 81 25 7F 75 08 95 02 81 06 C0"
 private let graveKey = "05 01 09 06 A1 01 85 01 05 07 09 35 15 00 25 01 75 01 95 01 81 02 75 07 95 01 81 01 C0"
+private let pointerKeys = "05 01 09 02 A1 01 85 01 05 07 19 04 29 07 15 00 25 01 75 01 95 04 81 02 75 04 95 01 81 01 05 01 09 30 09 31 15 81 25 7F 75 08 95 02 81 06 C0"
+private let repeatedKey = "05 01 09 06 A1 01 85 01 05 07 09 04 09 04 15 00 25 01 75 01 95 02 81 02 75 06 95 01 81 01 C0"
 private let unnumberedKeys = "05 01 09 06 A1 01 05 07 19 04 29 05 15 00 25 01 75 01 95 02 81 02 75 06 95 01 81 01 C0"
 
 // --- [PACKETS]
@@ -47,6 +68,7 @@ private let captures = [
         ]), Capture(descriptor: repeatedKey, packets: [("03", [.pressed(keyA), .pressed(keyA)]), ("02", [.released(keyA)]), ("00", [.released(keyA)])]),
     Capture(descriptor: consumerArray, packets: [("02", [.pressed(acBack)]), ("00", [.released(acBack)])])
 ]
+
 private let connection = HIDConnection.ID(UUID())
 
 private func event(_ input: HIDConnection.Event.Input, ordinal: UInt64 = 1, from id: HIDConnection.ID = connection) -> HIDConnection.Event {
@@ -57,24 +79,7 @@ private func packet(_ payload: String, from id: HIDConnection.ID = connection) -
     event(.report(HIDReport(type: .input, id: HIDReportID(rawValue: 1), payload: bytes(payload)), timestamp: .ioKit(1), decoded: nil), from: id)
 }
 
-extension KeyboardReport.Decoder {
-    fileprivate init(_ descriptor: String, replacing output: Set<HIDUsage>? = nil, swappingISO: Bool = false) throws(DeviceError) {
-        try self.init(HIDConnection.Descriptor(bytes: bytes(descriptor)), elements: [], replacing: output, swappingISO: swappingISO)
-    }
-}
-
-extension KeyboardReport {
-    fileprivate var edges: [(press: Press, change: Change)]? {
-        samples.reduce([]) { edges, entry in
-            switch (edges, entry.sample) {
-            case (let edges?, .changes(let changes)): edges + changes
-            case (nil, _), (_, .unknown): nil
-            }
-        }
-    }
-}
-
-// --- [LAYOUTS]
+// --- [HARDWARE]
 
 private let standards: [(standard: Int?, layout: Int?, type: KeyboardReport.StandardType?)] = [
     (Int(kIOHIDStandardTypeANSI), Int(kIOHIDKeyboardPhysicalLayoutType101), .ansi), (Int(kIOHIDStandardTypeISO), nil, .iso), (nil, Int(kIOHIDKeyboardPhysicalLayoutType106), .jis),
@@ -84,6 +89,9 @@ private let standards: [(standard: Int?, layout: Int?, type: KeyboardReport.Stan
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeyboardReportTests {
+
+    // --- [PACKETS]
+
     @Test(arguments: captures) private func eachPacketReportsTheKeysItChanged(capture: Capture) throws {
         var decoder = try KeyboardReport.Decoder(capture.descriptor)
         let changes = try capture.packets.map { payload, _ -> [KeyboardReport.Change]? in
@@ -160,7 +168,7 @@ struct KeyboardReportTests {
         expectNoDifference(changes, [[.pressed(keyA)], [], [], [.released(keyA)]])
     }
 
-    // --- [KEYBOARD]
+    // --- [HARDWARE]
 
     @Test(arguments: standards) func aStandardTypeNeedsItsEvidenceToAgree(standard: Int?, layout: Int?, type: KeyboardReport.StandardType?) throws {
         let descriptor = HIDConnection.Descriptor(bytes: bytes(bootKeyboard), standardType: standard, keyboardLayoutValue: layout)

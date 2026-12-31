@@ -141,7 +141,7 @@ final class StagingFolder: Sendable {
 
 extension UTType { var holdsAuxiliaryImages: Bool { [UTType.jpeg, .heic, .heif].contains(self) } }
 
-// --- [RASTER_REVISIONS]
+// --- [ENCODING]
 
 extension RasterRevision {
     @concurrent public func export(
@@ -260,16 +260,16 @@ func copyFile(from source: URL, to target: URL) async throws(RenderingError) {
     }
 }
 
-private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(RenderingError) {
-    try RenderingError.require(url.isFileURL && count > 0, .parameters)
-    try RenderingError.require(supportedImageTypes.contains(type.identifier), .unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in")
-}
-
 func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void) async throws(RenderingError) {
     try requireDestination(url, as: type, count: count)
     try await writeFile(at: url) { file throws(RenderingError) in
         try write(RenderingError.require(CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options), or: .unwritten(nil)), file)
     }
+}
+
+private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(RenderingError) {
+    try RenderingError.require(url.isFileURL && count > 0, .parameters)
+    try RenderingError.require(supportedImageTypes.contains(type.identifier), .unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in")
 }
 
 // --- [IMAGE_DESTINATIONS]
@@ -298,6 +298,8 @@ extension CGImageMetadata {
 }
 
 extension CGImageDestination {
+    func finish() throws(RenderingError) { try RenderingError.require(CGImageDestinationFinalize(self), .unwritten(nil)) }
+
     fileprivate func write(
         _ image: CGImage, over base: CGImage?, as encoding: ImageEncoding, range: ImageEncoding.Range, tags: CGImageMetadata?, auxiliaryImages own: [AuxiliaryImageKind: AuxiliaryImage] = [:],
         longestSide: Int? = nil, orientation: CGImagePropertyOrientation? = nil, reopen: () -> CGImageSource?
@@ -332,6 +334,4 @@ extension CGImageDestination {
         }
         try dropped.map { kind in RenderingError.refused(.init(.unfit, stating: "The format holds no \(kind.identifier)")) }?.raise()
     }
-
-    func finish() throws(RenderingError) { try RenderingError.require(CGImageDestinationFinalize(self), .unwritten(nil)) }
 }

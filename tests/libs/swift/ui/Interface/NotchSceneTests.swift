@@ -5,12 +5,14 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let parts: [NotchSlot: CGSize] = [.leading: CGSize(width: 40, height: 20), .trailing: CGSize(width: 100, height: 20)]
+
 private func scene(_ sizes: [NotchSlot: CGSize], wing: CGFloat = 600, isRightToLeft: Bool = false) -> NotchScene {
     let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, leftWingWidth: wing, rightWingWidth: wing)
     return NotchScene(geometry: geometry, sizes: sizes, isRightToLeft: isRightToLeft)
 }
-
-private let parts: [NotchSlot: CGSize] = [.leading: CGSize(width: 40, height: 20), .trailing: CGSize(width: 100, height: 20)]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -13,19 +13,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int, finishing: Bool = false) throws -> [String] {
-    var (buffer, decoder) = (ByteBuffer(string: bytes), FrameDecoder(framing, limit: limit))
-    var messages: [String] = []
-    while let message = try decoder.decode(buffer: &buffer) { messages.append(String(buffer: message)) }
-    let tail = try finishing ? decoder.decodeLast(buffer: &buffer, seenEOF: true) : nil
-    return messages + (tail.map { [String(buffer: $0)] } ?? [])
-}
-
-private let invalid = #"{"error":{"code":-32600,"message":"Invalid Request"},"id":null,"jsonrpc":"2.0"}"#
-
 private let (composed, decomposed): ([UInt8], [UInt8]) = ([0xC3, 0xA9], [0x65, 0xCC, 0x81])
-
-private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.string].map { id in Array(id.utf8) } }
+private let invalid = #"{"error":{"code":-32600,"message":"Invalid Request"},"id":null,"jsonrpc":"2.0"}"#
 
 extension Dialect { fileprivate static let versionless = Self(version: nil, allowsBatches: false) }
 
@@ -61,6 +50,16 @@ private enum WireRequest: Decodable, Sendable {
         self = fields.contains(.sum) ? .sum(try fields.decode([Int].self, forKey: .sum)) : .accept(try fields.decode(JSONValue.self, forKey: .accept))
     }
 }
+
+private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int, finishing: Bool = false) throws -> [String] {
+    var (buffer, decoder) = (ByteBuffer(string: bytes), FrameDecoder(framing, limit: limit))
+    var messages: [String] = []
+    while let message = try decoder.decode(buffer: &buffer) { messages.append(String(buffer: message)) }
+    let tail = try finishing ? decoder.decodeLast(buffer: &buffer, seenEOF: true) : nil
+    return messages + (tail.map { [String(buffer: $0)] } ?? [])
+}
+
+private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.string].map { id in Array(id.utf8) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

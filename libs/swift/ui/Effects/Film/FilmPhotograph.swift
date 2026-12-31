@@ -25,6 +25,8 @@ private final class RunningFilm: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilmPhotograph: ComputeEffect {
+    private static let returned: Set<imaging_film_role> = [.returned, .print_returned, .heat]
+
     public var drivers: EffectDriver { pictures.values.drivers.union(gauge.rate == 0 && stop == nil ? [] : .clock) }
 
     public var withoutFlashes: Self {
@@ -36,27 +38,7 @@ extension FilmPhotograph: ComputeEffect {
     }
 
     public func sourceTime(at time: Double) -> Double { sceneTime(at: time) }
-
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { refusals(in: ()) }
-
-    private static let returned: Set<imaging_film_role> = [.returned, .print_returned, .heat]
-
-    private func exposed(in frame: EffectFrame, working gamut: shading_color_gamut? = nil) throws(RenderingError) -> Self {
-        let part = frame.part
-        let corner =
-            try part.map { part throws(RenderingError) in
-                let sides = [(origin.x, part.origin.x), (origin.y, part.origin.y)].map { whole, inner in whole.addingReportingOverflow(inner) }
-                try RenderingError.require(sides.allSatisfy { side in !side.overflow }, .unfit, at: "origin", stating: "This part of the frame lies past the pixels a picture counts")
-                return shading_kernel_origin(x: sides[0].partialValue, y: sides[1].partialValue)
-            } ?? origin
-        return with { film in
-            film.pictures = [:]
-            film.seconds += frame.context.time
-            film.process.working = gamut ?? process.working
-            film.origin = corner
-            film.frame = part.map { part in self.frame == .zero ? SIMD2(part.whole.x, part.whole.y) : self.frame } ?? self.frame
-        }.held
-    }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let roles = Set(pictures.keys).union([.scene]).union(frame.held == nil ? [] : Self.returned)
@@ -99,6 +81,23 @@ extension FilmPhotograph: ComputeEffect {
             }
         }
         try textures.present(picture, as: encoding, in: frame, into: &graph)
+    }
+
+    private func exposed(in frame: EffectFrame, working gamut: shading_color_gamut? = nil) throws(RenderingError) -> Self {
+        let part = frame.part
+        let corner =
+            try part.map { part throws(RenderingError) in
+                let sides = [(origin.x, part.origin.x), (origin.y, part.origin.y)].map { whole, inner in whole.addingReportingOverflow(inner) }
+                try RenderingError.require(sides.allSatisfy { side in !side.overflow }, .unfit, at: "origin", stating: "This part of the frame lies past the pixels a picture counts")
+                return shading_kernel_origin(x: sides[0].partialValue, y: sides[1].partialValue)
+            } ?? origin
+        return with { film in
+            film.pictures = [:]
+            film.seconds += frame.context.time
+            film.process.working = gamut ?? process.working
+            film.origin = corner
+            film.frame = part.map { part in self.frame == .zero ? SIMD2(part.whole.x, part.whole.y) : self.frame } ?? self.frame
+        }.held
     }
 
     private func run(

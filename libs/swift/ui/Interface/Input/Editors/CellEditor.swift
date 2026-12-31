@@ -25,10 +25,13 @@ public struct CellEditor: View {
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.focusRingWidth) private var focusRingWidth
     @Environment(\.resolvedFocusModality) private var focusModality
+
     @FocusState private var isFocused: Bool
+
     @State private var size: CGSize = .zero
     @State private var stroke: Stroke?
     @State private var cursor = 0
+
     private let title: Text
     private let columns: Int
     private let marks: [Mark]
@@ -40,10 +43,6 @@ public struct CellEditor: View {
         (self.title, self.columns, self.marks, self.side) = (title, max(1, columns), marks, side)
         (self.onEditingChanged, self.paint) = (onEditingChanged, paint)
     }
-
-    private var rows: Int { max(1, (marks.count + columns - 1) / columns) }
-    private var isEditable: Bool { isEnabled && paint != nil && !marks.isEmpty }
-    private var held: Int? { marks.indices.last.map { last in min(cursor, last) } }
 
     public var body: some View {
         let focus = isFocused && focusModality != .pointer ? held : nil
@@ -65,6 +64,12 @@ public struct CellEditor: View {
                 }
         }
     }
+
+    private var rows: Int { max(1, (marks.count + columns - 1) / columns) }
+    private var isEditable: Bool { isEnabled && paint != nil && !marks.isEmpty }
+    private var held: Int? { marks.indices.last.map { last in min(cursor, last) } }
+
+    private func shownColumn(_ column: Int) -> Int { layoutDirection == .rightToLeft ? columns - 1 - column : column }
 
     // --- [EDITING]
 
@@ -112,8 +117,6 @@ public struct CellEditor: View {
         cursor = RovingFocus.step2D(in: marks.indices, columns: columns, current: held, delta: delta) ?? cursor
         return true
     }
-
-    private func shownColumn(_ column: Int) -> Int { layoutDirection == .rightToLeft ? columns - 1 - column : column }
 
     private func place(at point: CGPoint) -> Int {
         let across = Int((point.x / max(size.width, 1) * CGFloat(columns)).rounded(.down))

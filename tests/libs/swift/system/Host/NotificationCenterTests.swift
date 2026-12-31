@@ -9,11 +9,9 @@ internal import Testing
 private final class Source: Sendable {}
 
 private struct Announced<Subject: AnyObject>: NotificationCenter.MainActorMessage { let number: Int }
-
 private struct Settled<Subject: AnyObject>: NotificationCenter.AsyncMessage {}
 
 extension NotificationCenter.MessageIdentifier where Self == NotificationCenter.BaseMessageIdentifier<Announced<Source>> { fileprivate static var announced: Self { .init() } }
-
 extension NotificationCenter.MessageIdentifier where Self == NotificationCenter.BaseMessageIdentifier<Settled<Source>> { fileprivate static var settled: Self { .init() } }
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -29,25 +29,15 @@ internal import SwiftUI
     public var settles: Bool = false
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
-
     public var drivers: EffectDriver {
         let clock: EffectDriver = settles || motion != nil ? .clock : []
         let read: EffectDriver = [form, stamp].compactMap(\.self).drivers
         return read.union(clock).union(motion?.drivers ?? [])
     }
+
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
-    private func placed(in frame: EffectFrame, over space: PixelColorSpace = .extendedLinearSRGB) -> imaging_stipple {
-        let (ink, paper) = (frame.context.straight(colors.ink, in: space), frame.context.straight(colors.paper, in: space))
-        var placed = drawing
-        (placed.ink, placed.inking) = (.init(x: ink.x, y: ink.y, z: ink.z), ink.w)
-        (placed.paper, placed.covering) = (.init(x: paper.x, y: paper.y, z: paper.z), paper.w)
-        placed.luminance = .init(space.gamut.luminanceWeights)
-        (placed.least_radius, placed.greatest_radius) = (frame.share(of: least) ?? drawing.least_radius, frame.share(of: greatest) ?? drawing.greatest_radius)
-        placed.uniformity = frame.share(of: uniformity) ?? drawing.uniformity
-        return placed
-    }
+    private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { placed(in: frame).refusals }
 
@@ -69,5 +59,16 @@ internal import SwiftUI
                 return placed.plan(of: input, along: given.form, stamp: given.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
             }
         }
+    }
+
+    private func placed(in frame: EffectFrame, over space: PixelColorSpace = .extendedLinearSRGB) -> imaging_stipple {
+        let (ink, paper) = (frame.context.straight(colors.ink, in: space), frame.context.straight(colors.paper, in: space))
+        var placed = drawing
+        (placed.ink, placed.inking) = (.init(x: ink.x, y: ink.y, z: ink.z), ink.w)
+        (placed.paper, placed.covering) = (.init(x: paper.x, y: paper.y, z: paper.z), paper.w)
+        placed.luminance = .init(space.gamut.luminanceWeights)
+        (placed.least_radius, placed.greatest_radius) = (frame.share(of: least) ?? drawing.least_radius, frame.share(of: greatest) ?? drawing.greatest_radius)
+        placed.uniformity = frame.share(of: uniformity) ?? drawing.uniformity
+        return placed
     }
 }

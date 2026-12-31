@@ -28,13 +28,6 @@ internal import Observation
         return event.window == nil ? frame?.contains(event.screenLocation) == true : event.window === window
     }
 
-    func stop() {
-        exchange(&updates, with: []).forEach { $0.cancel() }
-        (visibility, window, clicks, tokens, popup) = (nil, nil, nil, [], nil)
-    }
-
-    // --- [OBSERVATION]
-
     func followVisibility(_ changed: @escaping @MainActor (Bool) -> Void) {
         visibility = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { changed(self?.item.isVisible == true) } }
     }
@@ -73,7 +66,12 @@ internal import Observation
         ]
     }
 
-    // --- [APPEARANCE]
+    func popUpLater(_ perform: @escaping @MainActor () -> Void) {
+        popup = Task { @MainActor in
+            try Task.checkCancellation()
+            perform()
+        }
+    }
 
     private func describe(_ description: StatusItemDescription) {
         let previous = exchange(&described, with: description)
@@ -87,12 +85,8 @@ internal import Observation
         }
     }
 
-    // --- [POPUP]
-
-    func popUpLater(_ perform: @escaping @MainActor () -> Void) {
-        popup = Task { @MainActor in
-            try Task.checkCancellation()
-            perform()
-        }
+    func stop() {
+        exchange(&updates, with: []).forEach { $0.cancel() }
+        (visibility, window, clicks, tokens, popup) = (nil, nil, nil, [], nil)
     }
 }

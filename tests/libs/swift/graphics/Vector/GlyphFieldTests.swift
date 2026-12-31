@@ -17,6 +17,8 @@ struct GlyphFieldTests {
         return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
     }
 
+    // --- [BITMAPS]
+
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
         let line = Self.line(emoji, in: "AppleColorEmoji")
         let scale: CGFloat = 16

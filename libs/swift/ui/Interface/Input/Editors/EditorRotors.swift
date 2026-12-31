@@ -5,33 +5,6 @@ private import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct EditorLandmark: Hashable, Sendable {
-    enum Kind: CaseIterable, Sendable {
-        case matches
-        case problems
-        case breakpoints
-        case changes
-        case marks
-        case folds
-        case headings
-
-        var label: LocalizedStringResource {
-            switch self {
-            case .matches: LocalizedStringResource.matches
-            case .problems: LocalizedStringResource.problems
-            case .breakpoints: LocalizedStringResource.breakpoints
-            case .changes: LocalizedStringResource.changes
-            case .marks: LocalizedStringResource.marks
-            case .folds: LocalizedStringResource.folds
-            case .headings: LocalizedStringResource.headings
-            }
-        }
-    }
-
-    let range: NSRange
-    var label: String?
-}
-
 @MainActor final class EditorRotors: NSObject, NSAccessibilityCustomRotorItemSearchDelegate {
     weak var controller: EditorTextController?
     private lazy var rotors = EditorLandmark.Kind.allCases.map { kind in (kind: kind, rotor: NSAccessibilityCustomRotor(rotorType: kind == .headings ? .heading : .custom, itemSearchDelegate: self)) }
@@ -58,6 +31,33 @@ struct EditorLandmark: Hashable, Sendable {
             }
         }
     }
+}
+
+struct EditorLandmark: Hashable, Sendable {
+    enum Kind: CaseIterable, Sendable {
+        case matches
+        case problems
+        case breakpoints
+        case changes
+        case marks
+        case folds
+        case headings
+
+        var label: LocalizedStringResource {
+            switch self {
+            case .matches: LocalizedStringResource.matches
+            case .problems: LocalizedStringResource.problems
+            case .breakpoints: LocalizedStringResource.breakpoints
+            case .changes: LocalizedStringResource.changes
+            case .marks: LocalizedStringResource.marks
+            case .folds: LocalizedStringResource.folds
+            case .headings: LocalizedStringResource.headings
+            }
+        }
+    }
+
+    let range: NSRange
+    var label: String?
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -11,7 +11,6 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     public init(_ value: Double, follows: Following? = nil, least: Double = 0) { (self.value, self.follows) = (value, least == 0 ? follows : follows?.scaled(from: least, to: 1)) }
 
     public init(floatLiteral value: Double) { self.init(value) }
-
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 }
 
@@ -34,19 +33,7 @@ extension Varying: Codable {
 }
 
 extension Varying {
-    public func scaled(by factor: Double) -> Self { Self(value * factor, follows: follows) }
-
-    public func times(_ other: Self) -> Self {
-        let both = follows.flatMap { follows in other.follows.map { other in follows.combined(with: other) } }
-        return Self(value * other.value, follows: both ?? follows ?? other.follows)
-    }
-
     public var isMoving: Bool { value != 0 && follows?.field.isMoving == true }
-
-    public func members<Record: BitwiseCopyable>(at member: KeyPath<Record, some FieldNumber>, reach: field_reach? = nil, storage: RecordStorage<Record>? = nil) -> [FieldMember<Record>] {
-        let followed = control.map { following -> FieldMember<Record> in .varying(member, following: following.with { each in each.reach = reach ?? following.reach }, storage: storage) }
-        return [followed].compactMap(\.self)
-    }
 
     package var control: Following? {
         switch value {
@@ -57,4 +44,16 @@ extension Varying {
     }
 
     package var field: Field { control?.answered ?? .value(Float(value)) }
+
+    public func scaled(by factor: Double) -> Self { Self(value * factor, follows: follows) }
+
+    public func times(_ other: Self) -> Self {
+        let both = follows.flatMap { follows in other.follows.map { other in follows.combined(with: other) } }
+        return Self(value * other.value, follows: both ?? follows ?? other.follows)
+    }
+
+    public func members<Record: BitwiseCopyable>(at member: KeyPath<Record, some FieldNumber>, reach: field_reach? = nil, storage: RecordStorage<Record>? = nil) -> [FieldMember<Record>] {
+        let followed = control.map { following -> FieldMember<Record> in .varying(member, following: following.with { each in each.reach = reach ?? following.reach }, storage: storage) }
+        return [followed].compactMap(\.self)
+    }
 }

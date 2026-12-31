@@ -51,6 +51,22 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         try self.init(rowWeights: fields.decode(forKey: .rowWeights), columnWeights: fields.decode(forKey: .columnWeights), cellZones: fields.decode(forKey: .cellZones))
     }
 
+    private init(rows: Int, columns: Int, lastZone: Int = .max) {
+        rowWeights = Array(repeating: 1 / Double(rows), count: rows)
+        columnWeights = Array(repeating: 1 / Double(columns), count: columns)
+        cellZones = (0..<rows).map { row in (0..<columns).map { column in min(row * columns + column, lastZone) } }
+    }
+
+    public var rows: Int { rowWeights.count }
+    public var columns: Int { columnWeights.count }
+
+    private var regions: [Int: (box: CGRect, cells: Int)] {
+        let cells = cellZones.lazy.indexed().flatMap { row, line in
+            line.lazy.indexed().filter { _, zone in zone >= 0 }.map { column, zone -> (Int, (box: CGRect, cells: Int)) in (zone, (CGRect(x: column, y: row, width: 1, height: 1), 1)) }
+        }
+        return Dictionary(cells) { region, cell in (region.box.union(cell.box), region.cells + cell.cells) }
+    }
+
     private static func valid(_ weights: [Double]) -> [Double] {
         weights.allSatisfy { weight in weight.isFinite && weight > 0 } && weights.reduce(0, +).isFinite ? weights : Array(repeating: 1 / Double(weights.count), count: weights.count)
     }
@@ -60,16 +76,22 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         return weights.map { weight in weight / total }
     }
 
-    public var rows: Int { rowWeights.count }
-    public var columns: Int { columnWeights.count }
+    private static func transposing(_ lines: [[Int]]) -> [[Int]] { lines.first.map { first in first.indices.map { index in lines.map { line in line[index] } } } ?? [] }
+    private static func isFilled(_ region: (box: CGRect, cells: Int)) -> Bool { CGFloat(region.cells) == region.box.width * region.box.height }
+
+    private static func boundaries(_ weights: [Double]) -> [Double] {
+        let total = weights.reduce(0, +)
+        return weights.reductions(0, +).map { edge in edge / total }
+    }
+
+    private func oriented(along axis: LayoutAxis) -> (tracks: [Double], cross: [Double], lines: [[Int]]) {
+        switch axis {
+        case .horizontal: (columnWeights, rowWeights, Self.transposing(cellZones))
+        case .vertical: (rowWeights, columnWeights, cellZones)
+        }
+    }
 
     // --- [TEMPLATES]
-
-    private init(rows: Int, columns: Int, lastZone: Int = .max) {
-        rowWeights = Array(repeating: 1 / Double(rows), count: rows)
-        columnWeights = Array(repeating: 1 / Double(columns), count: columns)
-        cellZones = (0..<rows).map { row in (0..<columns).map { column in min(row * columns + column, lastZone) } }
-    }
 
     public static func uniform(rows: Int, columns: Int) -> Self { Self(rows: max(1, rows), columns: max(1, columns)) }
 
@@ -148,30 +170,7 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
     private func relabeling(_ relabel: (Int) -> Int) -> Self { Self(rowWeights: rowWeights, columnWeights: columnWeights, cellZones: cellZones.map { row in row.map(relabel) }) }
 
-    private static func transposing(_ lines: [[Int]]) -> [[Int]] { lines.first.map { first in first.indices.map { index in lines.map { line in line[index] } } } ?? [] }
-
     // --- [GEOMETRY]
-
-    private var regions: [Int: (box: CGRect, cells: Int)] {
-        let cells = cellZones.lazy.indexed().flatMap { row, line in
-            line.lazy.indexed().filter { _, zone in zone >= 0 }.map { column, zone -> (Int, (box: CGRect, cells: Int)) in (zone, (CGRect(x: column, y: row, width: 1, height: 1), 1)) }
-        }
-        return Dictionary(cells) { region, cell in (region.box.union(cell.box), region.cells + cell.cells) }
-    }
-
-    private static func isFilled(_ region: (box: CGRect, cells: Int)) -> Bool { CGFloat(region.cells) == region.box.width * region.box.height }
-
-    private static func boundaries(_ weights: [Double]) -> [Double] {
-        let total = weights.reduce(0, +)
-        return weights.reductions(0, +).map { edge in edge / total }
-    }
-
-    private func oriented(along axis: LayoutAxis) -> (tracks: [Double], cross: [Double], lines: [[Int]]) {
-        switch axis {
-        case .horizontal: (columnWeights, rowWeights, Self.transposing(cellZones))
-        case .vertical: (rowWeights, columnWeights, cellZones)
-        }
-    }
 
     public func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
         let (tracks, cross, lines) = oriented(along: axis)

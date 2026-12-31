@@ -11,6 +11,85 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PROTOCOLS]
+
+public protocol Effect: Ranged<EffectFrame>, Codable, Editable, Sendable {
+    var drivers: EffectDriver { get }
+    var authoredColors: [EffectColor] { get }
+    var degradesOnReduceTransparency: Bool { get }
+    var withoutFlashes: Self { get }
+    var withoutTransparency: Self { get }
+}
+
+extension Effect {
+    public var drivers: EffectDriver { [] }
+    public var authoredColors: [EffectColor] { [] }
+    public var degradesOnReduceTransparency: Bool { false }
+    public var withoutFlashes: Self { self }
+    public var withoutTransparency: Self { self }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
+    func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
+
+    func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool {
+        let parts = (self as? any EffectGroup)?.parts ?? []
+        let isShown = parts.isEmpty ? !(context.reduceTransparency && degradesOnReduceTransparency) : parts.contains { part in part.isEnabled(context: context, budget: budget) }
+        return isShown && budget.permitsShaders && !(self is UnreadEffect)
+    }
+}
+
+public protocol SurfaceEffect: Effect, Equatable {
+    var resolvesOverTime: Bool { get }
+
+    func passes(in frame: EffectFrame) -> [EffectPass]
+}
+
+extension SurfaceEffect {
+    public var resolvesOverTime: Bool { false }
+
+    func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
+    func windows(in frame: EffectFrame) -> [Range<Double>]? { drivers.contains(.clock) ? (self as? any FiniteSurfaceEffect)?.animationWindows(in: frame) : [] }
+}
+
+public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in frame: EffectFrame) -> InlinePass }
+
+extension InlineSurfaceEffect { public func passes(in _: EffectFrame) -> [EffectPass] { [.inline(inlinePass(in:))] } }
+
+public protocol ComputeEffect: Effect {
+    var appliesLimit: Bool { get }
+
+    func sourceTime(at time: Double) -> Double
+    func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach
+    func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
+}
+
+extension ComputeEffect {
+    public var appliesLimit: Bool { false }
+
+    public func sourceTime(at time: Double) -> Double { time }
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+}
+
+protocol LayerEffect: ComputeEffect {}
+
+public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
+
+extension EffectGroup {
+    public var drivers: EffectDriver { EffectDriver(parts.map { part in part.drivers }) }
+    public var authoredColors: [EffectColor] { parts.flatMap { part in part.authoredColors } }
+    public var degradesOnReduceTransparency: Bool { parts.contains { part in part.degradesOnReduceTransparency } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts.flatMap { part in part.refusals(in: frame) } }
+}
+
+extension EffectGroup where Self: SurfaceEffect { public var resolvesOverTime: Bool { parts.contains { part in (part as? any SurfaceEffect)?.resolvesOverTime == true } } }
+
+extension EffectGroup where Self: ComputeEffect {
+    public func sourceTime(at time: Double) -> Double { parts.reversed().reduce(time) { time, part in (part as? any ComputeEffect)?.sourceTime(at: time) ?? time } }
+}
+
+protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
+
 // --- [PASSES]
 
 public enum InlinePass: Sendable {
@@ -87,16 +166,13 @@ public enum EffectPass: Sendable {
 
     case inline(@Sendable (EffectFrame) -> InlinePass)
     case draws([EffectDraw])
+
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
         within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
 extension EffectPass {
-    static func drawn(by effect: some ComputeEffect) -> Self {
-        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
-    }
-
     var isInline: Bool {
         switch self {
         case .inline, .draws: true
@@ -109,6 +185,10 @@ extension EffectPass {
         case .inline, .draws: nil
         case .surface(let placement, _, _, _, _, _): placement
         }
+    }
+
+    static func drawn(by effect: some ComputeEffect) -> Self {
+        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
     }
 
     func mask(in frame: EffectFrame) -> InlinePass? {
@@ -137,88 +217,6 @@ extension EffectPass {
     }
 }
 
-// --- [PROTOCOLS]
-
-public protocol Effect: Ranged<EffectFrame>, Codable, Editable, Sendable {
-    var drivers: EffectDriver { get }
-    var authoredColors: [EffectColor] { get }
-    var degradesOnReduceTransparency: Bool { get }
-    var withoutFlashes: Self { get }
-    var withoutTransparency: Self { get }
-}
-
-public protocol SurfaceEffect: Effect, Equatable {
-    var resolvesOverTime: Bool { get }
-
-    func passes(in frame: EffectFrame) -> [EffectPass]
-}
-
-public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in frame: EffectFrame) -> InlinePass }
-
-public protocol ComputeEffect: Effect {
-    var appliesLimit: Bool { get }
-
-    func sourceTime(at time: Double) -> Double
-    func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach
-    func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
-}
-
-protocol LayerEffect: ComputeEffect {}
-
-public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
-
-protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
-
-extension Effect {
-    public var drivers: EffectDriver { [] }
-    public var authoredColors: [EffectColor] { [] }
-    public var degradesOnReduceTransparency: Bool { false }
-    public var withoutFlashes: Self { self }
-    public var withoutTransparency: Self { self }
-
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
-
-    func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
-
-    func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool {
-        let parts = (self as? any EffectGroup)?.parts ?? []
-        let isShown = parts.isEmpty ? !(context.reduceTransparency && degradesOnReduceTransparency) : parts.contains { part in part.isEnabled(context: context, budget: budget) }
-        return isShown && budget.permitsShaders && !(self is UnreadEffect)
-    }
-}
-
-extension SurfaceEffect {
-    public var resolvesOverTime: Bool { false }
-
-    func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
-
-    func windows(in frame: EffectFrame) -> [Range<Double>]? { drivers.contains(.clock) ? (self as? any FiniteSurfaceEffect)?.animationWindows(in: frame) : [] }
-}
-
-extension InlineSurfaceEffect { public func passes(in _: EffectFrame) -> [EffectPass] { [.inline(inlinePass(in:))] } }
-
-extension ComputeEffect {
-    public var appliesLimit: Bool { false }
-
-    public func sourceTime(at time: Double) -> Double { time }
-
-    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
-}
-
-extension EffectGroup {
-    public var drivers: EffectDriver { EffectDriver(parts.map { part in part.drivers }) }
-    public var authoredColors: [EffectColor] { parts.flatMap { part in part.authoredColors } }
-    public var degradesOnReduceTransparency: Bool { parts.contains { part in part.degradesOnReduceTransparency } }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts.flatMap { part in part.refusals(in: frame) } }
-}
-
-extension EffectGroup where Self: SurfaceEffect { public var resolvesOverTime: Bool { parts.contains { part in (part as? any SurfaceEffect)?.resolvesOverTime == true } } }
-
-extension EffectGroup where Self: ComputeEffect {
-    public func sourceTime(at time: Double) -> Double { parts.reversed().reduce(time) { time, part in (part as? any ComputeEffect)?.sourceTime(at: time) ?? time } }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
@@ -233,12 +231,11 @@ extension PassGraph {
     }
 }
 
-// --- [REFUSALS]
-
 extension RenderingError {
     public static let samplingExtent = Self.refused(.init(.unsupported, stating: "This effect reads farther than a layer of a view reaches. A texture has no such limit"))
     public static let distinctImages = Self.refused(.init(.unsupported, stating: "A view hands an effect one image, and this effect states several"))
     public static let textureInputs = Self.refused(.init(.unsupported, stating: "A view hands an effect no textures. State the picture as an image, or draw this effect into a texture"))
+
     static let dependentLimit = Self.refused(.init(.unsupported, at: "limits", stating: "Several steps on a view keep no original to mix with. Limit one step, or draw this effect into a texture"))
 
     static func require(none refusal: Refusal?) throws(Self) { try refusal.map(Self.refused)?.raise() }

@@ -70,8 +70,6 @@ extension DesktopState {
         zones.layout(for: space.map { space in ZoneSurfaceKey(displayUUID: display.uuid, spaceID: space) } ?? surfaceKey(for: display))?.resolved(in: display.usableBounds)
     }
 
-    private func resolvedRects(of surface: ZoneSurfaceKey) -> [CGRect] { display(uuid: surface.displayUUID).flatMap { display in resolvedZones(on: display, in: surface.spaceID) }?.rects ?? [] }
-
     func zoneSelection(_ placement: WindowCommand.Placement, on display: Display) -> (selection: ZonePreview.Selection, frame: CGRect)? {
         selectZones(on: display) { zones in
             switch placement {
@@ -144,6 +142,8 @@ extension DesktopState {
         return [.flashToast(title: layout.name, subtitle: subtitle, displayID: display(uuid: surface.displayUUID)?.id ?? activeDisplayID)]
     }
 
+    private func resolvedRects(of surface: ZoneSurfaceKey) -> [CGRect] { display(uuid: surface.displayUUID).flatMap { display in resolvedZones(on: display, in: surface.spaceID) }?.rects ?? [] }
+
     private mutating func switchZoneLayout(hotkey: Int, on displayID: Display.ID?) -> [DesktopEffect] {
         switch (zones.layout(forQuickHotkey: hotkey), displayID.map(display(id:)) ?? activeDisplay) {
         case (let layout?, let display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)", bundle: .module))
@@ -152,6 +152,20 @@ extension DesktopState {
     }
 
     // --- [TABS]
+
+    mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
+        switch (windows[member.id], projection(for: key)) {
+        case (let live?, let shown?) where isWorkspaceVisible(key) && live.isVisible && live.isSameOccupant(as: member):
+            switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.windowIDs.contains(member.id) }?.key) {
+            case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
+            case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
+                zoneTabs[slot] = zoneTabs[slot]?.adding(member.id)
+                return cancelStripSwipe() + focus(member.id)
+            default: return []
+            }
+        default: return []
+        }
+    }
 
     private mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
         let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
@@ -165,20 +179,6 @@ extension DesktopState {
                 zoneTabs[slot] = selected
                 return focus(selected.activeWindowID)
             } ?? []
-        default: return []
-        }
-    }
-
-    mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
-        switch (windows[member.id], projection(for: key)) {
-        case (let live?, let shown?) where isWorkspaceVisible(key) && live.isVisible && live.isSameOccupant(as: member):
-            switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.windowIDs.contains(member.id) }?.key) {
-            case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
-            case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
-                zoneTabs[slot] = zoneTabs[slot]?.adding(member.id)
-                return cancelStripSwipe() + focus(member.id)
-            default: return []
-            }
         default: return []
         }
     }

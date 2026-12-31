@@ -5,12 +5,6 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct EditorContents: Equatable {
-    var lines = CodeLineIndex()
-    var folds = Set<Range<Int>>()
-    var problems = CodeDiagnosticIndex()
-}
-
 @MainActor final class EditorRendering: NSObject, NSTextContentStorageDelegate {
     let content = NSTextContentStorage()
     let layout = NSTextLayoutManager()
@@ -32,9 +26,9 @@ struct EditorContents: Equatable {
         highlighting.onChange = { [weak self] in self?.repaint() }
     }
 
+    var storage: NSTextStorage? { textView?.textLayoutManager == nil ? unsafe textView?.textStorage : content.textStorage }
     private var holdsInput: Bool { textView?.holdsInput == true }
     private var everything: RangeSet<Int> { RangeSet(0..<contents.lines.utf16Length) }
-    var storage: NSTextStorage? { textView?.textLayoutManager == nil ? unsafe textView?.textStorage : content.textStorage }
 
     private func offsets(of range: NSTextRange) -> Range<Int>? {
         let (lower, upper) = (layout.offset(of: range.location), layout.offset(of: range.endLocation))
@@ -60,6 +54,18 @@ struct EditorContents: Equatable {
         return restyled
     }
 
+    func follow(_ edit: EditorSourceEdit, in text: NSString) {
+        let lines = contents.lines.applying(edit, to: text)
+        ink.formUnion(shift(by: edit, to: lines))
+        contents = EditorContents(lines: lines, folds: lines.completeLineFolds(edit.translate(contents.folds)), problems: contents.problems)
+    }
+
+    func reveal(_ ranges: [NSRange]) {
+        let selected = contents.lines.covering(ranges)
+        let changed = exchange(&revealed, with: selected).symmetricDifference(selected)
+        relayout(lines: look?.mode.marks == .hidden && !holdsInput ? changed : RangeSet())
+    }
+
     private func install(_ document: EditorDocument, from previous: EditorDocumentVersion?) -> RangeSet<Int> {
         let edit = document.lastDelta.flatMap { delta in delta.from == previous ? delta.edit : nil }
         var applied: EditorSourceEdit?
@@ -77,18 +83,6 @@ struct EditorContents: Equatable {
         highlighting.follow(edit, documentLength: lines.utf16Length)
         ink = edit?.translate(ink) ?? RangeSet()
         return edit?.changedLines(from: contents.lines, to: lines) ?? RangeSet(0..<lines.utf16Length)
-    }
-
-    func follow(_ edit: EditorSourceEdit, in text: NSString) {
-        let lines = contents.lines.applying(edit, to: text)
-        ink.formUnion(shift(by: edit, to: lines))
-        contents = EditorContents(lines: lines, folds: lines.completeLineFolds(edit.translate(contents.folds)), problems: contents.problems)
-    }
-
-    func reveal(_ ranges: [NSRange]) {
-        let selected = contents.lines.covering(ranges)
-        let changed = exchange(&revealed, with: selected).symmetricDifference(selected)
-        relayout(lines: look?.mode.marks == .hidden && !holdsInput ? changed : RangeSet())
     }
 
     // --- [PARAGRAPHS]
@@ -133,6 +127,12 @@ struct EditorContents: Equatable {
 
     // --- [INK]
 
+    func refresh(_ range: NSTextRange) {
+        let due: RangeSet<Int> = holdsInput ? RangeSet() : offsets(of: range).map { visible in ink.intersection(RangeSet(visible)) } ?? RangeSet()
+        ink.subtract(due)
+        due.ranges.compactMap(layout.textRange).forEach(layout.invalidateRenderingAttributes)
+    }
+
     private func repaint() {
         let damage = holdsInput ? EditorHighlighting.Damage() : highlighting.takeDamage()
         ink.formUnion(damage.ink)
@@ -140,12 +140,6 @@ struct EditorContents: Equatable {
         let visible = ink.isEmpty || holdsInput ? nil : layout.textViewportLayoutController.viewportRange
         visible.map(refresh)
         textView?.needsDisplay = visible != nil || textView?.needsDisplay == true
-    }
-
-    func refresh(_ range: NSTextRange) {
-        let due: RangeSet<Int> = holdsInput ? RangeSet() : offsets(of: range).map { visible in ink.intersection(RangeSet(visible)) } ?? RangeSet()
-        ink.subtract(due)
-        due.ranges.compactMap(layout.textRange).forEach(layout.invalidateRenderingAttributes)
     }
 
     private func validate(_ fragment: NSTextLayoutFragment) {
@@ -176,10 +170,18 @@ struct EditorContents: Equatable {
         } ?? []
     }
 
+    // --- [CLEANUP]
+
     func detach() {
         highlighting.detach()
         layout.renderingAttributesValidator = nil
         content.delegate = nil
         content.textStorage?.delegate = nil
     }
+}
+
+struct EditorContents: Equatable {
+    var lines = CodeLineIndex()
+    var folds = Set<Range<Int>>()
+    var problems = CodeDiagnosticIndex()
 }

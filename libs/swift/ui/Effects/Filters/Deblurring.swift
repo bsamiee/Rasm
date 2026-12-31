@@ -28,6 +28,26 @@ public import SwiftUI
         }
     }
 
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let (restoring, lens) = records(over: frame.bounds.size, in: frame)
+        return restoring.refusals + (lens?.refusals ?? [])
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        let (record, lens) = records(over: frame.size(of: source), in: frame)
+        let restoring = record.held
+        let spread: (picture: (any MTLTexture)?, version: UInt64?) =
+            switch (blur, lens) {
+            case (.lens(_, _, let opening), let lens?):
+                try self.spread(
+                    of: lens.held, through: graph.texture(of: opening, over: textures, in: frame), across: Int(restoring.filter.width), over: source, session: textures.session, into: &graph)
+            case (.spread(let picture, let version, _), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
+            case (.shake, _), (.corners, _), (.lens, nil): (nil, nil)
+            }
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))] }
+    }
+
     private func records(over size: CGSize, in frame: EffectFrame) -> (restoring: imaging_deconvolution, lens: imaging_defocus?) {
         var restoring = look
         let pitch = frame.pixelSize
@@ -52,28 +72,6 @@ public import SwiftUI
             (restoring.columns, restoring.rows) = (areas.x, areas.y)
             return (restoring, nil)
         }
-    }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let (restoring, lens) = records(over: frame.bounds.size, in: frame)
-        return restoring.refusals + (lens?.refusals ?? [])
-    }
-
-    // --- [TEXTURES]
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let (record, lens) = records(over: frame.size(of: source), in: frame)
-        let restoring = record.held
-        let spread: (picture: (any MTLTexture)?, version: UInt64?) =
-            switch (blur, lens) {
-            case (.lens(_, _, let opening), let lens?):
-                try self.spread(
-                    of: lens.held, through: graph.texture(of: opening, over: textures, in: frame), across: Int(restoring.filter.width), over: source, session: textures.session, into: &graph)
-            case (.spread(let picture, let version, _), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
-            case (.shake, _), (.corners, _), (.lens, nil): (nil, nil)
-            }
-        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))] }
     }
 
     private func spread(

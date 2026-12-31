@@ -19,10 +19,6 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         }
     }
 
-    public static var defaultLevel: Int32 { sls_space_notification_center_at_screen_lock_absolute_level() }
-
-    public static var isAvailable: Bool { (try? ServerTransport.connectionID()).map(skylight_owned_space.unmanagedIsAvailable(on:)) == true }
-
     private let space: OwnedSpace
 
     public init(level: Int32 = Self.defaultLevel, settlingWithin timeout: Duration = .milliseconds(250), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
@@ -30,6 +26,9 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         try await created.confirm(within: timeout, clock: clock)
         space = created
     }
+
+    public static var defaultLevel: Int32 { sls_space_notification_center_at_screen_lock_absolute_level() }
+    public static var isAvailable: Bool { (try? ServerTransport.connectionID()).map(skylight_owned_space.unmanagedIsAvailable(on:)) == true }
 
     public var spaceID: SpaceRecord.ID { space.id }
 

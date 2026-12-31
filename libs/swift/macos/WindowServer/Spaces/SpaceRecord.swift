@@ -124,8 +124,6 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         public let rawValue: UInt8
     }
 
-    public static var defaultLevel: Int32 { sls_space_default_absolute_level() }
-
     public let id: Tagged<Space, UInt64>
     public internal(set) var type: TypeCode?
     public let attributes: SpaceAttributes?
@@ -137,22 +135,6 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
 
     init(id: ID, type: TypeCode?, attributes: SpaceAttributes? = nil) { (self.id, self.type, self.attributes) = (id, type, attributes) }
 
-    public var kind: Kind? { type?.kind }
-
-    public var rawType: UInt32? { type?.code }
-
-    public var isManaged: Bool { kind == .desktop || kind == .fullscreen }
-
-    public var isFullscreen: Bool { kind == .fullscreen }
-
-    public var isOrderedIn: Bool { attributes?.contains(.orderedIn) == true }
-
-    fileprivate init(_ iterator: SLSSpaceIterator, id: ID) {
-        self.init(
-            id: id, type: (SLSSpaceIteratorGetType?(iterator)).map { TypeCode(source: .iterator, code: $0) },
-            attributes: (SLSSpaceIteratorGetAttributes?(iterator)).map(SpaceAttributes.init(rawValue:)))
-    }
-
     init(confirmed id: ID, on connection: Int32, reading fields: Fields) {
         let display = fields.read(.display, (unsafe SLSCopyManagedDisplayForSpace?(connection, id.rawValue)?.takeRetainedValue()) as String?)
         self.init(id: id, type: Self.directType(of: id, on: connection))
@@ -162,6 +144,20 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         displayUUID = display.flatMap(ServerTransport.managedDisplayUUID)
         compatibilityID = fields.read(.compatibilityID, SLSSpaceGetCompatID?(connection, id.rawValue))
     }
+
+    fileprivate init(_ iterator: SLSSpaceIterator, id: ID) {
+        self.init(
+            id: id, type: (SLSSpaceIteratorGetType?(iterator)).map { TypeCode(source: .iterator, code: $0) },
+            attributes: (SLSSpaceIteratorGetAttributes?(iterator)).map(SpaceAttributes.init(rawValue:)))
+    }
+
+    public static var defaultLevel: Int32 { sls_space_default_absolute_level() }
+
+    public var kind: Kind? { type?.kind }
+    public var rawType: UInt32? { type?.code }
+    public var isManaged: Bool { kind == .desktop || kind == .fullscreen }
+    public var isFullscreen: Bool { kind == .fullscreen }
+    public var isOrderedIn: Bool { attributes?.contains(.orderedIn) == true }
 
     static func directType(of id: ID, on connection: Int32) -> TypeCode? { (SLSSpaceGetType?(connection, id.rawValue)).map { TypeCode(source: .direct, code: $0) } }
 
@@ -180,14 +176,15 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         identifiers(copySkyLightSpaces(connection: connection, window: window, options: scope.rawValue, backend: backend))
     }
 
-    private static func identifiers(_ list: CFArray?) -> [ID]? { (list as? [UInt64]).flatMap { raw in raw.contains(0) ? nil : raw.map { ID(rawValue: $0) } } }
-
     static func identifier(_ raw: UInt64) -> ID? { raw == 0 ? nil : ID(rawValue: raw) }
+
+    private static func identifiers(_ list: CFArray?) -> [ID]? { (list as? [UInt64]).flatMap { raw in raw.contains(0) ? nil : raw.map { ID(rawValue: $0) } } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
+
     // --- [QUERIES]
 
     public func spaces(in scope: SpaceScope = .all, reading fields: SpaceRecord.Fields = []) throws(WindowServerError) -> IdentifiedArrayOf<SpaceRecord> {
@@ -205,15 +202,9 @@ extension ServerConnection {
         try withQueryConnection { query throws(WindowServerError) in try transport.activeSpace(query).flatMap { id throws(WindowServerError) in try listedSpace(id, on: query, reading: fields) } }
     }
 
-    private func listedSpace(_ id: SpaceRecord.ID, on query: Int32, reading fields: SpaceRecord.Fields) throws(WindowServerError) -> SpaceRecord? {
-        try WindowServerError.require(transport.spaceIDs(query, .all), or: .unanswered).contains(id) ? transport.spaceRecord(query, id, fields) : nil
-    }
-
     public func spaceMembership(of windowID: CGWindowID, in scope: SpaceScope = .all) -> [SpaceRecord.ID]? {
         try? withQueryConnection { query in windowID == kCGNullWindowID ? nil : transport.windowSpaces(query, windowID, scope) }
     }
-
-    // --- [PROPERTIES]
 
     public func spaceValues(for id: SpaceRecord.ID) throws(WindowServerError) -> [String: Any] {
         try requireOpen()
@@ -221,13 +212,11 @@ extension ServerConnection {
         return try WindowServerError.require((unsafe SLSSpaceCopyValues?(sharedConnectionID, id.rawValue)?.takeRetainedValue()) as? [String: Any], or: .unanswered)
     }
 
-    private func changeSpace(_ id: SpaceRecord.ID, _ submit: () throws(WindowServerError) -> Void) throws(WindowServerError) {
-        try withQueryConnection { query throws(WindowServerError) in
-            try transport.spacesForChange([id], on: query)
-            try WindowServerError.checkCancellation()
-            try submit()
-        }
+    private func listedSpace(_ id: SpaceRecord.ID, on query: Int32, reading fields: SpaceRecord.Fields) throws(WindowServerError) -> SpaceRecord? {
+        try WindowServerError.require(transport.spaceIDs(query, .all), or: .unanswered).contains(id) ? transport.spaceRecord(query, id, fields) : nil
     }
+
+    // --- [MUTATIONS]
 
     public func setSpaceValues(_ values: [String: Any], for id: SpaceRecord.ID) throws(WindowServerError) {
         try changeSpace(id) { () throws(WindowServerError) in try WindowServerError.checkSubmission(SLSSpaceSetValues?(sharedConnectionID, id.rawValue, values as CFDictionary) ?? .notImplemented) }
@@ -257,6 +246,14 @@ extension ServerConnection {
             try WindowServerError.require(SLSSpaceSetAbsoluteLevel?(connection, id.rawValue, level), or: .init(CGError.notImplemented))
         }
         try await clock.confirm(within: timeout) { SpaceRecord.level(of: id, on: connection) == level && SpaceRecord.presence(of: id, on: connection) == true }
+    }
+
+    private func changeSpace(_ id: SpaceRecord.ID, _ submit: () throws(WindowServerError) -> Void) throws(WindowServerError) {
+        try withQueryConnection { query throws(WindowServerError) in
+            try transport.spacesForChange([id], on: query)
+            try WindowServerError.checkCancellation()
+            try submit()
+        }
     }
 }
 

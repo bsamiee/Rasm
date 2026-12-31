@@ -35,11 +35,10 @@ enum TableDamage: CaseIterable {
 
     init() throws { url = try TemporaryFolder.current.url.appending(components: "tables", "42@1700000000") }
 
-    private static func locator(_ label: String) -> Locator { Locator(steps: [Locator.Step(role: .element(.button), key: .label(value: label))]) }
-
     private var stored: [Locator] { Array(LocatorTable(at: url).locators) }
-
     private var lines: Int { get throws { try Data(contentsOf: url).count { byte in byte == UInt8(ascii: "\n") } } }
+
+    private static func locator(_ label: String) -> Locator { Locator(steps: [Locator.Step(role: .element(.button), key: .label(value: label))]) }
 
     // --- [SAVING]
 

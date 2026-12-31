@@ -14,8 +14,10 @@ extension HIDPP {
         public let supported: Reading
         public let layout: Layout
         public let resolutions: [UInt16]
+
         public var index: UInt8 { reading[0] }
         public var current: UInt16 { reading.word(1) }
+
         public var defaultDPI: UInt16? {
             let stored = reading.feature.revision >= 1 && reading.width > 7 ? reading.word(3) : 0
             return stored == 0 ? nil : stored
@@ -40,6 +42,7 @@ extension HIDPP {
     public struct ReportInterval: FeatureReading {
         public let reading: Reading
         public let capabilities: Reading
+
         public var active: UInt8 { reading[0] }
         public var supported: [UInt8] { (1...8).filter { interval in capabilities[0] & (1 << (interval - 1)) != 0 } }
 

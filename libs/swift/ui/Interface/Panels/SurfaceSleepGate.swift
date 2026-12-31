@@ -44,8 +44,6 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
-    // --- [MONITORING]
-
     func startMonitoring() {
         monitor =
             monitor
@@ -56,14 +54,6 @@ struct SurfaceSleepState: Equatable, Sendable {
                 }
                 self?.monitor = Task.isCancelled ? self?.monitor : nil
             }
-    }
-
-    private func receive(_ reading: Result<LoginSession, DesktopError>) {
-        switch reading {
-        case _ where Task.isCancelled: ()
-        case .success(let session): setSession(session)
-        case .failure(let error): onFailure?(error)
-        }
     }
 
     func attach(to observer: WindowObserver) {
@@ -81,15 +71,19 @@ struct SurfaceSleepState: Equatable, Sendable {
         broadcast.finish()
     }
 
-    // --- [STATE]
+    func follow(_ profile: PanelProfile) { updateState { next in (next.requestedThrottleHz, next.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
+    func setOccluded(_ isOccluded: Bool) { updateState { next in next.isWindowOccluded = isOccluded } }
+    func setSession(_ session: LoginSession) { updateState { next in next.session = session } }
+
+    private func receive(_ reading: Result<LoginSession, DesktopError>) {
+        switch reading {
+        case _ where Task.isCancelled: ()
+        case .success(let session): setSession(session)
+        case .failure(let error): onFailure?(error)
+        }
+    }
 
     private func applyWindowState(_ windowState: WindowState) { updateState { next in (next.isWindowOccluded, next.isWindowMiniaturized) = (windowState.isOccluded, windowState.isMiniaturized) } }
-
-    func follow(_ profile: PanelProfile) { updateState { next in (next.requestedThrottleHz, next.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
-
-    func setOccluded(_ isOccluded: Bool) { updateState { next in next.isWindowOccluded = isOccluded } }
-
-    func setSession(_ session: LoginSession) { updateState { next in next.session = session } }
 
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state

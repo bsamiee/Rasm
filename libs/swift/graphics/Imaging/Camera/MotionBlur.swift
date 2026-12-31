@@ -8,8 +8,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SHUTTER]
-
 extension imaging_shutter {
     public static func rotary(degrees angle: Double = 180, framesPerSecond rate: Double = 24) throws(RenderingError) -> Self {
         let seconds = Float(angle / 360 / rate)
@@ -19,8 +17,6 @@ extension imaging_shutter {
         return shutter
     }
 }
-
-// --- [CAMERA]
 
 extension shading_camera_pose {
     fileprivate var turn: simd_quatf {
@@ -54,8 +50,6 @@ extension reconstruction_frame_motion {
         }
     }
 }
-
-// --- [EXPOSURE]
 
 extension imaging_motion_blur {
     public init(

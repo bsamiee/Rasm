@@ -9,31 +9,6 @@ internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Extract: Decodable {
-    struct Action: Decodable {
-        struct Title: Decodable {
-            let key: String
-            let table: String?
-            let defaultValue: String?
-        }
-
-        let identifier: String
-        let title: Title?
-        let openAppWhenRun: Bool?
-        let supportedModes: Int?
-        let parameters: [Installation.AppIntent.Parameter]?
-    }
-
-    let actions: [String: Action]?
-    let includes: [String]?
-
-    static func read(_ owner: Bundle, by decoder: JSONDecoder) throws(ApplicationError) -> [Self] {
-        try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map { file throws(ApplicationError) in
-            try ApplicationError.catching { try file.contents().map { data in try decoder.decode(Self.self, from: data) } }
-        }.compactMap(\.self)
-    }
-}
-
 extension Installation {
     public struct AppIntent: Encodable, Hashable, Sendable {
         public struct Parameter: Codable, Hashable, Sendable {
@@ -66,6 +41,13 @@ extension Installation {
 }
 
 extension Installation.AppIntent {
+    private init(_ action: Extract.Action, of owner: Bundle) {
+        let modes = action.supportedModes.map(IntentModes.init(rawValue:))
+        self.init(
+            identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
+            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } }, parameters: action.parameters ?? [])
+    }
+
     static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {
         let decoder = JSONDecoder()
         let folders = [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self)
@@ -104,11 +86,29 @@ extension Installation.AppIntent {
             }.compactMap { entry in Bundle(url: entry) }
         }
     }
+}
 
-    private init(_ action: Extract.Action, of owner: Bundle) {
-        let modes = action.supportedModes.map(IntentModes.init(rawValue:))
-        self.init(
-            identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
-            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } }, parameters: action.parameters ?? [])
+private struct Extract: Decodable {
+    struct Action: Decodable {
+        struct Title: Decodable {
+            let key: String
+            let table: String?
+            let defaultValue: String?
+        }
+
+        let identifier: String
+        let title: Title?
+        let openAppWhenRun: Bool?
+        let supportedModes: Int?
+        let parameters: [Installation.AppIntent.Parameter]?
+    }
+
+    let actions: [String: Action]?
+    let includes: [String]?
+
+    static func read(_ owner: Bundle, by decoder: JSONDecoder) throws(ApplicationError) -> [Self] {
+        try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map { file throws(ApplicationError) in
+            try ApplicationError.catching { try file.contents().map { data in try decoder.decode(Self.self, from: data) } }
+        }.compactMap(\.self)
     }
 }

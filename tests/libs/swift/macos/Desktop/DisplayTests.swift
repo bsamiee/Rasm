@@ -11,6 +11,19 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let listings: [(counts: [UInt32], retries: Int, displays: Result<[Display.ID], DesktopError>)] = [
+    ([0, 0], 1, .success([])), ([2, 2], 0, .success([10, 11])), ([2, 3, 2, 2], 2, .success([10, 11])), ([2, 3, 3, 3], 1, .success([10, 11, 12])),
+    ([2, 3, 2, 3], 1, .failure(.size(.activeDisplays, expected: 2, read: 3)))
+]
+
+private let unsupported = DesktopError.graphics(.configureMirror, GraphicsStatus(.illegalArgument))
+
+private let transactions: [(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String])] = [
+    (false, .success, .success, nil, ["begin", "1", "2", "complete"]),
+    (false, .success, .cannotComplete, .graphics(.completeConfiguration, GraphicsStatus(.cannotComplete)), ["begin", "1", "2", "complete"]),
+    (true, .success, .success, unsupported, ["begin", "1", "2", "cancel"]), (true, .failure, .success, .cancellationFailed(unsupported, GraphicsStatus(.failure)), ["begin", "1", "2", "cancel"])
+]
+
 private final class StoredDefaults: UserDefaults {
     private let stored: [String: Bool]
 
@@ -32,25 +45,13 @@ private func listed(answering counts: [UInt32], retries: Int) throws(DesktopErro
     }
 }
 
-private let listings: [(counts: [UInt32], retries: Int, displays: Result<[Display.ID], DesktopError>)] = [
-    ([0, 0], 1, .success([])), ([2, 2], 0, .success([10, 11])), ([2, 3, 2, 2], 2, .success([10, 11])), ([2, 3, 3, 3], 1, .success([10, 11, 12])),
-    ([2, 3, 2, 3], 1, .failure(.size(.activeDisplays, expected: 2, read: 3)))
-]
-
-private let unsupported = DesktopError.graphics(.configureMirror, GraphicsStatus(.illegalArgument))
-
-private let transactions: [(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String])] = [
-    (false, .success, .success, nil, ["begin", "1", "2", "complete"]),
-    (false, .success, .cannotComplete, .graphics(.completeConfiguration, GraphicsStatus(.cannotComplete)), ["begin", "1", "2", "complete"]),
-    (true, .success, .success, unsupported, ["begin", "1", "2", "cancel"]), (true, .failure, .success, .cancellationFailed(unsupported, GraphicsStatus(.failure)), ["begin", "1", "2", "cancel"])
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayTests {
     private static let pair = ([(2, 1920), (1, 0)] as [(CGDirectDisplayID, Int)]).map { id, x in
         Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080)))
     }
+
     private static let menuBarDisplay = Display(configuration: .init(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
 
     // --- [SYSTEM_TILING]
@@ -194,7 +195,7 @@ struct DisplayTests {
         expectNoDifference(clearance.translated(to: CGRect(x: 0, y: 0, width: 1440, height: 900), on: 8), nil)
     }
 
-    // --- [CONFIGURATION_AND_OBSERVATION]
+    // --- [CONFIGURATION]
 
     @Test func configurationDistinguishesMeasuredMillimetersCallerDiagonalAndModeScale() {
         let mode = Display.Mode(id: 9, size: CGSize(width: 1920, height: 1080), pixelSize: CGSize(width: 3840, height: 2160), refreshInterval: .seconds(1) / 120)
@@ -221,6 +222,8 @@ struct DisplayTests {
         let read = try JSONDecoder().decode([Display.Configuration].self, from: JSONEncoder().encode(configurations))
         expectNoDifference(read, configurations)
     }
+
+    // --- [OBSERVATION]
 
     @Test func fullObserversShareOneRegistrationUntilTheLastLeaves() async throws {
         let (events, event) = AsyncStream<String>.makeStream()

@@ -24,16 +24,14 @@ public struct SimulationStep: Hashable, Sendable {
     public var loopOverlap: Double = 1
     public var mostSnapshots: Int = 64
 
+    fileprivate var most: Double { Double(mostSteps) }
+    fileprivate var reach: Double { max(most, (mostLag * stepsPerSecond).rounded(.down)) }
+
     func reaches(_ time: Double) -> Bool {
         let target = tick(reaching: time)
         return time.isFinite && stepsPerSecond.isFinite && stepsPerSecond > 0 && (1 / stepsPerSecond).isFinite && target < 2 / Double.ulpOfOne && self.time(of: target).isFinite
             && (1...(1 << 20)).contains(mostSteps) && (0..<Double.infinity).contains(mostLag) && (0..<Double.infinity).contains(loopOverlap) && mostSnapshots >= 0
     }
-
-    // --- [TICKS]
-
-    fileprivate var most: Double { Double(mostSteps) }
-    fileprivate var reach: Double { max(most, (mostLag * stepsPerSecond).rounded(.down)) }
 
     fileprivate func place(of time: Double) -> Double { max(0, time) * stepsPerSecond }
 
@@ -123,8 +121,6 @@ struct StageTime: Editable, Sendable {
     }
 }
 
-// --- [COURSE]
-
 struct SolverCourse: Sendable {
     struct State: Sendable {
         let step: SimulationStep
@@ -173,11 +169,10 @@ struct SolverCourse: Sendable {
 
     init(by clock: SimulationClock = SimulationClock(), from reached: State? = nil, keeping room: Int = 0) { (self.clock, self.reached, kept) = (clock, reached, Array(repeating: nil, count: room)) }
 
-    private var held: Double? { reached.map { state in clock.tick(of: state.step) } }
-
     var mark: Mark { Mark(held: reached?.step, spans: [reached?.start, reached?.whole, search?.first, search?.asked], kept: kept.map { state in state?.step }, isTurn: search?.isTurn) }
-
     var behind: Double { held.map { held in max(0, clock.tick(reaching: time) - held) } ?? 0 }
+
+    private var held: Double? { reached.map { state in clock.tick(of: state.step) } }
 
     func share(at time: Double) -> Double {
         let passed: Double = held.map { held in clock.place(of: time) - held + 1 } ?? 1
@@ -280,17 +275,6 @@ struct SolverCourse: Sendable {
 
     // --- [SEEKING]
 
-    private func search(toward screen: Double, for goal: Double) -> Search {
-        search.flatMap { search in (search.screen, search.goal, search.clock) == (screen, goal, clock) ? search : nil } ?? Search(screen: screen, goal: goal, clock: clock)
-    }
-
-    private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past) throws(RenderingError) -> Double {
-        let ticks = chain([reached], kept).lazy.compacted().filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
-        let whole = ticks.filter { tick in tick <= goal }.max() ?? 0
-        let found = try clock.first(for: goal, after: whole, remembering: past)
-        return found > whole ? found : 0
-    }
-
     mutating func next(toward screen: Double, looping seconds: Double?) -> Double? {
         let time = stage.time(at: screen)
         let goal = clock.tick(reaching: time)
@@ -305,6 +289,17 @@ struct SolverCourse: Sendable {
         search.asked = isKnown ? way?.next ?? goal + 1 : nil
         self.search = search
         return isKnown && isShown ? next : nil
+    }
+
+    private func search(toward screen: Double, for goal: Double) -> Search {
+        search.flatMap { search in (search.screen, search.goal, search.clock) == (screen, goal, clock) ? search : nil } ?? Search(screen: screen, goal: goal, clock: clock)
+    }
+
+    private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past) throws(RenderingError) -> Double {
+        let ticks = chain([reached], kept).lazy.compacted().filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
+        let whole = ticks.filter { tick in tick <= goal }.max() ?? 0
+        let found = try clock.first(for: goal, after: whole, remembering: past)
+        return found > whole ? found : 0
     }
 
     // --- [STATES]

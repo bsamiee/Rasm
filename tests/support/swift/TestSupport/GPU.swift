@@ -19,16 +19,16 @@ public struct GPU: CaseResource {
 
     private static let commands = Watchdog(limit: .seconds(3))
 
-    public let device: any MTLDevice
-    public let queue: any MTL4CommandQueue
-    private let turn: MachineLock
-
     private static let shared = Result {
         let epoch = try ProcessInfo.processInfo.bootSessionUUID
         let device = try #require(MTLCreateSystemDefaultDevice(), "This host has no Metal device")
         let queue = try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue")
         return Self(device: device, queue: queue, turn: MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: epoch.uuidString))
     }
+
+    public let device: any MTLDevice
+    public let queue: any MTL4CommandQueue
+    private let turn: MachineLock
 
     public static func provide(_ need: Need, to body: @Sendable (Self) async throws -> Void) async throws {
         let gpu = try shared.get()
@@ -66,8 +66,6 @@ public struct GPU: CaseResource {
         try await submit("The recovery command after \(holder)")
     }
 }
-
-// --- [SUBMISSION]
 
 extension GPU {
     public func submit(

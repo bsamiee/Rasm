@@ -37,6 +37,7 @@ public enum MaterialFormat: CaseIterable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
+
     // --- [INSPECTING]
 
     @concurrent public func outcomes(in delivery: MaterialDelivery) async throws(RenderingError) -> [MaterialDelivery.Outcome] {
@@ -153,8 +154,6 @@ extension MaterialBake {
         return [url]
     }
 }
-
-// --- [FIELDS]
 
 extension MaterialFindings {
     static func json(_ value: some Encodable) throws(RenderingError) -> String {

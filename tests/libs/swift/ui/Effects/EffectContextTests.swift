@@ -14,6 +14,12 @@ internal import simd
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectContextTests {
+    private static let palette = Palette.default.resolved(for: .light)
+
+    private static func context(_ overrides: [SolvedColorScheme.Role: SIMD4<Float>]) -> EffectContext {
+        EffectContext(theme: ThemeUniforms(palette: palette, overrides: overrides, cornerRadius: 4, hairlineWidth: 0.5, contrastScale: 1, pixelScale: 2), colorScheme: .light)
+    }
+
     // --- [DECODING]
 
     @Test(arguments: [
@@ -40,12 +46,6 @@ struct EffectContextTests {
     }
 
     // --- [RESOLUTION]
-
-    private static let palette = Palette.default.resolved(for: .light)
-
-    private static func context(_ overrides: [SolvedColorScheme.Role: SIMD4<Float>]) -> EffectContext {
-        EffectContext(theme: ThemeUniforms(palette: palette, overrides: overrides, cornerRadius: 4, hairlineWidth: 0.5, contrastScale: 1, pixelScale: 2), colorScheme: .light)
-    }
 
     @Test(arguments: [(SolvedColorScheme.Role.accent, SolvedColorScheme.Role.raisedSurface), (.raisedSurface, .accent)]) func anOverrideClearsItsOwnRoleAlone(
         role: SolvedColorScheme.Role, other: SolvedColorScheme.Role

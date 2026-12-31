@@ -22,13 +22,6 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
         }
     }
 
-    func isAvailable(in navigation: CanvasNavigation) -> Bool {
-        switch self {
-        case .zoomIn, .zoomOut, .fit: navigation.contains(.magnify)
-        case .resetRotation: navigation.contains(.rotate)
-        }
-    }
-
     public func applying(
         to viewport: CanvasViewport, in bounds: CGRect? = nil, within extent: CanvasExtent = CanvasExtent(), step: CGFloat = CanvasStyle.standard.zoomStepFactor, anchor: CGPoint? = nil
     ) -> CanvasViewport {
@@ -44,6 +37,13 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
             case .resetRotation: viewport.transformed(to: viewport.scale, anchoredAt: resolvedAnchor, rotation: .zero)
             }
         return target.constrained(to: extent.region, in: bounds)
+    }
+
+    func isAvailable(in navigation: CanvasNavigation) -> Bool {
+        switch self {
+        case .zoomIn, .zoomOut, .fit: navigation.contains(.magnify)
+        case .resetRotation: navigation.contains(.rotate)
+        }
     }
 }
 

@@ -64,9 +64,9 @@ extension Disk {
             var name: (ProcessInstance) -> String? = { process in try? process.read { ProcessInstance.name(of: process.pid) } }
         }
 
-        public func holders() throws(Errno) -> [ProcessInstance] { try Inquiry().holders(of: self) }
-
         public var refusalWhileHeld: Refusal? { Inquiry().refusal(for: self) }
+
+        public func holders() throws(Errno) -> [ProcessInstance] { try Inquiry().holders(of: self) }
     }
 
     @safe struct Arbitration<Native, Handle>: Sendable {
@@ -74,15 +74,91 @@ extension Disk {
         let schedule: @Sendable (Native, DispatchQueue?) -> Void
         let observe: @Sendable (Native, UnsafeMutableRawPointer?) -> Void
         let approve: @Sendable (Native, UnsafeMutableRawPointer?) -> Void
+
         let lookup: @Sendable (Native, Disk.ID) -> Handle?
         let node: @Sendable (Handle) -> String?
         let description: @Sendable (Handle) -> [String: Any]?
         let whole: @Sendable (Handle) -> Handle?
     }
+}
 
-    fileprivate static let observers = CallbackRegistry<(isObserved: Bool, receive: @Sendable (Change) -> Void)>()
-    fileprivate static let approvers = CallbackRegistry<@Sendable (Approval) -> Refusal?>()
-    fileprivate static let completions = CallbackRegistry<@Sendable (Refusal?) -> Void>()
+extension Disk.Approval.Inquiry {
+    func holders(of approval: Disk.Approval) throws(Errno) -> [ProcessInstance] {
+        let scopes: [ProcessInstance.Scope] =
+            switch approval {
+            case .mount: []
+            case .unmount(let disk): [.opening(try Errno.require(disk.volume.path?.mountPoint, or: .invalidArgument), isVolume: true, countingWatchers: false)]
+            case .eject(let disk): try deviceNodes(of: disk).map { node in .opening(node, countingWatchers: false) }
+            }
+        return try scopes.map(processes).reduce(into: IdentifiedArray<ProcessInstance, ProcessInstance>(id: \.self)) { found, holders in found.append(contentsOf: holders) }.elements
+    }
+
+    func refusal(for approval: Disk.Approval) -> Disk.Refusal? {
+        do throws(Errno) {
+            let holders = try holders(of: approval)
+            let held: Set<ProcessInstance> = holders.isEmpty ? [] : Set(try processes(.group(of: current()))).intersection(holders)
+            let names = Set(held.compactMap(name)).sorted()
+            return held.isEmpty ? nil : Disk.Refusal(kDAReturnBusy, explanation: names.isEmpty ? nil : names.joined(separator: ", "))
+        } catch { return Disk.Refusal(kDAReturnError, explanation: error.description) }
+    }
+
+    private func deviceNodes(of disk: Disk) throws(Errno) -> [FilePath] {
+        let name = disk.id.description
+        let entries = try media(name)
+        let root = entries.first ?? [:]
+        let isSame =
+            (root[kIOBSDNameKey] as? String, root[kIOBSDMajorKey] as? Int, root[kIOBSDMinorKey] as? Int) == (name, disk.media.major, disk.media.minor)
+            && disk.media.uuid.map { uuid in root[kIOMediaUUIDKey] as? String == uuid.uuidString } ?? true
+        try Errno.require(isSame, .noSuchAddressOrDevice)
+        let parts = Set(entries.compactMap { entry in entry[kIOBSDNameKey] as? String }).subtracting([name]).sorted()
+        let devices = FilePath(_PATH_DEV)
+        return ([name] + parts).flatMap { name in [devices.appending(name), devices.appending("r\(name)")] }
+    }
+}
+
+extension Disk.Arbitration {
+
+    // --- [EVENTS]
+
+    func disk(_ handle: Handle) -> Disk? {
+        var fields = Disk.Fields(values: description(handle) ?? [:])
+        return Disk(node: node(handle), &fields)
+    }
+
+    func appeared(_ handle: Handle) -> Disk.Change { disk(handle).map(Disk.Change.appeared) ?? .unreadable(Disk.ID(node: node(handle), mountedAt: nil)) }
+
+    func changed(_ handle: Handle, keys: [String], isObserved: Bool) -> Disk.Change {
+        let node = node(handle)
+        var fields = Disk.Fields(values: description(handle) ?? [:], observed: isObserved ? Set(keys) : [])
+        return Disk(node: node, &fields).map { disk in .changed(disk, fields: keys.compactMap { key in fields.paths[key] }) } ?? .unreadable(Disk.ID(node: node, mountedAt: nil))
+    }
+
+    func disappeared(_ handle: Handle) -> Disk.Change {
+        .disappeared(Disk.ID(node: node(handle), mountedAt: nil) ?? Disk.ID(node: nil, mountedAt: description(handle)?[kDADiskDescriptionVolumePathKey as String] as? URL))
+    }
+
+    // --- [SESSIONS]
+
+    fileprivate func open(on queue: DispatchSerialQueue, retiring retire: @escaping @Sendable () -> Void, _ prepare: @Sendable (Native) throws(DiskError) -> Bool) throws(DiskError) -> Session? {
+        let native = try DiskError.require(create(), or: .unavailable)
+        return try prepare(native) ? Session(native, on: queue, schedule: schedule, retiring: retire) : nil
+    }
+
+    fileprivate func handle(of id: Disk.ID, in native: Native) throws(DiskError) -> Handle {
+        switch (lookup(native, id), id) {
+        case (let handle?, _): handle
+        case (nil, .device): throw .unreadable(id)
+        case (nil, .volume): throw .absent(id)
+        }
+    }
+
+    fileprivate func disk(_ handle: Handle, of id: Disk.ID) throws(DiskError) -> Disk { try DiskError.require(disk(handle), or: .unreadable(id)) }
+
+    fileprivate func confirmed(_ disk: Disk, in native: Native) throws(DiskError) -> Handle {
+        let handle = try handle(of: disk.id, in: native)
+        try disk.confirm(self.disk(handle, of: disk.id))
+        return handle
+    }
 }
 
 private actor Session {
@@ -109,6 +185,9 @@ private actor Session {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Disk {
+    fileprivate static let observers = CallbackRegistry<(isObserved: Bool, receive: @Sendable (Change) -> Void)>()
+    fileprivate static let approvers = CallbackRegistry<@Sendable (Approval) -> Refusal?>()
+    fileprivate static let completions = CallbackRegistry<@Sendable (Refusal?) -> Void>()
 
     // --- [LOOKUP]
 
@@ -256,97 +335,7 @@ extension Disk {
         let decision = unsafe approvers[context].flatMap { decide in read().map(decide) }
         return decision ?? Refusal(kDAReturnError)
     }
-}
 
-extension Disk.Arbitration {
-    fileprivate func open(on queue: DispatchSerialQueue, retiring retire: @escaping @Sendable () -> Void, _ prepare: @Sendable (Native) throws(DiskError) -> Bool) throws(DiskError) -> Session? {
-        let native = try DiskError.require(create(), or: .unavailable)
-        return try prepare(native) ? Session(native, on: queue, schedule: schedule, retiring: retire) : nil
-    }
-
-    fileprivate func handle(of id: Disk.ID, in native: Native) throws(DiskError) -> Handle {
-        switch (lookup(native, id), id) {
-        case (let handle?, _): handle
-        case (nil, .device): throw .unreadable(id)
-        case (nil, .volume): throw .absent(id)
-        }
-    }
-
-    fileprivate func disk(_ handle: Handle, of id: Disk.ID) throws(DiskError) -> Disk { try DiskError.require(disk(handle), or: .unreadable(id)) }
-
-    fileprivate func confirmed(_ disk: Disk, in native: Native) throws(DiskError) -> Handle {
-        let handle = try handle(of: disk.id, in: native)
-        try disk.confirm(self.disk(handle, of: disk.id))
-        return handle
-    }
-
-    // --- [EVENTS]
-
-    func disk(_ handle: Handle) -> Disk? {
-        var fields = Disk.Fields(values: description(handle) ?? [:])
-        return Disk(node: node(handle), &fields)
-    }
-
-    func appeared(_ handle: Handle) -> Disk.Change { disk(handle).map(Disk.Change.appeared) ?? .unreadable(Disk.ID(node: node(handle), mountedAt: nil)) }
-
-    func changed(_ handle: Handle, keys: [String], isObserved: Bool) -> Disk.Change {
-        let node = node(handle)
-        var fields = Disk.Fields(values: description(handle) ?? [:], observed: isObserved ? Set(keys) : [])
-        return Disk(node: node, &fields).map { disk in .changed(disk, fields: keys.compactMap { key in fields.paths[key] }) } ?? .unreadable(Disk.ID(node: node, mountedAt: nil))
-    }
-
-    func disappeared(_ handle: Handle) -> Disk.Change {
-        .disappeared(Disk.ID(node: node(handle), mountedAt: nil) ?? Disk.ID(node: nil, mountedAt: description(handle)?[kDADiskDescriptionVolumePathKey as String] as? URL))
-    }
-}
-
-extension [String] {
-    func withMountVector(_ submit: (UnsafeMutablePointer<Unmanaged<CFString>?>?) -> Void) {
-        let words = map { argument in argument as CFString }
-        withExtendedLifetime(words) {
-            var vector: [Unmanaged<CFString>?] = unsafe words.map { word -> Unmanaged<CFString>? in unsafe Unmanaged.passUnretained(word) } + [nil]
-            vector.withUnsafeMutableBufferPointer { buffer in unsafe submit(words.isEmpty ? nil : buffer.baseAddress) }
-        }
-    }
-}
-
-// --- [HOLDERS]
-
-extension Disk.Approval.Inquiry {
-    func holders(of approval: Disk.Approval) throws(Errno) -> [ProcessInstance] {
-        let scopes: [ProcessInstance.Scope] =
-            switch approval {
-            case .mount: []
-            case .unmount(let disk): [.opening(try Errno.require(disk.volume.path?.mountPoint, or: .invalidArgument), isVolume: true, countingWatchers: false)]
-            case .eject(let disk): try deviceNodes(of: disk).map { node in .opening(node, countingWatchers: false) }
-            }
-        return try scopes.map(processes).reduce(into: IdentifiedArray<ProcessInstance, ProcessInstance>(id: \.self)) { found, holders in found.append(contentsOf: holders) }.elements
-    }
-
-    func refusal(for approval: Disk.Approval) -> Disk.Refusal? {
-        do throws(Errno) {
-            let holders = try holders(of: approval)
-            let held: Set<ProcessInstance> = holders.isEmpty ? [] : Set(try processes(.group(of: current()))).intersection(holders)
-            let names = Set(held.compactMap(name)).sorted()
-            return held.isEmpty ? nil : Disk.Refusal(kDAReturnBusy, explanation: names.isEmpty ? nil : names.joined(separator: ", "))
-        } catch { return Disk.Refusal(kDAReturnError, explanation: error.description) }
-    }
-
-    private func deviceNodes(of disk: Disk) throws(Errno) -> [FilePath] {
-        let name = disk.id.description
-        let entries = try media(name)
-        let root = entries.first ?? [:]
-        let isSame =
-            (root[kIOBSDNameKey] as? String, root[kIOBSDMajorKey] as? Int, root[kIOBSDMinorKey] as? Int) == (name, disk.media.major, disk.media.minor)
-            && disk.media.uuid.map { uuid in root[kIOMediaUUIDKey] as? String == uuid.uuidString } ?? true
-        try Errno.require(isSame, .noSuchAddressOrDevice)
-        let parts = Set(entries.compactMap { entry in entry[kIOBSDNameKey] as? String }).subtracting([name]).sorted()
-        let devices = FilePath(_PATH_DEV)
-        return ([name] + parts).flatMap { name in [devices.appending(name), devices.appending("r\(name)")] }
-    }
-}
-
-extension Disk {
     fileprivate static func media(named name: String) throws(Errno) -> [[String: Any]] {
         func properties(of entry: io_registry_entry_t) -> [String: Any]? {
             var copied: Unmanaged<CFMutableDictionary>?
@@ -367,21 +356,9 @@ extension Disk {
         try Errno.require(IOIteratorIsValid(iterator) != 0, .ioError)
         return media
     }
-}
 
-// --- [DISSENT]
+    // --- [SYSTEM]
 
-extension Disk.Refusal {
-    fileprivate init(_ code: Int, explanation: String? = nil) { self.init(status: MachStatus(DAReturn(truncatingIfNeeded: code)), explanation: explanation) }
-
-    fileprivate init(_ dissenter: DADissenter) {
-        self.init(status: MachStatus(DADissenterGetStatus(dissenter)), explanation: DADissenterGetStatusString(dissenter) as String?, reporting: DADissenterGetProcessID(dissenter))
-    }
-}
-
-// --- [BINDINGS]
-
-extension Disk {
     fileprivate static var system: Arbitration<DASession, DADisk> {
         unsafe Arbitration(
             create: { DASessionCreate(nil) }, schedule: { session, queue in DASessionSetDispatchQueue(session, queue) },
@@ -409,5 +386,23 @@ extension Disk {
 
     private static func dissenter(to disk: DADisk, _ approval: (Disk) -> Approval, in context: UnsafeMutableRawPointer?) -> Unmanaged<DADissenter>? {
         unsafe answer(in: context) { system.disk(disk).map(approval) }.map { refusal in unsafe Unmanaged.passRetained(DADissenterCreate(nil, refusal.status.code, refusal.explanation as CFString?)) }
+    }
+}
+
+extension Disk.Refusal {
+    fileprivate init(_ code: Int, explanation: String? = nil) { self.init(status: MachStatus(DAReturn(truncatingIfNeeded: code)), explanation: explanation) }
+
+    fileprivate init(_ dissenter: DADissenter) {
+        self.init(status: MachStatus(DADissenterGetStatus(dissenter)), explanation: DADissenterGetStatusString(dissenter) as String?, reporting: DADissenterGetProcessID(dissenter))
+    }
+}
+
+extension [String] {
+    func withMountVector(_ submit: (UnsafeMutablePointer<Unmanaged<CFString>?>?) -> Void) {
+        let words = map { argument in argument as CFString }
+        withExtendedLifetime(words) {
+            var vector: [Unmanaged<CFString>?] = unsafe words.map { word -> Unmanaged<CFString>? in unsafe Unmanaged.passUnretained(word) } + [nil]
+            vector.withUnsafeMutableBufferPointer { buffer in unsafe submit(words.isEmpty ? nil : buffer.baseAddress) }
+        }
     }
 }

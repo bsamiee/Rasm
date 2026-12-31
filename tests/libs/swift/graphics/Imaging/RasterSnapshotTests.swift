@@ -13,10 +13,6 @@ internal import Testing
 
 private let origin = TileCoordinate(x: 0, y: 0)
 
-private func level(_ x: Int, _ y: Int) -> UInt8 { x / 256 == 1 && y / 256 == 0 ? 0 : UInt8(1 + (x * 7 + y * 13) % 255) }
-
-private func edges(of length: Int) -> [Int] { [0, 255, 256, 511, 512, length - 1].filter { position in position < length } }
-
 extension RasterSnapshot {
     fileprivate static let mosaic = Result {
         let places: [(column: Int, row: Int)] = [(0, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
@@ -29,6 +25,10 @@ extension RasterSnapshot {
 
     fileprivate func stored(_ x: Int, _ y: Int) -> UInt8 { tile(at: TileCoordinate(x: Int32(x / 256), y: Int32(y / 256)))?.dropFirst(y % 256 * 256 + x % 256).first ?? 0 }
 }
+
+private func level(_ x: Int, _ y: Int) -> UInt8 { x / 256 == 1 && y / 256 == 0 ? 0 : UInt8(1 + (x * 7 + y * 13) % 255) }
+
+private func edges(of length: Int) -> [Int] { [0, 255, 256, 511, 512, length - 1].filter { position in position < length } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

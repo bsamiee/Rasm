@@ -19,30 +19,6 @@ protocol NativeObserver: Sendable {
     func detach()
 }
 
-private final class RunLoopObserver: NativeObserver {
-    private static let callback: AXObserverCallbackWithInfo = { _, element, name, info, context in autoreleasepool { () -> Void in unsafe SharedObserver.callbacks[context]?(element, name, info) } }
-
-    private let observer: AXObserver
-    private let source: Mutex<RunLoopSource?>
-    private let runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)
-
-    init(process: ProcessInstance, runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)) throws(AccessibilityError) {
-        let (status, created): (AXError, AXObserver?) = written(nil) { observer in unsafe AXObserverCreateWithInfoCallback(process.pid, Self.callback, &observer) }
-        try AccessibilityError.require(status == .success, AccessibilityError(status, process: process))
-        (observer, self.runLoop) = (try created.required(), runLoop)
-        source = Mutex(RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: runLoop.loop, mode: runLoop.mode))
-    }
-
-    func add(_ name: CFString, on element: AXUIElement, context: UnsafeMutableRawPointer?) -> AXError { unsafe AXObserverAddNotification(observer, element, name, context) }
-
-    func remove(_ name: CFString, on element: AXUIElement) -> AXError { AXObserverRemoveNotification(observer, element, name) }
-
-    func detach() {
-        CFRunLoopPerformBlock(runLoop.loop, runLoop.mode.rawValue) { [self] in _ = source.withLock { $0.take() } }
-        CFRunLoopWakeUp(runLoop.loop)
-    }
-}
-
 final class SharedObserver: Sendable {
     final class Pool: Sendable {
         fileprivate struct Key: Hashable, Sendable {
@@ -155,8 +131,6 @@ final class SharedObserver: Sendable {
         var targets: [Target: Registration] = [:]
         private var issued = 0
 
-        // --- [ACQUISITION]
-
         mutating func join(_ change: Change, as id: UUID) throws(AccessibilityError) -> AXError? {
             let registration = targets[change.target]
             issued += 1
@@ -198,8 +172,6 @@ final class SharedObserver: Sendable {
         }
 
         mutating func discard(_ target: Target) { targets[target] = targets[target].flatMap { $0.phase == .preparing ? nil : $0 } }
-
-        // --- [REMOVAL]
 
         mutating func interrupt(_ change: Change, as id: UUID, cause: AccessibilityError) {
             let registration = targets[change.target]
@@ -254,8 +226,6 @@ final class SharedObserver: Sendable {
             change.reply.resolve(with: .failure(reason))
         }
 
-        // --- [DELIVERY]
-
         mutating func receive(
             _ notice: Deferred<ElementNotification<AXElementHandle>, Never>, destroying element: AXElementHandle?, on target: Target, generation: UUID
         ) -> (recipients: [UUID]?, workers: [ProcessRequests])? {
@@ -304,8 +274,6 @@ final class SharedObserver: Sendable {
         queue.async { [ready] in ready.resolve(with: Result { () throws(AccessibilityError) in try pool.create(key.process, runLoop) }) }
     }
 
-    private func detach() { queue.async { [ready] in ready.result?[case: \.success]?.detach() } }
-
     // --- [MEMBERSHIP]
 
     func admit(_ member: Member) { state.withLock { $0.members[member.id] = (member, []) } }
@@ -349,6 +317,8 @@ final class SharedObserver: Sendable {
             }
         }
     }
+
+    private func detach() { queue.async { [ready] in ready.result?[case: \.success]?.detach() } }
 
     // --- [REGISTRATION]
 
@@ -477,5 +447,28 @@ final class SharedObserver: Sendable {
                 }
             }
         }
+    }
+}
+
+private final class RunLoopObserver: NativeObserver {
+    private static let callback: AXObserverCallbackWithInfo = { _, element, name, info, context in autoreleasepool { () -> Void in unsafe SharedObserver.callbacks[context]?(element, name, info) } }
+
+    private let observer: AXObserver
+    private let source: Mutex<RunLoopSource?>
+    private let runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)
+
+    init(process: ProcessInstance, runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)) throws(AccessibilityError) {
+        let (status, created): (AXError, AXObserver?) = written(nil) { observer in unsafe AXObserverCreateWithInfoCallback(process.pid, Self.callback, &observer) }
+        try AccessibilityError.require(status == .success, AccessibilityError(status, process: process))
+        (observer, self.runLoop) = (try created.required(), runLoop)
+        source = Mutex(RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: runLoop.loop, mode: runLoop.mode))
+    }
+
+    func add(_ name: CFString, on element: AXUIElement, context: UnsafeMutableRawPointer?) -> AXError { unsafe AXObserverAddNotification(observer, element, name, context) }
+    func remove(_ name: CFString, on element: AXUIElement) -> AXError { AXObserverRemoveNotification(observer, element, name) }
+
+    func detach() {
+        CFRunLoopPerformBlock(runLoop.loop, runLoop.mode.rawValue) { [self] in _ = source.withLock { $0.take() } }
+        CFRunLoopWakeUp(runLoop.loop)
     }
 }

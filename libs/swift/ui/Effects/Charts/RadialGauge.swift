@@ -35,19 +35,6 @@ public import SwiftUI
 extension RadialGauge: Ranged {
     private static let mostLaps = Double(FrameRing.Configuration.standard.passLimit - 3)
 
-    public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] {
-        let isFinite = [value, range.lowerBound, range.upperBound].allSatisfy(\.isFinite)
-        let lost: [RenderingError.Refusal] = isFinite ? [] : [.init(.invalid, value: value, stating: "A gauge shows a finite value within finite ends")]
-        let crowded: [RenderingError.Refusal] = share <= Self.mostLaps ? [] : [.init(.outside(0...Self.mostLaps), value: share, stating: "The gauge turns more laps than one frame draws")]
-        let closed: [RenderingError.Refusal] = min(width, 1 - margin - (ticks?.length ?? 0)) > 0 ? [] : [.init(.invalid, value: width, stating: "The margin and ticks leave the band no room")]
-        return lost + crowded + closed + frame.refusals(of: layers, in: place)
-    }
-
-    var share: Double {
-        let whole = range.upperBound - range.lowerBound
-        return whole > 0 ? max(0, (value - range.lowerBound) / whole) : value > range.upperBound ? 1 : 0
-    }
-
     public var frame: ChartFrame {
         ChartFrame(across: ChartAxis(from: 0, to: Double(max(1, ticks?.count ?? 1))), up: ChartAxis(from: 0, to: 1), layout: .round(inner: 0, outer: 1, start: start, sweep: sweep))
     }
@@ -78,6 +65,19 @@ extension RadialGauge: Ranged {
         }
         let bars: [BarLayer] = [ring(0, to: 1, .color(track))] + [marks].compactMap(\.self) + drawn
         return bars
+    }
+
+    var share: Double {
+        let whole = range.upperBound - range.lowerBound
+        return whole > 0 ? max(0, (value - range.lowerBound) / whole) : value > range.upperBound ? 1 : 0
+    }
+
+    public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] {
+        let isFinite = [value, range.lowerBound, range.upperBound].allSatisfy(\.isFinite)
+        let lost: [RenderingError.Refusal] = isFinite ? [] : [.init(.invalid, value: value, stating: "A gauge shows a finite value within finite ends")]
+        let crowded: [RenderingError.Refusal] = share <= Self.mostLaps ? [] : [.init(.outside(0...Self.mostLaps), value: share, stating: "The gauge turns more laps than one frame draws")]
+        let closed: [RenderingError.Refusal] = min(width, 1 - margin - (ticks?.length ?? 0)) > 0 ? [] : [.init(.invalid, value: width, stating: "The margin and ticks leave the band no room")]
+        return lost + crowded + closed + frame.refusals(of: layers, in: place)
     }
 
     private func colored(_ lap: Int, of done: Double, over parts: Double) -> ChartChannel {

@@ -11,6 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+// --- [MODIFIERS]
+
 private let anyCommand = CGEventFlags.maskCommand
 private let leftCommand = anyCommand.union(CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK)))
 private let rightCommand = anyCommand.union(CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK)))
@@ -23,6 +25,7 @@ private let requirements: [(held: CGEventFlags, required: CGEventFlags, extras: 
     ([.maskCommand, .maskShift], anyCommand, [], nil), ([.maskCommand, .maskShift], anyCommand, nil, (anyCommand, .maskShift, 1)), (anyCommand, [], leftCommand, nil),
     (leftCommand, [], anyCommand, ([], leftCommand, 0))
 ]
+
 private let modifierUsages: [(usage: HIDUsage, flags: CGEventFlags?)] = [
     (.keyboardOrKeypad(.keyboardRightControl), rightControl), (.generic(0x07, 0xE4), rightControl), (.generic(0xFF, 3), .maskSecondaryFn), (.generic(0x07, nil), nil),
     (.keyboardOrKeypad(.keyboardCapsLock), nil), (.keyboardOrKeypad(.keyboardA), nil)
@@ -30,11 +33,9 @@ private let modifierUsages: [(usage: HIDUsage, flags: CGEventFlags?)] = [
 
 // --- [PHYSICAL_KEYS]
 
-private enum Step: Sendable {
-    case function(Bool)
-    case down(Int)
-    case up(Int)
-}
+private let candidates: [(modifiers: CGEventFlags, count: Int, sides: Int)] = [
+    (anyCommand, 1, 0), (rightCommand, 2, 1), (bothCommands, 4, 2), (bothCommands.union(.maskAlphaShift), 8, 2), (CGEventFlags(Modifier.byCode.values), 256, 8)
+]
 
 private let projections: [(keys: Set<UInt16>, modifiers: CGEventFlags, shortcut: SystemShortcut?)] = [
     ([UInt16(kVK_Space)], anyCommand, SystemShortcut(keyCode: CGKeyCode(kVK_Space), modifiers: [.command])),
@@ -42,18 +43,25 @@ private let projections: [(keys: Set<UInt16>, modifiers: CGEventFlags, shortcut:
     ([UInt16(kVK_LeftArrow)], [.maskSecondaryFn, .maskAlphaShift], SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), modifiers: [.function], capsLock: true)), ([UInt16(kVK_Space)], rightCommand, nil),
     ([UInt16(kVK_Space), UInt16(kVK_Tab)], anyCommand, nil), ([], anyCommand, nil)
 ]
+
+private enum Step: Sendable {
+    case function(Bool)
+    case down(Int)
+    case up(Int)
+}
+
 private let presses: [(steps: [Step], released: [Int?])] = [
     ([.down(kVK_LeftArrow), .function(true), .up(kVK_Home)], [kVK_LeftArrow]), ([.function(true), .down(kVK_Home), .function(false), .up(kVK_LeftArrow)], [kVK_Home]),
     ([.down(kVK_LeftArrow), .down(kVK_Home), .function(true), .up(kVK_Home), .function(false), .up(kVK_LeftArrow)], [kVK_Home, kVK_LeftArrow]),
     ([.down(kVK_LeftArrow), .down(kVK_LeftArrow), .up(kVK_LeftArrow), .up(kVK_LeftArrow)], [kVK_LeftArrow, nil])
 ]
-private let candidates: [(modifiers: CGEventFlags, count: Int, sides: Int)] = [
-    (anyCommand, 1, 0), (rightCommand, 2, 1), (bothCommands, 4, 2), (bothCommands.union(.maskAlphaShift), 8, 2), (CGEventFlags(Modifier.byCode.values), 256, 8)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ShortcutTests {
+
+    // --- [MODIFIERS]
+
     @Test(arguments: [
         (Modifier.command, CGEventFlags.maskCommand, (kVK_Command, NX_DEVICELCMDKEYMASK), (kVK_RightCommand, NX_DEVICERCMDKEYMASK), [cmdKey]),
         (.shift, .maskShift, (kVK_Shift, NX_DEVICELSHIFTKEYMASK), (kVK_RightShift, NX_DEVICERSHIFTKEYMASK), [shiftKey, rightShiftKey]),

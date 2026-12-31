@@ -14,11 +14,13 @@ internal import Testing
 private let secondRefused: Exchange = "10 FF 83 B5 21 > 10 FF 8F 83 B5 08"
 private let removal = report("10 FF 80 B2 03 02 @7", .output)
 private let boltNames: [(length: String, name: Result<String, DeviceError>)] = [("03", .success("MX3")), ("0E", .failure(.malformed(wire("11 FF 83 B5 62 01 0E 4D 58 33 @20"), offset: 7)))]
+private let replacedLookups: [[Exchange]] = [["10 FF 83 B5 21 > \(secondOnline) | 11 FF 83 B5 21 05 08 40 82 00 00 02"], [secondRefused, "10 02 00 1t 00 00 nn > \(secondOnline) | 10 02 8F 00 1t 08"]]
+
 private let unconfirmedPings: [(ping: Exchange, occupancy: HIDPP.Slot.Occupancy, link: HIDPP.Slot.Link)] = [
     ("10 02 00 1t 00 00 nn > 10 02 8F 00 1t 08", .unpaired, .unknown), ("10 02 00 1t 00 00 nn > 10 02 8F 00 1t 09", .unknown, .offline),
     ("10 02 00 1t 00 00 nn > 10 02 8F 00 1t 07", .unknown, .unknown), (Exchange("10 02 00 1t 00 00 nn").failing(with: .coreHID(.timeout)), .unknown, .unknown)
 ]
-private let replacedLookups: [[Exchange]] = [["10 FF 83 B5 21 > \(secondOnline) | 11 FF 83 B5 21 05 08 40 82 00 00 02"], [secondRefused, "10 02 00 1t 00 00 nn > \(secondOnline) | 10 02 8F 00 1t 08"]]
+
 private let replacedOccupants: [[Exchange]] = [
     [secondPairing[0], "10 FF 83 B5 31 > 11 FF 83 B5 31 AA BB CC DE 12 34 56 78 A2"],
     secondPairing.prefix(2) + ["10 02 00 0t 00 03 > 10 02 00 0t 02 00 04", "10 02 02 0t > 11 02 02 0t 03 12 34 56 03 00 0D 12 34 56 78 9A BC 07 01 00"]
@@ -33,6 +35,9 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ReceiverTests {
+
+    // --- [SLOTS]
+
     @Test func unifyingReadsOneBasedSlotsWithTheirOwnPairings() async throws {
         try await Conversation(with: unifying, unifyingSlots).receiver { receiver in
             #expect(receiver.kind == .unifying)

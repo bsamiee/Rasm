@@ -7,6 +7,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let visible = OverlaySchedule.Host(isAttached: true, exposure: .visible(acceptsInput: true, activity: .active))
+
 private final class Stage {
     var schedule = OverlaySchedule()
     var time = Duration.zero
@@ -47,10 +49,9 @@ private final class Stage {
     func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? {
         schedule.entries[id: id]?.phase ?? schedule.waiting[id: id].map { _ in .queued } ?? ended.last { $0.id == id }.map { .finished($0.reason) }
     }
+
     func phases(_ ids: Overlay.Presentation.ID...) -> [Overlay.Phase?] { ids.map(phase) }
 }
-
-private let visible = OverlaySchedule.Host(isAttached: true, exposure: .visible(acceptsInput: true, activity: .active))
 
 private func unknown() -> Overlay.Presentation.ID { OverlaySchedule.Request(.toast).id }
 

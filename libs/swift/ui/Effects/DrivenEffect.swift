@@ -11,20 +11,14 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
 
     init(base: Base, number: EffectNumber) { (self.base, self.number) = (base, number) }
 
-    private func laid(in frame: EffectFrame) -> (any DrawnEffect)? { base.laid(by: [number], in: frame) }
-
     public var drivers: EffectDriver { base.drivers.union(number.following.field.drivers) }
     public var authoredColors: [EffectColor] { base.authoredColors + number.following.authoredColors }
     public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { rebuilt(around: base.withoutFlashes) }
     public var withoutTransparency: Self { rebuilt(around: base.withoutTransparency) }
 
-    private func rebuilt(around base: Base) -> Self { Self(base: base, number: number).with { driven in driven.name = name } }
-
     public func draw(in frame: EffectFrame) -> EffectDraw { laid(in: frame)?.draw(in: frame) ?? [base.draw(in: frame)].driven(by: number)[0] }
-
     public func draws(in frame: EffectFrame) -> [EffectDraw] { laid(in: frame)?.draws(in: frame) ?? base.draws(in: frame).driven(by: number) }
-
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { laid(in: frame)?.refusals(in: frame) ?? refusals(of: base.draws(in: frame).driven(by: number)) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -40,6 +34,9 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
         case nil: try encode(draws(in: frame), textures, in: frame, into: &graph)
         }
     }
+
+    private func laid(in frame: EffectFrame) -> (any DrawnEffect)? { base.laid(by: [number], in: frame) }
+    private func rebuilt(around base: Base) -> Self { Self(base: base, number: number).with { driven in driven.name = name } }
 }
 
 extension DrivenEffect: WarpStep where Base: WarpStep {

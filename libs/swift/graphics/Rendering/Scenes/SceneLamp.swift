@@ -39,26 +39,6 @@ public import ShadingLayout
         try fields.encode(masks, forKey: .masks)
     }
 
-    package func requirePortable(at place: String) throws(RenderingError) {
-        let held = [("picture", record.picture.handle), ("profile", record.profile.handle), ("emitter", UInt64(record.emitter)), ("masks", record.masks), ("mask_count", UInt64(record.mask_count))]
-        try held.requireUnowned(at: place)
-        let cards = DesignStep.inner("masks", of: place)
-        try RenderingError.require(masks.count <= Int(shading_light_most_masks), .invalid, at: cards, stating: "A lamp takes up to \(shading_light_most_masks) masks")
-        try masks.enumerated().encodeEach { index, mask throws(RenderingError) in try mask.requirePortable(at: "\(cards)[\(index)]") }
-    }
-
-    package func moved(by shift: SIMD3<Double>) -> Self {
-        func placed(_ center: packed_float3) -> packed_float3 { packed_float3(SIMD3<Float>(SIMD3<Double>(SIMD3<Float>(center)) + shift)) }
-        var lamp = self
-        lamp.record.center = record.shape == .distant ? record.center : placed(record.center)
-        lamp.masks = masks.map { mask in
-            var moved = mask
-            moved.record.center = placed(mask.record.center)
-            return moved
-        }
-        return lamp
-    }
-
     public func binding(
         on device: any MTLDevice, opening open: (FieldPicture, any MTLDevice) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> (record: shading_light, reaching: [any MTLResource]) {
@@ -81,6 +61,26 @@ public import ShadingLayout
         let buffer = try rows.isEmpty ? nil : device.buffer(copying: rows.span)
         (light.masks, light.mask_count) = (buffer?.gpuAddress ?? 0, UInt32(rows.count))
         return (light, reaching + (buffer.map { [$0] } ?? []))
+    }
+
+    package func requirePortable(at place: String) throws(RenderingError) {
+        let held = [("picture", record.picture.handle), ("profile", record.profile.handle), ("emitter", UInt64(record.emitter)), ("masks", record.masks), ("mask_count", UInt64(record.mask_count))]
+        try held.requireUnowned(at: place)
+        let cards = DesignStep.inner("masks", of: place)
+        try RenderingError.require(masks.count <= Int(shading_light_most_masks), .invalid, at: cards, stating: "A lamp takes up to \(shading_light_most_masks) masks")
+        try masks.enumerated().encodeEach { index, mask throws(RenderingError) in try mask.requirePortable(at: "\(cards)[\(index)]") }
+    }
+
+    package func moved(by shift: SIMD3<Double>) -> Self {
+        func placed(_ center: packed_float3) -> packed_float3 { packed_float3(SIMD3<Float>(SIMD3<Double>(SIMD3<Float>(center)) + shift)) }
+        var lamp = self
+        lamp.record.center = record.shape == .distant ? record.center : placed(record.center)
+        lamp.masks = masks.map { mask in
+            var moved = mask
+            moved.record.center = placed(mask.record.center)
+            return moved
+        }
+        return lamp
     }
 }
 

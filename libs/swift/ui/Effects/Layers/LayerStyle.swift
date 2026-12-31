@@ -13,18 +13,21 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable public struct RegionLine: Equatable, Sendable {
+    private static let mostSamples = 1 << 12
+
     public var line: effect_layer_line = .solid
     public var colors: ColorGradient? = nil
     public var cyclesPerSecond: Double = 0
     public var samplesPerCycle: Int = 64
-
-    private static let mostSamples = 1 << 12
 
     public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0, samplesPerCycle: Int = 64) {
         self.line = line
         (self.line.width, self.line.side) = (line.width * Float(thickness), side ?? line.side)
         (self.colors, self.cyclesPerSecond, self.samplesPerCycle) = (colors, cyclesPerSecond, samplesPerCycle)
     }
+
+    fileprivate var drivers: EffectDriver { cyclesPerSecond.isFinite && cyclesPerSecond != 0 && (line.wave.drift != 0 || line.wave.bend != 0) ? .clock : [] }
+    fileprivate var excess: RenderingError.Refusal? { .count(samplesPerCycle, within: 1...Self.mostSamples, at: "line.samplesPerCycle", of: "samples in a cycle") }
 
     public static func wash(toward angle: Angle, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil) -> Self {
         let heading = angle.direction
@@ -47,10 +50,6 @@ internal import simd
         Self(.lit.with { line in (line.wave.offset, line.opacity.x) = (Float(angle.degrees / 360), shade) }, thickness: thickness, side: side)
     }
 
-    fileprivate var drivers: EffectDriver { cyclesPerSecond.isFinite && cyclesPerSecond != 0 && (line.wave.drift != 0 || line.wave.bend != 0) ? .clock : [] }
-
-    fileprivate var excess: RenderingError.Refusal? { .count(samplesPerCycle, within: 1...Self.mostSamples, at: "line.samplesPerCycle", of: "samples in a cycle") }
-
     fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [EffectContext.ResolvedColor]) {
         let steps = colors.map { gradient in gradient.stops.count > 1 ? min(max(1, samplesPerCycle), Self.mostSamples) : 0 } ?? 0
         let tones = (0...steps).compactMap { step in colors?.color(at: Double(step) / Double(max(steps, 1))).map(EffectContext.ResolvedColor.init) }
@@ -66,6 +65,13 @@ internal import simd
         case content(pull: CGFloat)
     }
 
+    public static let fill = Self(style: .fill, ink: .even(.theme(.surface)))
+    public static let shadow = Self(.shadow, .theme(.shadow))
+    public static let innerShadow = Self(.innerShadow, .theme(.shadow))
+    public static let glow = Self(.glow, .theme(.accent))
+    public static let innerGlow = Self(.innerGlow, .theme(.primary))
+    public static let satin = Self(.satin, .theme(.shadow))
+
     public var style: effect_layer_style
     public var ink: Ink
     public var opacity: Float = 1
@@ -74,25 +80,21 @@ internal import simd
     public var mode: shading_blend_mode = .normal
     public var space: BlendingSpace = .sceneLinear()
 
-    public static let fill = Self(style: .fill, ink: .even(.theme(.surface)))
-    public static let shadow = Self(.shadow, .theme(.shadow))
-    public static let innerShadow = Self(.innerShadow, .theme(.shadow))
-    public static let glow = Self(.glow, .theme(.accent))
-    public static let innerGlow = Self(.innerGlow, .theme(.primary))
-    public static let satin = Self(.satin, .theme(.shadow))
-
     private init(_ look: effect_layer_style, _ color: EffectColor) { self.init(style: look, ink: .even(color), opacity: look.color.w) }
 
-    public func callAsFunction(_ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self {
-        with { look in
-            (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
-            (look.style.radius, look.style.spread) = (radius.map { radius in Float(radius) } ?? style.radius, Float(spread))
-            look.style.offset = offset.map { offset in SIMD2(Float(offset.width), Float(offset.height)) } ?? style.offset
+    public var cutOut: Self { with { style in style.style.side = effect_layer_style_side.around } }
+    var drivers: EffectDriver { line?.drivers ?? [] }
+    var colors: [EffectColor] { source.colors }
+
+    fileprivate var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
+        switch ink {
+        case .even(let color): (effect_layer_ink.even, [color], 0)
+        case .regions(let colors): (effect_layer_ink.regions, colors, 0)
+        case .content(let pull): (effect_layer_ink.content, [], pull)
         }
     }
 
     public static func fill(regions colors: [EffectColor], opacity: Float = 1) -> Self { Self(style: .fill, ink: .regions(colors), opacity: opacity) }
-
     public static func fill(carrying pull: CGFloat, opacity: Float = 1) -> Self { Self(style: .fill, ink: .content(pull: pull), opacity: opacity) }
 
     public static func lifted(_ height: CGFloat, color: EffectColor = .theme(.shadow), opacity: Float? = nil) -> Self {
@@ -109,17 +111,11 @@ internal import simd
 
     public static func stroke(_ line: RegionLine, color: EffectColor = .theme(.border), opacity: Float = 1) -> Self { Self(style: .fill, ink: .even(color), opacity: opacity, line: line) }
 
-    public var cutOut: Self { with { style in style.style.side = effect_layer_style_side.around } }
-
-    var drivers: EffectDriver { line?.drivers ?? [] }
-
-    var colors: [EffectColor] { source.colors }
-
-    fileprivate var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
-        switch ink {
-        case .even(let color): (effect_layer_ink.even, [color], 0)
-        case .regions(let colors): (effect_layer_ink.regions, colors, 0)
-        case .content(let pull): (effect_layer_ink.content, [], pull)
+    public func callAsFunction(_ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self {
+        with { look in
+            (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
+            (look.style.radius, look.style.spread) = (radius.map { radius in Float(radius) } ?? style.radius, Float(spread))
+            look.style.offset = offset.map { offset in SIMD2(Float(offset.width), Float(offset.height)) } ?? style.offset
         }
     }
 }

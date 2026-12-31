@@ -1,6 +1,6 @@
 package import Foundation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 package enum CrashReportFixture {
     private struct Metadata: Encodable {

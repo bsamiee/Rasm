@@ -19,27 +19,6 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         }
     }
 
-    fileprivate final class Ending: Sendable {
-        struct Termination: Sendable {
-            var reason: AsyncStream<Element>.Continuation.Termination?
-            var producer: Task<Void, Never>?
-            var cleanup: (@Sendable (AsyncStream<Element>.Continuation.Termination) -> Void)?
-        }
-
-        let outcome = Deferred<Void, Failure>()
-        let termination = Mutex(Termination())
-
-        func terminate(_ reason: AsyncStream<Element>.Continuation.Termination) {
-            outcome.resolve(with: .success(()))
-            let (producer, cleanup) = termination.withLock { held in
-                held.reason = reason
-                return (held.producer.take(), held.cleanup.take())
-            }
-            producer?.cancel()
-            cleanup?(reason)
-        }
-    }
-
     public struct Continuation: Sendable {
         fileprivate let elements: AsyncStream<Element>.Continuation
         fileprivate let ending: Ending
@@ -84,25 +63,42 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
             return stream
         }
 
-        private func subscriber(_ stream: Continuation) -> Subscriber<Element> {
-            Subscriber(
-                send: { element in stream.yield(element) }, finish: { [outcome] in stream.finish(with: outcome.result ?? .success(())) },
-                onTermination: { leave in stream.onTermination = { _ in leave() } })
-        }
-
         public func yield(_ element: Element) { elements.yield(element) }
 
         public func finish(throwing failure: Failure? = nil) {
             outcome.resolve(with: failure.map(Result.failure) ?? .success(()))
             elements.finish()
         }
+
+        private func subscriber(_ stream: Continuation) -> Subscriber<Element> {
+            Subscriber(
+                send: { element in stream.yield(element) }, finish: { [outcome] in stream.finish(with: outcome.result ?? .success(())) },
+                onTermination: { leave in stream.onTermination = { _ in leave() } })
+        }
+    }
+
+    fileprivate final class Ending: Sendable {
+        struct Termination: Sendable {
+            var reason: AsyncStream<Element>.Continuation.Termination?
+            var producer: Task<Void, Never>?
+            var cleanup: (@Sendable (AsyncStream<Element>.Continuation.Termination) -> Void)?
+        }
+
+        let outcome = Deferred<Void, Failure>()
+        let termination = Mutex(Termination())
+
+        func terminate(_ reason: AsyncStream<Element>.Continuation.Termination) {
+            outcome.resolve(with: .success(()))
+            let (producer, cleanup) = termination.withLock { held in
+                held.reason = reason
+                return (held.producer.take(), held.cleanup.take())
+            }
+            producer?.cancel()
+            cleanup?(reason)
+        }
     }
 
     private let open: @Sendable () -> AsyncIterator
-
-    private init(elements: AsyncStream<Element>, ending: Ending) { open = { AsyncIterator(elements: elements.makeAsyncIterator(), ending: ending) } }
-
-    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) { open = { Self(unfolding: { () async throws(Failure) in try await next().get() }).makeAsyncIterator() } }
 
     public init(unfolding produce: @escaping @Sendable () async throws(Failure) -> Element?, onCancel: (@Sendable () -> Void)? = nil) {
         let ending = Ending()
@@ -134,6 +130,10 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         continuation.ending.termination.withLock { held in held.reason == nil ? exchange(&held.producer, with: producer) : producer }?.cancel()
         self = stream
     }
+
+    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) { open = { Self(unfolding: { () async throws(Failure) in try await next().get() }).makeAsyncIterator() } }
+
+    private init(elements: AsyncStream<Element>, ending: Ending) { open = { AsyncIterator(elements: elements.makeAsyncIterator(), ending: ending) } }
 
     public static func makeStream(bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> (stream: Self, continuation: Continuation) {
         let (elements, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)

@@ -90,8 +90,6 @@ public struct PathOutline: Equatable, Sendable {
     }
 }
 
-// --- [DOCUMENTS]
-
 extension PathOutline: Codable {
     private enum CodingKeys: CodingKey { case path, size, growth }
 

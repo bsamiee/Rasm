@@ -6,22 +6,28 @@ import PackageDescription
 
 let workspace = URL(filePath: "@CHECKOUT@", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
-let product = { (name: String) in Target.Dependency.product(name: name, package: workspaceIdentity) }
-let presets = Target.PluginUsage.plugin(name: "PresetsPlugin", package: workspaceIdentity)
 let digest = Target.PluginUsage.plugin(name: "InterfaceDigestPlugin", package: workspaceIdentity)
+let presets = Target.PluginUsage.plugin(name: "PresetsPlugin", package: workspaceIdentity)
+
 let importer = SwiftSetting.unsafeFlags(["-Xcc", "-std=c2y"])
-let rendering = @RENDERING@
 let local = @LOCAL@
+let rendering = @RENDERING@
 let settings: [SwiftSetting] = [importer] + (rendering ? [.define("HAS_RENDERING")] : [])
-let parameters = product("ParametersLayout")
-let headers = product("NativeHeaders")
-let surfaces = [product("Meshes"), parameters, product("@HEADERS@")]
-let interfaces = surfaces + [product("Denoising"), product("SchedulingLayout")]
+
 let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
 }
 
-// --- [TARGETS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+let product = { (name: String) in Target.Dependency.product(name: name, package: workspaceIdentity) }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+let headers = product("NativeHeaders")
+let parameters = product("ParametersLayout")
+let surfaces = [product("Meshes"), parameters, product("@HEADERS@")]
+let interfaces = surfaces + [product("Denoising"), product("SchedulingLayout")]
 
 let coatingTargets: [Target] = local ? [] : [
     .target(
@@ -31,6 +37,7 @@ let coatingTargets: [Target] = local ? [] : [
         name: "Coatings", dependencies: ["CoatLayout", parameters, rendering ? product("Rendering") : headers], packageAccess: false,
         swiftSettings: settings + [.define("PRESETS_CoatLayout")], plugins: [presets])
 ]
+
 let libraries: [Target] = [
     .target(name: "Surface", dependencies: surfaces, packageAccess: false, swiftSettings: [importer]),
     .target(name: "MeshDigest", dependencies: surfaces, packageAccess: false, swiftSettings: [importer, .define("INTERFACE_DIGEST_Meshes")], plugins: [digest])
@@ -46,19 +53,21 @@ let libraries: [Target] = [
         name: "Halos", dependencies: ["Effects", "Rendering"].map(product), exclude: ["Metal"], packageAccess: false, swiftSettings: [importer],
         plugins: ["IncludePlugin", .plugin(name: "MetalShaderPlugin", package: workspaceIdentity)])
 ] : [])
+
 let hosted: [Target] = rendering ? [
     .plugin(name: "IncludePlugin", capability: .buildTool()),
     .testTarget(
         name: "HaloMetalTests", dependencies: ["Halos"] + ["Effects", "Fixtures", "Rendering", "TestSupport"].map(product), packageAccess: false,
         swiftSettings: [importer], linkerSettings: [.linkedFramework("Metal")])
 ] : []
+
 let coatings: [Target.Dependency] = local ? [product("Coatings")] : ["Coatings", "CoatLayout"]
+
 let graphics: [Target.Dependency] = rendering
     ? ["SurfaceDigest", "Halos"] + ["Effects", "Materials", "MaterialsLayout", "Rendering", "SchedulingLayout", "VectorLayout"].map(product)
     : []
-let reader = Target.executableTarget(name: "PackageReader", dependencies: coatings + ["Surface", "MeshDigest"] + graphics, packageAccess: false, swiftSettings: settings)
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+let reader = Target.executableTarget(name: "PackageReader", dependencies: coatings + ["Surface", "MeshDigest"] + graphics, packageAccess: false, swiftSettings: settings)
 
 let package = Package(
     name: "Client", platforms: [.macOS(.v27)],

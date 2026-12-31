@@ -33,8 +33,6 @@ extension Storm {
         self.init([climate.storm(season: season, north: north, seed: seed)], shelter: shelter)
     }
 
-    private static func excess(of count: Int) -> RenderingError.Refusal? { .count(count, within: 0...Int(shading_weather_most_spells), at: "spells") }
-
     var refusals: [RenderingError.Refusal] {
         let rows = spells.enumerated().flatMap { index, spell in spell.refusals.map { refusal in refusal.within("spells[\(index)]") } }
         return [Self.excess(of: spells.count)].compactMap(\.self) + rows
@@ -63,6 +61,8 @@ extension Storm {
         case (nil, _), (_, nil): return (nil, shading_camera_view())
         }
     }
+
+    private static func excess(of count: Int) -> RenderingError.Refusal? { .count(count, within: 0...Int(shading_weather_most_spells), at: "spells") }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

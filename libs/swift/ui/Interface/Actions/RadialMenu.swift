@@ -50,6 +50,15 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             resolve = { id in adjustment(id).map { Placement(target: AnyHashable($0.target), value: $0.value, axis: $0.axis) } }
         }
 
+        @discardableResult public func end(reverting: Bool) -> Bool {
+            let ended = opening.take()
+            let isAccepted =
+                !reverting
+                && ended?.targets.allSatisfy { id, target in resolve(id).map { placed in placed.target == target && ended?.holds[target]?.isCurrent(for: placed.value) == true } == true } == true
+            ended?.holds.values.forEach { $0.end(reverting: !isAccepted) }
+            return ended != nil
+        }
+
         func placement(of id: ID) -> Placement? { opening.flatMap { _ in resolve(id) } }
 
         func adjust(_ id: ID, to next: (Double, AdjustableAxis) -> Double?) -> Bool {
@@ -74,15 +83,6 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             let target = opening?.targets[id] ?? placed.target
             let hold = opening?.holds[target] ?? placed.value.begin()
             return target == placed.target && hold.isCurrent(for: placed.value) ? hold : nil
-        }
-
-        @discardableResult public func end(reverting: Bool) -> Bool {
-            let ended = opening.take()
-            let isAccepted =
-                !reverting
-                && ended?.targets.allSatisfy { id, target in resolve(id).map { placed in placed.target == target && ended?.holds[target]?.isCurrent(for: placed.value) == true } == true } == true
-            ended?.holds.values.forEach { $0.end(reverting: !isAccepted) }
-            return ended != nil
         }
     }
 
@@ -140,7 +140,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     @State private var chosen: ID?
     @State private var chosenRing = 0
     @State private var scrolled: ID?
+
     @FocusState private var isFocused: Bool
+
     @AccessibilityFocusState private var spoken: ID?
 
     public init(
@@ -159,13 +161,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private var highlighted: Binding<ID?> { selection ?? $chosen }
-
     private var origin: CGPoint { CGPoint(x: metrics.outerRadius, y: metrics.outerRadius) }
-
     private var enabledSlots: [Int] { items.indices.filter { items[$0]?.isEnabled == true } }
-
     private var enabledIDs: [ID] { items.compactMap { item in item.flatMap { $0.isEnabled ? $0.id : nil } } }
-
     private var enabledCenter: RadialMenuItem<ID>? { centerItem.flatMap { $0.isEnabled ? $0 : nil } }
 
     private var slot: Int? {
@@ -177,7 +175,6 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private var ring: Int { min(max(0, drag?.state?.ringIndex ?? chosenRing), ringCount - 1) }
-
     private var resting: RadialState { RadialState(origin: origin, slotCount: items.count, currentSlot: slot, ringIndex: ring) }
 
     private func item(at slot: Int?) -> RadialMenuItem<ID>? {
@@ -199,9 +196,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func turnRing(_ press: KeyPress) -> KeyPress.Result { stepRing(press.key == .pageUp ? 1 : -1) ? .handled : .ignored }
-
     private func commitKey(_: KeyPress) -> KeyPress.Result { commit(drag == nil ? item(at: slot) : nil, ring: ring) ? .handled : .ignored }
-
     private func dismissKey() -> KeyPress.Result { dismiss() ? .handled : .ignored }
 
     private func highlightSpoken(_ id: ID?) {
@@ -307,7 +302,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         spoken = spoken.flatMap { _ in id ?? enabledCenter?.id }
     }
 
-    // --- [VALUES]
+    // --- [ADJUSTMENTS]
 
     @discardableResult private func advance(_ id: ID, by steps: Double) -> Bool { invocation?.adjust(id) { value, axis in axis.admitted.neighbor(of: value, by: steps) } == true }
 

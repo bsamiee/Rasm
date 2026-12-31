@@ -41,6 +41,7 @@ public import SwiftUI
     private var validation: Result<ThemeDocument.Resolved, InterfaceError>?
     private var observationFailure: InterfaceError?
     private var failedSave: (draft: ThemeDocument, error: InterfaceError)?
+
     @ObservationIgnored private var activation = UUID()
 
     public init(_ source: Source, in store: ThemeStore) {
@@ -57,6 +58,8 @@ public import SwiftUI
 
     var checkedPreview: ThemeDocument.Resolved? { preview.flatMap { $0.source == draft ? $0 : nil } }
 
+    // --- [EDITING]
+
     public func edit(_ name: String? = nil, undoManager: UndoManager? = nil, _ change: (inout ThemeDocument) -> Void) {
         var next = draft
         change(&next)
@@ -64,19 +67,6 @@ public import SwiftUI
         case draft.id where next != draft: restore(next, action: name, undoManager: undoManager)
         default: ()
         }
-    }
-
-    private func restore(_ document: ThemeDocument, action: String?, undoManager: UndoManager?) {
-        let inverse = draft
-        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in
-            let restored = session.savedDraft == inverse ? session.source.document : inverse
-            session.restore(restored, action: action, undoManager: undoManager)
-        }
-        switch action {
-        case let action?: undoManager?.setActionName(action)
-        case nil: ()
-        }
-        (draft, failedSave) = (document, nil)
     }
 
     public func discardChanges(undoManager: UndoManager? = nil) {
@@ -106,6 +96,19 @@ public import SwiftUI
             failedSave = draft == submitted ? (submitted, error) : nil
             throw error
         }
+    }
+
+    private func restore(_ document: ThemeDocument, action: String?, undoManager: UndoManager?) {
+        let inverse = draft
+        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in
+            let restored = session.savedDraft == inverse ? session.source.document : inverse
+            session.restore(restored, action: action, undoManager: undoManager)
+        }
+        switch action {
+        case let action?: undoManager?.setActionName(action)
+        case nil: ()
+        }
+        (draft, failedSave) = (document, nil)
     }
 
     // --- [PREVIEW]

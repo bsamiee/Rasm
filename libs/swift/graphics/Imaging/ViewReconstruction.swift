@@ -11,47 +11,119 @@ public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private final class EncodedResources: Sendable {
-    private let held: Mutex<AnyObject?>
+@MemberwiseInit(.public) public struct RenderedFrame: Sendable {
+    public var color: any MTLTexture
+    public var depth: any MTLTexture
+    public var motion: any MTLTexture
+    @Init(label: "from") public var camera: Camera
+    @Init(label: "at") public var time: Double
+    public var jitter: SIMD2<Float> = .zero
+    public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
 
-    init(_ held: consuming sending AnyObject?) { self.held = Mutex(held) }
+    fileprivate var flatView: shading_camera_view {
+        get throws(RenderingError) {
+            var view = try camera.flatView(of: motion)
+            view.jitter = jitter
+            return view
+        }
+    }
 }
 
-@safe private final class FrameScaler: Sendable {
-    let device: any MTLDevice
-    private let handle: reconstruction_scaler
+public final class TemporalUpscaler: Sendable {
+    public enum Exposure: Sendable {
+        case automatic
+        case texture(any MTLTexture)
 
-    init(on device: any MTLDevice) throws(RenderingError) {
-        unsafe handle = try RenderingError.made(.device) { made throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, made, error) } }
-        self.device = device
-    }
-
-    deinit { unsafe reconstruction_scaler_destroy(handle) }
-
-    @unsafe func encode(
-        _ color: any MTLTexture, into output: any MTLTexture, through graph: inout PassGraph, restarts: Bool = false, motion: (any MTLTexture)? = nil, depth: (any MTLTexture)? = nil,
-        exposure: TemporalUpscaler.Exposure? = nil, reactive: (any MTLTexture)? = nil, guides: UnsafePointer<reconstruction_guides>? = nil, interval: UnsafePointer<reconstruction_interval>? = nil,
-        reading extra: [(any MTLTexture)?] = [], view: shading_camera_view = shading_camera_view(), motionScale: SIMD2<Float> = .one, content: reconstruction_region = reconstruction_region(),
-        preExposure: Float = 1, mode: reconstruction_color_mode = .linear, motionIncludesJitter: Bool = false
-    ) throws(RenderingError) {
-        let textures: [(any MTLTexture)?] = [color, depth, motion, reactive, exposure?.texture] + extra
-        let reads = textures.lazy.compactMap(\.self).map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }
-        let encoded = try graph.frameworkPass(usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { commands, fence throws(RenderingError) in
-            let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
-            let frame = unsafe reconstruction_frame(
-                color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
-                reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content,
-                pre_exposure: preExposure, color_mode: mode, motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
-            var resources: UnsafeMutableRawPointer?
-            try withUnsafePointer(to: frame) { frame throws(RenderingError) in
-                try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }
+        fileprivate var texture: (any MTLTexture)? {
+            switch self {
+            case .automatic: nil
+            case .texture(let texture): texture
             }
-            nonisolated(unsafe) let held = unsafe resources.map { resources in unsafe Unmanaged<AnyObject>.fromOpaque(resources).takeRetainedValue() }
-            return EncodedResources(unsafe held)
         }
-        graph.retain(object: self)
-        graph.retain(object: encoded)
     }
+
+    @MemberwiseInit(.public) public struct Frame: Sendable {
+        @Init(label: "_") public let rendered: RenderedFrame
+        @Init(label: "into") public let output: any MTLTexture
+        public var previousTime: Double? = nil
+        public var motionIncludesJitter: Bool = false
+        public var reactiveMask: (any MTLTexture)? = nil
+        public var exposure: Exposure? = nil
+        public var preExposure: Float = 1
+        public var inputRegion: MTLRegion? = nil
+    }
+
+    fileprivate let stream = FrameStream()
+
+    public init() {}
+
+    public func reset() { stream.reset(.enlargement) }
+}
+
+extension TemporalUpscaler {
+    public func passes(_ frame: Frame, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []) throws(RenderingError) -> [Pass] {
+        let rendered = frame.rendered
+        try RenderingError.require(!frame.motionIncludesJitter && rendered.motionScale == .one, .parameters)
+        let view = try reconstruction_frame_motion(rendered.camera, after: previous, covering: rendered.motion, jitter: rendered.jitter)
+        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: rendered.motion, .reactive: frame.reactiveMask]
+        let moved = try reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: rendered.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
+        return [.plan(moved), .upscale(frame, using: self)]
+    }
+}
+
+public final class TemporalDenoiser: Sendable {
+    @MemberwiseInit(.public) public struct Frame: Sendable {
+        @Init(label: "_") public let rendered: RenderedFrame
+        public let diffuseAlbedo: any MTLTexture
+        public let specularAlbedo: any MTLTexture
+        public let normal: any MTLTexture
+        public let roughness: any MTLTexture
+        @Init(label: "into") public let output: any MTLTexture
+        public var previousTime: Double? = nil
+        public var specularHitDistance: (any MTLTexture)? = nil
+        public var denoiseStrengthMask: (any MTLTexture)? = nil
+        public var transparencyOverlay: (any MTLTexture)? = nil
+        public var reactiveMask: (any MTLTexture)? = nil
+        public var exposure: TemporalUpscaler.Exposure? = nil
+        public var preExposure: Float = 1
+    }
+
+    fileprivate let stream = FrameStream()
+
+    public init() {}
+
+    public func reset() { stream.reset(.enlargement) }
+}
+
+public final class FrameInterpolator: Sendable {
+    public enum Scaler: Sendable {
+        case upscaler(TemporalUpscaler)
+        case denoiser(TemporalDenoiser)
+
+        fileprivate var stream: FrameStream {
+            switch self {
+            case .upscaler(let upscaler): upscaler.stream
+            case .denoiser(let denoiser): denoiser.stream
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Frame: Sendable {
+        @Init(label: "_") public let rendered: RenderedFrame
+        @Init(label: "after") public let previousTime: Double
+        @Init(label: "into") public let output: any MTLTexture
+        public var previousColor: (any MTLTexture)? = nil
+        public var overlay: (any MTLTexture)? = nil
+        public var overlayIncludesColor: Bool = false
+        public var distortion: (any MTLTexture)? = nil
+        public var inputRegion: MTLRegion? = nil
+    }
+
+    fileprivate let stream: FrameStream
+
+    public init(following scaler: Scaler? = nil) { stream = scaler?.stream ?? FrameStream() }
+
+    public func reset() { stream.reset(.interval) }
 }
 
 private final class FrameStream: Sendable {
@@ -122,121 +194,47 @@ private final class FrameStream: Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct RenderedFrame: Sendable {
-    public var color: any MTLTexture
-    public var depth: any MTLTexture
-    public var motion: any MTLTexture
-    @Init(label: "from") public var camera: Camera
-    @Init(label: "at") public var time: Double
-    public var jitter: SIMD2<Float> = .zero
-    public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
+@safe private final class FrameScaler: Sendable {
+    let device: any MTLDevice
+    private let handle: reconstruction_scaler
 
-    fileprivate var flatView: shading_camera_view {
-        get throws(RenderingError) {
-            var view = try camera.flatView(of: motion)
-            view.jitter = jitter
-            return view
-        }
+    init(on device: any MTLDevice) throws(RenderingError) {
+        unsafe handle = try RenderingError.made(.device) { made throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, made, error) } }
+        self.device = device
     }
-}
 
-public final class TemporalUpscaler: Sendable {
-    public enum Exposure: Sendable {
-        case automatic
-        case texture(any MTLTexture)
+    deinit { unsafe reconstruction_scaler_destroy(handle) }
 
-        fileprivate var texture: (any MTLTexture)? {
-            switch self {
-            case .automatic: nil
-            case .texture(let texture): texture
+    @unsafe func encode(
+        _ color: any MTLTexture, into output: any MTLTexture, through graph: inout PassGraph, restarts: Bool = false, motion: (any MTLTexture)? = nil, depth: (any MTLTexture)? = nil,
+        exposure: TemporalUpscaler.Exposure? = nil, reactive: (any MTLTexture)? = nil, guides: UnsafePointer<reconstruction_guides>? = nil, interval: UnsafePointer<reconstruction_interval>? = nil,
+        reading extra: [(any MTLTexture)?] = [], view: shading_camera_view = shading_camera_view(), motionScale: SIMD2<Float> = .one, content: reconstruction_region = reconstruction_region(),
+        preExposure: Float = 1, mode: reconstruction_color_mode = .linear, motionIncludesJitter: Bool = false
+    ) throws(RenderingError) {
+        let textures: [(any MTLTexture)?] = [color, depth, motion, reactive, exposure?.texture] + extra
+        let reads = textures.lazy.compactMap(\.self).map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }
+        let encoded = try graph.frameworkPass(usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { commands, fence throws(RenderingError) in
+            let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
+            let frame = unsafe reconstruction_frame(
+                color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
+                reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content,
+                pre_exposure: preExposure, color_mode: mode, motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
+            var resources: UnsafeMutableRawPointer?
+            try withUnsafePointer(to: frame) { frame throws(RenderingError) in
+                try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }
             }
+            nonisolated(unsafe) let held = unsafe resources.map { resources in unsafe Unmanaged<AnyObject>.fromOpaque(resources).takeRetainedValue() }
+            return EncodedResources(unsafe held)
         }
+        graph.retain(object: self)
+        graph.retain(object: encoded)
     }
-
-    @MemberwiseInit(.public) public struct Frame: Sendable {
-        @Init(label: "_") public let rendered: RenderedFrame
-        @Init(label: "into") public let output: any MTLTexture
-        public var previousTime: Double? = nil
-        public var motionIncludesJitter: Bool = false
-        public var reactiveMask: (any MTLTexture)? = nil
-        public var exposure: Exposure? = nil
-        public var preExposure: Float = 1
-        public var inputRegion: MTLRegion? = nil
-    }
-
-    fileprivate let stream = FrameStream()
-
-    public init() {}
-
-    public func reset() { stream.reset(.enlargement) }
 }
 
-public final class TemporalDenoiser: Sendable {
-    @MemberwiseInit(.public) public struct Frame: Sendable {
-        @Init(label: "_") public let rendered: RenderedFrame
-        public let diffuseAlbedo: any MTLTexture
-        public let specularAlbedo: any MTLTexture
-        public let normal: any MTLTexture
-        public let roughness: any MTLTexture
-        @Init(label: "into") public let output: any MTLTexture
-        public var previousTime: Double? = nil
-        public var specularHitDistance: (any MTLTexture)? = nil
-        public var denoiseStrengthMask: (any MTLTexture)? = nil
-        public var transparencyOverlay: (any MTLTexture)? = nil
-        public var reactiveMask: (any MTLTexture)? = nil
-        public var exposure: TemporalUpscaler.Exposure? = nil
-        public var preExposure: Float = 1
-    }
+private final class EncodedResources: Sendable {
+    private let held: Mutex<AnyObject?>
 
-    fileprivate let stream = FrameStream()
-
-    public init() {}
-
-    public func reset() { stream.reset(.enlargement) }
-}
-
-public final class FrameInterpolator: Sendable {
-    public enum Scaler: Sendable {
-        case upscaler(TemporalUpscaler)
-        case denoiser(TemporalDenoiser)
-
-        fileprivate var stream: FrameStream {
-            switch self {
-            case .upscaler(let upscaler): upscaler.stream
-            case .denoiser(let denoiser): denoiser.stream
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Frame: Sendable {
-        @Init(label: "_") public let rendered: RenderedFrame
-        @Init(label: "after") public let previousTime: Double
-        @Init(label: "into") public let output: any MTLTexture
-        public var previousColor: (any MTLTexture)? = nil
-        public var overlay: (any MTLTexture)? = nil
-        public var overlayIncludesColor: Bool = false
-        public var distortion: (any MTLTexture)? = nil
-        public var inputRegion: MTLRegion? = nil
-    }
-
-    fileprivate let stream: FrameStream
-
-    public init(following scaler: Scaler? = nil) { stream = scaler?.stream ?? FrameStream() }
-
-    public func reset() { stream.reset(.interval) }
-}
-
-// --- [UPSCALING]
-
-extension TemporalUpscaler {
-    public func passes(_ frame: Frame, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []) throws(RenderingError) -> [Pass] {
-        let rendered = frame.rendered
-        try RenderingError.require(!frame.motionIncludesJitter && rendered.motionScale == .one, .parameters)
-        let view = try reconstruction_frame_motion(rendered.camera, after: previous, covering: rendered.motion, jitter: rendered.jitter)
-        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: rendered.motion, .reactive: frame.reactiveMask]
-        let moved = try reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: rendered.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
-        return [.plan(moved), .upscale(frame, using: self)]
-    }
+    init(_ held: consuming sending AnyObject?) { self.held = Mutex(held) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

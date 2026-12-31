@@ -8,14 +8,14 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let ending = InstanceState.exited(termination: .init(exit: .unobserved(nil), report: .pending))
+private let ended = InstanceState.exited(termination: .init(exit: .unobserved(nil), report: .completed(nil)))
+private let modes: [ApplicationSession.QuitMode] = [.asking, .saving, .discarding, .forcing]
+
 private func running(prompting: Bool = false) -> InstanceState {
     let dialog = InstanceState.Window(owner: 501, number: 7, frame: .zero, layer: 0, onScreen: true, prompting: prompting, presented: true)
     return .running(InstanceState.Activity(status: .responding, active: true, windows: [dialog], usage: nil, statusItems: nil))
 }
-
-private let ending = InstanceState.exited(termination: .init(exit: .unobserved(nil), report: .pending))
-private let ended = InstanceState.exited(termination: .init(exit: .unobserved(nil), report: .completed(nil)))
-private let modes: [ApplicationSession.QuitMode] = [.asking, .saving, .discarding, .forcing]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

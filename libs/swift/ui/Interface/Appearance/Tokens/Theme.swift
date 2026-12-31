@@ -58,7 +58,6 @@ public import SwiftUI
     }
 
     public func surfaceShape(_ tier: CornerRadii.Tier) -> ConcentricRectangle { ConcentricRectangle(corners: cornerStyle(for: tier).edgeCornerStyle, isUniform: true) }
-
     func cornerStyle(for tier: CornerRadii.Tier) -> CornerRadii.Style { surface.isConcentric ? .concentricMinimum(radii[tier]) : .fixed(radii[tier]) }
 
     public func uniforms(in environment: EnvironmentValues, increasedContrastScale: Float = 1.5) -> ThemeUniforms {
@@ -109,6 +108,7 @@ public struct ThemeUniforms: Hashable, Sendable {
 
 private struct ThemeChange: ViewModifier {
     @Environment(\.configuredTheme) private var inherited
+
     @State private var theme = ChangedTheme()
 
     let change: (inout Theme) -> Void
@@ -122,8 +122,8 @@ private struct ThemeChange: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
+    @Entry var configuredTheme: Theme = .system
 
     public var theme: Theme {
         get {
@@ -141,11 +141,8 @@ extension EnvironmentValues {
     }
 
     public var resolvedAppearance: ResolvedAppearance { ResolvedAppearance(environment: self) }
-
     public var resolvedPalette: ResolvedPalette { theme.colors.resolved(in: self) }
-
     public var hairlineWidth: CGFloat { configuredTheme.controls.hairlineWidth(pixelLength: pixelLength, contrast: colorSchemeContrast) }
-
     public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: colorSchemeContrast) }
 }
 

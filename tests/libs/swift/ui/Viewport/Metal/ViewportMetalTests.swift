@@ -21,17 +21,17 @@ private func frontCamera() throws -> ViewportCamera {
     return ViewportCamera(try #require(Camera(pose, aspect: 1)))
 }
 
+private func seenFromAbove() throws -> ViewportCamera {
+    let pose = try #require(CameraPose(eye: SIMD3(0, 0, 5), target: .zero, up: SIMD3(0, 1, 0)))
+    return ViewportCamera(try #require(Camera(pose, aspect: 1)))
+}
+
 private func sheet(at height: Float, side: Int = 16, covering isCovered: (_ x: Int) -> Bool = { _ in true }) throws -> any MTLTexture {
     let pitch = 10 / Float(side)
     return try GPU.current.device.texture(.rgba32, side, side) { x, y in
         let (across, up) = ((Float(x) + 0.5) * pitch - 5, 5 - (Float(y) + 0.5) * pitch)
         return isCovered(x) ? SIMD4<Float>(across, up, height, 1) : .zero
     }
-}
-
-private func seenFromAbove() throws -> ViewportCamera {
-    let pose = try #require(CameraPose(eye: SIMD3(0, 0, 5), target: .zero, up: SIMD3(0, 1, 0)))
-    return ViewportCamera(try #require(Camera(pose, aspect: 1)))
 }
 
 extension ViewportSurfaces {
@@ -46,6 +46,7 @@ extension ViewportSurfaces {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ViewportMetalTests {
+
     // --- [CAMERAS]
 
     @Test func aTileKeepsTheRaysOfItsPlaceInTheWholePicture() throws {
@@ -114,9 +115,18 @@ extension ViewportSurfaces {
         #expect(throws: RenderingError.unmet(.matchingExtent)) { try surfaces.toned(.lit, into: device.output(.rgba16, 16, 16)) }
     }
 
-    @Test func reflectionLinesWithoutANumberTakeTheirUsualCount() {
-        expectNoDifference(ColorScale.reflectionLines(.nan, softness: .nan), ColorScale.reflectionLines())
-        #expect(ColorScale.reflectionLines(1, softness: 0).stops.map(\.share).count == 10)
+    @Test func depthsAreDrawnOnlyWhereNoneAreGiven() throws {
+        let (positions, depths) = (try sheet(at: 0), try GPU.current.device.texture(.r32, 16, 16) { _, _ in Float(0.5) })
+        let given: [ViewportSurfaces.Points] = [.positions(positions), .positions(positions, depths: depths), .depths(depths)]
+        let calls = try given.map { points in
+            let seen = Recorded<Bool>()
+            _ = try ViewportSurfaces(points: points, camera: seenFromAbove()).withDepths { _, held in
+                _ = seen.append(held === depths)
+                Pass.copy(from: held, to: positions)
+            }
+            return seen.elements
+        }
+        expectNoDifference(calls, [[], [true], [true]])
     }
 
     @Test func aDraftedLineIsInkAcrossTheMiddleAlone() async throws {
@@ -128,6 +138,18 @@ extension ViewportSurfaces {
         let drawn = try picture.raster(.rgba16)
         #expect(drawn[32, 32].min() > 0.9)
         expectNoDifference([drawn[2, 2], drawn[32, 2], drawn[61, 61]], [.zero, .zero, .zero])
+    }
+
+    @Test func aLineBehindASurfaceTakesItsHiddenPen() async throws {
+        let device = try GPU.current.device
+        let (camera, picture) = (try frontCamera(), try device.output(.rgba16, 64, 64))
+        let surface = ViewportSurfaces(points: .positions(try sheet(at: 2, side: 64) { x in x < 32 }), camera: camera)
+        let lines = try ViewportLines([[SIMD3(-4, 0, 0), SIMD3(4, 0, 0)]], on: device)
+        let pens = ViewportLines.Rule(visible: ViewportLines.Pen(width: 3, color: .one), hidden: ViewportLines.Pen(width: 3, color: SIMD4(1, 0, 0, 1)))
+        _ = try await Renderer.shared(for: device).run([lines.drafted(by: [pens], behind: surface, from: camera, into: picture, load: .clear)])
+        let drawn = try picture.raster(.rgba16)
+        #expect(drawn[14, 32].x > 0.9 && drawn[14, 32].y < 0.1)
+        #expect(drawn[50, 32].min() > 0.9)
     }
 
     @Test func aSurfaceTakesAsManyMarksAsItsTableHolds() async throws {
@@ -156,30 +178,9 @@ extension ViewportSurfaces {
         #expect(color.snapped(to: SIMD4(0.5, 0.25, 0, 1), within: 0.05) == SIMD4(0.5, 0.25, 0, 1))
     }
 
-    @Test func depthsAreDrawnOnlyWhereNoneAreGiven() throws {
-        let (positions, depths) = (try sheet(at: 0), try GPU.current.device.texture(.r32, 16, 16) { _, _ in Float(0.5) })
-        let given: [ViewportSurfaces.Points] = [.positions(positions), .positions(positions, depths: depths), .depths(depths)]
-        let calls = try given.map { points in
-            let seen = Recorded<Bool>()
-            _ = try ViewportSurfaces(points: points, camera: seenFromAbove()).withDepths { _, held in
-                _ = seen.append(held === depths)
-                Pass.copy(from: held, to: positions)
-            }
-            return seen.elements
-        }
-        expectNoDifference(calls, [[], [true], [true]])
-    }
-
-    @Test func aLineBehindASurfaceTakesItsHiddenPen() async throws {
-        let device = try GPU.current.device
-        let (camera, picture) = (try frontCamera(), try device.output(.rgba16, 64, 64))
-        let surface = ViewportSurfaces(points: .positions(try sheet(at: 2, side: 64) { x in x < 32 }), camera: camera)
-        let lines = try ViewportLines([[SIMD3(-4, 0, 0), SIMD3(4, 0, 0)]], on: device)
-        let pens = ViewportLines.Rule(visible: ViewportLines.Pen(width: 3, color: .one), hidden: ViewportLines.Pen(width: 3, color: SIMD4(1, 0, 0, 1)))
-        _ = try await Renderer.shared(for: device).run([lines.drafted(by: [pens], behind: surface, from: camera, into: picture, load: .clear)])
-        let drawn = try picture.raster(.rgba16)
-        #expect(drawn[14, 32].x > 0.9 && drawn[14, 32].y < 0.1)
-        #expect(drawn[50, 32].min() > 0.9)
+    @Test func reflectionLinesWithoutANumberTakeTheirUsualCount() {
+        expectNoDifference(ColorScale.reflectionLines(.nan, softness: .nan), ColorScale.reflectionLines())
+        #expect(ColorScale.reflectionLines(1, softness: 0).stops.map(\.share).count == 10)
     }
 
     // --- [READINGS]

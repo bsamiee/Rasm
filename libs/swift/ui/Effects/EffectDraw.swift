@@ -18,29 +18,22 @@ public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
     func draws(in frame: EffectFrame) -> [EffectDraw]
 }
 
-public protocol RenderedEffect: DrawnEffect {}
-
 extension DrawnEffect {
     public var appliesLimit: Bool { true }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
-
-    func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
-
     public func passes(in frame: EffectFrame) -> [EffectPass] { [.draws(draws(in: frame))] }
-
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
-
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
+    func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
 
     func reach(of stated: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let draws = stated.flatMap(\.steps)
         return try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.zero, +)
     }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
 
     func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let draws = stated.map { draw in textures.limit.map(draw.limited) ?? draw }.flatMap(\.steps)
@@ -56,6 +49,8 @@ extension DrawnEffect {
     }
 }
 
+public protocol RenderedEffect: DrawnEffect {}
+
 extension RenderedEffect {
     public var appliesLimit: Bool { false }
 
@@ -65,9 +60,11 @@ extension RenderedEffect {
 public struct EffectDraw: Sendable {
     static let unchanged = Self(effect_image())
     static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.view), arguments: [])
+
     static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
+
     static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
     private let bundle: ShaderBundle
@@ -122,16 +119,15 @@ extension EffectDraw {
     }
 
     var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
-
     var isActive: Bool { !(authored.name == Self.unchanged.authored.name && bundle == EffectLibrary.bundle && picture == nil && reach == nil && !dithers) }
+
+    func refused(by error: RenderingError) -> Self { changed { draw in draw.refusal = error } }
 
     private func changed(_ change: (inout Self) -> Void) -> Self {
         var copy = self
         change(&copy)
         return copy
     }
-
-    func refused(by error: RenderingError) -> Self { changed { draw in draw.refusal = error } }
 
     // --- [LIMITS]
 
@@ -198,32 +194,6 @@ extension EffectDraw {
 
     // --- [DRAWING]
 
-    private func shader(in frame: EffectFrame, passes: Int, from window: CGPoint?) throws(RenderingError) -> (shader: Shader, reach: CGFloat) {
-        try (refusal ?? (needsTextures ? .textureInputs : nil))?.raise()
-        let placed = try placed(in: frame, passes: passes)
-        let (layer, count, limit) = (frame.bounds, max(placed.record.count, palette.count + Self.destinationColorProbes.count), Int(Int32.max))
-        try RenderingError.require(count <= limit, .capacity(count, limit: limit))
-        let bounds = window.map { window in Shader.Argument.float4(layer.minX - window.x, layer.minY - window.y, layer.width, layer.height) } ?? .boundingRect
-        let packed = try PackedPictures(placed.pictures, in: frame)
-        var shader = Shader(
-            function: ShaderFunction(library: .bundle(bundle.resources), name: placed.function(view)),
-            arguments: [
-                bounds, .data(placed.record), .colorArray(Self.destinationColorProbes + palette.map(\.color)), .image(packed.image ?? Self.blank),
-                .data(try placed.placement.laid(packed.parts, chain: placed.chain))
-            ])
-        shader.dithersColor = dithers
-        return (shader, placed.reach)
-    }
-
-    private func shown(in frame: EffectFrame, passes: Int) throws(RenderingError) -> InlinePass {
-        let (shader, added) = try shader(in: frame, passes: passes, from: frame.window)
-        return switch reach {
-        case let reach?:
-            .layer(shader, maxSampleOffset: CGSize(width: max(reach.width, spread.width) + added, height: max(reach.height, spread.height) + added), spread: spread).checked(within: frame.readable)
-        case nil: added > 0 || spread != .zero ? .unsupported(.samplingExtent) : .color(shader)
-        }
-    }
-
     public func inline(in frame: EffectFrame, passes: Int = 1) -> InlinePass {
         let waits = SubmissionWaits(showsEarlier: true)
         do throws(RenderingError) {
@@ -247,6 +217,32 @@ extension EffectDraw {
             context.addFilter(.colorShader(shader))
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
         }
+    }
+
+    private func shown(in frame: EffectFrame, passes: Int) throws(RenderingError) -> InlinePass {
+        let (shader, added) = try shader(in: frame, passes: passes, from: frame.window)
+        return switch reach {
+        case let reach?:
+            .layer(shader, maxSampleOffset: CGSize(width: max(reach.width, spread.width) + added, height: max(reach.height, spread.height) + added), spread: spread).checked(within: frame.readable)
+        case nil: added > 0 || spread != .zero ? .unsupported(.samplingExtent) : .color(shader)
+        }
+    }
+
+    private func shader(in frame: EffectFrame, passes: Int, from window: CGPoint?) throws(RenderingError) -> (shader: Shader, reach: CGFloat) {
+        try (refusal ?? (needsTextures ? .textureInputs : nil))?.raise()
+        let placed = try placed(in: frame, passes: passes)
+        let (layer, count, limit) = (frame.bounds, max(placed.record.count, palette.count + Self.destinationColorProbes.count), Int(Int32.max))
+        try RenderingError.require(count <= limit, .capacity(count, limit: limit))
+        let bounds = window.map { window in Shader.Argument.float4(layer.minX - window.x, layer.minY - window.y, layer.width, layer.height) } ?? .boundingRect
+        let packed = try PackedPictures(placed.pictures, in: frame)
+        var shader = Shader(
+            function: ShaderFunction(library: .bundle(bundle.resources), name: placed.function(view)),
+            arguments: [
+                bounds, .data(placed.record), .colorArray(Self.destinationColorProbes + palette.map(\.color)), .image(packed.image ?? Self.blank),
+                .data(try placed.placement.laid(packed.parts, chain: placed.chain))
+            ])
+        shader.dithersColor = dithers
+        return (shader, placed.reach)
     }
 
     // --- [ENCODING]

@@ -5,8 +5,6 @@ internal import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func checkPOSIX(_ status: Int32) throws(Errno) { try Errno.require(status == 0, Errno(rawValue: status)) }
-
 package func readKernel<Value: BitwiseCopyable, Failure: Error>(_ query: (UnsafeMutableRawBufferPointer) throws(Failure) -> Void) throws(Failure) -> Value {
     try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(Failure) -> Value in
         _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
@@ -25,6 +23,25 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _
 
 func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
     try unsafe listKernel(of: proc_fdinfo.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
+}
+
+func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
+    let stride = MemoryLayout<Element>.stride
+    let limit = Int(Int32.max) / stride
+    try Errno.require(capacity <= limit, .overflow)
+    let size = capacity * stride
+    var written = 0
+    let listed = try unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count throws(Errno) in
+        written = try unsafe Int(query(buffer.isEmpty ? nil : buffer.baseAddress, Int32(size)))
+        try Errno.require(written >= size || written.isMultiple(of: stride), .ioError)
+        count = written < size ? written / stride : 0
+    }
+    switch written {
+    case ..<size: return listed
+    default:
+        try Errno.require(capacity < limit && written / stride < limit, .overflow)
+        return try unsafe listKernel(of: Element.self, capacity: min(limit, max(written / stride + 1, capacity * 2)), query)
+    }
 }
 
 func processByteCount(allowingEmpty: Bool = false, _ operation: () -> Int32) throws(Errno) -> Int32 {
@@ -46,21 +63,4 @@ func controlBytes(_ name: [Int32], into buffer: UnsafeMutableRawPointer?, size: 
     } catch where error == .noMemory && size > 0 { return size }
 }
 
-func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
-    let stride = MemoryLayout<Element>.stride
-    let limit = Int(Int32.max) / stride
-    try Errno.require(capacity <= limit, .overflow)
-    let size = capacity * stride
-    var written = 0
-    let listed = try unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count throws(Errno) in
-        written = try unsafe Int(query(buffer.isEmpty ? nil : buffer.baseAddress, Int32(size)))
-        try Errno.require(written >= size || written.isMultiple(of: stride), .ioError)
-        count = written < size ? written / stride : 0
-    }
-    switch written {
-    case ..<size: return listed
-    default:
-        try Errno.require(capacity < limit && written / stride < limit, .overflow)
-        return try unsafe listKernel(of: Element.self, capacity: min(limit, max(written / stride + 1, capacity * 2)), query)
-    }
-}
+func checkPOSIX(_ status: Int32) throws(Errno) { try Errno.require(status == 0, Errno(rawValue: status)) }

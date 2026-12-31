@@ -4,8 +4,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { false } }
-
 @MemberwiseInit(.public) public struct FlowLayout: Layout, Equatable {
     public enum LineBreaking: Hashable, Sendable {
         case greedy
@@ -244,6 +242,8 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
         return choices.map(\.end)
     }
 }
+
+private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { false } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

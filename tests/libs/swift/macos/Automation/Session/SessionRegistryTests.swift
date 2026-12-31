@@ -21,9 +21,14 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private actor Session {}
-
 private let process = ProcessInstance(pid: 42, started: 100)
+
+private let ages: [(serial: UInt64?, age: Result<Duration?, WindowServerError>, isPending: Result<Bool, AutomationError>, probes: Int)] = [
+    (nil, .success(nil), .failure(.absent), 0), (9, .success(.zero), .success(true), 1), (9, .success(nil), .success(false), 1),
+    (9, .failure(.refused), .failure(AutomationError(WindowServerError.refused)), 1)
+]
+
+private actor Session {}
 
 private func window(_ name: String) -> Locator { Locator(steps: [.init(role: .element(.window), key: .identifier(value: name))]) }
 
@@ -37,11 +42,6 @@ private func snapshot(_ locator: Locator, opened: TimeInterval = 0, at: TimeInte
 }
 
 private func row(_ number: CGWindowID, of owner: pid_t) -> InstanceState.Window { .init(owner: owner, number: number, frame: .zero, layer: 0, onScreen: true, presented: true) }
-
-private let ages: [(serial: UInt64?, age: Result<Duration?, WindowServerError>, isPending: Result<Bool, AutomationError>, probes: Int)] = [
-    (nil, .success(nil), .failure(.absent), 0), (9, .success(.zero), .success(true), 1), (9, .success(nil), .success(false), 1),
-    (9, .failure(.refused), .failure(AutomationError(WindowServerError.refused)), 1)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

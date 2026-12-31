@@ -34,14 +34,6 @@ public final class NotificationDelivery: NSObject, Sendable {
     }
 
     struct Center: Sendable {
-        let requestAuthorization: @Sendable (UNAuthorizationOptions) async throws(any Error) -> Bool
-        let authorizationStatus: @Sendable () async -> UNAuthorizationStatus
-        let add: @Sendable (UNNotificationRequest) async throws(any Error) -> Void
-        let pending: @Sendable () async -> [String]
-        let delivered: @Sendable () async -> [(identifier: String, date: Date)]
-        let removePending: @Sendable ([String]) -> Void
-        let removeDelivered: @Sendable ([String]) -> Void
-
         static let current = Self(
             requestAuthorization: { try await UNUserNotificationCenter.current().requestAuthorization(options: $0) },
             authorizationStatus: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }, add: { try await UNUserNotificationCenter.current().add($0) },
@@ -49,6 +41,14 @@ public final class NotificationDelivery: NSObject, Sendable {
             delivered: { await UNUserNotificationCenter.current().deliveredNotifications().map { ($0.request.identifier, $0.date) } },
             removePending: { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: $0) },
             removeDelivered: { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0) })
+
+        let requestAuthorization: @Sendable (UNAuthorizationOptions) async throws(any Error) -> Bool
+        let authorizationStatus: @Sendable () async -> UNAuthorizationStatus
+        let add: @Sendable (UNNotificationRequest) async throws(any Error) -> Void
+        let pending: @Sendable () async -> [String]
+        let delivered: @Sendable () async -> [(identifier: String, date: Date)]
+        let removePending: @Sendable ([String]) -> Void
+        let removeDelivered: @Sendable ([String]) -> Void
     }
 
     public let responses: AsyncStream<Response>
@@ -114,6 +114,12 @@ public final class NotificationDelivery: NSObject, Sendable {
         }
     }
 
+    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.compactMap { identifier, refusal in refusal.map { _ in identifier } } }
+
+    static func stale(_ identifiers: some Sequence<String>, keeping kept: Set<String>, withPrefix prefix: String) -> [String] {
+        identifiers.filter { $0.utf8.starts(with: prefix.utf8) && !kept.contains($0) }
+    }
+
     private func add(_ request: UNNotificationRequest) async -> HostingError? {
         await HostingError.failure { () async throws(HostingError) in try await HostingError.catching { try await center.add(request) } }
     }
@@ -130,17 +136,6 @@ public final class NotificationDelivery: NSObject, Sendable {
         }
     }
 
-    private static func prefix(for scope: String) -> String {
-        let scalars = scope.precomposedStringWithCanonicalMapping.unicodeScalars
-        return String(scalars.replacing("%".unicodeScalars, with: "%25".unicodeScalars).replacing(".".unicodeScalars, with: "%2E".unicodeScalars)) + "."
-    }
-
-    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.compactMap { identifier, refusal in refusal.map { _ in identifier } } }
-
-    static func stale(_ identifiers: some Sequence<String>, keeping kept: Set<String>, withPrefix prefix: String) -> [String] {
-        identifiers.filter { $0.utf8.starts(with: prefix.utf8) && !kept.contains($0) }
-    }
-
     private func withdrawDelivered(withPrefix prefix: String, keeping keep: @Sendable (String, Date) -> Bool) async {
         let obsolete = await center.delivered().filter { identifier, date in identifier.utf8.starts(with: prefix.utf8) && !keep(identifier, date) }
         withdraw(obsolete.map { $0.identifier }, by: center.removeDelivered)
@@ -151,6 +146,11 @@ public final class NotificationDelivery: NSObject, Sendable {
         case []: ()
         default: remove(identifiers)
         }
+    }
+
+    private static func prefix(for scope: String) -> String {
+        let scalars = scope.precomposedStringWithCanonicalMapping.unicodeScalars
+        return String(scalars.replacing("%".unicodeScalars, with: "%25".unicodeScalars).replacing(".".unicodeScalars, with: "%2E".unicodeScalars)) + "."
     }
 
     // --- [RESPONSES]

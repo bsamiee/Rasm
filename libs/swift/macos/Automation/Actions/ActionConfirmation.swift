@@ -96,44 +96,7 @@ extension ActionStep.Delivery {
 
 extension ActionStep.Delivery {
 
-    // --- [ACTION_RESULTS]
-
-    func acceptedOutcome(activation: ApplicationSession.ActivationState?, amid changes: AsyncStream<ApplicationSession.Message>) async -> ActionStep.StepOutcome {
-        switch await Result(catching: { () async throws(AutomationError) in
-            try await settling(
-                after: { true },
-                { end async throws(AutomationError) in
-                    try await session.policy.next(
-                        { message in
-                            await session.evidence(of: message, target: target).map { evidence in
-                                ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
-                            }
-                        }, in: changes, clock: environment.clock, until: end
-                    ).flatMap(\.self)
-                })
-        }) {
-        case .success(let observed): observed ?? ActionStep.StepOutcome(proof: .accepted)
-        case .failure(let failure): accessibilityOutcome(failure, fallback: .accepted)
-        }
-    }
-
-    func confirmAccessibility(_ readBack: ActionStep.ReadBack, seeing changes: AsyncStream<ApplicationSession.Message>, uncertain: Bool = false) async -> ActionStep.StepOutcome {
-        let evidence: ActionStep.ReadBack =
-            switch readBack {
-            case .posting where uncertain: .change
-            default: readBack
-            }
-        let result =
-            switch await Result(catching: { () async throws(AutomationError) in try await confirm(evidence, through: .accessibility, seeing: changes) }) {
-            case .success(let outcome): outcome
-            case .failure(let failure): accessibilityOutcome(failure, fallback: .unanswered)
-            }
-        return result.with { $0.tried = (uncertain ? [.accessibility(.unansweredMayHaveRun)] : []) + $0.tried }
-    }
-
-    private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {
-        ActionStep.StepOutcome(proof: failure == .system(.noSuchProcess) ? .exit : fallback, observationFailure: failure)
-    }
+    // --- [READ_BACK]
 
     func confirm(
         _ readBack: ActionStep.ReadBack, through kind: InputRoute.Kind, seeing events: AsyncStream<ApplicationSession.Message>, valued: AsyncStream<Void>? = nil,
@@ -248,31 +211,6 @@ extension ActionStep.Delivery {
         }
     }
 
-    private func settling<Value: Sendable>(
-        after arrived: @escaping @Sendable () async -> Bool, _ wait: @escaping @Sendable (Timing.Instant) async throws(AutomationError) -> Value?
-    ) async throws(AutomationError) -> Value? {
-        let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.timing.messaging)
-        let start = clock.now
-        let settled = await session.quiescence()
-        return try await Task.race(
-            { () async throws(AutomationError) -> Value? in try await wait(start.advanced(by: limit + settle)) },
-            against: { () async -> Result<Value?, AutomationError>? in
-                let quiet = { @Sendable () async throws(any Error) in extendLifetime(await settled.debounce(for: settle, clock: clock).first(where: \.self)) }
-                let expiry = { @Sendable () async throws(any Error) in try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
-                let waited = await arrived() ? quiet : expiry
-                return await Result(catching: waited).mapError(AutomationError.init(classifying:)).map { _ -> Value? in nil }
-            })
-    }
-
-    private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
-        try AutomationError.require(shot.first.width == shot.second.width && shot.first.height == shot.second.height, .readBack(nil))
-        let image = try await session.still(shot.source)
-        let isDrawn = try await AutomationError.catching { try await image.drew(after: shot.first, shot.second, using: CapturePlan.imageContext) }
-        return await isDrawn ? ActionStep.StepOutcome.Evidence(ref: session.number(of: shot.source.element), change: .drawn) : nil
-    }
-
-    // --- [TEXT_STATE]
-
     func textState() async -> Result<TextState?, AutomationError> {
         await Result { () async throws(AutomationError) -> TextState? in
             let selected: Element? =
@@ -304,6 +242,68 @@ extension ActionStep.Delivery {
                 }
             }
         }
+    }
+
+    private func settling<Value: Sendable>(
+        after arrived: @escaping @Sendable () async -> Bool, _ wait: @escaping @Sendable (Timing.Instant) async throws(AutomationError) -> Value?
+    ) async throws(AutomationError) -> Value? {
+        let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.timing.messaging)
+        let start = clock.now
+        let settled = await session.quiescence()
+        return try await Task.race(
+            { () async throws(AutomationError) -> Value? in try await wait(start.advanced(by: limit + settle)) },
+            against: { () async -> Result<Value?, AutomationError>? in
+                let quiet = { @Sendable () async throws(any Error) in extendLifetime(await settled.debounce(for: settle, clock: clock).first(where: \.self)) }
+                let expiry = { @Sendable () async throws(any Error) in try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
+                let waited = await arrived() ? quiet : expiry
+                return await Result(catching: waited).mapError(AutomationError.init(classifying:)).map { _ -> Value? in nil }
+            })
+    }
+
+    private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
+        try AutomationError.require(shot.first.width == shot.second.width && shot.first.height == shot.second.height, .readBack(nil))
+        let image = try await session.still(shot.source)
+        let isDrawn = try await AutomationError.catching { try await image.drew(after: shot.first, shot.second, using: CapturePlan.imageContext) }
+        return await isDrawn ? ActionStep.StepOutcome.Evidence(ref: session.number(of: shot.source.element), change: .drawn) : nil
+    }
+
+    // --- [ACCESSIBILITY_OUTCOMES]
+
+    func confirmAccessibility(_ readBack: ActionStep.ReadBack, seeing changes: AsyncStream<ApplicationSession.Message>, uncertain: Bool = false) async -> ActionStep.StepOutcome {
+        let evidence: ActionStep.ReadBack =
+            switch readBack {
+            case .posting where uncertain: .change
+            default: readBack
+            }
+        let result =
+            switch await Result(catching: { () async throws(AutomationError) in try await confirm(evidence, through: .accessibility, seeing: changes) }) {
+            case .success(let outcome): outcome
+            case .failure(let failure): accessibilityOutcome(failure, fallback: .unanswered)
+            }
+        return result.with { $0.tried = (uncertain ? [.accessibility(.unansweredMayHaveRun)] : []) + $0.tried }
+    }
+
+    func acceptedOutcome(activation: ApplicationSession.ActivationState?, amid changes: AsyncStream<ApplicationSession.Message>) async -> ActionStep.StepOutcome {
+        switch await Result(catching: { () async throws(AutomationError) in
+            try await settling(
+                after: { true },
+                { end async throws(AutomationError) in
+                    try await session.policy.next(
+                        { message in
+                            await session.evidence(of: message, target: target).map { evidence in
+                                ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
+                            }
+                        }, in: changes, clock: environment.clock, until: end
+                    ).flatMap(\.self)
+                })
+        }) {
+        case .success(let observed): observed ?? ActionStep.StepOutcome(proof: .accepted)
+        case .failure(let failure): accessibilityOutcome(failure, fallback: .accepted)
+        }
+    }
+
+    private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {
+        ActionStep.StepOutcome(proof: failure == .system(.noSuchProcess) ? .exit : fallback, observationFailure: failure)
     }
 }
 

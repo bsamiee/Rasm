@@ -3,18 +3,6 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Subscriber<Element: Sendable>: Sendable {
-    let send: @Sendable (Element) -> Void
-    let finish: @Sendable () -> Void
-    let onTermination: @Sendable (@escaping @Sendable () -> Void) -> Void
-}
-
-extension Subscriber {
-    fileprivate init(_ stream: AsyncStream<Element>.Continuation) {
-        self.init(send: { element in stream.yield(element) }, finish: { stream.finish() }, onTermination: { leave in stream.onTermination = { _ in leave() } })
-    }
-}
-
 public final class Broadcast<Element: Sendable>: Sendable {
     private struct Subscribers: Sendable {
         var streams = Registrations<Subscriber<Element>>()
@@ -58,6 +46,10 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     deinit { finish() }
 
+    public var hasSubscribers: Bool { state.withLock { held in held.subscribers?.streams.entries.isEmpty == false } }
+
+    private var isOnSourceQueue: Bool { DispatchQueue.getSpecific(key: sourceKey) != nil }
+
     // --- [STREAMS]
 
     public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
@@ -97,10 +89,6 @@ public final class Broadcast<Element: Sendable>: Sendable {
     }
 
     // --- [SUBSCRIPTIONS]
-
-    public var hasSubscribers: Bool { state.withLock { held in held.subscribers?.streams.entries.isEmpty == false } }
-
-    private var isOnSourceQueue: Bool { DispatchQueue.getSpecific(key: sourceKey) != nil }
 
     func add(_ subscriber: Subscriber<Element>, initial: [Element] = []) { _ = join(subscriber, initial, source: false) }
 
@@ -162,5 +150,17 @@ public final class Broadcast<Element: Sendable>: Sendable {
             ended.streams.entries.values.forEach { stream in stream.finish() }
             onSourceQueue { ended.stop?() }
         }
+    }
+}
+
+struct Subscriber<Element: Sendable>: Sendable {
+    let send: @Sendable (Element) -> Void
+    let finish: @Sendable () -> Void
+    let onTermination: @Sendable (@escaping @Sendable () -> Void) -> Void
+}
+
+extension Subscriber {
+    fileprivate init(_ stream: AsyncStream<Element>.Continuation) {
+        self.init(send: { element in stream.yield(element) }, finish: { stream.finish() }, onTermination: { leave in stream.onTermination = { _ in leave() } })
     }
 }

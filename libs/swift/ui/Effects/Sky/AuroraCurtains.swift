@@ -30,33 +30,18 @@ public import ShadingLayout
     public var exposure: Float = 20
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    private var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
+    public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
 
     var readsContent: Bool { pictures.readsContent }
 
-    public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
+    private var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
     private var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
-
-    @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
-        var aurora = unsafe effect_aurora()
-        unsafe (aurora.way_count, aurora.curtains) = (UInt32(clamping: way.count), form)
-        unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
-        unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
-        unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
-        unsafe aurora.area = current.map { current in SIMD4(Float(current.ground.midX), Float(current.ground.midY), Float(current.ground.width / 2), Float(current.ground.height / 2)) } ?? .zero
-        unsafe (aurora.exposure, aurora.samples, aurora.resolution) = (exposure, UInt32(clamping: samples), UInt32(clamping: resolution))
-        unsafe (aurora.view, aurora.source, aurora.destination) = (view, encoding, encoding)
-        return unsafe aurora
-    }
-
     private var excess: RenderingError.Refusal? { .count(way.count, within: (current == nil ? 2 : 0)...Int(field_tree_leaf_limit) / 2, at: "way", of: "waypoints") }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let own = unsafe record(seen: shading_camera_view(), at: frame.context.time, encoding: shading_color_encoding()).refusals
         return [excess].compactMap(\.self) + own + RecordRows(way).refusals
     }
-
-    // --- [PASSES]
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_aurora_role] = scene.depth == nil ? [.scene] : [.scene, .depth]
@@ -95,6 +80,18 @@ public import ShadingLayout
                 return withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
             }
         }
+    }
+
+    @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
+        var aurora = unsafe effect_aurora()
+        unsafe (aurora.way_count, aurora.curtains) = (UInt32(clamping: way.count), form)
+        unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
+        unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
+        unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
+        unsafe aurora.area = current.map { current in SIMD4(Float(current.ground.midX), Float(current.ground.midY), Float(current.ground.width / 2), Float(current.ground.height / 2)) } ?? .zero
+        unsafe (aurora.exposure, aurora.samples, aurora.resolution) = (exposure, UInt32(clamping: samples), UInt32(clamping: resolution))
+        unsafe (aurora.view, aurora.source, aurora.destination) = (view, encoding, encoding)
+        return unsafe aurora
     }
 }
 

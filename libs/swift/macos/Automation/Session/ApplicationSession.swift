@@ -29,13 +29,11 @@ let sessionNotifications: [NSAccessibility.Notification] =
         .eventProcessed
     ] + DragNotice.notifications.keys
 
-let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
-
-let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
-
-let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged, .focusedTabChanged]
 let menuVisibilityNotifications: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
+let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
+let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
+let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged, .focusedTabChanged]
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -124,11 +122,11 @@ public actor ApplicationSession {
     }
 
     struct Account: Encodable, Sendable {
-        static var current: Self { Self(username: NSUserName(), fullName: NSFullUserName(), homedir: NSHomeDirectory()) }
-
         let username: String
         let fullName: String
         let homedir: String
+
+        static var current: Self { Self(username: NSUserName(), fullName: NSFullUserName(), homedir: NSHomeDirectory()) }
     }
 
     @TaggedEncodable public enum ActivationState: Equatable, Sendable {
@@ -166,13 +164,6 @@ public actor ApplicationSession {
                 }, handler: receiving)
         }
 
-        static func retire(_ sessions: [Self]) async -> [AutomationError] {
-            sessions.forEach { $0.observer.invalidate() }
-            return await withTaskCancellationShield {
-                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.unconfirmed(answer).map { AutomationError($0) } } }.flatMap(\.self)
-            }
-        }
-
         func receives(_ name: NSAccessibility.Notification) -> Bool { !ended.isResolved && observer.receives(name) }
 
         mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil) async -> [AccessibilityError] {
@@ -195,6 +186,13 @@ public actor ApplicationSession {
         func failure(of name: NSAccessibility.Notification) -> AccessibilityError? { replies[name].map { answer in rejected(answer) } ?? .missing }
 
         func isUnsupported(_ name: NSAccessibility.Notification) -> Bool { replies[name] == .success(.notificationUnsupported) }
+
+        static func retire(_ sessions: [Self]) async -> [AutomationError] {
+            sessions.forEach { $0.observer.invalidate() }
+            return await withTaskCancellationShield {
+                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.unconfirmed(answer).map { AutomationError($0) } } }.flatMap(\.self)
+            }
+        }
 
         private func rejected(_ answer: Result<AXError, AccessibilityError>) -> AccessibilityError? {
             switch answer {
@@ -315,12 +313,13 @@ public actor ApplicationSession {
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
     public nonisolated let build: String?
-    public internal(set) var language: Locale.Language
     nonisolated let applicationRoot: Element
     nonisolated let channels = Channels()
     let serial: ProcessSerial?
-
     private let queue: DispatchSerialQueue
+
+    public internal(set) var language: Locale.Language
+    public internal(set) var state: InstanceState
     var observer: Result<Subscriptions, AutomationError>?
     var retired: [Subscriptions] = []
     var windowNotifications: ServerConnection.Notifications?
@@ -346,8 +345,6 @@ public actor ApplicationSession {
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0
-    public internal(set) var state: InstanceState
-    var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
     var openCommandDocuments: OrderedSet<URL> = []
 
     init(_ instance: RunningApplication, installation: Installation?, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant) throws(AccessibilityError) {
@@ -369,21 +366,9 @@ public actor ApplicationSession {
     }
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
     nonisolated var accessibility: AccessibilityClient { connection.accessibility }
-
     nonisolated var applicationElement: AXUIElement { applicationRoot.element }
-
-    // --- [EVENTS]
-
-    func register(_ id: UUID, receiving sink: @escaping @Sendable (InstanceEvent) -> Void) throws(AutomationError) {
-        try requireOpen()
-        reconciliation.recordings[id] = sink
-    }
-
-    func unregister(_ id: UUID) { reconciliation.recordings[id] = nil }
-
-    func messages() -> AsyncStream<Message> { reconciliation.messages(on: channels.live, closedWith: closed ? state : nil, replay: replay) }
+    var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
 
     private var replay: [Message] {
         let replayed: [Message?] = [
@@ -395,8 +380,19 @@ public actor ApplicationSession {
         return replayed.compactMap(\.self) + prompting
     }
 
-    public func states() -> some AsyncSequence<InstanceState, Never> & Sendable { channels.live.stream(initial: [.state(state)]).compactMap(\.state) }
+    // --- [RECORDING]
 
+    func register(_ id: UUID, receiving sink: @escaping @Sendable (InstanceEvent) -> Void) throws(AutomationError) {
+        try requireOpen()
+        reconciliation.recordings[id] = sink
+    }
+
+    func unregister(_ id: UUID) { reconciliation.recordings[id] = nil }
+
+    // --- [MESSAGING]
+
+    public func states() -> some AsyncSequence<InstanceState, Never> & Sendable { channels.live.stream(initial: [.state(state)]).compactMap(\.state) }
+    func messages() -> AsyncStream<Message> { reconciliation.messages(on: channels.live, closedWith: closed ? state : nil, replay: replay) }
     func send(_ message: Message) { channels.live.yield(message) }
 
     func emit(_ change: InstanceEvent.Change?) {

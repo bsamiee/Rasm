@@ -14,6 +14,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] = [
+    (nil, nil, nil), (nil, .seconds(25), .seconds(25)), (20, nil, .seconds(20)), (20, .seconds(25), .seconds(20)), (30, .seconds(25), .seconds(25))
+]
+
 @MainActor private func lifecycle(registering helpers: [LaunchdService]? = nil, _ services: @escaping @MainActor () throws(any Error) -> [any Service]) -> AppLifecycle {
     var lifecycle = AppLifecycle(scopes: [AppLifecycleTests.self], observability: .inherited, services: services)
     lifecycle.updates = nil
@@ -39,10 +43,6 @@ internal import Testing
     }
     return [await installation(), await installation()]
 }
-
-private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] = [
-    (nil, nil, nil), (nil, .seconds(25), .seconds(25)), (20, nil, .seconds(20)), (20, .seconds(25), .seconds(20)), (30, .seconds(25), .seconds(25))
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

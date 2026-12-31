@@ -30,9 +30,7 @@ extension SurfaceField {
     }
 
     public static func facing(lean: Float = 0, heading: Float = 0, of surface: Material? = nil) -> Self { Self(material_facing(lean: lean, heading: heading, surface: 0), off: surface, at: \.surface) }
-
     public static func edge(of surface: Material? = nil) -> Self { Self(material_edge(surface: 0), off: surface, at: \.surface) }
-
     public static func pieceSide(facing direction: Float, of surface: Material? = nil) -> Self { Self(material_piece_side(direction: direction, surface: 0), off: surface, at: \.surface) }
 
     public static func draw(
@@ -43,6 +41,8 @@ extension SurfaceField {
 // --- [COMBINATIONS]
 
 extension SurfaceField {
+    public var inverted: Self { Self(field.inverted) }
+
     public func combined(
         _ operation: field_operation, with other: Self, lanes: (first: field_lane, second: field_lane) = (.each, .each), share: Float = 1, softness: Float = 0, within mask: Self? = nil
     ) -> Self { Self(field.combined(operation, with: other.field, lanes: lanes, share: share, softness: softness, within: mask?.field)) }
@@ -50,6 +50,4 @@ extension SurfaceField {
     public func combined(
         _ operation: field_operation, with other: Field, lanes: (first: field_lane, second: field_lane) = (.each, .each), share: Float = 1, softness: Float = 0, within mask: Self? = nil
     ) -> Self { combined(operation, with: Self(other), lanes: lanes, share: share, softness: softness, within: mask) }
-
-    public var inverted: Self { Self(field.inverted) }
 }

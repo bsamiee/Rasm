@@ -9,29 +9,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GraphConnections<PortID: Hashable & Sendable, PortKind: Hashable & Sendable, EdgeID: Hashable & Sendable>: Sendable {
-    public var policy: GraphConnectionPolicy<PortKind> = .standard
-    public var draftStyle: GraphEdgeStyle = .bezier()
-    public var style: @MainActor (_ source: PortID, _ target: PortID) -> GraphEdgeStyle = { _, _ in .obstacleAware() }
-    public var makeEdgeID: @MainActor (_ source: PortID, _ target: PortID) -> EdgeID
-    public var onRejected: (@MainActor (GraphConnectionRejection) -> Void)? = nil
-}
-
-@MainActor private final class GraphAlignmentFeedback {
-    let filter = NSAlignmentFeedbackFilter()
-    var displayed: CGPoint?
-
-    func settles(on aligned: CanvasAlignmentSnapResult, from free: CGPoint, in viewport: CanvasViewport) -> Bool {
-        let transform = viewport.worldToViewport
-        let previous = (displayed ?? free).applying(transform)
-        let felt =
-            aligned.guides.isEmpty
-            ? nil : filter.alignmentFeedbackTokenForMovement(in: nil, previousPoint: previous, alignedPoint: aligned.origin.applying(transform), defaultPoint: free.applying(transform))
-        filter.performFeedback(felt.map { [$0] } ?? [], performanceTime: .drawCompleted)
-        return felt != nil
-    }
-}
-
 public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable, NodeContent: View>: View {
     private struct Endpoint: Equatable {
         let owner: NodeID
@@ -63,10 +40,14 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     @Environment(\.theme) private var theme
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.undoManager) private var undoManager
+
     @Namespace private var rotor
+
     @Binding private var model: GraphModel<NodeID, PortID, EdgeID, PortKind>
     @Binding private var viewport: CanvasViewport
+
     private var routes = GraphRouteSearch<EdgeID>()
+
     @State private var ownDocument = GraphDocument<NodeID, PortID, EdgeID, PortKind>()
     @State private var arrangement = GraphArrangement<NodeID, PortID, EdgeID, PortKind>()
     @State private var projection = CanvasProjection()
@@ -74,6 +55,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     @State private var moving: CanvasHold<NodeDrag> = .idle
     @State private var wiring: CanvasHold<Wire> = .idle
     @State private var refusal: (point: CGPoint, reason: GraphConnectionRejection)?
+
     @FocusState private var focus: CanvasFocus?
 
     private let connections: GraphConnections<PortID, PortKind, EdgeID>
@@ -139,6 +121,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         }.onChange(of: drag?.placement.origin) { _, origin in alignment.displayed = origin }.onDisappear { document.detach() }
     }
 
+    private var edgeReach: CGFloat { graphStyle.edge.hitWidth(of: graphStyle.edge.strokeWidth(isSelected: true, focusRing: theme.controls.focusRingWidth)) / 2 }
+
     private func caption(_ text: Text, border: AdaptiveColor) -> some View {
         text.font(theme.typography.caption).fixedSize().padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(theme.colors.panel, in: Capsule()).overlay {
             Capsule().strokeBorder(border, lineWidth: 1)
@@ -194,8 +178,6 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             }.buttonStyle(.plain).accessibilityValue(Text(state)).accessibilityHint(Text(action))
         }
     }
-
-    private var edgeReach: CGFloat { graphStyle.edge.hitWidth(of: graphStyle.edge.strokeWidth(isSelected: true, focusRing: theme.controls.focusRingWidth)) / 2 }
 
     private func edges(in region: CanvasRegion, requests: GraphRouteRequests<EdgeID>) -> some View {
         let visible = model.visibleEdgeIDs(in: region, requests: requests, margin: graphStyle.visibilityMargin + edgeReach, outcome: routes.outcome)
@@ -289,7 +271,6 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     private func endpoint(of port: PortID) -> Endpoint? { model.visibleOwner(of: port).flatMap { owner in model.port(for: port).map { Endpoint(owner: owner, port: $0) } } }
 
     private func isCurrent(_ endpoint: Endpoint) -> Bool { self.endpoint(of: endpoint.port.id) == endpoint }
-
     private func isCurrent(_ drag: NodeDrag) -> Bool { drag.frames.allSatisfy { id, frame in model.visibleNode(id)?.frame == frame } }
 
     private func isShown(_ port: PortID) -> Bool {
@@ -495,5 +476,28 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         case (nil, nil): return false
         }
         return true
+    }
+}
+
+@MemberwiseInit(.public) public struct GraphConnections<PortID: Hashable & Sendable, PortKind: Hashable & Sendable, EdgeID: Hashable & Sendable>: Sendable {
+    public var policy: GraphConnectionPolicy<PortKind> = .standard
+    public var draftStyle: GraphEdgeStyle = .bezier()
+    public var style: @MainActor (_ source: PortID, _ target: PortID) -> GraphEdgeStyle = { _, _ in .obstacleAware() }
+    public var makeEdgeID: @MainActor (_ source: PortID, _ target: PortID) -> EdgeID
+    public var onRejected: (@MainActor (GraphConnectionRejection) -> Void)? = nil
+}
+
+@MainActor private final class GraphAlignmentFeedback {
+    let filter = NSAlignmentFeedbackFilter()
+    var displayed: CGPoint?
+
+    func settles(on aligned: CanvasAlignmentSnapResult, from free: CGPoint, in viewport: CanvasViewport) -> Bool {
+        let transform = viewport.worldToViewport
+        let previous = (displayed ?? free).applying(transform)
+        let felt =
+            aligned.guides.isEmpty
+            ? nil : filter.alignmentFeedbackTokenForMovement(in: nil, previousPoint: previous, alignedPoint: aligned.origin.applying(transform), defaultPoint: free.applying(transform))
+        filter.performFeedback(felt.map { [$0] } ?? [], performanceTime: .drawCompleted)
+        return felt != nil
     }
 }

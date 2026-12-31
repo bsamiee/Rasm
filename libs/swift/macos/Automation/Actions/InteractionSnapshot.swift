@@ -37,8 +37,6 @@ struct InteractionSnapshot: Sendable {
     let stack: IdentifiedArrayOf<WindowRecord>
     let windows: IdentifiedArrayOf<WindowRecord>
 
-    private func position(of window: WindowRecord) -> Int? { stack.index(id: window.id).flatMap { stack[$0].sameOwner(as: window) ? $0 : nil } }
-
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
         let foremost = stack.firstIndex { $0.ownerPID == target } ?? stack.endIndex
         let targets = after.stack.indexed().filter { _, window in window.ownerPID == target }.map { index, window in (before: position(of: window) ?? foremost, after: index, frame: window.bounds) }
@@ -97,6 +95,8 @@ struct InteractionSnapshot: Sendable {
         let repairs = broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: invariant == .pointer ? restoredPointer : !remaining.contains(invariant)) }
         return (repairs + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : []), outcome?.failure)
     }
+
+    private func position(of window: WindowRecord) -> Int? { stack.index(id: window.id).flatMap { stack[$0].sameOwner(as: window) ? $0 : nil } }
 }
 
 extension InteractionSnapshot {

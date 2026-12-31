@@ -4,6 +4,7 @@ internal import MemberwiseInit
 
 public protocol SecondsCodable {
     init?(secondCount: Double?)
+
     var secondCount: Double? { get }
 }
 
@@ -25,9 +26,7 @@ extension Seconds: Encodable where Value: SecondsCodable {
 }
 
 extension Seconds: Sendable where Value: Sendable {}
-
 extension Seconds: Equatable where Value: Equatable {}
-
 extension Seconds: Hashable where Value: Hashable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

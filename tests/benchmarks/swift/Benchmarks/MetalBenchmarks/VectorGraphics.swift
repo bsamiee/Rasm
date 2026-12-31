@@ -98,6 +98,9 @@ private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDr
 
 extension Workload {
     @ListBuilder<Workload> static var vector: [Self] {
+
+        // --- [FILLS]
+
         let shapes = 1_024
         Self(passes: VectorScene.self, "held-\(shapes)-shapes") { stage in
             let scene = VectorScene(try VectorDrawing(discs(shapes, in: stage.size)), view: VectorView(extent: SIMD2<UInt32>(clamping: stage.size)))

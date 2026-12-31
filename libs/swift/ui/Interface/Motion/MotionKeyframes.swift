@@ -10,6 +10,7 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
     @Environment(\.renderActivity) private var activity
     @Environment(\.configuredTheme.motion.reducedDuration) private var duration
     @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
+
     @State private var admitted = Motion.Policy.disabled
     @State private var plays = 0
     @State private var fades = 0
@@ -63,6 +64,7 @@ private struct RepeatingKeyframesModifier<Value: Sendable, Effect: VisualEffect,
 private struct SpinModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
+
     @State private var turned = 0
 
     let trigger: Trigger
@@ -80,6 +82,27 @@ private struct SpinModifier<Trigger: Equatable>: ViewModifier {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CALayer {
+    @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
+        speed = 0
+        timeOffset = min(max(0, progress), 1) * (duration.nonnegativeFinite ?? 0)
+    }
+}
+
+extension Spring {
+    public func launchVelocity(from altitude: Double = 0, reaching height: Double) -> Double {
+        let rise: Double =
+            switch dampingRatio {
+            case 1: 1
+            case ..<1: acos(dampingRatio) / (1 - dampingRatio * dampingRatio).squareRoot()
+            default: acosh(dampingRatio) / (dampingRatio * dampingRatio - 1).squareRoot()
+            }
+        let frequency = dampingRatio > 1 ? damping / (2 * mass * dampingRatio) : (stiffness / mass).squareRoot()
+        let climbed = height > 0 ? min(1, abs(altitude / height)) : 1
+        return height * frequency * exp(dampingRatio * rise) * (1 - climbed * climbed).squareRoot()
+    }
+}
 
 extension View {
     public func motionKeyframes<Value: Sendable, Track: Keyframes<Value> & SendableMetatype>(
@@ -135,27 +158,9 @@ extension View {
     ) -> some View { modifier(SpinModifier(trigger: trigger, turns: turns, axis: axis, perspective: perspective, spring: spring)) }
 }
 
-extension Spring {
-    public func launchVelocity(from altitude: Double = 0, reaching height: Double) -> Double {
-        let rise: Double =
-            switch dampingRatio {
-            case 1: 1
-            case ..<1: acos(dampingRatio) / (1 - dampingRatio * dampingRatio).squareRoot()
-            default: acosh(dampingRatio) / (dampingRatio * dampingRatio - 1).squareRoot()
-            }
-        let frequency = dampingRatio > 1 ? damping / (2 * mass * dampingRatio) : (stiffness / mass).squareRoot()
-        let climbed = height > 0 ? min(1, abs(altitude / height)) : 1
-        return height * frequency * exp(dampingRatio * rise) * (1 - climbed * climbed).squareRoot()
-    }
-}
-
 func pressedLength(under depth: CGFloat, of height: CGFloat, limit: CGFloat) -> CGFloat {
     let length = Double(max(1, height))
     return CGFloat(1 - RubberBand(resistance: 1.0 / 3).offset(for: Double(max(0, depth)), dimension: Double(min(max(0, limit), 1)) * length) / length)
-}
-
-private func held(_ value: CGFloat, for delay: TimeInterval) -> some KeyframeTrackContent<CGFloat> {
-    KeyframeTrackContentBuilder<CGFloat>.buildArray([delay].filter { $0 > 0 }.map { LinearKeyframe(value, duration: $0) })
 }
 
 func pulseTrack(_ scale: CGFloat, from current: CGFloat, duration: TimeInterval, delay: TimeInterval) -> some Keyframes<CGFloat> & SendableMetatype {
@@ -178,9 +183,6 @@ func swingTrack(from current: CGFloat, cycles: Int, duration: TimeInterval, dela
     }
 }
 
-extension CALayer {
-    @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
-        speed = 0
-        timeOffset = min(max(0, progress), 1) * (duration.nonnegativeFinite ?? 0)
-    }
+private func held(_ value: CGFloat, for delay: TimeInterval) -> some KeyframeTrackContent<CGFloat> {
+    KeyframeTrackContentBuilder<CGFloat>.buildArray([delay].filter { $0 > 0 }.map { LinearKeyframe(value, duration: $0) })
 }

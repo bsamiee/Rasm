@@ -9,17 +9,21 @@ internal import Synchronization
 
 public protocol ChartNumber: BitwiseCopyable, Comparable, Sendable {
     static var scalar: chart_scalar { get }
+
     var number: Double { get }
+
     func offset(from origin: Double) -> Double
 }
 
 extension ChartNumber where Self: BinaryFloatingPoint {
     public var number: Double { Double(self) }
+
     public func offset(from origin: Double) -> Double { Double(self) - origin }
 }
 
 extension ChartNumber where Self: BinaryInteger {
     public var number: Double { Double(self) }
+
     public func offset(from origin: Double) -> Double {
         let whole = origin.rounded(.towardZero)
         return abs(whole) < 0x1p100 ? Double(Int128(self) - Int128(whole)) - (origin - whole) : Double(self) - origin
@@ -85,18 +89,10 @@ public struct ChartColumn: Sendable {
 
     public static let rows = Self(.row)
 
-    public var count: Int? { memory == nil ? nil : Int(record.count) }
     public private(set) var firstRow = 0
     private var record: chart_column
     private var memory: Memory?
     private var shift = 0.0
-
-    private init(_ scalar: chart_scalar, shift: Double = 0) {
-        (memory, self.shift) = (nil, shift)
-        record = chart_column(values: 0, present: 0, origin: .init(), number: 0, stride: 0, first: 0, capacity: 0, scalar: scalar, count: 0)
-    }
-
-    public static func number(_ value: Double) -> Self { Self(.constant, shift: value) }
 
     public init<Number: ChartNumber>(
         _ buffer: any MTLBuffer, of _: Number.Type, count: Int, offset: Int = 0, stride: Int = MemoryLayout<Number>.stride, first: Int = 0, capacity: Int = 0,
@@ -130,17 +126,26 @@ public struct ChartColumn: Sendable {
         try self.init(records, of: Float.self, count: count, offset: place, stride: stride, first: first)
     }
 
-    fileprivate func tracked(as source: Source, in order: Order) -> Self {
-        var tracked = self
-        tracked.memory?.source = source
-        tracked.memory?.order = order
-        return tracked
+    private init(_ scalar: chart_scalar, shift: Double = 0) {
+        (memory, self.shift) = (nil, shift)
+        record = chart_column(values: 0, present: 0, origin: .init(), number: 0, stride: 0, first: 0, capacity: 0, scalar: scalar, count: 0)
     }
+
+    public var count: Int? { memory == nil ? nil : Int(record.count) }
+
+    public static func number(_ value: Double) -> Self { Self(.constant, shift: value) }
 
     public func shifted(by offset: Double) -> Self {
         var shifted = self
         shifted.shift += offset
         return shifted
+    }
+
+    fileprivate func tracked(as source: Source, in order: Order) -> Self {
+        var tracked = self
+        tracked.memory?.source = source
+        tracked.memory?.order = order
+        return tracked
     }
 
     // --- [STORAGE]
@@ -172,12 +177,6 @@ public struct ChartColumn: Sendable {
 
     // --- [PROJECTION]
 
-    private func reference(from origin: Double) -> (base: Double, rest: Double) {
-        let base = origin - shift
-        let removed = origin - base
-        return (record.scalar == .row ? -Int64(firstRow).offset(from: base) : base, (origin - (base + removed)) + (removed - shift))
-    }
-
     func measured(from origin: Double = 0) -> chart_column {
         let (base, rest) = reference(from: origin)
         let high = Float(base)
@@ -201,6 +200,12 @@ public struct ChartColumn: Sendable {
             }
         }
     }
+
+    private func reference(from origin: Double) -> (base: Double, rest: Double) {
+        let base = origin - shift
+        let removed = origin - base
+        return (record.scalar == .row ? -Int64(firstRow).offset(from: base) : base, (origin - (base + removed)) + (removed - shift))
+    }
 }
 
 extension ChartColumn: Equatable {
@@ -218,51 +223,6 @@ extension ChartColumn: Equatable {
         }
     }
 }
-
-public final class ChartSignal<Number: ChartNumber>: Sendable {
-    private struct State {
-        var storage: any MTLBuffer
-        var firstRow = 0
-        var written = 0
-        var order = ChartColumn.Order()
-    }
-
-    private let id = UUID()
-    private let kept: Int
-    private let state: Mutex<State>
-
-    public init(keeping count: Int, on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(count: count, within: 1...Int(UInt32.max) / 2, at: "keeping", of: "rows a signal keeps")
-        kept = count
-        state = Mutex(State(storage: try Self.storage(for: count, on: device)))
-    }
-
-    private static func storage(for count: Int, on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        try device.buffer(of: Number.self, count: 2 * count, options: .storageModeShared, label: "Chart.Signal")
-    }
-
-    @discardableResult public func append(_ values: [Number]) throws(RenderingError) -> ChartColumn {
-        try state.withLock { state throws(RenderingError) in
-            let (stride, latest, written) = (MemoryLayout<Number>.stride, values.suffix(kept), state.written + values.count)
-            let rows = max(written - kept, 0)..<written
-            let isFull = written - state.firstRow > 2 * kept
-            var next = isFull ? State(storage: try Self.storage(for: kept, on: state.storage.device), firstRow: rows.lowerBound) : state
-            let (start, end) = (written - latest.count - next.firstRow, written - next.firstRow)
-            let carried = isFull ? start : 0
-            unsafe next.storage.contents().copyMemory(from: state.storage.contents() + min(rows.lowerBound - state.firstRow, 2 * kept) * stride, byteCount: carried * stride)
-            latest.enumerated().forEach { index, value in unsafe next.storage.contents().storeBytes(of: value, toByteOffset: (start + index) * stride, as: Number.self) }
-            (isFull ? 0..<end : start..<end).forEach { slot in next.order.observe(unsafe next.storage.contents().loadUnaligned(fromByteOffset: slot * stride, as: Number.self), at: slot) }
-            next.written = written
-            let column = try ChartColumn(next.storage, of: Number.self, count: rows.count, first: rows.lowerBound - next.firstRow, firstRow: rows.lowerBound)
-            state = next
-            return column.tracked(as: .signal(id), in: next.order)
-        }
-    }
-
-    public var column: ChartColumn { get throws(RenderingError) { try append([]) } }
-}
-
-// --- [READING]
 
 extension ChartColumn {
     public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await reader(using: renderer.offscreenRing())(row) }
@@ -288,6 +248,51 @@ extension ChartColumn {
     }
 }
 
+public final class ChartSignal<Number: ChartNumber>: Sendable {
+    private struct State {
+        var storage: any MTLBuffer
+        var firstRow = 0
+        var written = 0
+        var order = ChartColumn.Order()
+    }
+
+    private let id = UUID()
+    private let kept: Int
+    private let state: Mutex<State>
+
+    public init(keeping count: Int, on device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require(count: count, within: 1...Int(UInt32.max) / 2, at: "keeping", of: "rows a signal keeps")
+        kept = count
+        state = Mutex(State(storage: try Self.storage(for: count, on: device)))
+    }
+
+    public var column: ChartColumn { get throws(RenderingError) { try append([]) } }
+
+    @discardableResult public func append(_ values: [Number]) throws(RenderingError) -> ChartColumn {
+        try state.withLock { state throws(RenderingError) in
+            let (stride, latest, written) = (MemoryLayout<Number>.stride, values.suffix(kept), state.written + values.count)
+            let rows = max(written - kept, 0)..<written
+            let isFull = written - state.firstRow > 2 * kept
+            var next = isFull ? State(storage: try Self.storage(for: kept, on: state.storage.device), firstRow: rows.lowerBound) : state
+            let (start, end) = (written - latest.count - next.firstRow, written - next.firstRow)
+            let carried = isFull ? start : 0
+            unsafe next.storage.contents().copyMemory(from: state.storage.contents() + min(rows.lowerBound - state.firstRow, 2 * kept) * stride, byteCount: carried * stride)
+            latest.enumerated().forEach { index, value in unsafe next.storage.contents().storeBytes(of: value, toByteOffset: (start + index) * stride, as: Number.self) }
+            (isFull ? 0..<end : start..<end).forEach { slot in next.order.observe(unsafe next.storage.contents().loadUnaligned(fromByteOffset: slot * stride, as: Number.self), at: slot) }
+            next.written = written
+            let column = try ChartColumn(next.storage, of: Number.self, count: rows.count, first: rows.lowerBound - next.firstRow, firstRow: rows.lowerBound)
+            state = next
+            return column.tracked(as: .signal(id), in: next.order)
+        }
+    }
+
+    private static func storage(for count: Int, on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
+        try device.buffer(of: Number.self, count: 2 * count, options: .storageModeShared, label: "Chart.Signal")
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension FrameRing {
     fileprivate func readable(_ buffers: [any MTLBuffer]) async throws(RenderingError) -> [any MTLBuffer] {
         let copies = try buffers.map { source throws(RenderingError) -> any MTLBuffer in
@@ -299,8 +304,6 @@ extension FrameRing {
         return copies
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Float16: ChartNumber { public static let scalar = chart_scalar.float16 }
 extension Float: ChartNumber { public static let scalar = chart_scalar.float32 }

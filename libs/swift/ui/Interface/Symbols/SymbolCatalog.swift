@@ -113,14 +113,6 @@ public struct SymbolCatalog: Sendable {
         current = lists.aliases.mapValues { name in bases[name] ?? name }.merging(bases) { alias, _ in alias }
     }
 
-    private static func list<Value: Decodable>(_ name: String, in folder: URL) throws(InterfaceError) -> Value {
-        let file = folder.appending(path: name)
-        let data = try InterfaceError.filing(file) { try Data(contentsOf: file) }
-        return try InterfaceError.catching(PropertyListDecoder().decode(Value.self, from: data)) { failure in .decoding(file, failure) }
-    }
-
-    private static func translated(_ key: String) -> LocalizedStringResource { LocalizedStringResource(String.LocalizationValue(key), bundle: translations) }
-
     public subscript(name: String) -> Symbol? { symbols[id: current[name] ?? name] }
 
     public func index(in locale: Locale = .current, readsSpokenNames: Bool = true) -> SearchIndex<Symbol> {
@@ -139,4 +131,12 @@ public struct SymbolCatalog: Sendable {
             return SearchableCandidate(title: labels[symbol.id] ?? symbol.id, keywords: Array(chain(names, subjects).uniqued()))
         }
     }
+
+    private static func list<Value: Decodable>(_ name: String, in folder: URL) throws(InterfaceError) -> Value {
+        let file = folder.appending(path: name)
+        let data = try InterfaceError.filing(file) { try Data(contentsOf: file) }
+        return try InterfaceError.catching(PropertyListDecoder().decode(Value.self, from: data)) { failure in .decoding(file, failure) }
+    }
+
+    private static func translated(_ key: String) -> LocalizedStringResource { LocalizedStringResource(String.LocalizationValue(key), bundle: translations) }
 }

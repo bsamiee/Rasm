@@ -113,6 +113,7 @@ private struct MenuItem: View {
 
 private struct StandingItem: View {
     let command: Command
+
     @State private var run = ActionRun()
 
     var body: some View {
@@ -152,6 +153,7 @@ struct CommandLabel: View {
 public struct CommandButton: View {
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
+
     private let id: Command.ID
 
     public init(_ id: Command.ID) { self.id = id }

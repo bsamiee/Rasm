@@ -26,37 +26,6 @@ public import ShadingLayout
     }
 }
 
-@MemberwiseInit(.public) public struct PictureLayer: ChartLayer {
-    @Init(label: "_") public var picture: ChartPicture
-    public var colors: ColorScale
-    public var shape: chart_cell = .rectangular
-    public var edge: chart_edge = chart_edge()
-    public var sizing: Float = 0
-    public var channel: field_lane = .x
-    public var coverage: field_lane = .w
-}
-
-public struct PictureRing: Sendable {
-    public let texture: any MTLTexture
-    public let head: Int
-    public let count: Int
-    public let revision: UInt64
-
-    private init(texture: any MTLTexture, head: Int = 0, count: Int = 0, revision: UInt64 = 0) { (self.texture, self.head, self.count, self.revision) = (texture, head, count, revision) }
-
-    public init(columns: Int, rows: Int, on device: any MTLDevice) throws(RenderingError) { self.init(texture: try device.texture(.plane(.r32Float, over: SIMD2(columns, rows)), label: "Chart.Ring")) }
-
-    public var columns: Range<Int> { count == texture.width ? head..<(head + count) : 0..<count }
-
-    public func appending(_ column: ChartColumn) throws(RenderingError) -> (next: Self, pass: Pass) {
-        try RenderingError.require(column.count.map { count in count >= texture.height } ?? true, .parameters)
-        let cells = chart_cells(values: column.measured(), columns: 1, left: UInt32(head), top: 0, reserved: 0)
-        let read = column.buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
-        let pass = EffectLibrary.pass("chart_cells_stored", textures: [texture], buffers: [.value(cells, accesses: read)], grid: .threads(MTLSize(width: 1, height: texture.height, depth: 1)))
-        return (Self(texture: texture, head: (head + 1) % texture.width, count: min(count + 1, texture.width), revision: revision &+ 1), pass)
-    }
-}
-
 extension ChartPicture {
     private struct Cell: Hashable, Sendable {
         let texture: ObjectIdentifier
@@ -90,6 +59,16 @@ extension ChartPicture {
     }
 }
 
+@MemberwiseInit(.public) public struct PictureLayer: ChartLayer {
+    @Init(label: "_") public var picture: ChartPicture
+    public var colors: ColorScale
+    public var shape: chart_cell = .rectangular
+    public var edge: chart_edge = chart_edge()
+    public var sizing: Float = 0
+    public var channel: field_lane = .x
+    public var coverage: field_lane = .w
+}
+
 extension PictureLayer {
     public var authoredColors: [EffectColor] { colors.authoredColors }
 
@@ -109,5 +88,26 @@ extension PictureLayer {
                 let value = read(channel, of: held)
                 return lattice.hit(in: cell, rows: 1, value: value.isFinite ? Double(value) : nil, on: pointer.frame)
             } : nil
+    }
+}
+
+public struct PictureRing: Sendable {
+    public let texture: any MTLTexture
+    public let head: Int
+    public let count: Int
+    public let revision: UInt64
+
+    public init(columns: Int, rows: Int, on device: any MTLDevice) throws(RenderingError) { self.init(texture: try device.texture(.plane(.r32Float, over: SIMD2(columns, rows)), label: "Chart.Ring")) }
+
+    private init(texture: any MTLTexture, head: Int = 0, count: Int = 0, revision: UInt64 = 0) { (self.texture, self.head, self.count, self.revision) = (texture, head, count, revision) }
+
+    public var columns: Range<Int> { count == texture.width ? head..<(head + count) : 0..<count }
+
+    public func appending(_ column: ChartColumn) throws(RenderingError) -> (next: Self, pass: Pass) {
+        try RenderingError.require(column.count.map { count in count >= texture.height } ?? true, .parameters)
+        let cells = chart_cells(values: column.measured(), columns: 1, left: UInt32(head), top: 0, reserved: 0)
+        let read = column.buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
+        let pass = EffectLibrary.pass("chart_cells_stored", textures: [texture], buffers: [.value(cells, accesses: read)], grid: .threads(MTLSize(width: 1, height: texture.height, depth: 1)))
+        return (Self(texture: texture, head: (head + 1) % texture.width, count: min(count + 1, texture.width), revision: revision &+ 1), pass)
     }
 }

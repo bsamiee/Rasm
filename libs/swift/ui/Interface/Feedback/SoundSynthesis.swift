@@ -13,6 +13,7 @@ public import SwiftUI
 
     public static let rise = Self(start: 150, end: 600, duration: .milliseconds(80))
     public static let wobble = Self(start: 180, end: 130, duration: .milliseconds(120), attack: .milliseconds(10), vibratoRate: 20, vibratoDepth: 20)
+
     public static let click = Self(
         start: 2_200, end: 2_200, duration: .milliseconds(15), attack: .milliseconds(1), decay: 4,
         partials: [Partial(ratio: 1, gain: 1), Partial(ratio: 2.3, gain: 0.5), Partial(ratio: 3.7, gain: 0.3)])

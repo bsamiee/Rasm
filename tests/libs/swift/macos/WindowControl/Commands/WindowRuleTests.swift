@@ -42,8 +42,6 @@ struct WindowRuleTests {
         expectNoDifference(matcher.matching(RuleTarget(appBundleID: "app", title: "aaa"), since: previous).count, count)
     }
 
-    // --- [SPELLING]
-
     @Test func patternsAndTargetsDifferByTheirBytes() throws {
         let (composed, decomposed) = ("é", "e\u{301}")
         let patterns = try [composed, decomposed].map { text in try #require(RulePattern(rawValue: text)) }

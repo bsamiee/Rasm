@@ -10,12 +10,13 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-func declare(_ label: String, _ keys: String, in bundle: URL) throws {
-    let agents = bundle.appending(components: "Contents", "Library", "LaunchAgents", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
-    let plist = #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>\#(label)</string>\#(keys)</dict></plist>"#
-    try Data(plist.utf8).write(to: agents.appending(component: "\(label).plist"))
-}
+private enum Fingerprint { case kept, dropped, renewed }
+
+private let updates: [(code: Data?, removal: Int?, refusesRegistration: Bool, outcome: LaunchdService.Registration?, log: [String], fingerprint: Fingerprint)] = [
+    (Data([1]), nil, false, .unchanged, [], .kept), (nil, nil, false, nil, [], .kept), (Data([2]), kSMErrorInternalFailure, false, nil, ["unregister"], .kept),
+    (Data([2]), nil, true, nil, ["unregister", "register"], .dropped), (Data([2]), nil, false, .registered, ["unregister", "register"], .renewed),
+    (Data([2]), kSMErrorJobNotFound, false, .registered, ["unregister", "register"], .renewed)
+]
 
 private final class Registry: Sendable {
     struct State: Sendable {
@@ -58,13 +59,12 @@ private final class Registry: Sendable {
     }
 }
 
-private enum Fingerprint { case kept, dropped, renewed }
-
-private let updates: [(code: Data?, removal: Int?, refusesRegistration: Bool, outcome: LaunchdService.Registration?, log: [String], fingerprint: Fingerprint)] = [
-    (Data([1]), nil, false, .unchanged, [], .kept), (nil, nil, false, nil, [], .kept), (Data([2]), kSMErrorInternalFailure, false, nil, ["unregister"], .kept),
-    (Data([2]), nil, true, nil, ["unregister", "register"], .dropped), (Data([2]), nil, false, .registered, ["unregister", "register"], .renewed),
-    (Data([2]), kSMErrorJobNotFound, false, .registered, ["unregister", "register"], .renewed)
-]
+func declare(_ label: String, _ keys: String, in bundle: URL) throws {
+    let agents = bundle.appending(components: "Contents", "Library", "LaunchAgents", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+    let plist = #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>\#(label)</string>\#(keys)</dict></plist>"#
+    try Data(plist.utf8).write(to: agents.appending(component: "\(label).plist"))
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -27,6 +27,8 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
     init() throws { folder = try TemporaryFolder.current.url }
 
+    // --- [DECODING]
+
     @Test(arguments: spellings) func readsTheCaptureAndLaunchInstantsInEachSpellingCrashReportersWrite(captured: String, launched: String, capture: Date, launch: Date) throws {
         let file = folder.appending(component: "Probe-2026-11-30.ips")
         try Data(
@@ -45,6 +47,38 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         #expect(abs(report.date.timeIntervalSince(capture)) < 0.000_001)
         #expect(abs(reportedLaunch.timeIntervalSince(launch)) < 0.000_001)
     }
+
+    @Test(
+        arguments: [
+            ("com.example.a", nil, ["com.example.a"]), (nil, "com.example.a", ["com.example.a"]), ("com.example.a", "com.example.a", ["com.example.a"]), (nil, nil, [nil]),
+            ("com.example.a", "com.example.b", [])
+        ] as [(String?, String?, [String?])]) func readsTheIdentifierEitherHalfStatesAndRefusesHalvesThatDisagree(header: String?, body: String?, read: [String?]) throws
+    {
+        let metadata = header.map { identifier in #","bundleID":"\#(identifier)""# } ?? ""
+        let details = body.map { identifier in #","bundleInfo":{"CFBundleIdentifier":"\#(identifier)"}"# } ?? ""
+        try Data("{\"bug_type\":\"309\"\(metadata)}\n{\"pid\":7,\"captureTime\":\"2025-01-01 00:00:01.0000 +0000\"\(details)}".utf8).write(to: folder.appending(component: "Halves.ips"))
+        let found = CrashReport.reports(in: [folder])
+        expectNoDifference(found.reports.map(\.bundleIdentifier), read)
+        expectNoDifference(found.failures.count, 1 - read.count)
+    }
+
+    @Test func readsTheStackOfTheThreadThatCrashedAndOfTheExceptionBeforeIt() throws {
+        let file = folder.appending(component: "Stack.ips")
+        try Data(
+            """
+            {"bug_type":"309"}
+            {"pid":7,"captureTime":"2025-01-01 00:00:01.0000 +0000","exception":{"type":"EXC_CRASH","signal":"SIGABRT","rawCodes":[0,0]},"termination":{"namespace":"SIGNAL","code":6},
+            "threads":[{"frames":[{"imageIndex":0,"imageOffset":1}]},{"triggered":true,"frames":[{"imageIndex":1,"imageOffset":504960,"symbol":"abort","symbolLocation":148},{"imageIndex":9,"imageOffset":2}]}],
+            "lastExceptionBacktrace":[{"imageIndex":0,"imageOffset":3}],"usedImages":[{"name":"Editor"},{"name":"libsystem_c.dylib"}]}
+            """.utf8
+        ).write(to: file)
+        let report = try #require(try CrashReport(contentsOf: file))
+        expectNoDifference(report.faultingThread, [StackFrame(image: "libsystem_c.dylib", imageOffset: 504_960, symbol: "abort", symbolLocation: 148), StackFrame(image: nil, imageOffset: 2)])
+        expectNoDifference(report.lastExceptionBacktrace, [StackFrame(image: "Editor", imageOffset: 3)])
+        expectNoDifference(report.exception?.signal, "SIGABRT")
+    }
+
+    // --- [MATCHING]
 
     @Test(arguments: [
         (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250899", isWritten: false), (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250900", isWritten: true),
@@ -82,6 +116,8 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         #expect(!report.isWritten(by: reusedAfterCapture))
     }
 
+    // --- [DISCOVERY]
+
     @Test func answersReportsWrittenSinceADateNewestCrashFirst() throws {
         let cutoff = Date.testEpoch
         try [
@@ -107,35 +143,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         #expect(found.reports.isEmpty)
     }
 
-    @Test(
-        arguments: [
-            ("com.example.a", nil, ["com.example.a"]), (nil, "com.example.a", ["com.example.a"]), ("com.example.a", "com.example.a", ["com.example.a"]), (nil, nil, [nil]),
-            ("com.example.a", "com.example.b", [])
-        ] as [(String?, String?, [String?])]) func readsTheIdentifierEitherHalfStatesAndRefusesHalvesThatDisagree(header: String?, body: String?, read: [String?]) throws
-    {
-        let metadata = header.map { identifier in #","bundleID":"\#(identifier)""# } ?? ""
-        let details = body.map { identifier in #","bundleInfo":{"CFBundleIdentifier":"\#(identifier)"}"# } ?? ""
-        try Data("{\"bug_type\":\"309\"\(metadata)}\n{\"pid\":7,\"captureTime\":\"2025-01-01 00:00:01.0000 +0000\"\(details)}".utf8).write(to: folder.appending(component: "Halves.ips"))
-        let found = CrashReport.reports(in: [folder])
-        expectNoDifference(found.reports.map(\.bundleIdentifier), read)
-        expectNoDifference(found.failures.count, 1 - read.count)
-    }
-
-    @Test func readsTheStackOfTheThreadThatCrashedAndOfTheExceptionBeforeIt() throws {
-        let file = folder.appending(component: "Stack.ips")
-        try Data(
-            """
-            {"bug_type":"309"}
-            {"pid":7,"captureTime":"2025-01-01 00:00:01.0000 +0000","exception":{"type":"EXC_CRASH","signal":"SIGABRT","rawCodes":[0,0]},"termination":{"namespace":"SIGNAL","code":6},
-            "threads":[{"frames":[{"imageIndex":0,"imageOffset":1}]},{"triggered":true,"frames":[{"imageIndex":1,"imageOffset":504960,"symbol":"abort","symbolLocation":148},{"imageIndex":9,"imageOffset":2}]}],
-            "lastExceptionBacktrace":[{"imageIndex":0,"imageOffset":3}],"usedImages":[{"name":"Editor"},{"name":"libsystem_c.dylib"}]}
-            """.utf8
-        ).write(to: file)
-        let report = try #require(try CrashReport(contentsOf: file))
-        expectNoDifference(report.faultingThread, [StackFrame(image: "libsystem_c.dylib", imageOffset: 504_960, symbol: "abort", symbolLocation: 148), StackFrame(image: nil, imageOffset: 2)])
-        expectNoDifference(report.lastExceptionBacktrace, [StackFrame(image: "Editor", imageOffset: 3)])
-        expectNoDifference(report.exception?.signal, "SIGABRT")
-    }
+    // --- [WATCHING]
 
     @Test func anUnfinishedReportFailsAndArrivesOnceItIsWhole() async throws {
         let file = folder.appending(component: "Worker.ips")

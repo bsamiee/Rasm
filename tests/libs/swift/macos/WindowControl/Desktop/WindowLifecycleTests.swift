@@ -12,13 +12,8 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowLifecycleTests {
-    // --- [RULES]
 
-    private func ruled(_ outcome: WindowRuleOutcome) -> DesktopState {
-        var state = DesktopFixtures.makeState()
-        state.settings.rules = RuleMatcher(rules: [WindowRule(outcome: outcome, appBundlePattern: RulePattern(rawValue: "Term$"))])
-        return state
-    }
+    // --- [RULES]
 
     @Test(arguments: [(true, [0.5]), (false, [0.5, 0.5])] as [(Bool, [Float])]) func aOneTimeRuleActsOnTheFirstWindowItMatchesAlone(isOneShot: Bool, opacities: [Float]) {
         var state = ruled(WindowRuleOutcome(opacity: 0.5, isOneShot: isOneShot))
@@ -48,6 +43,12 @@ struct WindowLifecycleTests {
         expectNoDifference(opened.compactMap { effect in effect[case: \.parkWindow]?.window.id }, [12])
         expectNoDifference(shown, [.unparkWindow(window: window, targetSpaceID: 10), .focusWindow(window: window, sameAppHandoff: false)])
         expectNoDifference(hidden.compactMap { effect in effect[case: \.parkWindow]?.window.id }, [12])
+    }
+
+    private func ruled(_ outcome: WindowRuleOutcome) -> DesktopState {
+        var state = DesktopFixtures.makeState()
+        state.settings.rules = RuleMatcher(rules: [WindowRule(outcome: outcome, appBundlePattern: RulePattern(rawValue: "Term$"))])
+        return state
     }
 
     // --- [VISIBILITY]

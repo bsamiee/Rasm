@@ -15,6 +15,31 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private final class HeldChild: Sendable {
+    let process: ProcessInstance
+    let exit: Deferred<ProcessExit, Never>
+    private let input: OwnedPipe
+
+    init(_ script: String = "exit 3", environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false) throws {
+        input = try OwnedPipe()
+        (process, exit) = try ProcessInstance.spawn(
+            executable: "/bin/sh", arguments: ["-c", "read -r input || exit 1; " + script], environment: environment, workingDirectory: workingDirectory, createSession: createSession,
+            input: input.reader)
+    }
+
+    func send(_ line: String = "") throws { try input.send("\(line)\n") }
+
+    func closeAndWait() {
+        input.close()
+        _ = exit.wait()
+    }
+
+    func finish() async {
+        input.close()
+        _ = await exit.wait()
+    }
+}
+
 private func openSocket(_ kind: Int32) throws(Errno) -> OwnedFileDescriptor { OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { socket(AF_INET, kind, 0) })) }
 
 private func withLoopback<Value>(port: in_port_t = 0, _ call: (UnsafeMutablePointer<sockaddr>, UnsafeMutablePointer<socklen_t>) -> Value) -> (value: Value, port: in_port_t) {
@@ -48,34 +73,12 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
     return await answer.wait()
 }
 
-private final class HeldChild: Sendable {
-    let process: ProcessInstance
-    let exit: Deferred<ProcessExit, Never>
-    private let input: OwnedPipe
-
-    init(_ script: String = "exit 3", environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false) throws {
-        input = try OwnedPipe()
-        (process, exit) = try ProcessInstance.spawn(
-            executable: "/bin/sh", arguments: ["-c", "read -r input || exit 1; " + script], environment: environment, workingDirectory: workingDirectory, createSession: createSession,
-            input: input.reader)
-    }
-
-    func send(_ line: String = "") throws { try input.send("\(line)\n") }
-
-    func closeAndWait() {
-        input.close()
-        _ = exit.wait()
-    }
-
-    func finish() async {
-        input.close()
-        _ = await exit.wait()
-    }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProcessInstanceTests {
+
+    // --- [INSPECTION]
+
     @Test func listsTheListeningTCPPortsAlone() throws {
         let listener = try openSocket(SOCK_STREAM)
         let client = try openSocket(SOCK_STREAM)
@@ -142,6 +145,11 @@ private final class HeldChild: Sendable {
         expectNoDifference(try ProcessInstance.parseInvocation(from: area), .init(arguments: arguments, environment: ["A": "first=value", "B": "line\nbreak", "C": ""]))
         #expect(throws: Errno.invalidArgument) { try ProcessInstance.parseInvocation(from: Array(fields.dropLast())) }
         #expect(throws: Errno.invalidArgument) { try ProcessInstance.parseInvocation(from: header + path) }
+    }
+
+    @Test func keepsAVariableWithAnEqualsSignOrALineBreakWhole() {
+        let records = ["A=1=2", "B=x\ny", "C=", "no sign", "A=later"].map { record in Array(record.utf8) }
+        expectNoDifference(Environment.variables(records), ["A": "1=2", "B": "x\ny", "C": ""])
     }
 
     @Test(arguments: [(501, 501, true), (501, 502, false), (502, 501, false)] as [(uid_t, uid_t, Bool)]) func aUserHoldsTheProcessesOfBothItsCredentials(effective: uid_t, real: uid_t, owned: Bool) {
@@ -240,32 +248,6 @@ private final class HeldChild: Sendable {
         #expect(throws: Errno.noSuchProcess) { try ProcessInstance.all(in: .group(of: child)) }
     }
 
-    @Test func keepsAVariableWithAnEqualsSignOrALineBreakWhole() {
-        let records = ["A=1=2", "B=x\ny", "C=", "no sign", "A=later"].map { record in Array(record.utf8) }
-        expectNoDifference(Environment.variables(records), ["A": "1=2", "B": "x\ny", "C": ""])
-    }
-
-    @Test(arguments: [true, false]) func startsAProgramInTheFolderEnvironmentAndSessionItsCallerStates(createSession: Bool) async throws {
-        let folder = try TemporaryFolder.current.path
-        let (readEnd, writeEnd) = try FileDescriptor.pipe()
-        let reader = OwnedFileDescriptor(readEnd)
-        let writer = OwnedFileDescriptor(writeEnd)
-        let held = try HeldChild(#"echo "$NAME $input" > stated"#, environment: ["NAME": "a=b"], workingDirectory: folder, createSession: createSession)
-        defer { await held.finish() }
-        #expect((getsid(held.process.pid) == held.process.pid) == createSession)
-        try writer.close()
-        let pipe = reader.descriptor.chunks()
-        let end = await Task.withDeadline(in: .seconds(2)) {
-            var chunks = pipe.makeAsyncIterator()
-            return await Result { () async throws(Errno) in try await chunks.next(isolation: #isolation) }
-        }
-        expectNoDifference(end, .success(nil))
-        try held.send("from stdin")
-        let status = try await held.exit.value()
-        expectNoDifference(status, .exited(.exited(0), detail: []))
-        expectNoDifference(try String(contentsOf: folder.appending("stated").url, encoding: .utf8), "a=b from stdin\n")
-    }
-
     @Test func leavesOutAProcessThatEndsWhileTheListIsRead() async throws {
         let first = try HeldChild()
         defer { await first.finish() }
@@ -311,7 +293,28 @@ private final class HeldChild: Sendable {
         expectNoDifference(read, expected)
     }
 
-    // --- [EXIT]
+    // --- [LIFECYCLE]
+
+    @Test(arguments: [true, false]) func startsAProgramInTheFolderEnvironmentAndSessionItsCallerStates(createSession: Bool) async throws {
+        let folder = try TemporaryFolder.current.path
+        let (readEnd, writeEnd) = try FileDescriptor.pipe()
+        let reader = OwnedFileDescriptor(readEnd)
+        let writer = OwnedFileDescriptor(writeEnd)
+        let held = try HeldChild(#"echo "$NAME $input" > stated"#, environment: ["NAME": "a=b"], workingDirectory: folder, createSession: createSession)
+        defer { await held.finish() }
+        #expect((getsid(held.process.pid) == held.process.pid) == createSession)
+        try writer.close()
+        let pipe = reader.descriptor.chunks()
+        let end = await Task.withDeadline(in: .seconds(2)) {
+            var chunks = pipe.makeAsyncIterator()
+            return await Result { () async throws(Errno) in try await chunks.next(isolation: #isolation) }
+        }
+        expectNoDifference(end, .success(nil))
+        try held.send("from stdin")
+        let status = try await held.exit.value()
+        expectNoDifference(status, .exited(.exited(0), detail: []))
+        expectNoDifference(try String(contentsOf: folder.appending("stated").url, encoding: .utf8), "a=b from stdin\n")
+    }
 
     @Test func waitsForTheStatusAChildEndsWith() async throws {
         let held = try HeldChild()
@@ -494,6 +497,7 @@ private final class HeldChild: Sendable {
         thread.pth_user_time = milliseconds * NSEC_PER_MSEC
         expectNoDifference(MainThread(process, thread, at: SuspendingClock().systemEpoch.advanced(by: .milliseconds(100))).status(since: earlier), status)
     }
+
     @Test(
         arguments: [
             (43, 11, PROC_PIDTHREADINFO, 100, 3), (42, 12, PROC_PIDTHREADINFO, 100, 3), (42, 11, PROC_PIDTHREADID64INFO, 100, 3), (42, 11, PROC_PIDTHREADINFO, 0, 3),

@@ -32,8 +32,13 @@ public final class Connection<Failure: Error>: Service {
     }
 
     public var isClosed: Bool { peer.update { $0.input >= .ended } }
-
     public var processIdentifier: ProcessIdentifier? { get async throws(Failure) { try await Result(catching: peer.opened.value).mapError(failure).get() } }
+
+    private func converting<Value>(_ body: () throws(JSONRPCError) -> Value) throws(Failure) -> Value { try Result(catching: body).mapError(failure).get() }
+
+    private func expiring<Value: Sendable>(after limit: Duration? = nil, _ body: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(Failure) -> Value {
+        do throws(JSONRPCError) { return try await peer.wire.clock.expiring(after: limit ?? peer.wire.timeout, body) } catch { throw failure(error) }
+    }
 
     // --- [LIFECYCLE]
 
@@ -54,12 +59,6 @@ public final class Connection<Failure: Error>: Service {
     }
 
     public func close() { peer.close(ending: .closed) }
-
-    private func converting<Value>(_ body: () throws(JSONRPCError) -> Value) throws(Failure) -> Value { try Result(catching: body).mapError(failure).get() }
-
-    private func expiring<Value: Sendable>(after limit: Duration? = nil, _ body: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(Failure) -> Value {
-        do throws(JSONRPCError) { return try await peer.wire.clock.expiring(after: limit ?? peer.wire.timeout, body) } catch { throw failure(error) }
-    }
 
     // --- [REQUESTS]
 
@@ -128,8 +127,6 @@ public final class Connection<Failure: Error>: Service {
         return stream
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Connection where Failure == JSONRPCError {
     public convenience init(to transport: Transport, dialect: Dialect = .effect, options: Options = Options()) { self.init(to: transport, dialect: dialect, options: options) { failure in failure } }

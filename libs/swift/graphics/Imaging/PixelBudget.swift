@@ -9,15 +9,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package final class Reservation: Sendable {
-    private let share: Int
-    private let budget: PixelBudget
-
-    fileprivate init(of share: Int, from budget: PixelBudget) { (self.share, self.budget) = (share, budget) }
-
-    deinit { budget.repay(share) }
-}
-
 public final class PixelBudget: Sendable {
     private struct State: Sendable {
         var held = 0
@@ -99,4 +90,12 @@ public final class PixelBudget: Sendable {
             return state.granted(within: bytes)
         }.forEach { share, turn in turn.resolve(Reservation(of: share, from: self)) }
     }
+}
+
+package final class Reservation: Sendable {
+    private let share: Int
+    private let budget: PixelBudget
+
+    fileprivate init(of share: Int, from budget: PixelBudget) { (self.share, self.budget) = (share, budget) }
+    deinit { budget.repay(share) }
 }

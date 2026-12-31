@@ -12,9 +12,11 @@ extension HIDPP {
         case thumbwheel(Thumbwheel.Change, expecting: Thumbwheel)
         case control(Reporting.Change, expecting: Reporting)
     }
+}
 
-    // --- [FIELDS]
+// --- [FIELDS]
 
+extension HIDPP {
     public enum Field: HIDConnection.Setting {
         case wheelDiversion
         case highResolution
@@ -49,18 +51,54 @@ extension HIDPP {
         var eventLengths: Set<Int> { get }
         var reads: [Command] { get }
         var setter: Command { get }
+
         func value(_ field: Field) -> Bool?
         func write(_ changes: [FieldChange], claim: UUID?) -> HIDConnection.Step
     }
 
     protocol ModeSwitchable: Switchable {
         static var switches: [(field: Field, offset: Int, bit: UInt8)] { get }
+
         var mode: Data { get }
+
         func supports(_ field: Field) -> Bool
     }
+}
 
-    // --- [CLAIMS]
+extension HIDPP.Switchable {
+    var eventLengths: Set<Int> { [20] }
 
+    func changes(_ requested: [HIDPP.FieldChange], expecting prior: Self) throws(DeviceError) -> [HIDPP.FieldChange] {
+        try DeviceError.require(requested.allSatisfy { value($0.field) != nil }, .unsupportedReport)
+        return try requested.map { choice throws(DeviceError) -> HIDPP.FieldChange? in
+            try difference(choice.isOn, expecting: prior) { $0.value(choice.field) }.map { HIDPP.FieldChange(field: choice.field, isOn: $0) }
+        }.compactMap(\.self)
+    }
+}
+
+extension HIDPP.ModeSwitchable {
+    var reads: [HIDPP.Command] { [0, 1].map { function in HIDPP.Command(feature: reading.feature, function: function) } }
+    var setter: HIDPP.Command { HIDPP.Command(feature: reading.feature, function: 2) }
+
+    func supports(_: HIDPP.Field) -> Bool { true }
+
+    func value(_ field: HIDPP.Field) -> Bool? {
+        let bytes = Array(mode)
+        return Self.switches.first { $0.field == field && supports(field) }.map { row in bytes[row.offset] & row.bit != 0 }
+    }
+
+    func write(_ changes: [HIDPP.FieldChange], claim: UUID?) -> HIDConnection.Step {
+        let bytes = Self.switches.reduce(into: Array(mode)) { bytes, row in
+            let isOn = changes.first { $0.field == row.field }?.isOn ?? (bytes[row.offset] & row.bit != 0)
+            bytes[row.offset] = isOn ? bytes[row.offset] | row.bit : bytes[row.offset] & ~row.bit
+        }
+        return setter.feature.write(setter.function, bytes, fields: changes.map(\.field), storage: claim.map { _ in .temporary }, claim: claim)
+    }
+}
+
+// --- [CLAIMS]
+
+extension HIDPP {
     struct Installation: Sendable {
         let state: any Switchable
         let requested: [FieldChange]
@@ -115,8 +153,6 @@ extension HIDPP {
 
         func hasClaims(on target: HIDConnection.Target) -> Bool { claims.contains { $0.state.target == target } }
 
-        // --- [INSTALLATION]
-
         mutating func begin(_ id: UUID, on target: HIDConnection.Target, interval: Duration) throws(DeviceError) {
             try DeviceError.require(!closing, .closed)
             scopes[id] = Scope(target: target, interval: interval)
@@ -162,8 +198,6 @@ extension HIDPP {
             claims.indices.filter { claims[$0].members.contains(id) && fields.contains(claims[$0].change.field) }.forEach { claims[$0].confirmed = true }
         }
 
-        // --- [RESTORATION]
-
         mutating func release(_ id: UUID?, target: HIDConnection.Target? = nil, error: DeviceError? = nil, closing: Bool = false, now: ContinuousClock.Instant) -> Cleanup? {
             self.closing = self.closing || closing
             let cleanup = UUID()
@@ -203,47 +237,7 @@ extension HIDPP {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDPP.Switchable {
-    var eventLengths: Set<Int> { [20] }
-
-    func changes(_ requested: [HIDPP.FieldChange], expecting prior: Self) throws(DeviceError) -> [HIDPP.FieldChange] {
-        try DeviceError.require(requested.allSatisfy { value($0.field) != nil }, .unsupportedReport)
-        return try requested.map { choice throws(DeviceError) -> HIDPP.FieldChange? in
-            try difference(choice.isOn, expecting: prior) { $0.value(choice.field) }.map { HIDPP.FieldChange(field: choice.field, isOn: $0) }
-        }.compactMap(\.self)
-    }
-}
-
-extension HIDPP.ModeSwitchable {
-    var reads: [HIDPP.Command] { [0, 1].map { function in HIDPP.Command(feature: reading.feature, function: function) } }
-    var setter: HIDPP.Command { HIDPP.Command(feature: reading.feature, function: 2) }
-
-    func supports(_: HIDPP.Field) -> Bool { true }
-
-    func value(_ field: HIDPP.Field) -> Bool? {
-        let bytes = Array(mode)
-        return Self.switches.first { $0.field == field && supports(field) }.map { row in bytes[row.offset] & row.bit != 0 }
-    }
-
-    func write(_ changes: [HIDPP.FieldChange], claim: UUID?) -> HIDConnection.Step {
-        let bytes = Self.switches.reduce(into: Array(mode)) { bytes, row in
-            let isOn = changes.first { $0.field == row.field }?.isOn ?? (bytes[row.offset] & row.bit != 0)
-            bytes[row.offset] = isOn ? bytes[row.offset] | row.bit : bytes[row.offset] & ~row.bit
-        }
-        return setter.feature.write(setter.function, bytes, fields: changes.map(\.field), storage: claim.map { _ in .temporary }, claim: claim)
-    }
-}
-
 extension HIDPP.Device {
-    func set<State: HIDPP.Switchable, Change: Sendable>(
-        _ change: Change, _ requested: [HIDPP.FieldChange], expecting state: State, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<State, Change> {
-        try await connection.edit(change, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
-            let changes = try live.changes(requested, expecting: state)
-            return changes.isEmpty ? [] : [live.write(changes, claim: nil)]
-        }
-    }
-
     public func withReporting<Value: Sendable>(
         _ changes: [HIDPP.Diversion], until deadline: ContinuousClock.Instant, restorationTimeout: Duration, _ body: @Sendable (UInt64) async throws(DeviceError) -> Value
     ) async throws(DeviceError) -> Value {
@@ -270,6 +264,15 @@ extension HIDPP.Device {
             try await connection.finish(scope)
         }
     }
+
+    func set<State: HIDPP.Switchable, Change: Sendable>(
+        _ change: Change, _ requested: [HIDPP.FieldChange], expecting state: State, until deadline: ContinuousClock.Instant
+    ) async throws(DeviceError) -> HIDConnection.Edit<State, Change> {
+        try await connection.edit(change, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
+            let changes = try live.changes(requested, expecting: state)
+            return changes.isEmpty ? [] : [live.write(changes, claim: nil)]
+        }
+    }
 }
 
 extension HIDPP.Receiver {
@@ -292,28 +295,16 @@ extension HIDPP.Receiver {
     }
 }
 
-// --- [SCOPES]
-
 extension HIDConnection {
-    private func claims<Value: Sendable>(_ body: (inout HIDPP.Claims) -> Value?) -> Value? {
-        state.withLock { state in
-            (state.session as? HIDPP.Session).flatMap { current in
-                var session = current
-                defer { state.session = session }
-                return body(&session.claims)
-            }
-        }
+    fileprivate func finish(_ scope: UUID) async throws(DeviceError) {
+        release(scope)
+        _ = await claims { $0.restoration(of: scope) }?.wait()
+        try claims { $0.take(scope) }?.raise()
     }
 
     fileprivate func release(_ scope: UUID, error: DeviceError? = nil) {
         let now = watch.now()
         restore([claims { $0.release(scope, error: error, now: now) }?.restoration])
-    }
-
-    fileprivate func finish(_ scope: UUID) async throws(DeviceError) {
-        release(scope)
-        _ = await claims { $0.restoration(of: scope) }?.wait()
-        try claims { $0.take(scope) }?.raise()
     }
 
     fileprivate func restore(_ cleanup: HIDPP.Claims.Cleanup) async {
@@ -332,6 +323,16 @@ extension HIDConnection {
             try await live.write([original], claim: cleanup.id).perform(turn)
             let confirmed = try await live.reread(on: turn)
             try DeviceError.require(confirmed.value(original.field) == original.isOn, .conflict)
+        }
+    }
+
+    private func claims<Value: Sendable>(_ body: (inout HIDPP.Claims) -> Value?) -> Value? {
+        state.withLock { state in
+            (state.session as? HIDPP.Session).flatMap { current in
+                var session = current
+                defer { state.session = session }
+                return body(&session.claims)
+            }
         }
     }
 }

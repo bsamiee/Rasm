@@ -129,19 +129,8 @@ public import VectorLayout
     package let library: MaterialLibrary
     let handle: material_program
     public let images: [MaterialDesign.Image]
-    public var width: Float { domain(texels: SIMD2(1, 1)).placement.texel }
-
-    public var radii: [Float] {
-        withExtendedLifetime(self) {
-            let count = unsafe library.runtime.program_radii_read(handle, nil, 0)
-            return unsafe [Float](unsafeUninitializedCapacity: count) { radii, filled in filled = unsafe min(count, library.runtime.program_radii_read(handle, radii.baseAddress, count)) }
-        }
-    }
-
-    // --- [PROGRAMS]
 
     @concurrent public convenience init(_ material: Material, in library: MaterialLibrary) async throws(RenderingError) { try await self.init(MaterialDesign(material, in: library)) }
-
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) { try await self.init(design, showing: design.compilationRevision) }
 
     @concurrent convenience init(_ design: MaterialDesign, showing revision: MaterialDesign.Revision) async throws(RenderingError) {
@@ -179,23 +168,18 @@ public import VectorLayout
         extendLifetime(library)
     }
 
-    @safe func lending<Answer>(
-        over domain: Domain? = nil, as instance: MaterialBake.Instance?, in environment: Environment?,
-        _ body: (UnsafePointer<material_instance>?, UnsafePointer<material_domain>?, UnsafePointer<material_environment>?) throws(RenderingError) -> Answer
-    ) throws(RenderingError) -> Answer {
-        defer { extendLifetime((self, domain, instance, environment)) }
-        return try RecordArena.with { arena throws(RenderingError) in try unsafe body(arena.lowered(instance, in: library), arena.lowered(domain, in: library), arena.lowered(environment, in: library))
-        }
-    }
-
-    // --- [STEPS]
-
+    public var width: Float { domain(texels: SIMD2(1, 1)).placement.texel }
     public var seed: UInt32 { MaterialGraph.program(self).seed }
     public var steps: [MaterialDesign.Step] { MaterialGraph.program(self).steps(areFields: false) }
     public var fields: [MaterialDesign.Step] { MaterialGraph.program(self).steps(areFields: true) }
     public var weathered: Range<Int> { MaterialGraph.program(self).weathered }
 
-    // --- [BAKING]
+    public var radii: [Float] {
+        withExtendedLifetime(self) {
+            let count = unsafe library.runtime.program_radii_read(handle, nil, 0)
+            return unsafe [Float](unsafeUninitializedCapacity: count) { radii, filled in filled = unsafe min(count, library.runtime.program_radii_read(handle, radii.baseAddress, count)) }
+        }
+    }
 
     public func domain(spanning width: Float = 0, texels: SIMD2<Int>) -> Domain {
         let usual = unsafe withExtendedLifetime(self) { unsafe library.runtime.program_domain_read(handle, width, UInt32(clamping: texels.x), UInt32(clamping: texels.y)) }
@@ -222,6 +206,15 @@ public import VectorLayout
         }
         return values
     }
+
+    @safe func lending<Answer>(
+        over domain: Domain? = nil, as instance: MaterialBake.Instance?, in environment: Environment?,
+        _ body: (UnsafePointer<material_instance>?, UnsafePointer<material_domain>?, UnsafePointer<material_environment>?) throws(RenderingError) -> Answer
+    ) throws(RenderingError) -> Answer {
+        defer { extendLifetime((self, domain, instance, environment)) }
+        return try RecordArena.with { arena throws(RenderingError) in try unsafe body(arena.lowered(instance, in: library), arena.lowered(domain, in: library), arena.lowered(environment, in: library))
+        }
+    }
 }
 
 extension MaterialProgram.Supply: Equatable {
@@ -244,16 +237,16 @@ extension MaterialProgram.Drawing: Equatable {
 extension MaterialProgram.Outline: Equatable { public static func == (one: Self, other: Self) -> Bool { one.source == other.source && identical(one.stock, other.stock) } }
 
 extension MaterialProgram.Environment: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        one.cycles == other.cycles && one.finest == other.finest && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
+            && same(one.grouping, other.grouping) && one.supplies == other.supplies && one.outline == other.outline
+    }
+
     private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool {
         switch (one, other) {
         case (let one?, let other?): identical(one, other)
         case (nil, nil): true
         case (.some, nil), (nil, .some): false
         }
-    }
-
-    public static func == (one: Self, other: Self) -> Bool {
-        one.cycles == other.cycles && one.finest == other.finest && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
-            && same(one.grouping, other.grouping) && one.supplies == other.supplies && one.outline == other.outline
     }
 }

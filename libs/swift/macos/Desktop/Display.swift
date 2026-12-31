@@ -133,13 +133,10 @@ public import Tagged
         }
 
         public var uuid: UUID { registeredUUID ?? attachment ?? id.unregisteredUUID }
-
         public var isUsable: Bool { isActive && isOnline && !isAsleep && bounds.isFiniteNonEmpty }
-
         public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
 
         package var hasAttachment: Bool { attachment != nil }
-
         package var isCurrentAttachment: Bool { attachment.map { attachment in DisplayObservation.system.isAttached(attachment, to: id) } ?? false }
     }
 
@@ -159,7 +156,6 @@ public import Tagged
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
 
     public var id: Configuration.ID { configuration.id }
-
     public var refreshInterval: Duration? { minimumRefreshInterval ?? configuration.refreshInterval }
 
     public var quartzToAppKit: CGAffineTransform? {
@@ -183,6 +179,11 @@ public import Tagged
         }
     }
 
+    @MainActor public static func screens(bezelRadii: @MainActor (ID) -> BezelRadii = { _ in .zero }) -> [Self] {
+        let preferences = DisplayObservation.system.preferences
+        return NSScreen.screens.compactMap { screen in screen.display(under: preferences, bezelRadii: bezelRadii) }
+    }
+
     static func listed(_ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError) throws(DesktopError) -> [ID] {
         var count: UInt32 = 0
         let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }
@@ -195,11 +196,6 @@ public import Tagged
         case _ where retries > 0: try unsafe listed(call, retries: retries - 1, query)
         default: throw .size(call, expected: Int(count), read: ids.count)
         }
-    }
-
-    @MainActor public static func screens(bezelRadii: @MainActor (ID) -> BezelRadii = { _ in .zero }) -> [Self] {
-        let preferences = DisplayObservation.system.preferences
-        return NSScreen.screens.compactMap { screen in screen.display(under: preferences, bezelRadii: bezelRadii) }
     }
 
     // --- [CONFIGURATION]
@@ -232,71 +228,6 @@ public import Tagged
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Display.Configuration {
-    package func display(
-        named name: String? = nil, frame: CGRect, visibleFrame: CGRect, safeAreaInsets safe: PaddingInsets = .zero, besideNotch areas: (left: CGRect, right: CGRect)? = nil,
-        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil, systemTiling: Display.SystemTiling = [], backingScaleFactor: CGFloat? = nil, minimumRefreshInterval: Duration? = nil
-    ) -> Display? {
-        let usable = PaddingInsets(
-            top: max(safe.top, frame.maxY - visibleFrame.maxY), bottom: max(safe.bottom, visibleFrame.minY - frame.minY), left: max(safe.left, visibleFrame.minX - frame.minX),
-            right: max(safe.right, frame.maxX - visibleFrame.maxX)
-        ).insetting(bounds)
-        let notch = areas.flatMap { left, right in
-            safe.top > 0 && right.minX > left.maxX ? CGRect(x: bounds.minX + left.maxX - frame.minX, y: bounds.minY, width: right.minX - left.maxX, height: safe.top) : nil
-        }
-        return bounds.isFiniteNonEmpty && usable.isFiniteNonEmpty
-            ? Display(
-                configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge, systemTiling: systemTiling,
-                appKitFrame: frame, backingScaleFactor: backingScaleFactor, minimumRefreshInterval: minimumRefreshInterval) : nil
-    }
-}
-
-extension Tagged<Display, CGDirectDisplayID> {
-    public static var main: Self { Self(rawValue: CGMainDisplayID()) }
-
-    public init?(uuid: UUID) {
-        switch CFUUIDCreateFromString(nil, uuid.uuidString as CFString).map({ identifier in Self(rawValue: CGDisplayGetDisplayIDFromUUID(identifier)) }) {
-        case let candidate? where candidate.rawValue != kCGNullDirectDisplay && candidate.registeredUUID == uuid: self = candidate
-        case .some, nil: return nil
-        }
-    }
-
-    public var bounds: CGRect { CGDisplayBounds(rawValue) }
-
-    public var isAsleep: Bool { CGDisplayIsAsleep(rawValue) != 0 }
-
-    public var registeredUUID: UUID? { DisplayObservation.system.sampling(self) { _ in registration } }
-
-    public var uuid: UUID { DisplayObservation.system.sampling(self) { attachment in registration ?? attachment } ?? unregisteredUUID }
-
-    fileprivate var registration: UUID? { unsafe CGDisplayCreateUUIDFromDisplayID(rawValue).map { registered in UUID(unsafe registered.takeRetainedValue()) } }
-
-    fileprivate var unregisteredUUID: UUID {
-        UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(rawValue >> 24), UInt8(rawValue >> 16 & 0xFF), UInt8(rawValue >> 8 & 0xFF), UInt8(rawValue & 0xFF)))
-    }
-
-    public var mode: Display.Mode? { CGDisplayCopyDisplayMode(rawValue).map(Display.Mode.init) }
-
-    public var modes: [Display.Mode] { supportedModes.map(Display.Mode.init) }
-
-    fileprivate var supportedModes: [CGDisplayMode] { CGDisplayCopyAllDisplayModes(rawValue, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? [] }
-
-    package var scale: Double { mode?.scale ?? pixelSize.scale(across: bounds.width) }
-
-    fileprivate var pixelSize: CGSize { CGSize(width: CGDisplayPixelsWide(rawValue), height: CGDisplayPixelsHigh(rawValue)) }
-
-    @MainActor public var screen: NSScreen? { NSScreen.screens.first { screen in screen.displayID == self } }
-}
-
-extension CGSize {
-    fileprivate func scale(across points: CGFloat) -> Double {
-        let ratio = width / points
-        return ratio.isFinite && ratio > 0 ? ratio : 1
-    }
-}
-
 extension Display.Mode {
     fileprivate init(_ mode: CGDisplayMode) {
         self.init(
@@ -319,6 +250,64 @@ extension Display.Change {
             try unsafe CGConfigureDisplayOrigin(transaction, id.rawValue, x, y).checked(.configureOrigin) {}
         case .mirror(let id, let source): try unsafe CGConfigureDisplayMirrorOfDisplay(transaction, id.rawValue, source?.rawValue ?? kCGNullDirectDisplay).checked(.configureMirror) {}
         }
+    }
+}
+
+extension Display.Configuration {
+    package func display(
+        named name: String? = nil, frame: CGRect, visibleFrame: CGRect, safeAreaInsets safe: PaddingInsets = .zero, besideNotch areas: (left: CGRect, right: CGRect)? = nil,
+        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil, systemTiling: Display.SystemTiling = [], backingScaleFactor: CGFloat? = nil, minimumRefreshInterval: Duration? = nil
+    ) -> Display? {
+        let usable = PaddingInsets(
+            top: max(safe.top, frame.maxY - visibleFrame.maxY), bottom: max(safe.bottom, visibleFrame.minY - frame.minY), left: max(safe.left, visibleFrame.minX - frame.minX),
+            right: max(safe.right, frame.maxX - visibleFrame.maxX)
+        ).insetting(bounds)
+        let notch = areas.flatMap { left, right in
+            safe.top > 0 && right.minX > left.maxX ? CGRect(x: bounds.minX + left.maxX - frame.minX, y: bounds.minY, width: right.minX - left.maxX, height: safe.top) : nil
+        }
+        return bounds.isFiniteNonEmpty && usable.isFiniteNonEmpty
+            ? Display(
+                configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge, systemTiling: systemTiling,
+                appKitFrame: frame, backingScaleFactor: backingScaleFactor, minimumRefreshInterval: minimumRefreshInterval) : nil
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Tagged<Display, CGDirectDisplayID> {
+    public init?(uuid: UUID) {
+        switch CFUUIDCreateFromString(nil, uuid.uuidString as CFString).map({ identifier in Self(rawValue: CGDisplayGetDisplayIDFromUUID(identifier)) }) {
+        case let candidate? where candidate.rawValue != kCGNullDirectDisplay && candidate.registeredUUID == uuid: self = candidate
+        case .some, nil: return nil
+        }
+    }
+
+    public static var main: Self { Self(rawValue: CGMainDisplayID()) }
+
+    public var bounds: CGRect { CGDisplayBounds(rawValue) }
+    public var isAsleep: Bool { CGDisplayIsAsleep(rawValue) != 0 }
+    public var registeredUUID: UUID? { DisplayObservation.system.sampling(self) { _ in registration } }
+    public var uuid: UUID { DisplayObservation.system.sampling(self) { attachment in registration ?? attachment } ?? unregisteredUUID }
+    public var mode: Display.Mode? { CGDisplayCopyDisplayMode(rawValue).map(Display.Mode.init) }
+    public var modes: [Display.Mode] { supportedModes.map(Display.Mode.init) }
+
+    @MainActor public var screen: NSScreen? { NSScreen.screens.first { screen in screen.displayID == self } }
+
+    package var scale: Double { mode?.scale ?? pixelSize.scale(across: bounds.width) }
+
+    fileprivate var registration: UUID? { unsafe CGDisplayCreateUUIDFromDisplayID(rawValue).map { registered in UUID(unsafe registered.takeRetainedValue()) } }
+    fileprivate var supportedModes: [CGDisplayMode] { CGDisplayCopyAllDisplayModes(rawValue, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? [] }
+    fileprivate var pixelSize: CGSize { CGSize(width: CGDisplayPixelsWide(rawValue), height: CGDisplayPixelsHigh(rawValue)) }
+
+    fileprivate var unregisteredUUID: UUID {
+        UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(rawValue >> 24), UInt8(rawValue >> 16 & 0xFF), UInt8(rawValue >> 8 & 0xFF), UInt8(rawValue & 0xFF)))
+    }
+}
+
+extension CGSize {
+    fileprivate func scale(across points: CGFloat) -> Double {
+        let ratio = width / points
+        return ratio.isFinite && ratio > 0 ? ratio : 1
     }
 }
 

@@ -52,6 +52,16 @@ internal import simd
 
 extension Contrast {
     public struct Evaluation: ~Sendable {
+        struct Measurement {
+            let backdrop: Int
+            let algorithm: Algorithm
+            let minimum: Double
+            let measured: Double
+            let isLighter: Bool
+
+            var margin: Double { minimum.isFinite ? abs(measured) / minimum : 0 }
+        }
+
         private struct Reading {
             let wcag21: Double
             let apca: Double
@@ -82,16 +92,6 @@ extension Contrast {
             }
         }
 
-        struct Measurement {
-            let backdrop: Int
-            let algorithm: Algorithm
-            let minimum: Double
-            let measured: Double
-            let isLighter: Bool
-
-            var margin: Double { minimum.isFinite ? abs(measured) / minimum : 0 }
-        }
-
         private struct Probe {
             let point: Double
             let solution: Solution
@@ -112,6 +112,8 @@ extension Contrast {
 
         // --- [MEASUREMENTS]
 
+        public func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
+
         func measurements(of color: PerceptualColor, _ checks: [(algorithm: Algorithm, minimum: Double)]) -> some Sequence<Measurement> {
             let opaque = color.alpha == 1 ? Reading(view(color)) : nil
             return (surfaces ?? []).enumerated().lazy.flatMap { index, surface in
@@ -123,8 +125,6 @@ extension Contrast {
                 }
             }
         }
-
-        public func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
 
         private func probe(_ color: PerceptualColor, at point: Double, _ checks: [(algorithm: Algorithm, minimum: Double)], distinction: (PerceptualColor) -> Double = { _ in .infinity }) -> Probe {
             let tightest = measurements(of: color, checks).min { lhs, rhs in lhs.margin < rhs.margin }
@@ -150,15 +150,6 @@ extension Contrast {
                 .solution
         }
 
-        func solve<Failure: Error>(
-            _ minimum: Contrast, from start: Double, toward end: Double, distinction: (PerceptualColor) -> Double = { _ in .infinity }, along curve: (Double) throws(Failure) -> PerceptualColor
-        ) throws(Failure) -> (solution: Solution, rank: Double) {
-            let checks = minimum.checks
-            func measured(_ point: Double) throws(Failure) -> Probe { try probe(curve(point), at: point, checks, distinction: distinction) }
-            let best = try search(from: measured(start), toward: [end], landmarks: [], measured)
-            return (best.solution, best.rank)
-        }
-
         public func tones(_ minimums: [Contrast], from seed: PerceptualColor, in gamut: Gamut = .sRGB, hueShift: Double = 0) -> [Solution] {
             let polar = seed.oklch
             let share = polar.hue.map { hue in min(polar.chroma / (seed.gamut ?? gamut).cusp(hue: hue).chroma, 1) } ?? 0
@@ -179,6 +170,15 @@ extension Contrast {
                 let alternative = preferred.rank >= 1 ? preferred : search(from: initial, toward: [1 - extreme], landmarks: landmarks, measured)
                 return (alternative.rank > preferred.rank ? alternative : preferred).solution
             }
+        }
+
+        func solve<Failure: Error>(
+            _ minimum: Contrast, from start: Double, toward end: Double, distinction: (PerceptualColor) -> Double = { _ in .infinity }, along curve: (Double) throws(Failure) -> PerceptualColor
+        ) throws(Failure) -> (solution: Solution, rank: Double) {
+            let checks = minimum.checks
+            func measured(_ point: Double) throws(Failure) -> Probe { try probe(curve(point), at: point, checks, distinction: distinction) }
+            let best = try search(from: measured(start), toward: [end], landmarks: [], measured)
+            return (best.solution, best.rank)
         }
 
         private func search<Failure: Error>(from initial: Probe, toward destinations: [Double], landmarks: [Double], _ probe: (Double) throws(Failure) -> Probe) throws(Failure) -> Probe {
@@ -225,11 +225,11 @@ extension Contrast {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PerceptualColor {
-    fileprivate var relativeLuminance: Double { simd_dot(simd_clamp(linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) }
-
     public var prefersLightForeground: Bool { relativeLuminance <= sqrt(0.05 * 1.05) - 0.05 }
 
-    // --- [CONTRAST]
+    fileprivate var relativeLuminance: Double { simd_dot(simd_clamp(linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) }
+
+    // --- [MEASUREMENTS]
 
     public func contrast(against background: Self, backing: Self? = nil, algorithm: Contrast.Algorithm = .wcag21, view: @escaping (Self) -> Self = \.self) -> Double? {
         Contrast.Evaluation(backdrops: [background], backing: backing, view: view).measurements(of: self, [(algorithm, 1)]).first { _ in true }?.measured

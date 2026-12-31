@@ -10,7 +10,7 @@ internal import Testing
 
 @testable internal import WindowControl
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 final class TapDouble: Sendable {
     struct Installed: Sendable {
@@ -39,15 +39,7 @@ final class TapDouble: Sendable {
         (self.clock, origin) = (clock, clock.now)
     }
 
-    static func started(_ policy: EventTapPolicy = EventTapPolicy(drag: nil)) throws -> (double: TapDouble, router: EventTapRouter) {
-        let double = TapDouble()
-        let router = EventTapRouter(broadcast: double.events, policy: policy, clock: double.clock, client: double.client)
-        try router.start(secureInputActive: false)
-        return (double, router)
-    }
-
     var now: Duration { origin.duration(to: clock.now) }
-
     var stopped: [Bool] { taps.withLock { taps in taps.map(\.isStopped) } }
 
     private var client: EventTapClient {
@@ -76,6 +68,13 @@ final class TapDouble: Sendable {
             })
     }
 
+    static func started(_ policy: EventTapPolicy = EventTapPolicy(drag: nil)) throws -> (double: TapDouble, router: EventTapRouter) {
+        let double = TapDouble()
+        let router = EventTapRouter(broadcast: double.events, policy: policy, clock: double.clock, client: double.client)
+        try router.start(secureInputActive: false)
+        return (double, router)
+    }
+
     func installed(_ options: CGEventTapOptions) -> Installed? { taps.withLock { taps in taps.last { tap in tap.options == options } } }
 
     @discardableResult func deliver(
@@ -88,8 +87,6 @@ final class TapDouble: Sendable {
         return installed(options).map { tap in tap.receives(kind) && tap.handler(kind, event) } == true
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGEvent {
     static func keyboard(_ kind: CGEventType, code: CGKeyCode = Key.unmappedCode, flags: CGEventFlags = [], at location: CGPoint = .zero) throws -> CGEvent {

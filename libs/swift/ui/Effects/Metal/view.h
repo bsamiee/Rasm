@@ -39,7 +39,6 @@ static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -
 }
 
 auto view_input(Site at) -> half4;
-
 auto view_input(Layer_site<View_layer> at) -> SwiftUI::Layer;
 
 static inline auto view_content(const half4 color, const float2) -> float4 { return float4(color); }

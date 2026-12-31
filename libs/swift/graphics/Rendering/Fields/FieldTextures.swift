@@ -29,9 +29,9 @@ final class FieldImages: Sendable {
     }
 
     @TaskLocal static var retained: [FieldPicture: CGImage] = [:]
-    static var current: FieldImages { SubmissionWaits.current?.pictures ?? FieldImages() }
 
     let operation = UUID()
+
     private let images = Mutex(
         BoundedCache<ImageKey, CGImage>(capacity: 64, costLimit: 256 << 20) { key, image in
             switch key {
@@ -39,8 +39,11 @@ final class FieldImages: Sendable {
             case .page: (image.cost, false)
             }
         })
+
     private let samples = Mutex(
         BoundedCache<Sample, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { key, sample in key.source.charge(beside: sample?.texels.count ?? 0) })
+
+    static var current: FieldImages { SubmissionWaits.current?.pictures ?? FieldImages() }
 
     func resolved(_ picture: FieldPicture) throws(RenderingError) -> (image: CGImage?, version: Version) {
         let version: Version
@@ -84,16 +87,32 @@ final class FieldUploads: Sendable {
 
     private let uploads = Mutex(BoundedCache<Key, Upload>(capacity: 64, costLimit: 256 << 20) { key, upload in key.picture.charge(beside: upload.texture.allocatedSize) })
 
-    func removeAll() { extendLifetime(uploads.withLock { uploads in uploads.removeAll { _, _ in true } }) }
-
     func texture(_ image: CGImage, on device: any MTLDevice, holding content: field_picture_content) throws(RenderingError) -> any MTLTexture {
         try uploads.value(forKey: Key(picture: .image(image), holds: content)) { () throws(RenderingError) in Upload(texture: try image.uploaded(to: device, holding: content)) }.texture
     }
+
+    func removeAll() { extendLifetime(uploads.withLock { uploads in uploads.removeAll { _, _ in true } }) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldPicture {
+    package var part: CGRect? {
+        switch source {
+        case .image, .file: nil
+        case .content, .texture, .made: region
+        }
+    }
+
+    public func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(part == nil, .region)
+        switch (source, device) {
+        case (.texture(let texture), nil): return texture
+        case (_, let device?): return try texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+        default: throw .unmet(.requiredInput)
+        }
+    }
+
     package func texture(on device: any MTLDevice, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> any MTLTexture {
         let bound: any MTLTexture
         switch source {
@@ -111,25 +130,9 @@ extension FieldPicture {
         return bound
     }
 
-    public func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
-        try RenderingError.require(part == nil, .region)
-        switch (source, device) {
-        case (.texture(let texture), nil): return texture
-        case (_, let device?): return try texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-        default: throw .unmet(.requiredInput)
-        }
-    }
-
     package func opened() throws(RenderingError) -> CGImage? {
         let retained = FieldImages.retained[self]
         return try retained == nil ? FieldImages.current.resolved(self).image : retained
-    }
-
-    package var part: CGRect? {
-        switch source {
-        case .image, .file: nil
-        case .content, .texture, .made: region
-        }
     }
 
     package func numbers(within most: Int = .max) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
@@ -178,21 +181,6 @@ extension CGImage {
         return try RenderingError.require(cropping(to: region), or: .unmet(.region))
     }
 
-    private func drawn(_ width: Int, _ height: Int, bits: Int, in space: CGColorSpace?) -> (bytes: Data, row: Int)? {
-        let stated = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-        let form = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: bits == 32 ? .order32Little : .order16Little)
-        let row = Int(exactly: Int128(width) * Int128(bits / 2))
-        return row.flatMap { row in
-            let context =
-                row > 0 && height > 0 && height <= Int.max / row
-                ? stated.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: row, space: space, bitmapInfo: form) } : nil
-            context?.setBlendMode(.copy)
-            context?.interpolationQuality = .high
-            context?.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return unsafe context?.data.map { bytes in unsafe (Data(bytes: bytes, count: row * height), row) }
-        }
-    }
-
     fileprivate func numbers(within most: Int) -> (texels: Data, width: Int, height: Int)? {
         let share = min((Double(most) / Double(width) / Double(height)).squareRoot(), 1)
         let scaled = SIMD2(max(Int(Double(width) * share), 1), max(Int(Double(height) * share), 1))
@@ -214,6 +202,21 @@ extension CGImage {
             }
             return texture
         case nil: throw .unavailable(.bitmapContext(width: width, height: height))
+        }
+    }
+
+    private func drawn(_ width: Int, _ height: Int, bits: Int, in space: CGColorSpace?) -> (bytes: Data, row: Int)? {
+        let stated = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        let form = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: bits == 32 ? .order32Little : .order16Little)
+        let row = Int(exactly: Int128(width) * Int128(bits / 2))
+        return row.flatMap { row in
+            let context =
+                row > 0 && height > 0 && height <= Int.max / row
+                ? stated.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: row, space: space, bitmapInfo: form) } : nil
+            context?.setBlendMode(.copy)
+            context?.interpolationQuality = .high
+            context?.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return unsafe context?.data.map { bytes in unsafe (Data(bytes: bytes, count: row * height), row) }
         }
     }
 }

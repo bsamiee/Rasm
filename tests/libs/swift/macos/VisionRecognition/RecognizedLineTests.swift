@@ -10,13 +10,13 @@ internal import Vision
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RecognizedLineTests {
+    private func ranges(_ spans: [Range<Int>], in text: String) -> [Range<String.Index>] {
+        spans.map { span in text.index(text.startIndex, offsetBy: span.lowerBound)..<text.index(text.startIndex, offsetBy: span.upperBound) }
+    }
+
     @Test(arguments: [("(Save),  now!", ["(", "Save", "),", "now", "!"]), ("…", ["…"]), ("", [])]) func aLineSplitsIntoItsWordsAndTheMarksBetweenThem(text: String, words: [String]) {
         let ranges = NLTokenizer(unit: .word).wordRanges(in: text, language: Locale.Language(identifier: "en"))
         expectNoDifference(text.mapWords(in: ranges) { word in String(word) }, words)
-    }
-
-    private func ranges(_ spans: [Range<Int>], in text: String) -> [Range<String.Index>] {
-        spans.map { span in text.index(text.startIndex, offsetBy: span.lowerBound)..<text.index(text.startIndex, offsetBy: span.upperBound) }
     }
 
     @Test func aRepeatedWordKeepsItsOwnPlace() {

@@ -114,7 +114,6 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     public var pageIndicatorHitTarget: CGFloat = 22
 
     func focusRingWidth(for contrast: ColorSchemeContrast) -> CGFloat { contrast == .increased ? increasedContrastFocusRingWidth : focusRingWidth }
-
     func hairlineWidth(pixelLength: CGFloat, contrast: ColorSchemeContrast) -> CGFloat { contrast == .increased ? pixelLength * increasedContrastHairlineScale : pixelLength }
 }
 
@@ -153,7 +152,6 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         public var opacity: Double = 0
 
         var isVisible: Bool { opacity > 0 && (radius > 0 || xOffset != 0 || yOffset != 0) }
-
         var reach: CGSize { CGSize(width: 3 * radius + abs(xOffset), height: 3 * radius + abs(yOffset)) }
 
         fileprivate var isReadable: Bool { radius >= 0 && opacity.isFinite && [radius, xOffset, yOffset].allSatisfy(\.isFinite) }
@@ -259,7 +257,6 @@ extension EnvironmentValues { @Entry public var containerCornerRadii = Rectangle
 
 extension View {
     public func containerCornerRadii(_ radii: RectangleCornerRadii) -> some View { environment(\.containerCornerRadii, radii) }
-
     public func concentricScrollIndicators(edges: Edge.Set = .vertical) -> some View { modifier(ConcentricScrollIndicatorsModifier(edges: edges)) }
 
     public func hairlineBorder(_ style: some ShapeStyle, in shape: some InsettableShape, widthMultiplier: CGFloat = 1.0) -> some View {

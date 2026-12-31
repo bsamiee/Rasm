@@ -51,6 +51,36 @@ public import Pointer
 }
 
 public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
+    let action: Action
+    let target: ElementReference?
+    public let from: InputRoute.Kind?
+
+    init(_ action: Action, on target: ElementReference? = nil, from: InputRoute.Kind? = nil) { (self.action, self.target, self.from) = (action, target, from) }
+
+    public var aimed: ElementReference? {
+        switch action {
+        case .input(let input, _): target ?? input.path.first?.element
+        case .arrange, .press, .set, .copy, .select, .replace: target
+        }
+    }
+
+    public var description: String {
+        switch action {
+        case .arrange: "arrange window\(target?.control.map { ref in " at ref \(ref)" } ?? "")"
+        case .press(let action): action.rawValue
+        case .set(let value): "set \(value)"
+        case .copy(let content): "copy \(content)"
+        case .select(let range): "select \(range)"
+        case .replace(let range, let text): "replace \(range) with \(text.debugDescription)"
+        case .input(let input, _): input.description
+        }
+    }
+}
+
+extension ActionStep {
+
+    // --- [ACTION_TARGETS]
+
     enum Action: Sendable {
         case arrange(WindowLayoutAction, motion: WindowMotion)
         case press(NSAccessibility.Action)
@@ -60,6 +90,39 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case replace(TextRange, with: String)
         case input(Input<PointerTarget>, windows: [CGWindowID] = [])
     }
+
+    public enum TextRange: Decodable, Hashable, Sendable, CustomStringConvertible {
+        case characters(Range<Int>)
+        case text(String)
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self =
+                switch try value.decodeIfMatching(String.self) {
+                case let text?: .text(text)
+                case nil:
+                    switch try value.decode(AccessibilityControl.TextRange.self) {
+                    case let span where span.location >= 0 && (0...Int.max - span.location).contains(span.length): .characters(span.location..<span.location + span.length)
+                    case let span: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
+                    }
+                }
+        }
+
+        public var description: String {
+            switch self {
+            case .characters(let span) where span.lowerBound >= 0: "\(span.lowerBound)+\(span.count)"
+            case .characters(let span): "\(span.lowerBound)..<\(span.upperBound)"
+            case .text(let text): text.debugDescription
+            }
+        }
+    }
+
+    public enum WindowMotion: Sendable {
+        case immediate
+        case animated
+    }
+
+    // --- [POINTER_INPUT]
 
     public enum Edge: String, CaseIterable, Decodable, Hashable, Sendable {
         case down
@@ -74,6 +137,8 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var usesPen: Bool { pressure != nil || tilt != nil }
         var point: CGPoint { CGPoint(x: at.x, y: at.y) }
 
+        public var description: String { at.coordinates }
+
         static func aimed(within frame: CGRect?, at activation: CGPoint?) -> Self? {
             switch (frame, activation) {
             case (let frame?, let point?) where !frame.isEmpty && frame.contains(point) && Float(point.x).isFinite && Float(point.y).isFinite: Self(at: SIMD2(point.x, point.y))
@@ -81,8 +146,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             default: nil
             }
         }
-
-        public var description: String { at.coordinates }
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Pacing: Hashable, Sendable {
@@ -104,7 +167,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
 
         var edges: Set<Edge> { edge.map { edge in [edge] } ?? Set(Edge.allCases) }
-
         var isSinglePress: Bool { edge == nil && count == 1 && hold == .zero }
     }
 
@@ -176,36 +238,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    public enum TextRange: Decodable, Hashable, Sendable, CustomStringConvertible {
-        case characters(Range<Int>)
-        case text(String)
-
-        public init(from decoder: any Decoder) throws(any Error) {
-            let value = try decoder.singleValueContainer()
-            self =
-                switch try value.decodeIfMatching(String.self) {
-                case let text?: .text(text)
-                case nil:
-                    switch try value.decode(AccessibilityControl.TextRange.self) {
-                    case let span where span.location >= 0 && (0...Int.max - span.location).contains(span.length): .characters(span.location..<span.location + span.length)
-                    case let span: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
-                    }
-                }
-        }
-
-        public var description: String {
-            switch self {
-            case .characters(let span) where span.lowerBound >= 0: "\(span.lowerBound)+\(span.count)"
-            case .characters(let span): "\(span.lowerBound)..<\(span.upperBound)"
-            case .text(let text): text.debugDescription
-            }
-        }
-    }
-
-    public enum WindowMotion: Sendable {
-        case immediate
-        case animated
-    }
+    // --- [OUTCOMES]
 
     public struct StepOutcome: Editable, Encodable, Equatable, Sendable {
         public enum Proof: String, Encodable, Sendable {
@@ -314,42 +347,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var isUnanswered: Bool { proof == .unanswered || proof == .posted && inputDelivery?.uncertain == true }
     }
 
-    fileprivate enum WireValue: Decodable {
-        case content(Pasteboard.Content)
-        case scalar(AttributeScalar)
-
-        init(from decoder: any Decoder) throws(any Error) {
-            let isTagged = (try? decoder.container(keyedBy: StringCodingKey.self))?.contains("_tag") == true
-            self = try isTagged ? .content(Pasteboard.Content(from: decoder)) : .scalar(AttributeScalar(from: decoder))
-        }
-    }
-
-    @TaggedDecodable fileprivate enum Wire {
-        case key(key: Key?, text: String?, at: ElementReference?, modifiers: Set<Modifier> = [], from: InputRoute.Kind?)
-        case pointer(
-            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget] = [], by: SIMD2<Double>?, button: ActionStep.Button = .left, unit: ActionStep.ScrollUnit = .pixel,
-            modifiers: Set<Modifier> = [], windows: [CGWindowID] = [], from: InputRoute.Kind?)
-        case press(at: ElementReference, action: String?, to: ActionStep.WireValue?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
-        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
-    }
-
-    fileprivate enum ScrollUnit: String, Decodable {
-        case pixel
-        case line
-
-        var unit: CGScrollEventUnit {
-            switch self {
-            case .pixel: .pixel
-            case .line: .line
-            }
-        }
-    }
-
-    fileprivate struct Milliseconds: Decodable {
-        let duration: Duration
-
-        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Pacing.replyLimit / .milliseconds(1))) }
-    }
+    // --- [SCHEMA]
 
     public enum Field: String, CodingKey, Hashable, Sendable {
         case action
@@ -421,87 +419,47 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    let action: Action
-    let target: ElementReference?
-    public let from: InputRoute.Kind?
+    fileprivate enum WireValue: Decodable {
+        case content(Pasteboard.Content)
+        case scalar(AttributeScalar)
 
-    init(_ action: Action, on target: ElementReference? = nil, from: InputRoute.Kind? = nil) { (self.action, self.target, self.from) = (action, target, from) }
-
-    public var aimed: ElementReference? {
-        switch action {
-        case .input(let input, _): target ?? input.path.first?.element
-        case .arrange, .press, .set, .copy, .select, .replace: target
+        init(from decoder: any Decoder) throws(any Error) {
+            let isTagged = (try? decoder.container(keyedBy: StringCodingKey.self))?.contains("_tag") == true
+            self = try isTagged ? .content(Pasteboard.Content(from: decoder)) : .scalar(AttributeScalar(from: decoder))
         }
     }
 
-    public var description: String {
-        switch action {
-        case .arrange: "arrange window\(target?.control.map { ref in " at ref \(ref)" } ?? "")"
-        case .press(let action): action.rawValue
-        case .set(let value): "set \(value)"
-        case .copy(let content): "copy \(content)"
-        case .select(let range): "select \(range)"
-        case .replace(let range, let text): "replace \(range) with \(text.debugDescription)"
-        case .input(let input, _): input.description
+    @TaggedDecodable fileprivate enum Wire {
+        case key(key: Key?, text: String?, at: ElementReference?, modifiers: Set<Modifier> = [], from: InputRoute.Kind?)
+
+        case pointer(
+            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget] = [], by: SIMD2<Double>?, button: ActionStep.Button = .left, unit: ActionStep.ScrollUnit = .pixel,
+            modifiers: Set<Modifier> = [], windows: [CGWindowID] = [], from: InputRoute.Kind?)
+
+        case press(at: ElementReference, action: String?, to: ActionStep.WireValue?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
+        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
+    }
+
+    fileprivate enum ScrollUnit: String, Decodable {
+        case pixel
+        case line
+
+        var unit: CGScrollEventUnit {
+            switch self {
+            case .pixel: .pixel
+            case .line: .line
+            }
         }
+    }
+
+    fileprivate struct Milliseconds: Decodable {
+        let duration: Duration
+
+        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Pacing.replyLimit / .milliseconds(1))) }
     }
 }
 
 extension ActionStep {
-
-    // --- [ELEMENTS]
-
-    public static func arrange(_ arrangement: WindowLayoutAction, at target: ElementReference, motion: WindowMotion = .immediate) -> Self {
-        Self(.arrange(arrangement, motion: motion), on: target, from: .accessibility)
-    }
-
-    public static func press(_ target: ElementReference, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        switch action {
-        case .raise: throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
-        case let action: Self(.press(action), on: target, from: route)
-        }
-    }
-
-    public static func set(_ target: ElementReference, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self { Self(.set(value), on: target, from: route) }
-
-    public static func copy(_ content: Pasteboard.Content, to target: ElementReference, from route: InputRoute.Kind? = nil) -> Self { Self(.copy(content), on: target, from: route) }
-
-    public static func select(_ range: TextRange, in target: ElementReference, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(.select(try range.checked()), on: target, from: route)
-    }
-
-    public static func replace(_ range: TextRange, in target: ElementReference, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(.replace(try range.checked(), with: text), on: target, from: route)
-    }
-
-    // --- [INPUT]
-
-    public static func key(
-        _ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.key(key), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
-
-    public static func type(
-        _ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.text(text), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
-
-    public static func pointer(
-        at target: PointerTarget, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
-        from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(button.contact, along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route) }
-
-    public static func scroll(
-        by distance: SIMD2<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
-        windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self {
-        Self(.input(try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route)
-    }
-
-    public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(AutomationError) -> Self {
-        Self(.input(try Input<PointerTarget>(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)).checked()))
-    }
-
-    // --- [DECODING]
-
     public init(from decoder: any Decoder) throws(any Error) {
         let at = decoder.codingPath
         do {
@@ -538,6 +496,56 @@ extension ActionStep {
         } catch AutomationError.invalidStep(let field, let rules) { throw field.refusal(rules.map(\.description).joined(separator: "; "), at: at) } catch let failure as AutomationError {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: at, debugDescription: failure.localizedDescription, underlyingError: failure))
         }
+    }
+
+    // --- [ELEMENTS]
+
+    public static func arrange(_ arrangement: WindowLayoutAction, at target: ElementReference, motion: WindowMotion = .immediate) -> Self {
+        Self(.arrange(arrangement, motion: motion), on: target, from: .accessibility)
+    }
+
+    public static func press(_ target: ElementReference, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        switch action {
+        case .raise: throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
+        case let action: Self(.press(action), on: target, from: route)
+        }
+    }
+
+    public static func set(_ target: ElementReference, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self { Self(.set(value), on: target, from: route) }
+    public static func copy(_ content: Pasteboard.Content, to target: ElementReference, from route: InputRoute.Kind? = nil) -> Self { Self(.copy(content), on: target, from: route) }
+
+    public static func select(_ range: TextRange, in target: ElementReference, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(.select(try range.checked()), on: target, from: route)
+    }
+
+    public static func replace(_ range: TextRange, in target: ElementReference, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(.replace(try range.checked(), with: text), on: target, from: route)
+    }
+
+    // --- [INPUT]
+
+    public static func key(
+        _ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.key(key), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
+
+    public static func type(
+        _ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.text(text), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
+
+    public static func pointer(
+        at target: PointerTarget, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
+        from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(button.contact, along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route) }
+
+    public static func scroll(
+        by distance: SIMD2<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
+        windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self {
+        Self(.input(try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route)
+    }
+
+    public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(AutomationError) -> Self {
+        Self(.input(try Input<PointerTarget>(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)).checked()))
     }
 }
 

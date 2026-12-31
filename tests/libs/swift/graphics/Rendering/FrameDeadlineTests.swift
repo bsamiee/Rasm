@@ -12,6 +12,9 @@ private let late = RenderingError.renderTimedOut(.seconds(3))
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FrameDeadlineTests {
+
+    // --- [TIMEOUTS]
+
     @Test func endsEveryWaitWhenAFrameIsNeverAnswered() async throws {
         let frames = Frames(depth: 2)
         let (head, behind) = (try frames.send(), try frames.send())

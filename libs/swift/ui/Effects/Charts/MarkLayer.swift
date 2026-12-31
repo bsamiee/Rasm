@@ -24,51 +24,6 @@ internal import simd
     public var outlineWidth: Float = 0
 }
 
-@MemberwiseInit(.public) public struct BarLayer: ChartLayer {
-    @MemberwiseInit(.public) public struct Cushions: Equatable, Sendable {
-        @Init(label: "_") public var rows: [chart_cushion]
-        public var light: SIMD3<Float> = SIMD3(0.09, 0.19, 0.98)
-        public var ambient: Float = 0.3
-    }
-
-    @Init(label: "_") public var rows: ChartRows
-    public var earlier: ChartRows? = nil
-    public var progress: Float = 1
-    public var follow: chart_follow = .row
-    public var cushions: Cushions? = nil
-    public var edge: chart_edge = chart_edge()
-    public var glow: chart_glow = chart_glow()
-    public var reach: Double? = nil
-    public var outline: EffectColor = .light(.zero)
-    public var outlineWidth: Float = 0
-}
-
-private struct MarkPosition: Sendable {
-    let shares: SIMD4<Float>
-    let look: SIMD4<Float>
-    let shape: Int
-    let hit: ChartHit
-
-    var radius: Float { look.x }
-    var turn: Float { look.y }
-
-    static func between(_ old: Self?, _ new: Self?, progress: Float) -> Self? {
-        (old ?? new).flatMap { first in
-            let last = new ?? first
-            var look = first.look + progress * (last.look - first.look)
-            look.z = min(look.z, 1) * (old == nil ? progress : new == nil ? 1 - progress : 1)
-            return look.x > 0 && look.z > 0 ? Self(shares: first.shares + progress * (last.shares - first.shares), look: look, shape: progress > 0 ? last.shape : first.shape, hit: last.hit) : nil
-        }
-    }
-
-    func distance(_ signed: Float, outline: Float) -> Double? {
-        let rim = look.w > 0 ? signed - outline / 2 : outline > 0 ? abs(signed) - outline / 2 : .infinity
-        return rim.isFinite ? Double(max(rim, 0)) : nil
-    }
-}
-
-// --- [MARKS]
-
 extension MarkLayer {
     public var authoredColors: [EffectColor] { rows.authoredColors + (earlier?.authoredColors ?? []) + (cells?.authoredColors ?? []) + [outline] }
 
@@ -117,7 +72,24 @@ extension MarkLayer {
     }
 }
 
-// --- [BARS]
+@MemberwiseInit(.public) public struct BarLayer: ChartLayer {
+    @MemberwiseInit(.public) public struct Cushions: Equatable, Sendable {
+        @Init(label: "_") public var rows: [chart_cushion]
+        public var light: SIMD3<Float> = SIMD3(0.09, 0.19, 0.98)
+        public var ambient: Float = 0.3
+    }
+
+    @Init(label: "_") public var rows: ChartRows
+    public var earlier: ChartRows? = nil
+    public var progress: Float = 1
+    public var follow: chart_follow = .row
+    public var cushions: Cushions? = nil
+    public var edge: chart_edge = chart_edge()
+    public var glow: chart_glow = chart_glow()
+    public var reach: Double? = nil
+    public var outline: EffectColor = .light(.zero)
+    public var outlineWidth: Float = 0
+}
 
 extension BarLayer {
     public var authoredColors: [EffectColor] { rows.authoredColors + (earlier?.authoredColors ?? []) + [outline] }
@@ -157,7 +129,31 @@ extension BarLayer {
     }
 }
 
-// --- [READING]
+private struct MarkPosition: Sendable {
+    let shares: SIMD4<Float>
+    let look: SIMD4<Float>
+    let shape: Int
+    let hit: ChartHit
+
+    var radius: Float { look.x }
+    var turn: Float { look.y }
+
+    static func between(_ old: Self?, _ new: Self?, progress: Float) -> Self? {
+        (old ?? new).flatMap { first in
+            let last = new ?? first
+            var look = first.look + progress * (last.look - first.look)
+            look.z = min(look.z, 1) * (old == nil ? progress : new == nil ? 1 - progress : 1)
+            return look.x > 0 && look.z > 0 ? Self(shares: first.shares + progress * (last.shares - first.shares), look: look, shape: progress > 0 ? last.shape : first.shape, hit: last.hit) : nil
+        }
+    }
+
+    func distance(_ signed: Float, outline: Float) -> Double? {
+        let rim = look.w > 0 ? signed - outline / 2 : outline > 0 ? abs(signed) - outline / 2 : .infinity
+        return rim.isFinite ? Double(max(rim, 0)) : nil
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartRows {
     fileprivate func hit(
@@ -215,8 +211,6 @@ extension ChartRows {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension chart_shape {
     public static let disk = polygon(0)

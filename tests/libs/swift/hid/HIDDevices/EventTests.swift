@@ -14,7 +14,11 @@ private let single = HIDConnection.Selection(capacity: 1, reportIDs: [HIDReportI
 private let sourceTime = SuspendingClock().systemEpoch + .milliseconds(30)
 private let hardware: (numerator: UInt32, denominator: UInt32) = (125, 3)
 
-private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 04"].forEach { packet in connection.deliver(packet) } }
+private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, ratio: (numerator: UInt32, denominator: UInt32)?, elapsed: Duration?)] = [
+    (.ioKit(1_000_000), .ioKit(1_240_000), hardware, .milliseconds(10)), (.ioKit(1_000_000), .ioKit(1_240_000), (1, 1), .microseconds(240)), (.ioKit(1_000_000), .ioKit(1_240_000), nil, nil),
+    (.ioKit(1_000_000), .ioKit(1_240_000), (0, 3), nil), (.ioKit(1_000_000), .ioKit(1_240_000), (125, 0), nil), (.ioKit(1_000_000), .ioKit(0), hardware, nil),
+    (.ioKit(1_000_000), .coreHID(sourceTime), hardware, nil), (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), nil, .microseconds(17))
+]
 
 private struct Series: CustomTestStringConvertible, Sendable {
     let testDescription: String
@@ -37,15 +41,14 @@ private let series: [Series] = [
         intervals: [(0, 1, nil), (1, 2, nil), (0, 2, nil), (2, 3, .milliseconds(5))])
 ]
 
-private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, ratio: (numerator: UInt32, denominator: UInt32)?, elapsed: Duration?)] = [
-    (.ioKit(1_000_000), .ioKit(1_240_000), hardware, .milliseconds(10)), (.ioKit(1_000_000), .ioKit(1_240_000), (1, 1), .microseconds(240)), (.ioKit(1_000_000), .ioKit(1_240_000), nil, nil),
-    (.ioKit(1_000_000), .ioKit(1_240_000), (0, 3), nil), (.ioKit(1_000_000), .ioKit(1_240_000), (125, 0), nil), (.ioKit(1_000_000), .ioKit(0), hardware, nil),
-    (.ioKit(1_000_000), .coreHID(sourceTime), hardware, nil), (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), nil, .microseconds(17))
-]
+private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 04"].forEach { packet in connection.deliver(packet) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct EventTests {
+
+    // --- [DELIVERY]
+
     @Test func anOmittedNotificationIDKeepsTheWireIDTheSourceTimeAndTheReceiptInstant() async throws {
         let fixture = DeviceFixture()
         let arrival = fixture.clock.now

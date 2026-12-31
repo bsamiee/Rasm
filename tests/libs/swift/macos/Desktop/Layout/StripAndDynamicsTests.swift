@@ -48,16 +48,6 @@ struct StripAndDynamicsTests {
         expectNoDifference(tinyWeight.spans(in: 600, gap: 0), [500])
     }
 
-    @Test(arguments: [([1, 2, 3], [1, 2, 3]), ([2, 3], [2, 3])] as [(Set<Int>, [Int])]) func aStripAsksAboutEachMemberOnce(kept: Set<Int>, members: [Int]) {
-        var asked: [Int] = []
-        let retained = Self.pair.retaining { member in
-            asked.append(member)
-            return kept.contains(member)
-        }
-        expectNoDifference(asked.sorted(), [1, 2, 3])
-        expectNoDifference(retained.columns.flatMap(\.members), members)
-    }
-
     // --- [COLUMNS]
 
     @Test func aWindowTakenIntoTheActiveColumnAndExpelledFromItStandsRightOfIt() async {
@@ -160,6 +150,16 @@ struct StripAndDynamicsTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
+    @Test(arguments: [([1, 2, 3], [1, 2, 3]), ([2, 3], [2, 3])] as [(Set<Int>, [Int])]) func aStripAsksAboutEachMemberOnce(kept: Set<Int>, members: [Int]) {
+        var asked: [Int] = []
+        let retained = Self.pair.retaining { member in
+            asked.append(member)
+            return kept.contains(member)
+        }
+        expectNoDifference(asked.sorted(), [1, 2, 3])
+        expectNoDifference(retained.columns.flatMap(\.members), members)
+    }
+
     @Test func columnsStandApartByTheirOwnGapAndByTheGapOfTheWindowsWithoutOne() {
         let strip = StripWorkspace(columns: (1...2).map { member in StripColumn(members: [member], width: .points(value: 300)) }, in: CGSize(width: 800, height: 600))
         let policies = [StripLayoutPolicy(gap: 10, columnGap: 40), StripLayoutPolicy(gap: 10), StripLayoutPolicy(columnGap: 40), StripLayoutPolicy()]
@@ -171,6 +171,8 @@ struct StripAndDynamicsTests {
         let strip = StripWorkspace(columns: [StripColumn(members: [1])], in: size, policy: StripLayoutPolicy(axis: .vertical))
         expectNoDifference([strip.axis, strip.fitted(to: size).axis, strip.fitted(to: size, policy: StripLayoutPolicy()).axis], [.vertical, .vertical, .horizontal])
     }
+
+    // --- [ARRANGEMENTS]
 
     @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
         let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)

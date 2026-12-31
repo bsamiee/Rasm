@@ -7,16 +7,10 @@ internal import System
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let unsupportedSamplers: Set<String> = ["parentbased_jaeger_remote", "jaeger_remote", "xray"]
 private let unsupportedPropagators: Set<Substring> = ["baggage", "b3", "b3multi", "jaeger", "xray", "otTrace"]
+private let unsupportedSamplers: Set<String> = ["parentbased_jaeger_remote", "jaeger_remote", "xray"]
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum ExportSignal: String, CaseIterable {
-    case logs
-    case metrics
-    case traces
-}
 
 struct ExportSettings: Sendable {
     private let environment: [String: String]
@@ -40,6 +34,9 @@ struct ExportSettings: Sendable {
         environment["OTEL_LOGS_EXPORTER"] == "console" ? environment["OTEL_SWIFT_LOG_LEVEL"].flatMap { text in Logging.Logger.Level(rawValue: text.lowercased()) } ?? .info : nil
     }
 
+    var exported: [ExportSignal] { requested.filter { signal in unsupportedKey(for: signal) == nil } }
+    var refusals: [(signal: ExportSignal, key: String)] { requested.compactMap { signal in unsupportedKey(for: signal).map { key in (signal, key) } } }
+
     private var requested: [ExportSignal] {
         ExportSignal.allCases.filter { signal in
             switch environment["OTEL_\(signal.rawValue.uppercased())_EXPORTER"] {
@@ -48,10 +45,6 @@ struct ExportSettings: Sendable {
             }
         }
     }
-
-    var exported: [ExportSignal] { requested.filter { signal in unsupportedKey(for: signal) == nil } }
-
-    var refusals: [(signal: ExportSignal, key: String)] { requested.compactMap { signal in unsupportedKey(for: signal).map { key in (signal, key) } } }
 
     private func key(_ option: String, for signal: ExportSignal) -> String {
         let specific = "OTEL_EXPORTER_OTLP_\(signal.rawValue.uppercased())_\(option)"
@@ -80,7 +73,7 @@ struct ExportSettings: Sendable {
             && names.prefix { name in name != "none" }.contains { name in unsupportedPropagators.contains(name) }
     }
 
-    // --- [CONFIGURATION]
+    // --- [OTEL]
 
     func configuration(serviceName: String, resource: [String: () -> String?]) -> OTel.Configuration {
         let pairs: [[Substring.UTF8View]] = (environment["OTEL_RESOURCE_ATTRIBUTES"] ?? "").utf8.split(separator: UInt8(ascii: ",")).map { pair in
@@ -106,4 +99,10 @@ struct ExportSettings: Sendable {
         defer { lent.keys.forEach { key in _ = changed(key, unsafe unsetenv(key)) } }
         return body()
     }
+}
+
+enum ExportSignal: String, CaseIterable {
+    case logs
+    case metrics
+    case traces
 }

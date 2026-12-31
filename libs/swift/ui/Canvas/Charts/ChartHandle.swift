@@ -6,6 +6,70 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@MainActor struct ChartHandle<ID: Hashable & Sendable>: Identifiable {
+    struct Track {
+        let index: Int
+        let axis: Axis
+        let scale: NumericScale
+    }
+
+    let id: ID
+    let point: EditSession<SIMD2<Double>>
+    let parts: [AdjustableAxis]
+    let tracks: [Track]
+    var edge: Edge?
+    var conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 })
+    var reset: Text?
+
+    init(id: ID, point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text?) {
+        (self.id, self.point, self.reset, parts) = (id, point, reset, [x, y.along(.vertical)])
+        tracks = [Track(index: 0, axis: .horizontal, scale: x.admitted), Track(index: 1, axis: .vertical, scale: y.admitted)]
+    }
+
+    init(id: ID, value: EditSession<Double>, axis: AdjustableAxis, along edge: Edge, conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?), reset: Text?) {
+        let direction: Axis = edge == .leading || edge == .trailing ? .vertical : .horizontal
+        (self.id, self.edge, self.conversion, self.reset, parts) = (id, edge, conversion, reset, [axis.along(direction)])
+        point = value.map({ SIMD2(repeating: $0) }, { next, _ in next.x })
+        tracks = [Track(index: 0, axis: direction, scale: axis.admitted)]
+    }
+
+    var horizontalPosition: Double? { tracks.first { track in track.axis == .horizontal }.flatMap { track in conversion.position(point.value[track.index]) } }
+
+    func coordinate(of value: Double, on track: Track, in proxy: ChartProxy) -> CGFloat? {
+        conversion.position(value).flatMap { place in proxy.coordinate(of: place, on: track.axis) }.flatMap { place in place.isFinite ? place : nil }
+    }
+
+    func location(of value: SIMD2<Double>, on proxy: ChartProxy, in frames: ChartPlotFrames, inset: CGFloat, direction: LayoutDirection) -> CGPoint? {
+        let places = tracks.compactMap { track in coordinate(of: value[track.index], on: track, in: proxy) }
+        return switch places.count {
+        case tracks.count where edge == nil: frames.location(of: CGPoint(x: places[0], y: places[1]))
+        case tracks.count: frames.anchor(places[0], on: tracks[0].axis, inset: inset, at: edge, direction: direction)
+        default: nil
+        }
+    }
+
+    func value(at cursor: CGPoint, on track: Track, of proxy: ChartProxy, in frames: ChartPlotFrames) -> Double? {
+        let local = frames.plotPoint(at: cursor)
+        let value = proxy.value(at: track.axis == .horizontal ? local.x : local.y, on: track.axis, as: Double.self).flatMap { place in conversion.value(place) }
+        return value.flatMap { value in value.isFinite ? value : nil }
+    }
+
+    func directions(for mapping: ChartDomains.Mapping, in direction: LayoutDirection) -> (axes: Axis.Set, reversed: Axis.Set) {
+        let usable = tracks.compactMap { track -> (axis: Axis.Set, isReversed: Bool)? in
+            let settings = mapping.marks[track.axis, default: []].compactMap { mark in
+                conversion.value(mark.value).flatMap { setting in setting.isFinite ? (setting: setting, place: mark.coordinate) : nil }
+            }
+            switch (settings.first, settings.last) {
+            case (let first?, let last?) where track.scale.canMove && first.setting != last.setting && first.place != last.place:
+                let increases = (first.setting < last.setting) == (first.place < last.place)
+                return track.axis == .horizontal ? (.horizontal, increases == (direction == .rightToLeft)) : (.vertical, increases)
+            default: return nil
+            }
+        }
+        return (Axis.Set(usable.map(\.axis)), Axis.Set(usable.filter(\.isReversed).map(\.axis)))
+    }
+}
+
 @MainActor @Observable final class ChartDomains {
     struct AxisLimits: Equatable {
         var horizontal: [NumericScale] = []
@@ -74,6 +138,7 @@ public import SwiftUI
 
     var limits = AxisLimits()
     private var lease: (owner: UUID, bounds: Bounds?)?
+
     @ObservationIgnored private var measured: (mapping: Mapping?, bounds: Bounds)?
     @ObservationIgnored private(set) var reveal: (@MainActor (Double) -> Void)?
 
@@ -90,70 +155,6 @@ public import SwiftUI
     }
 
     func end(_ id: UUID) { lease = lease?.owner == id ? nil : lease }
-}
-
-@MainActor struct ChartHandle<ID: Hashable & Sendable>: Identifiable {
-    struct Track {
-        let index: Int
-        let axis: Axis
-        let scale: NumericScale
-    }
-
-    let id: ID
-    let point: EditSession<SIMD2<Double>>
-    let parts: [AdjustableAxis]
-    let tracks: [Track]
-    var edge: Edge?
-    var conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 })
-    var reset: Text?
-
-    init(id: ID, point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text?) {
-        (self.id, self.point, self.reset, parts) = (id, point, reset, [x, y.along(.vertical)])
-        tracks = [Track(index: 0, axis: .horizontal, scale: x.admitted), Track(index: 1, axis: .vertical, scale: y.admitted)]
-    }
-
-    init(id: ID, value: EditSession<Double>, axis: AdjustableAxis, along edge: Edge, conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?), reset: Text?) {
-        let direction: Axis = edge == .leading || edge == .trailing ? .vertical : .horizontal
-        (self.id, self.edge, self.conversion, self.reset, parts) = (id, edge, conversion, reset, [axis.along(direction)])
-        point = value.map({ SIMD2(repeating: $0) }, { next, _ in next.x })
-        tracks = [Track(index: 0, axis: direction, scale: axis.admitted)]
-    }
-
-    var horizontalPosition: Double? { tracks.first { track in track.axis == .horizontal }.flatMap { track in conversion.position(point.value[track.index]) } }
-
-    func coordinate(of value: Double, on track: Track, in proxy: ChartProxy) -> CGFloat? {
-        conversion.position(value).flatMap { place in proxy.coordinate(of: place, on: track.axis) }.flatMap { place in place.isFinite ? place : nil }
-    }
-
-    func location(of value: SIMD2<Double>, on proxy: ChartProxy, in frames: ChartPlotFrames, inset: CGFloat, direction: LayoutDirection) -> CGPoint? {
-        let places = tracks.compactMap { track in coordinate(of: value[track.index], on: track, in: proxy) }
-        return switch places.count {
-        case tracks.count where edge == nil: frames.location(of: CGPoint(x: places[0], y: places[1]))
-        case tracks.count: frames.anchor(places[0], on: tracks[0].axis, inset: inset, at: edge, direction: direction)
-        default: nil
-        }
-    }
-
-    func value(at cursor: CGPoint, on track: Track, of proxy: ChartProxy, in frames: ChartPlotFrames) -> Double? {
-        let local = frames.plotPoint(at: cursor)
-        let value = proxy.value(at: track.axis == .horizontal ? local.x : local.y, on: track.axis, as: Double.self).flatMap { place in conversion.value(place) }
-        return value.flatMap { value in value.isFinite ? value : nil }
-    }
-
-    func directions(for mapping: ChartDomains.Mapping, in direction: LayoutDirection) -> (axes: Axis.Set, reversed: Axis.Set) {
-        let usable = tracks.compactMap { track -> (axis: Axis.Set, isReversed: Bool)? in
-            let settings = mapping.marks[track.axis, default: []].compactMap { mark in
-                conversion.value(mark.value).flatMap { setting in setting.isFinite ? (setting: setting, place: mark.coordinate) : nil }
-            }
-            switch (settings.first, settings.last) {
-            case (let first?, let last?) where track.scale.canMove && first.setting != last.setting && first.place != last.place:
-                let increases = (first.setting < last.setting) == (first.place < last.place)
-                return track.axis == .horizontal ? (.horizontal, increases == (direction == .rightToLeft)) : (.vertical, increases)
-            default: return nil
-            }
-        }
-        return (Axis.Set(usable.map(\.axis)), Axis.Set(usable.filter(\.isReversed).map(\.axis)))
-    }
 }
 
 @MainActor private final class ChartPress<ID: Hashable & Sendable> {
@@ -177,12 +178,12 @@ public import SwiftUI
     private var requested: SIMD2<Double>
     private var factor: Double
 
-    var isPlain: Bool { contact.modifiers.isDisjoint(with: [.command, .control, .shift, .option]) }
-
     init(_ contact: Contact, on handle: ChartHandle<ID>, under terms: Terms, isRepeat: Bool, origin: CGPoint, factor: Double) {
         (self.contact, self.handle, self.terms, self.isRepeat, self.origin, self.factor) = (contact, handle, terms, isRepeat, origin, factor)
         (initial, requested, cursor) = (handle.point.value, handle.point.value, origin)
     }
+
+    var isPlain: Bool { contact.modifiers.isDisjoint(with: [.command, .control, .shift, .option]) }
 
     func proposal(_ sample: Drag.Sample, from center: CGPoint, on proxy: ChartProxy, by metrics: AdjustmentMetrics) -> SIMD2<Double>? {
         let factor = metrics.factor(for: sample.modifiers)
@@ -214,9 +215,11 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
     let domains: ChartDomains
     let space: Namespace.ID
     let focus: FocusState<ID?>.Binding
+
     @Binding var selection: ID?
     @Binding var hovered: ID?
     @Binding var hand: (press: ChartPress<ID>, isDown: Bool)?
+
     let onClick: @MainActor (ID, EventModifiers, Int) -> Void
 
     private var press: ChartPress<ID>? { hand.flatMap { hand in hand.isDown && hand.press.handle.id == handle.id ? hand.press : nil } }
@@ -235,11 +238,6 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
     private var offer: ChartPress<ID>.Terms? {
         let isHeld = handle.point.isActive || hand.map { hand in hand.press.hold != nil } == true
         return isHeld ? nil : terms.flatMap { terms in domains.accepts(terms.mapping) ? terms : nil }
-    }
-
-    private func reset() {
-        (hand, selection) = (nil, handle.id)
-        onClick(handle.id, .option, 1)
     }
 
     // --- [PRESENTATION]
@@ -274,13 +272,13 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
             }
     }
 
-    private func center(of value: SIMD2<Double>) -> CGPoint? { mapping.flatMap { mapping in handle.location(of: value, on: proxy, in: mapping.frames, inset: size / 2, direction: direction) } }
-
     private var hit: Path {
         let corner = mapping.flatMap { mapping in center.flatMap { center in mapping.frames.includes(center) ? CGPoint(x: center.x - reach / 2, y: center.y - reach / 2) : nil } }
         let window = corner.flatMap { corner in mapping?.frames.container.offsetBy(dx: -corner.x, dy: -corner.y) }
         return window.map { window in shape.path(in: CGRect(x: 0, y: 0, width: reach, height: reach)).intersection(Path(window)) } ?? Path()
     }
+
+    private func center(of value: SIMD2<Double>) -> CGPoint? { mapping.flatMap { mapping in handle.location(of: value, on: proxy, in: mapping.frames, inset: size / 2, direction: direction) } }
 
     // --- [MOVEMENT]
 
@@ -364,11 +362,18 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
         case nil: ()
         }
     }
+
+    private func reset() {
+        (hand, selection) = (nil, handle.id)
+        onClick(handle.id, .option, 1)
+    }
 }
 
 private struct ChartHandles<ID: Hashable & Sendable>: ViewModifier {
     @Namespace private var space
+
     @FocusState private var focus: ID?
+
     @State private var domains = ChartDomains()
     @State private var selected: ID?
     @State private var highlighted: ID?

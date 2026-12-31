@@ -90,6 +90,14 @@ struct ZoneEditorModel: Equatable, Sendable {
         conversion = recoveredGrid
     }
 
+    var quickHotkey: Int? {
+        get { hotkey.digit }
+        set { hotkey = .chosen(newValue) }
+    }
+
+    var layout: ZoneLayout { layout(on: quickHotkey) }
+    var gridReset: ZoneEdit? { mode.kind == .canvas && !offers(.convert(to: .grid)) ? .resetGrid : nil }
+
     private var recoveredGrid: GridZoneModel? {
         switch mode {
         case .canvas(let canvas): GridZoneModel(zones: canvas.zones.filter(\.isFiniteNonEmpty), in: CGRect(origin: .zero, size: referenceSize))
@@ -98,13 +106,6 @@ struct ZoneEditorModel: Equatable, Sendable {
     }
 
     private var original: (grid: GridZoneModel, layout: ZoneLayout)? { showSpacing ? nil : template.flatMap { template in template.kind.editorGrid.map { grid in (grid, template) } } }
-
-    var quickHotkey: Int? {
-        get { hotkey.digit }
-        set { hotkey = .chosen(newValue) }
-    }
-
-    var layout: ZoneLayout { layout(on: quickHotkey) }
 
     func layout(registeredIn store: ZoneStore) -> ZoneLayout {
         switch hotkey {
@@ -187,8 +188,6 @@ struct ZoneEditorModel: Equatable, Sendable {
         }
     }
 
-    var gridReset: ZoneEdit? { mode.kind == .canvas && !offers(.convert(to: .grid)) ? .resetGrid : nil }
-
     func removal(of zone: Int) -> ZoneEdit { .remove(selection.contains(zone) ? selection : [zone]) }
 
     func moving(_ zone: Int, toward direction: Direction, by distance: CGFloat) -> ZoneEdit? {
@@ -203,9 +202,9 @@ struct ZoneEditorModel: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CanvasZoneModel {
-    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
-
     func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect { rect.clamped(to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize) }
+
+    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
 }
 
 extension ZoneLayoutKind {

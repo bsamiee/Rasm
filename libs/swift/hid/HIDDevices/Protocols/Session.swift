@@ -8,9 +8,12 @@ extension HIDConnection {
     public protocol Notification: Sendable {}
 
     protocol Session: Sendable {
-        static func recognizes(_ descriptor: Descriptor) -> Bool
         init(_ descriptor: Descriptor)
+
         var restorations: [Deferred<Void, Never>] { get }
+
+        static func recognizes(_ descriptor: Descriptor) -> Bool
+
         func accepts(_ target: Target) -> Bool
         func authorize(_ request: HIDReport, isExplicit: Bool, on turn: Turn) async throws(DeviceError)
         func replies(to request: HIDReport, at target: Target) throws(DeviceError) -> [Expectation]?
@@ -20,6 +23,12 @@ extension HIDConnection {
         mutating func failure() -> DeviceError?
     }
 
+    protocol Peripheral: Sendable {
+        associatedtype Session: HIDConnection.Session
+
+        init(target: Target, connection: HIDConnection)
+    }
+
     struct Classification: Sendable {
         var target: Target?
         var notification: (any Notification)?
@@ -27,12 +36,22 @@ extension HIDConnection {
         var isReply = false
         var expired: Set<Target> = []
     }
+}
 
-    protocol Peripheral: Sendable {
-        associatedtype Session: HIDConnection.Session
-        init(target: Target, connection: HIDConnection)
-    }
+extension HIDConnection.Session {
+    var restorations: [Deferred<Void, Never>] { [] }
 
+    func accepts(_: HIDConnection.Target) -> Bool { false }
+    func authorize(_: HIDReport, isExplicit _: Bool, on _: HIDConnection.Turn) {}
+    func receive(_: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification { .init(target: endpoint) }
+    func admit(_: HIDReport, for _: HIDConnection.Purpose, to _: HIDConnection.Target, restoring _: Bool) {}
+    func end(_: HIDConnection.Target?, error _: DeviceError?, closing _: Bool, at _: ContinuousClock.Instant) -> (@Sendable (HIDConnection) async -> Void)? { nil }
+    func failure() -> DeviceError? { nil }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension HIDConnection {
     static func session(for descriptor: Descriptor) -> (any Session)? {
         let protocols: [any Session.Type] = [HIDPP.Session.self, Keychron.Session.self, Razer.Session.self, SteelSeries.Session.self, Sinowealth.Session.self, GloriousWireless.Session.self]
         return protocols.first { $0.recognizes(descriptor) }?.init(descriptor)
@@ -44,18 +63,6 @@ extension HIDConnection {
         try DeviceError.require(state.withLock(\.session) is Device.Session, .unsupportedRoute)
         return Device(target: target, connection: self)
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension HIDConnection.Session {
-    var restorations: [Deferred<Void, Never>] { [] }
-    func accepts(_: HIDConnection.Target) -> Bool { false }
-    func authorize(_: HIDReport, isExplicit _: Bool, on _: HIDConnection.Turn) {}
-    func receive(_: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification { .init(target: endpoint) }
-    func admit(_: HIDReport, for _: HIDConnection.Purpose, to _: HIDConnection.Target, restoring _: Bool) {}
-    func end(_: HIDConnection.Target?, error _: DeviceError?, closing _: Bool, at _: ContinuousClock.Instant) -> (@Sendable (HIDConnection) async -> Void)? { nil }
-    func failure() -> DeviceError? { nil }
 }
 
 extension HIDConnection.Turn {

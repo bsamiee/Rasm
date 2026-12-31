@@ -1,19 +1,13 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol AggregateError: DomainError {
-    static func aggregate(_ errors: [Self]) -> Self
     var errors: [Self] { get }
+
+    static func aggregate(_ errors: [Self]) -> Self
 }
 
 extension AggregateError {
-    public var errors: [Self] { reason.aggregated?.compactMap { $0 as? Self } ?? [self] }
-
     public init?(_ failures: [Self?]) { self.init(constituents: failures.flatMap { $0?.constituents ?? [] }) }
-
-    fileprivate var constituents: [Self] {
-        let failures = errors
-        return failures.isEmpty ? [self] : failures
-    }
 
     fileprivate init?(constituents: [Self]) {
         switch constituents.count {
@@ -21,6 +15,13 @@ extension AggregateError {
         case 1: self = constituents[0]
         default: self = .aggregate(constituents)
         }
+    }
+
+    public var errors: [Self] { reason.aggregated?.compactMap { $0 as? Self } ?? [self] }
+
+    fileprivate var constituents: [Self] {
+        let failures = errors
+        return failures.isEmpty ? [self] : failures
     }
 
     public func adding(_ others: [Self?]) -> Self { Self([self] + others) ?? self }

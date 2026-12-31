@@ -17,23 +17,6 @@ private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: Rec
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let lower: Int, let upper: Int>: Decodable, Sendable {
-    let value: Value
-
-    init(from decoder: any Decoder) throws(any Error) {
-        value =
-            switch (Value(exactly: lower), Value(exactly: upper)) {
-            case (let lower?, let upper?): try decoder.decode(within: lower...upper)
-            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(Value.self) cannot represent \(lower)...\(upper)"))
-            }
-    }
-}
-
-private enum TextLevel: String, Decodable, Sendable {
-    case accurate = "Accurate"
-    case fast = "Fast"
-}
-
 private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decodable & Sendable>: Decodable, Sendable {
     struct Region: Decodable, Sendable {
         private enum CodingKeys: CodingKey {
@@ -71,6 +54,19 @@ private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decoda
 }
 
 extension RecognitionOptions {
+    @Sendable static func documents(in image: CGImage, _ options: Self) async throws(DarwinExportsError) -> [String: [RecognizedDocument]] where Level == Never, Detection == Bool {
+        var request = RecognizeDocumentsRequest()
+        request.textRecognitionOptions.customWords = options.words
+        request.textRecognitionOptions.useLanguageCorrection = options.usesLanguageCorrection ?? request.textRecognitionOptions.useLanguageCorrection
+        request.textRecognitionOptions.minimumTextHeightFraction = options.minimumTextHeightFraction?.value ?? request.textRecognitionOptions.minimumTextHeightFraction
+        request.textRecognitionOptions.maximumCandidateCount = options.maximumCandidateCount?.value ?? request.textRecognitionOptions.maximumCandidateCount
+        request.barcodeDetectionOptions.enabled = options.detectsBarcodes ?? request.barcodeDetectionOptions.enabled
+        let documents = try await options.perform(request) { request, orientation throws(RecognitionError) in
+            try await request.documents(in: .image(image), orientation: orientation, detectsData: options.detectsData ?? true)
+        }
+        return ["documents": documents]
+    }
+
     @Sendable static func lines(in image: CGImage, _ options: Self) async throws(DarwinExportsError) -> [RecognizedLine] where Level == TextLevel, Detection == Never {
         var request = RecognizeTextRequest()
         request.recognitionLevel =
@@ -85,19 +81,6 @@ extension RecognitionOptions {
         return try await options.perform(request) { request, orientation throws(RecognitionError) in
             try await request.lines(in: .image(image), orientation: orientation, maximumCandidateCount: options.maximumCandidateCount?.value ?? 1)
         }
-    }
-
-    @Sendable static func documents(in image: CGImage, _ options: Self) async throws(DarwinExportsError) -> [String: [RecognizedDocument]] where Level == Never, Detection == Bool {
-        var request = RecognizeDocumentsRequest()
-        request.textRecognitionOptions.customWords = options.words
-        request.textRecognitionOptions.useLanguageCorrection = options.usesLanguageCorrection ?? request.textRecognitionOptions.useLanguageCorrection
-        request.textRecognitionOptions.minimumTextHeightFraction = options.minimumTextHeightFraction?.value ?? request.textRecognitionOptions.minimumTextHeightFraction
-        request.textRecognitionOptions.maximumCandidateCount = options.maximumCandidateCount?.value ?? request.textRecognitionOptions.maximumCandidateCount
-        request.barcodeDetectionOptions.enabled = options.detectsBarcodes ?? request.barcodeDetectionOptions.enabled
-        let documents = try await options.perform(request) { request, orientation throws(RecognitionError) in
-            try await request.documents(in: .image(image), orientation: orientation, detectsData: options.detectsData ?? true)
-        }
-        return ["documents": documents]
     }
 
     private func perform<Request: TextRecognitionRequest, Outcome>(
@@ -164,6 +147,23 @@ private final class RecognitionJob: Sendable {
     }
 }
 
+private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let lower: Int, let upper: Int>: Decodable, Sendable {
+    let value: Value
+
+    init(from decoder: any Decoder) throws(any Error) {
+        value =
+            switch (Value(exactly: lower), Value(exactly: upper)) {
+            case (let lower?, let upper?): try decoder.decode(within: lower...upper)
+            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(Value.self) cannot represent \(lower)...\(upper)"))
+            }
+    }
+}
+
+private enum TextLevel: String, Decodable, Sendable {
+    case accurate = "Accurate"
+    case fast = "Fast"
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @c(darwin_vision_document_recognize) @implementation public func recognizeDocument(
@@ -172,6 +172,20 @@ private final class RecognitionJob: Sendable {
 
 @c(darwin_vision_text_recognize) @implementation public func recognizeText(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus
 { unsafe RecognitionJob(image, options, count, RecognitionOptions.lines).copyResult(to: result, waiting: true) }
+
+@c(darwin_vision_document_start) @implementation public func startDocumentRecognition(
+    in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>
+) -> OpaquePointer? { unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.documents) }
+
+@c(darwin_vision_text_start) @implementation public func startTextRecognition(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>) -> OpaquePointer? {
+    unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.lines)
+}
+
+@c(darwin_vision_request_copy_result) @implementation public func copyRecognitionResult(of request: OpaquePointer, to result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus {
+    unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(request)).takeUnretainedValue().copyResult(to: result)
+}
+
+@c(darwin_vision_request_close) @implementation public func closeRecognition(_ request: OpaquePointer) { unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(request)).release() }
 
 private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable & Sendable>(
     _ image: CGImage, _ options: UnsafePointer<UInt8>?, _ count: Int, completion: UnsafeMutablePointer<CInt>,
@@ -187,17 +201,3 @@ private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable 
         return nil
     }
 }
-
-@c(darwin_vision_document_start) @implementation public func startDocumentRecognition(
-    in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>
-) -> OpaquePointer? { unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.documents) }
-
-@c(darwin_vision_text_start) @implementation public func startTextRecognition(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>) -> OpaquePointer? {
-    unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.lines)
-}
-
-@c(darwin_vision_request_copy_result) @implementation public func copyRecognitionResult(of request: OpaquePointer, to result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus {
-    unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(request)).takeUnretainedValue().copyResult(to: result)
-}
-
-@c(darwin_vision_request_close) @implementation public func closeRecognition(_ request: OpaquePointer) { unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(request)).release() }

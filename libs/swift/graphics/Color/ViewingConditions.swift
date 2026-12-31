@@ -108,6 +108,8 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
             achromaticWhite = simd_dot(Self.compress(cones * gain, luminance: luminance), SIMD3(2, 1, 0.05))
         }
 
+        var brightnessWhite: Double { background * achromaticWhite + 4 }
+
         static func compress(_ cones: SIMD3<Double>, luminance: Double) -> SIMD3<Double> {
             let scaled = pow(abs(cones) * (luminance / 100), SIMD3(repeating: 0.42))
             return sign(cones) * scaled * 400 / (scaled + 27.13)
@@ -117,8 +119,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
             let magnitude = abs(response)
             return sign(response) * pow(27.13 * magnitude / (400 - magnitude), SIMD3(repeating: 1 / 0.42)) * (100 / luminance)
         }
-
-        var brightnessWhite: Double { background * achromaticWhite + 4 }
 
         func hueFactor(_ radians: Double) -> Double { (5e4 / 13) * induction * background * 0.25 * (cos(radians + 2) + 3.8) }
 
@@ -154,11 +154,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         self.init(white: white, adapting: luminance * relative, background: relative, surround: ambient / luminance, glare: glare, adaptation: adaptation)
     }
 
-    private static func stimulus(_ white: PerceptualColor) -> PerceptualColor {
-        let cones = ChromaticAdaptation.cat16.toCones * (white.xyz * 100)
-        return white.xyz.y > 0 && cones.min() > 0 && cones.max().isFinite ? white : .white
-    }
-
     public init(from decoder: any Decoder) throws(any Error) {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self = try Self(
@@ -166,9 +161,16 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
             surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(Adaptation.self, forKey: .adaptation))
     }
 
+    private var veil: Double { glare * white.alpha }
+
     public func surrounded(by backdrop: PerceptualColor) -> Self {
         let relative = withGlare(backdrop).luminance / white.luminance
         return Self(white: white, adapting: background > 0 ? adapting / background * relative : adapting, background: relative, surround: surround, glare: glare, adaptation: adaptation)
+    }
+
+    private static func stimulus(_ white: PerceptualColor) -> PerceptualColor {
+        let cones = ChromaticAdaptation.cat16.toCones * (white.xyz * 100)
+        return white.xyz.y > 0 && cones.min() > 0 && cones.max().isFinite ? white : .white
     }
 
     // --- [APPEARANCE]
@@ -204,6 +206,13 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         case (let level, let strength, let degrees?) where level > 0 && magnitudes.contains(level) && magnitudes.contains(strength): inverted(lightness, chroma, radians: degrees * .pi / 180, model)
         default: nil
         }
+    }
+
+    public func ucs(of color: PerceptualColor) -> SIMD3<Double> {
+        let appearance = correlates(of: color)
+        let colorfulness = log1p(0.0228 * appearance.colorfulness) / 0.0228
+        let radians = appearance.hue * .pi / 180
+        return SIMD3(1.7 * appearance.lightness / (1 + 0.007 * appearance.lightness), colorfulness * cos(radians), colorfulness * sin(radians))
     }
 
     private func inverted(_ lightness: Lightness, _ chroma: Chroma, radians: Double, _ model: Model) -> PerceptualColor? {
@@ -244,18 +253,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return isReachable && xyz.sum().isFinite ? PerceptualColor(xyz: xyz) : nil
     }
 
-    public func ucs(of color: PerceptualColor) -> SIMD3<Double> {
-        let appearance = correlates(of: color)
-        let colorfulness = log1p(0.0228 * appearance.colorfulness) / 0.0228
-        let radians = appearance.hue * .pi / 180
-        return SIMD3(1.7 * appearance.lightness / (1 + 0.007 * appearance.lightness), colorfulness * cos(radians), colorfulness * sin(radians))
-    }
-
     // --- [GLARE]
-
-    private var veil: Double { glare * white.alpha }
-
-    private func coverage(veiling alpha: Double) -> Double { (alpha + veil) / (1 + glare) }
 
     public func withGlare(_ color: PerceptualColor) -> PerceptualColor {
         let total = color.alpha + veil
@@ -274,6 +272,8 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         let display = Self.sRGB
         return (glare, white.xyz, white.alpha) == (display.glare, display.white.xyz, display.white.alpha) ? color : display.withoutGlare(withGlare(color))
     }
+
+    private func coverage(veiling alpha: Double) -> Double { (alpha + veil) / (1 + glare) }
 
     // --- [DISTINCTION]
 

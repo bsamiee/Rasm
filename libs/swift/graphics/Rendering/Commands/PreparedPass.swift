@@ -16,32 +16,12 @@ struct PreparedPass: Sendable {
     private let weight: Double
     private let cut: scheduling_axis_flags
 
-    private init(_ label: String, _ command: ComputeCommand, weight: Double = 1, cut: scheduling_axis_flags = []) {
-        self.label = label
-        (self.weight, self.cut) = (weight, cut)
-        body = .command(command)
-        work =
-            switch command {
-            case .dispatch(let pipeline, _, let launch): CommandCosts.Work(.pipeline(pipeline), weight * launch.amount)
-            case .transfer(let transfer, _): CommandCosts.Work(.transfer, transfer.bytes)
-            }
-    }
-
     init(_ label: String, amount: Double = 1, _ encode: @escaping @Sendable (inout PassGraph) throws(RenderingError) -> Void) {
         self.label = label
         work = CommandCosts.Work(.pass(label), amount)
         body = .encoded(encode)
         (weight, cut) = (1, [])
     }
-
-    private var command: ComputeCommand? {
-        switch body {
-        case .command(let command): command
-        case .encoded: nil
-        }
-    }
-
-    // --- [PREPARATION]
 
     init?(_ pass: Pass, renderer: Renderer, library: Pass.Library) throws(RenderingError) {
         let device = renderer.device
@@ -77,7 +57,23 @@ struct PreparedPass: Sendable {
         }
     }
 
-    // --- [SPLITTING]
+    private init(_ label: String, _ command: ComputeCommand, weight: Double = 1, cut: scheduling_axis_flags = []) {
+        self.label = label
+        (self.weight, self.cut) = (weight, cut)
+        body = .command(command)
+        work =
+            switch command {
+            case .dispatch(let pipeline, _, let launch): CommandCosts.Work(.pipeline(pipeline), weight * launch.amount)
+            case .transfer(let transfer, _): CommandCosts.Work(.transfer, transfer.bytes)
+            }
+    }
+
+    private var command: ComputeCommand? {
+        switch body {
+        case .command(let command): command
+        case .encoded: nil
+        }
+    }
 
     func split(where fits: (CommandCosts.Work) -> Bool) -> [Self] {
         switch (command, fits(work)) {
@@ -98,8 +94,6 @@ struct PreparedPass: Sendable {
         case (_, true), (.transfer?, _), (nil, _): return [self]
         }
     }
-
-    // --- [ENCODING]
 
     static func encode(_ passes: [Self], into graph: inout PassGraph, label: String?, measuring heap: (any MTL4CounterHeap)? = nil) throws(RenderingError) {
         heap.map { heap in graph.writeTimestamp(counterHeap: heap, index: 0) }

@@ -18,9 +18,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     }
 
     public var clearSpans: [Range<Double>] { Array(RangeSet(leftOccupiedMaxX..<rightOccupiedMinX).subtracting(notch.map(RangeSet.init) ?? RangeSet()).ranges) }
-
     public var clearSpan: Range<Double>? { clearSpans.max { first, second in first.upperBound - first.lowerBound < second.upperBound - second.lowerBound } }
-
     public var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
 
     public func translated(to frame: CGRect, on id: Display.ID) -> Self? {

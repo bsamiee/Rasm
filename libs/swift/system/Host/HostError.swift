@@ -30,6 +30,18 @@ public import System
     case systemLoad
 }
 
+extension HostQuery {
+    func require<Value>(_ answer: Value?) throws(HostError) -> Value { try HostError.require(answer, or: .absent(self)) }
+
+    func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
+        let answer = try require(answer)
+        return try HostError.require(answer as? Value, or: .mistyped(self, CFGetTypeID(answer as CFTypeRef)))
+    }
+
+    func check(_ status: kern_return_t) throws(HostError) { try HostError.require(status == KERN_SUCCESS, .mach(self, MachStatus(status))) }
+    func check(size: Int, expected: Int) throws(HostError) { try HostError.require(size == expected, .size(self, expected: expected, read: size)) }
+}
+
 @CasePathable @DomainError public enum HostError: AggregateError, CancellableError, Hashable {
     case absent(HostQuery)
     case audio(HostQuery, AudioStatus)
@@ -50,19 +62,4 @@ public import System
     indirect case partialAudio(uid: String, applied: [AudioDevice.Change], cause: HostError)
     indirect case unconfirmedAudio(property: HostQuery, attempted: AudioDevice.Change, readBack: Result<AudioDevice.Change, HostError>, cause: HostError)
     case aggregate([HostError])
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension HostQuery {
-    func require<Value>(_ answer: Value?) throws(HostError) -> Value { try HostError.require(answer, or: .absent(self)) }
-
-    func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
-        let answer = try require(answer)
-        return try HostError.require(answer as? Value, or: .mistyped(self, CFGetTypeID(answer as CFTypeRef)))
-    }
-
-    func check(_ status: kern_return_t) throws(HostError) { try HostError.require(status == KERN_SUCCESS, .mach(self, MachStatus(status))) }
-
-    func check(size: Int, expected: Int) throws(HostError) { try HostError.require(size == expected, .size(self, expected: expected, read: size)) }
 }

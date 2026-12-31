@@ -77,6 +77,11 @@ extension InteractionState {
 extension InteractionState: Equatable where Failure: Equatable {}
 extension InteractionState: Hashable where Failure: Hashable {}
 
+public enum SelectionCueProminence: Equatable, Hashable, Sendable {
+    case automatic
+    case always
+}
+
 private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: ViewModifier {
     let stated: InteractionState<Failure>
     let pointerStyle: PointerStyle?
@@ -88,7 +93,9 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var isSuppressed
+
     private var assistive = AssistiveFocus()
+
     @State private var isHovered = false
     @State private var sampledPress = false
 
@@ -157,11 +164,6 @@ private struct SurfaceInteractionScope<Outline: Shape>: ViewModifier {
             channel?.update(SurfaceInteraction(phase: held, normalizedLocation: channel?.current.normalizedLocation ?? .zero, velocity: channel?.current.velocity ?? .zero))
         }
     }
-}
-
-public enum SelectionCueProminence: Equatable, Hashable, Sendable {
-    case automatic
-    case always
 }
 
 private struct SelectionCue<Outline: View>: View {

@@ -6,6 +6,7 @@ internal import CoreGraphics
 
 public struct PhysicalShortcut: Hashable, Sendable {
     package static let aggregateModifiers = NSEvent.ModifierFlags(CGEventFlags(Set(Modifier.allCases)))
+
     private static let sideModifiers = Modifier.byCode.values.map { flag in NSEvent.ModifierFlags(flag).subtracting(aggregateModifiers) }.filter { side in !side.isEmpty }
     private static let sides = NSEvent.ModifierFlags(sideModifiers)
     private static let trackedModifiers = aggregateModifiers.union(sides).union(.capsLock)
@@ -105,11 +106,6 @@ package struct PhysicalKeys: Equatable, Sendable {
         return original
     }
 
-    package mutating func releaseAll() {
-        pressed.removeAll(keepingCapacity: true)
-        lastModifiers = nil
-    }
-
     static func underlyingKey(for key: UInt16, functionHeld: Bool) -> UInt16 {
         switch functionHeld ? Key.Special.byCode[key] : nil {
         case .home: Key.Special.left.codes.key
@@ -119,5 +115,10 @@ package struct PhysicalKeys: Equatable, Sendable {
         case .forwardDelete: Key.Special.delete.codes.key
         default: key
         }
+    }
+
+    package mutating func releaseAll() {
+        pressed.removeAll(keepingCapacity: true)
+        lastModifiers = nil
     }
 }

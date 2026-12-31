@@ -84,6 +84,7 @@ extension Element.Names {
     public var attributedStringForRange: ParameterizedAttribute<Range<Int>, AttributedText<Element>> {
         .init(.attributedStringForRange, encoding: AttributeValue.characterRange(_:), decoding: \.attributedText)
     }
+
     public var boundsForRange: ParameterizedAttribute<Range<Int>, CGRect> { .init(.boundsForRange, encoding: AttributeValue.characterRange(_:), decoding: \.rect) }
     public var lineForIndex: ParameterizedAttribute<Int, Int> { .init(.lineForIndex, encoding: AttributeValue.indexParameter(_:), decoding: \.index) }
     public var rangeForIndex: ParameterizedAttribute<Int, Range<Int>> { .init(.rangeForIndex, encoding: AttributeValue.indexParameter(_:), decoding: \.characterRange) }
@@ -98,6 +99,7 @@ extension Element.Names {
     public var cellForColumnAndRow: ParameterizedAttribute<(column: Int, row: Int), Element> {
         .init(.cellForColumnAndRow, encoding: { .list(values: [.indexParameter($0.column), .indexParameter($0.row)]) }, decoding: \.element)
     }
+
     public var indexForChildUIElement: ParameterizedAttribute<Element, Int?> { .init(indexOfChild: .indexForChildUIElementAttribute) }
     public var indexForChildUIElementInNavigationOrder: ParameterizedAttribute<Element, Int?> { .init(indexOfChild: .indexForChildUIElementInNavigationOrderAttribute) }
 
@@ -106,6 +108,7 @@ extension Element.Names {
     public var convertRelativeFrame: ParameterizedAttribute<CGRect, CGRect> {
         .init(.init(rawValue: kAXConvertRelativeFrameParameterizedAttribute), encoding: AttributeValue.rect(value:), decoding: \.rect)
     }
+
     public var layoutPointForScreenPoint: ParameterizedAttribute<CGPoint, CGPoint> { .init(.layoutPointForScreenPoint, encoding: AttributeValue.point(value:), decoding: \.point) }
     public var layoutSizeForScreenSize: ParameterizedAttribute<CGSize, CGSize> { .init(.layoutSizeForScreenSize, encoding: AttributeValue.size(value:), decoding: \.size) }
     public var screenPointForLayoutPoint: ParameterizedAttribute<CGPoint, CGPoint> { .init(.screenPointForLayoutPoint, encoding: AttributeValue.point(value:), decoding: \.point) }
@@ -113,6 +116,9 @@ extension Element.Names {
 }
 
 extension Element {
+
+    // --- [BINDINGS]
+
     public subscript<Input, Value>(dynamicMember name: KeyPath<Names, ParameterizedAttribute<Input, Value>>) -> ParameterizedAttribute<Input, Value>.Binding {
         parameterizedAttribute(Self.names[keyPath: name])
     }

@@ -17,37 +17,25 @@ public final class Material: Sendable {
     let number: UInt32
     let names: Set<String>
 
-    private init(_ record: StatedRecord, before: Material?, second: Material?, isFormed: Bool, number: UInt32? = nil) {
-        (self.record, self.before, self.second, self.isFormed) = (record, before, second, isFormed)
-        self.number = number ?? Self.made.wrappingAdd(1, ordering: .relaxed).newValue
-        names = Set([record.name].compactMap(\.self)).union(before?.names ?? []).union(second?.names ?? [])
-    }
-
     public convenience init<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) { self.init(record.stated, before: nil, second: nil, isFormed: false) }
-
     public convenience init<Record: BitwiseCopyable>(_ record: Record, named name: String? = nil, _ members: MaterialMember<Record>...) { self.init(MaterialRecord(record, named: name, members)) }
 
     public convenience init<Record: BitwiseCopyable>(_ type: Record.Type, preset: String, named name: String? = nil, _ members: MaterialMember<Record>...) {
         self.init(MaterialRecord(type, preset: preset, named: name, members))
     }
 
-    // --- [COMPOSING]
+    private init(_ record: StatedRecord, before: Material?, second: Material?, isFormed: Bool, number: UInt32? = nil) {
+        (self.record, self.before, self.second, self.isFormed) = (record, before, second, isFormed)
+        self.number = number ?? Self.made.wrappingAdd(1, ordering: .relaxed).newValue
+        names = Set([record.name].compactMap(\.self)).union(before?.names ?? []).union(second?.names ?? [])
+    }
 
     public func then(_ next: Material) -> Material { next.laid(on: self) }
-
     public func then<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) -> Material { then(Material(record)) }
-
     public func joined<Record: BitwiseCopyable>(with other: Material, by record: MaterialRecord<Record>) -> Material { Material(record.stated, before: self, second: other, isFormed: false) }
-
     public func weathered(by next: Material) -> Material { next.laid(on: Material(record, before: before, second: second, isFormed: true, number: number)) }
 
     private func laid(on body: Material) -> Material { Material(record, before: before?.laid(on: body) ?? body, second: second, isFormed: isFormed, number: number) }
-}
-
-struct StatedRecord: Sendable {
-    let type: String
-    let name: String?
-    let edits: @Sendable (MaterialStatement, _ place: String, _ inputs: [String: JSONValue]) throws(RenderingError) -> [MaterialDesign.Edit]
 }
 
 public struct MaterialRecord<Record: BitwiseCopyable>: Sendable {
@@ -91,6 +79,8 @@ extension MaterialMember {
         self.init(at: member, stating: { statement, place throws(RenderingError) in [.write(place, try value(statement, place))] })
     }
 
+    // --- [FIXED]
+
     public static func set<Value: BitwiseCopyable>(_ value: Value, at member: KeyPath<Record, Value>) -> Self {
         let (offset, title) = (MemoryLayout<Record>.place(of: member), "\(member)")
         let bytes = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
@@ -123,7 +113,6 @@ extension MaterialMember {
     }
 
     public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(at: member) { statement, _ throws(RenderingError) in try statement.parts.stated(field) } }
-
     public static func field(_ field: SurfaceField, at member: KeyPath<Record, UInt32>) -> Self { self.field(field.field, at: member) }
 
     public static func surface(_ surface: Material, at member: KeyPath<Record, UInt32>) -> Self {
@@ -143,14 +132,6 @@ extension MaterialMember {
 
     // --- [VARYING]
 
-    private static func followed(_ member: FieldMember<Record>) -> Self {
-        Self { statement, place, layout throws(RenderingError) in
-            let stated = try member.part.stated(by: statement.parts, includingDefaults: true)
-            let path = try RenderingError.require(layout.path(of: member.part), or: .refused(.init(.unfit, at: place, stating: "\(place) has no such number to follow a field")))
-            return [.write("\(place).\(path)", stated ?? JSONValue.null)]
-        }
-    }
-
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following, storage: RecordStorage<Record>? = nil) -> Self {
         followed(.varying(member, following: following, storage: storage))
     }
@@ -168,9 +149,21 @@ extension MaterialMember {
         _ member: KeyPath<Record, some FieldNumber>, following field: SurfaceField, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value,
         lane: field_lane = .x, reach: field_reach = .texel
     ) -> Self { varying(member, following: field.field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach) }
+
+    private static func followed(_ member: FieldMember<Record>) -> Self {
+        Self { statement, place, layout throws(RenderingError) in
+            let stated = try member.part.stated(by: statement.parts, includingDefaults: true)
+            let path = try RenderingError.require(layout.path(of: member.part), or: .refused(.init(.unfit, at: place, stating: "\(place) has no such number to follow a field")))
+            return [.write("\(place).\(path)", stated ?? JSONValue.null)]
+        }
+    }
 }
 
-// --- [STATING]
+struct StatedRecord: Sendable {
+    let type: String
+    let name: String?
+    let edits: @Sendable (MaterialStatement, _ place: String, _ inputs: [String: JSONValue]) throws(RenderingError) -> [MaterialDesign.Edit]
+}
 
 final class MaterialStatement {
     private struct Stage {
@@ -196,6 +189,8 @@ final class MaterialStatement {
         opened = parts
         return parts
     }
+
+    // --- [REFERENCES]
 
     func link(_ picture: FieldPicture) throws(RenderingError) -> String {
         switch try parts.stated(picture)["path"] {
@@ -236,19 +231,6 @@ final class MaterialStatement {
 
     // --- [VARIANTS]
 
-    private func scope(of place: String) -> (variant: String, path: String)? {
-        let parts = place.split(separator: ".", maxSplits: 2).map(String.init)
-        return parts.count == 3 && parts[0] == "variants" ? (parts[1], parts[2]) : nil
-    }
-
-    private func shown(at place: String) throws(RenderingError) -> (design: MaterialDesign, path: String) {
-        let made = try made()
-        return switch scope(of: place) {
-        case (let name, let path)?: (try made.variants.contains { variant in variant.name == name } ? made.showing(variant: name) : made, path)
-        case nil: (made, place)
-        }
-    }
-
     func merged(_ keys: [String: JSONValue], at place: String) throws(RenderingError) -> MaterialDesign.Edit {
         switch scope(of: place) {
         case nil: return .write(place, JSONValue.object(keys))
@@ -266,6 +248,19 @@ final class MaterialStatement {
                 case (let value?, _): ["value": value]
                 }
             return .write("variants.\(variant).\(own?.key ?? path)", JSONValue.object(held.merging(keys) { _, key in key }))
+        }
+    }
+
+    private func scope(of place: String) -> (variant: String, path: String)? {
+        let parts = place.split(separator: ".", maxSplits: 2).map(String.init)
+        return parts.count == 3 && parts[0] == "variants" ? (parts[1], parts[2]) : nil
+    }
+
+    private func shown(at place: String) throws(RenderingError) -> (design: MaterialDesign, path: String) {
+        let made = try made()
+        return switch scope(of: place) {
+        case (let name, let path)?: (try made.variants.contains { variant in variant.name == name } ? made.showing(variant: name) : made, path)
+        case nil: (made, place)
         }
     }
 
@@ -298,6 +293,13 @@ final class MaterialStatement {
         return try stages(bodies) { index in index < formed ? "formed[\(index)]" : "weathered[\(index - formed)]" }
     }
 
+    func name(of number: UInt32, at place: String) throws(RenderingError) -> String {
+        switch latest[number] {
+        case let body?: return try name(of: body, at: place)
+        case nil: throw .refused(RenderingError.Refusal(.unknown, at: place, stating: "\(place) names a surface its stage does not stand on"))
+        }
+    }
+
     private func bodies(of material: Material) -> [Material] { sequence(first: material, next: \.before).prefix { body in laid[ObjectIdentifier(body)] == nil }.reversed() }
 
     private func stages(_ bodies: [Material], at place: (Int) -> String) throws(RenderingError) -> [MaterialDesign.Edit] {
@@ -313,13 +315,6 @@ final class MaterialStatement {
         let own = try material.record.edits(self, place, ["on": on, "with": with].compactMapValues(\.self))
         latest[material.number] = ObjectIdentifier(material)
         return own + joined
-    }
-
-    func name(of number: UInt32, at place: String) throws(RenderingError) -> String {
-        switch latest[number] {
-        case let body?: return try name(of: body, at: place)
-        case nil: throw .refused(RenderingError.Refusal(.unknown, at: place, stating: "\(place) names a surface its stage does not stand on"))
-        }
     }
 
     private func name(of body: ObjectIdentifier, at place: String) throws(RenderingError) -> String {

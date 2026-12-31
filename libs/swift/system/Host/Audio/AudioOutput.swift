@@ -24,9 +24,7 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
         }
 
         public func apply(_ request: Request) async throws(HostError) -> AudioOutput { try await system.apply(request, during: self) }
-
         public func commit() async throws(HostError) { try await system.commit(self) }
-
         public func restore() async throws(HostError) { try await system.restore(self) }
 
         func close() { confirmed.withLock { confirmed in confirmed = nil } }
@@ -42,11 +40,23 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
 extension AudioOutput {
     public init(uid: String) throws(HostError) { self = try AudioSystem.shared.output(uid: uid) }
 
+    // --- [READINGS]
+
     public static var current: Self? { get throws(HostError) { try AudioSystem.shared.defaultOutput() } }
 
     public static func changes() -> some AsyncSequence<Result<Self?, HostError>, Never> & Sendable { AudioSystem.shared.outputChanges() }
 
     // --- [REQUESTS]
+
+    public func apply(_ request: Request) async throws(HostError) -> Self {
+        try await AudioSystem.shared.adjust(.device(AudioSystem.Target(uid: uid, objectID: id))) { output throws(HostError) in try output.adjusted(by: request) }
+    }
+
+    public func beginEdit() async throws(HostError) -> Edit { try await AudioSystem.shared.beginEdit(on: self) }
+
+    public static func apply(_ requests: some AsyncSequence<Request, Never> & Sendable, onFailure: @escaping @Sendable (HostError) -> Void = { _ in }) async {
+        await apply(requests, through: .shared, onFailure: onFailure)
+    }
 
     func adjusted(by request: Request) throws(HostError) -> Self {
         func at(_ level: Float) -> Self { Self(id: id, uid: uid, name: name, volume: min(max(level, 0), 1), isMuted: isMuted.map { _ in level <= 0 }) }
@@ -58,16 +68,6 @@ extension AudioOutput {
         case (.toggleMute, _, let isMuted?): Self(id: id, uid: uid, name: name, volume: volume, isMuted: !isMuted)
         case (.step, nil, _), (.level, nil, _), (.setMuted, _, nil), (.toggleMute, _, nil): throw .unsupported(.audioOutput)
         }
-    }
-
-    public func apply(_ request: Request) async throws(HostError) -> Self {
-        try await AudioSystem.shared.adjust(.device(AudioSystem.Target(uid: uid, objectID: id))) { output throws(HostError) in try output.adjusted(by: request) }
-    }
-
-    public func beginEdit() async throws(HostError) -> Edit { try await AudioSystem.shared.beginEdit(on: self) }
-
-    public static func apply(_ requests: some AsyncSequence<Request, Never> & Sendable, onFailure: @escaping @Sendable (HostError) -> Void = { _ in }) async {
-        await apply(requests, through: .shared, onFailure: onFailure)
     }
 
     static func apply(_ requests: some AsyncSequence<Request, Never> & Sendable, through system: AudioSystem, onFailure: @escaping @Sendable (HostError) -> Void) async {

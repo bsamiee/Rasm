@@ -6,6 +6,11 @@ package import IOSurface
 internal import ShadingLayout
 internal import Synchronization
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let compilers = Mutex(BoundedCache<ObjectIdentifier, any MTL4Compiler>())
+private let depthStates = Mutex(BoundedCache<DepthKey, any MTLDepthStencilState>())
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct DepthKey: Hashable {
@@ -14,15 +19,12 @@ private struct DepthKey: Hashable {
     let writes: Bool
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let compilers = Mutex(BoundedCache<ObjectIdentifier, any MTL4Compiler>())
-
-private let depthStates = Mutex(BoundedCache<DepthKey, any MTLDepthStencilState>())
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLDevice {
+
+    // --- [COMPILERS]
+
     func sharedCompiler() throws(RenderingError) -> any MTL4Compiler {
         try compilers.value(forKey: ObjectIdentifier(self)) { () throws(RenderingError) in try compiler(labeled: String(describing: (any MTL4Compiler).self)) }
     }
@@ -38,9 +40,9 @@ extension MTLDevice {
         descriptor.configuration = configuration
         return makePipelineDataSetSerializer(descriptor: descriptor)
     }
-}
 
-extension MTLDevice {
+    // --- [DEPTH_STENCIL]
+
     package func depthStencilState(_ compare: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
         try depthStates.value(forKey: DepthKey(device: ObjectIdentifier(self), compare: compare, writes: writes)) { () throws(RenderingError) in
             let descriptor = MTLDepthStencilDescriptor()
@@ -48,9 +50,9 @@ extension MTLDevice {
             return try RenderingError.require(makeDepthStencilState(descriptor: descriptor), or: .unavailable(.depthStencilState))
         }
     }
-}
 
-extension MTLDevice {
+    // --- [RESOURCES]
+
     public var maximumTexture2DExtent: Int { supportsFamily(.apple10) ? 32_768 : 16_384 }
 
     package func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil) throws(RenderingError) -> any MTLBuffer {

@@ -23,9 +23,10 @@ public import SwiftUI
     public var mixing: shading_color_mixing = .oklab
     public var grain: effect_background_grain = .hidden
 
-    private var direction: Varying { Varying(1, follows: streak.map { Following($0, lane: .each) }) }
     public var drivers: EffectDriver { direction.drivers.union(turnsPerSecond != 0 && points.contains { point in point.orbit != .zero } ? .clock : []) }
     public var authoredColors: [EffectColor] { points.map(\.color) }
+
+    private var direction: Varying { Varying(1, follows: streak.map { Following($0, lane: .each) }) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let most = Int(effect_background_most_points)

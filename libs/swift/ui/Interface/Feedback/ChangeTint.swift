@@ -7,6 +7,7 @@ public import SwiftUI
 private struct ChangeTint<Value: Comparable>: ViewModifier {
     @Environment(\.theme.motion) private var motion
     @Environment(\.motionPolicy) private var policy
+
     @State private var change: (id: UUID, role: SolvedColorScheme.Role)?
 
     let value: Value

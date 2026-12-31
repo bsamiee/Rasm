@@ -49,15 +49,6 @@ public import System
     case foundation(NSError)
     case aggregate([Self])
 
-    public var recoverySuggestion: String? {
-        switch self {
-        case .notPermitted: "Let this app control the target application in System Settings, under \(String(localized: Permission.appleEvents.title))."
-        default: underlyingRecoverySuggestion
-        }
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
-
     public init(classifying error: any Error) {
         let native = error as NSError
         self =
@@ -90,4 +81,13 @@ public import System
             default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
             }
     }
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .notPermitted: "Let this app control the target application in System Settings, under \(String(localized: Permission.appleEvents.title))."
+        default: underlyingRecoverySuggestion
+        }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 }

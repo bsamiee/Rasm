@@ -78,6 +78,17 @@ private final class Desktop: Sendable {
 @Suite(.temporaryFolder) struct UnmanagedSpaceRegistryTests {
     private let desktop = Desktop()
 
+    private func loggingOut(ended: Bool = true, survives: Bool = false, _ body: (UnmanagedSpaceRegistry) async throws -> Void) async throws {
+        let earlier = try desktop.registry()
+        _ = try await earlier.park(windowID: 77, displayBounds: display)
+        desktop.state.withLock { held in
+            (held.spaces[77], held.ended) = ([5], ended ? [1] : [])
+            held.created = survives ? held.created : []
+        }
+        try await body(desktop.registry(session: 2))
+        try await earlier.shutdown()
+    }
+
     // --- [PARKING]
 
     @Test func aSpaceIsRemovedOnceItsLastWindowLeaves() async throws {
@@ -187,17 +198,6 @@ private final class Desktop: Sendable {
     }
 
     // --- [LOGIN_SESSIONS]
-
-    private func loggingOut(ended: Bool = true, survives: Bool = false, _ body: (UnmanagedSpaceRegistry) async throws -> Void) async throws {
-        let earlier = try desktop.registry()
-        _ = try await earlier.park(windowID: 77, displayBounds: display)
-        desktop.state.withLock { held in
-            (held.spaces[77], held.ended) = ([5], ended ? [1] : [])
-            held.created = survives ? held.created : []
-        }
-        try await body(desktop.registry(session: 2))
-        try await earlier.shutdown()
-    }
 
     @Test(arguments: [(false, []), (true, [900])] as [(Bool, [SpaceRecord.ID])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(
         survives: Bool, destroyed: [SpaceRecord.ID]

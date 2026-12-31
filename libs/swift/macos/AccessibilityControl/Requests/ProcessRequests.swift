@@ -12,18 +12,6 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct RequestOptions: Sendable {
-    var priority = AccessibilityClient.Priority.medium
-    var ignoresCircuit = false
-    var call = AccessibilityCall.read
-    var timeout: Duration?
-    var start: ContinuousClock.Instant?
-    var executor: (any TaskExecutor)?
-    var registrar: DispatchSerialQueue?
-    var target: AXElementHandle?
-    var owner: ProcessInstance?
-}
-
 package final class ProcessRequests: Sendable {
     private struct RequestContext: Sendable {
         let admission: Deferred<Void, AccessibilityError>
@@ -74,6 +62,7 @@ package final class ProcessRequests: Sendable {
     @TaskLocal private static var enclosingDeadline: ContinuousClock.Instant?
     private static let schedule = Mutex(RequestSchedule())
     static let system = AXUIElementCreateSystemWide()
+
     private let state: Mutex<State>
     private let drained = Deferred<[@Sendable () async -> Void], Never>()
     private let stall: @Sendable () throws(AccessibilityError) -> Duration?
@@ -104,9 +93,8 @@ package final class ProcessRequests: Sendable {
 
     deinit { shutdown() }
 
-    var termination: AccessibilityError? { state.withLock(\.termination) }
-
     package var application: AXUIElement { pid == 0 ? Self.system : AXUIElementCreateApplication(pid) }
+    var termination: AccessibilityError? { state.withLock(\.termination) }
 
     // --- [DEADLINES]
 
@@ -273,6 +261,10 @@ package final class ProcessRequests: Sendable {
 
     // --- [CIRCUIT_BREAKER]
 
+    package func resetCircuit() { state.withLock { $0.circuit.recover(since: $0.circuit.revision) } }
+
+    private var hasMeasuredStall: Bool { (try? measuredStall()) != nil }
+
     private func obstruction(at now: ContinuousClock.Instant) throws(AccessibilityError) -> AccessibilityError? {
         switch state.withLock({ $0.circuit.refusal(at: now) }) {
         case let refusal?: refusal
@@ -284,10 +276,6 @@ package final class ProcessRequests: Sendable {
         let age = pid == calls.localPID || pid == 0 ? nil : try stall()
         return age.flatMap { $0 >= policy.unresponsiveStallThreshold ? .unresponsive(stall: $0) : nil }
     }
-
-    private var hasMeasuredStall: Bool { (try? measuredStall()) != nil }
-
-    package func resetCircuit() { state.withLock { $0.circuit.recover(since: $0.circuit.revision) } }
 
     private static func isSlow(_ elapsed: Duration, within allowance: Duration?) -> Bool { allowance.map { $0 > .zero && elapsed >= $0 / 2 } == true }
 
@@ -301,7 +289,13 @@ package final class ProcessRequests: Sendable {
 
     // --- [MESSAGING]
 
-    private func setTimeout(_ timeout: Duration, on element: AXUIElement) -> AXError { calls.setTimeout(element, Float(timeout / .seconds(1))) }
+    package func timed(_ element: AXUIElement, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> AXUIElement {
+        let context = try Self.current.required(or: .notOpen)
+        try context.requireAdmission(on: self)
+        try context.requireTime(until: context.deadline)
+        _ = try context.reserve(element, until: deadline)
+        return element
+    }
 
     static func send(
         _ element: AXUIElement, call: AccessibilityCall, until limit: ContinuousClock.Instant? = nil, _ operation: () throws(AccessibilityError) -> AXError
@@ -328,13 +322,7 @@ package final class ProcessRequests: Sendable {
 
     static func copyAttributes(of element: AXUIElement, _ names: CFArray, into output: inout CFArray?) -> AXError { (current?.worker.calls ?? .live).copyAttributes(element, names, &output) }
 
-    package func timed(_ element: AXUIElement, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> AXUIElement {
-        let context = try Self.current.required(or: .notOpen)
-        try context.requireAdmission(on: self)
-        try context.requireTime(until: context.deadline)
-        _ = try context.reserve(element, until: deadline)
-        return element
-    }
+    private func setTimeout(_ timeout: Duration, on element: AXUIElement) -> AXError { calls.setTimeout(element, Float(timeout / .seconds(1))) }
 
     // --- [ELEMENTS]
 
@@ -352,6 +340,16 @@ package final class ProcessRequests: Sendable {
     }
 
     // --- [ROLES]
+
+    package func forget(_ elements: some Sequence<AXUIElement>) {
+        let handles = elements.map { AXElementHandle($0) }
+        state.withLock { $0.roles.forget(handles) }
+    }
+
+    static func destroy(_ handle: AXElementHandle, forgottenBy workers: some Sequence<ProcessRequests>) {
+        schedule.withLock { $0.destroy(handle) }
+        workers.forEach { $0.forget([handle.element]) }
+    }
 
     func read(
         _ element: Element, requesting request: ElementSnapshotRequest, priority: AccessibilityClient.Priority, timeout: Duration, startingAt start: ContinuousClock.Instant
@@ -372,16 +370,6 @@ package final class ProcessRequests: Sendable {
     private func publish(_ role: NSAccessibility.Role??, for key: RoleCache.Key, revision: UInt64) {
         let displaced = state.withLock { held in held.termination == nil ? held.roles.publish(role, for: key, revision: revision) : [] }
         extendLifetime(displaced)
-    }
-
-    package func forget(_ elements: some Sequence<AXUIElement>) {
-        let handles = elements.map { AXElementHandle($0) }
-        state.withLock { $0.roles.forget(handles) }
-    }
-
-    static func destroy(_ handle: AXElementHandle, forgottenBy workers: some Sequence<ProcessRequests>) {
-        schedule.withLock { $0.destroy(handle) }
-        workers.forEach { $0.forget([handle.element]) }
     }
 
     // --- [SHUTDOWN]
@@ -412,4 +400,16 @@ package final class ProcessRequests: Sendable {
         let isDrained = joins != nil && Self.schedule.withLock { $0.activeCounts[ObjectIdentifier(self)] == nil }
         (isDrained ? drained : nil)?.resolve(joins ?? [])
     }
+}
+
+struct RequestOptions: Sendable {
+    var priority = AccessibilityClient.Priority.medium
+    var ignoresCircuit = false
+    var call = AccessibilityCall.read
+    var timeout: Duration?
+    var start: ContinuousClock.Instant?
+    var executor: (any TaskExecutor)?
+    var registrar: DispatchSerialQueue?
+    var target: AXElementHandle?
+    var owner: ProcessInstance?
 }

@@ -9,73 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor @Observable final class MarkdownRendering {
-    struct Request: Hashable, Sendable {
-        let source: String
-        let baseURL: URL?
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.baseURL == rhs.baseURL && lhs.source.hasSameBytes(as: rhs.source) }
-    }
-
-    private static var cache = BoundedCache<Request, [MarkdownSection]>(capacity: 32)
-
-    private(set) var shown: (request: Request, sections: [MarkdownSection], order: Int)?
-    @ObservationIgnored private var requested: (baseURL: URL?, order: Int) = (nil, 0)
-    @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]])?
-    @ObservationIgnored private var worker: Worker<(request: Request, order: Int)>?
-
-    var sections: [MarkdownSection]? { shown?.sections }
-
-    static func cached(_ request: Request) -> [MarkdownSection]? { cache.peek(request) }
-
-    func show(_ request: Request) {
-        requested = (request.baseURL, requested.order + 1)
-        switch Self.cache[request] {
-        case let held?: shown = (request, held, requested.order)
-        case nil:
-            let active = worker ?? Worker(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work.request, order: work.order) }
-            worker = active
-            active.yield((request, requested.order))
-        }
-    }
-
-    private func render(_ request: Request, order: Int) async {
-        let known = parsed.flatMap { parsed in parsed.baseURL == request.baseURL ? parsed.blocks : nil } ?? [:]
-        let rendered = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
-        (Task.isCancelled ? nil : rendered).map { sections, blocks in
-            parsed = (request.baseURL, blocks)
-            Self.cache[request] = sections
-            shown = order > shown?.order ?? 0 && request.baseURL == requested.baseURL ? (request, sections, order) : shown
-        }
-    }
-
-    func detach() {
-        worker.take()?.cancel()
-        parsed = nil
-    }
-}
-
-public struct MarkdownImage: View {
-    private let url: URL
-    private let description: String
-
-    @Environment(\.theme) private var theme
-
-    public init(_ url: URL, description: String) { (self.url, self.description) = (url, description) }
-
-    public var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                ViewThatFits(in: .horizontal) {
-                    image
-                    image.resizable().scaledToFit()
-                }
-            default: Text(verbatim: description).foregroundStyle(theme.colors.secondary)
-            }
-        }.accessibilityLabel(Text(verbatim: description))
-    }
-}
+// --- [DOCUMENT]
 
 public struct MarkdownView<Picture: View>: View {
     private let request: MarkdownRendering.Request
@@ -86,6 +20,7 @@ public struct MarkdownView<Picture: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.openURL) private var openURL
+
     @State private var rendering = MarkdownRendering()
 
     public init(
@@ -124,6 +59,77 @@ extension MarkdownView where Picture == MarkdownImage {
         self.init(source, baseURL: baseURL, highlight: highlight, onToggle: onToggle) { url, description in MarkdownImage(url, description: description) }
     }
 }
+
+public struct MarkdownImage: View {
+    private let url: URL
+    private let description: String
+
+    @Environment(\.theme) private var theme
+
+    public init(_ url: URL, description: String) { (self.url, self.description) = (url, description) }
+
+    public var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                ViewThatFits(in: .horizontal) {
+                    image
+                    image.resizable().scaledToFit()
+                }
+            default: Text(verbatim: description).foregroundStyle(theme.colors.secondary)
+            }
+        }.accessibilityLabel(Text(verbatim: description))
+    }
+}
+
+@MainActor @Observable final class MarkdownRendering {
+    struct Request: Hashable, Sendable {
+        let source: String
+        let baseURL: URL?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.baseURL == rhs.baseURL && lhs.source.hasSameBytes(as: rhs.source) }
+    }
+
+    private static var cache = BoundedCache<Request, [MarkdownSection]>(capacity: 32)
+
+    private(set) var shown: (request: Request, sections: [MarkdownSection], order: Int)?
+
+    @ObservationIgnored private var requested: (baseURL: URL?, order: Int) = (nil, 0)
+    @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]])?
+    @ObservationIgnored private var worker: Worker<(request: Request, order: Int)>?
+
+    var sections: [MarkdownSection]? { shown?.sections }
+
+    static func cached(_ request: Request) -> [MarkdownSection]? { cache.peek(request) }
+
+    func show(_ request: Request) {
+        requested = (request.baseURL, requested.order + 1)
+        switch Self.cache[request] {
+        case let held?: shown = (request, held, requested.order)
+        case nil:
+            let active = worker ?? Worker(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work.request, order: work.order) }
+            worker = active
+            active.yield((request, requested.order))
+        }
+    }
+
+    func detach() {
+        worker.take()?.cancel()
+        parsed = nil
+    }
+
+    private func render(_ request: Request, order: Int) async {
+        let known = parsed.flatMap { parsed in parsed.baseURL == request.baseURL ? parsed.blocks : nil } ?? [:]
+        let rendered = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
+        (Task.isCancelled ? nil : rendered).map { sections, blocks in
+            parsed = (request.baseURL, blocks)
+            Self.cache[request] = sections
+            shown = order > shown?.order ?? 0 && request.baseURL == requested.baseURL ? (request, sections, order) : shown
+        }
+    }
+}
+
+// --- [BLOCKS]
 
 private struct MarkdownStyle<Picture: View> {
     let syntax: ResolvedPalette
@@ -210,6 +216,73 @@ private struct MarkdownLine<Picture: View>: View {
     }
 }
 
+private struct MarkdownTaskBox: View {
+    let isCompleted: Bool
+    let title: String
+    let toggle: (@MainActor (Bool) -> Void)?
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch toggle {
+        case let toggle?: Toggle(isOn: Binding(get: { isCompleted }, set: toggle)) { Text(verbatim: title) }.toggleStyle(.checkbox).labelsHidden()
+        case nil:
+            Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityLabel(Text(verbatim: title))
+                .accessibilityValue(Text(isCompleted ? "Completed" : "Not completed", bundle: .module))
+        }
+    }
+}
+
+private struct MarkdownCodeBlockView: View {
+    struct Request: Equatable {
+        let language: String?
+        let code: String
+        let highlighter: CodeHighlighter.ID?
+
+        func extends(_ earlier: Self) -> Bool { language == earlier.language && highlighter == earlier.highlighter && code.utf8.starts(with: earlier.code.utf8) }
+    }
+
+    let request: Request
+    let syntax: ResolvedPalette
+    let highlight: CodeHighlighter?
+    let isCurrent: Bool
+
+    @Environment(\.theme) private var theme
+
+    @State private var colored: (request: Request, spans: [CodeSyntaxSpan])?
+
+    var body: some View {
+        let shape = theme.surfaceShape(.control)
+
+        VStack(alignment: .leading, spacing: theme.spacing.xs) {
+            HStack(spacing: theme.spacing.xs) {
+                request.language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
+                Spacer(minLength: 0)
+                CopyButton(Text(.copyCode), text: request.code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon).disabled(!isCurrent)
+            }
+
+            ScrollView(.horizontal) {
+                Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(id: request) {
+            let next: (request: Request, spans: [CodeSyntaxSpan])? = await highlight?.spans(of: request.code, language: request.language).map { spans in (request, spans) }
+            colored = Task.isCancelled ? colored : next
+        }
+    }
+
+    private var styled: AttributedString {
+        let spans = colored.flatMap { colored in request.extends(colored.request) ? colored.spans : nil } ?? []
+        return spans.reduce(into: AttributedString(request.code)) { text, span in
+            Range(span.range, in: text).map { range in
+                text[range].foregroundColor = syntax[span.role].swiftUIColor
+                text[range].inlinePresentationIntent = theme.codeTraits[span.role]
+            }
+        }
+    }
+}
+
+// --- [TABLES]
+
 private struct MarkdownTable {
     struct Column: Identifiable {
         let id: Int
@@ -254,6 +327,7 @@ private struct MarkdownTableView<Picture: View>: View {
     let picture: (URL, String) -> Picture
 
     @Environment(\.theme) private var theme
+
     @State private var room = CGFloat.infinity
 
     init(_ table: MarkdownTable, picture: @escaping (URL, String) -> Picture) { (self.table, self.picture) = (table, picture) }
@@ -281,70 +355,6 @@ private struct MarkdownTableView<Picture: View>: View {
         } action: { width in
             room = width
         }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.surfaceShape(.control))
-    }
-}
-
-private struct MarkdownTaskBox: View {
-    let isCompleted: Bool
-    let title: String
-    let toggle: (@MainActor (Bool) -> Void)?
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        switch toggle {
-        case let toggle?: Toggle(isOn: Binding(get: { isCompleted }, set: toggle)) { Text(verbatim: title) }.toggleStyle(.checkbox).labelsHidden()
-        case nil:
-            Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityLabel(Text(verbatim: title))
-                .accessibilityValue(Text(isCompleted ? "Completed" : "Not completed", bundle: .module))
-        }
-    }
-}
-
-private struct MarkdownCodeBlockView: View {
-    struct Request: Equatable {
-        let language: String?
-        let code: String
-        let highlighter: CodeHighlighter.ID?
-
-        func extends(_ earlier: Self) -> Bool { language == earlier.language && highlighter == earlier.highlighter && code.utf8.starts(with: earlier.code.utf8) }
-    }
-
-    let request: Request
-    let syntax: ResolvedPalette
-    let highlight: CodeHighlighter?
-    let isCurrent: Bool
-
-    @Environment(\.theme) private var theme
-    @State private var colored: (request: Request, spans: [CodeSyntaxSpan])?
-
-    var body: some View {
-        let shape = theme.surfaceShape(.control)
-
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            HStack(spacing: theme.spacing.xs) {
-                request.language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
-                Spacer(minLength: 0)
-                CopyButton(Text(.copyCode), text: request.code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon).disabled(!isCurrent)
-            }
-
-            ScrollView(.horizontal) {
-                Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(id: request) {
-            let next: (request: Request, spans: [CodeSyntaxSpan])? = await highlight?.spans(of: request.code, language: request.language).map { spans in (request, spans) }
-            colored = Task.isCancelled ? colored : next
-        }
-    }
-
-    private var styled: AttributedString {
-        let spans = colored.flatMap { colored in request.extends(colored.request) ? colored.spans : nil } ?? []
-        return spans.reduce(into: AttributedString(request.code)) { text, span in
-            Range(span.range, in: text).map { range in
-                text[range].foregroundColor = syntax[span.role].swiftUIColor
-                text[range].inlinePresentationIntent = theme.codeTraits[span.role]
-            }
-        }
     }
 }
 

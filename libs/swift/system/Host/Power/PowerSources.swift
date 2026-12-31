@@ -73,18 +73,21 @@ public struct PowerSources: Equatable, Sendable {
         public let hardwareSerialNumber: String?
         public let vendorID: Int?
         public let productID: Int?
+
         public let supply: Supply?
         public let isPresent: Bool?
         public let isCharging: Bool?
         public let isCharged: Bool?
         public let isFinishingCharge: Bool?
         public let isOptimizedChargingEngaged: Bool?
+
         public let currentCapacity: Int?
         public let maximumCapacity: Int?
         public let designCapacity: Int?
         public let timeToEmpty: TimeRemaining?
         public let timeToFullCharge: TimeRemaining?
         public let lowWarningLevel: Double?
+
         public let combinedParts: [Accessory]
         public let issues: [HostError]
 
@@ -283,6 +286,8 @@ extension PowerSources {
         return try list.map { source throws(HostError) in try unsafe HostQuery.powerSources.decode(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()) }
     }
 
+    // --- [ACCESSORIES]
+
     public static func readAccessories() throws(HostError) -> [Accessory] {
         if #_hasSymbol(IOPSCopyPowerSourcesByType) { return try accessories(descriptions(in: HostQuery.powerSources.require(IOPSCopyPowerSourcesByType(.accessories)))) }
         throw .unsupported(.powerSources)
@@ -297,6 +302,10 @@ extension PowerSources {
     public static func observations(triggeredBy triggers: Set<Trigger> = defaultTriggers) throws(HostError) -> some AsyncSequence<(observedAt: Date, result: Result<Self, HostError>), Never> & Sendable
     { try observations(after: DarwinNotification.deliveries(of: Set(triggers.map(\.notificationName))), now: { Date.now }, Self.init) }
 
+    public static func changes(triggeredBy triggers: Set<Trigger> = defaultTriggers) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
+        try observations(triggeredBy: triggers).map { observation in observation.result }.removeDuplicates()
+    }
+
     static func observations(
         after deliveries: AsyncStream<Void>, now: @escaping @Sendable () -> Date, _ read: @escaping @Sendable () throws(HostError) -> Self
     ) -> some AsyncSequence<(observedAt: Date, result: Result<Self, HostError>), Never> & Sendable {
@@ -307,10 +316,6 @@ extension PowerSources {
                     return (observedAt: now(), result: result)
                 }
             }, removingDuplicates: { _, _ in false })
-    }
-
-    public static func changes(triggeredBy triggers: Set<Trigger> = defaultTriggers) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
-        try observations(triggeredBy: triggers).map { observation in observation.result }.removeDuplicates()
     }
 }
 

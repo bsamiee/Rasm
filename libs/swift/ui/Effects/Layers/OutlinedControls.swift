@@ -11,6 +11,7 @@ private struct OutlinedFigures: PreferenceKey {
 
 private struct OutlinedControl: ViewModifier {
     @Environment(\.outlinedSpace) private var space
+
     let corners: LayerCorners
     let isIncluded: Bool
 

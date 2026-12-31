@@ -20,6 +20,8 @@ struct SurfaceFaultTests {
         return isWanted
     }
 
+    // --- [RECOVERY]
+
     @Test func aFrameThatHungIsNotSentAgainWhenItsWindowComesBack() {
         var demand = SurfaceDemand(.display)
         demand.faults.fail(Self.hang, of: demand.faults.content)
@@ -69,6 +71,8 @@ struct SurfaceFaultTests {
         demand.faults.complete()
         #expect(first + attempts(4) == [true, true, true, true, true, true, false])
     }
+
+    // --- [DEMAND]
 
     @Test func aStillSurfaceStopsDrawingAFrameTheScreenNeverShows() {
         var demand = SurfaceDemand(.demand)

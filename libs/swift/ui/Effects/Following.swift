@@ -8,6 +8,21 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct FieldPreview: Codable, DrawnEffect {
+    public var shown: Varying
+
+    public init(_ shown: Varying) { self.shown = shown }
+    public init(_ mask: Following) { self.init(Varying(1, follows: mask)) }
+    public init(_ field: Field) { self.init(Following(field, lane: .each)) }
+
+    public var drivers: EffectDriver { shown.drivers }
+    public var authoredColors: [EffectColor] { shown.authoredColors }
+
+    public func draw(in _: EffectFrame) -> EffectDraw {
+        EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: parameter_unit_one), members: shown.members(at: \.value))
+    }
+}
+
 struct PlacedOutline: Codable, FieldDesign {
     let center: SIMD2<Float>
     let half: SIMD2<Float>
@@ -25,33 +40,17 @@ struct PlacedOutline: Codable, FieldDesign {
     }
 }
 
-public struct FieldPreview: Codable, DrawnEffect {
-    public var shown: Varying
-
-    public init(_ shown: Varying) { self.shown = shown }
-
-    public init(_ mask: Following) { self.init(Varying(1, follows: mask)) }
-    public init(_ field: Field) { self.init(Following(field, lane: .each)) }
-
-    public var drivers: EffectDriver { shown.drivers }
-    public var authoredColors: [EffectColor] { shown.authoredColors }
-
-    public func draw(in _: EffectFrame) -> EffectDraw {
-        EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: parameter_unit_one), members: shown.members(at: \.value))
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MASKS]
 
 extension Following {
+    public static let highlights = Self.light(0.8...1, softness: 0.2)
+    public static let shadows = Self.light(0...0.2, softness: 0.2)
+
     private static let stream = "mask"
 
     var authoredColors: [EffectColor] { field.authoredColors }
-
-    public static let highlights = Self.light(0.8...1, softness: 0.2)
-    public static let shadows = Self.light(0...0.2, softness: 0.2)
 
     public static func linear(start: UnitPoint, end: UnitPoint) -> Self { Self(.ramp(from: SIMD3(start.vector, 0), to: SIMD3(end.vector, 0)), lane: .y) }
 

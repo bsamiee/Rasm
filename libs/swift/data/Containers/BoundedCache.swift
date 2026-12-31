@@ -4,9 +4,11 @@ public struct BoundedCache<Key: Hashable, Value> {
     public let capacity: Int?
     public let costLimit: Int?
     private let policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
+
     private var indices: [Key: Int] = [:]
     private var entries: [(key: Key, value: Value, cost: Int)] = []
     private var links = [(older: 0, newer: 0)]
+
     private var cost: Int128 = 0
     private var pinnedCost: Int128 = 0
 
@@ -20,8 +22,6 @@ public struct BoundedCache<Key: Hashable, Value> {
     public var isEmpty: Bool { indices.isEmpty }
     public var keys: [Key] { entries.map(\.key) }
     public var totalCost: Int { Int(clamping: cost) }
-
-    // --- [LOOKUPS]
 
     public subscript(key: Key) -> Value? {
         mutating get { indices[key].map { index in entries[promote(index)].value } }
@@ -37,6 +37,8 @@ public struct BoundedCache<Key: Hashable, Value> {
             yield &value
         }
     }
+
+    // --- [LOOKUPS]
 
     public func peek(_ key: Key) -> Value? { indices[key].map { index in entries[index].value } }
 
@@ -90,6 +92,8 @@ public struct BoundedCache<Key: Hashable, Value> {
         return (displaced, displaced[firstAbsent...])
     }
 
+    private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { cost > $0 } ?? false }
+
     @discardableResult public mutating func removeValue(forKey key: Key) -> Value? { indices.removeValue(forKey: key).map { remove(at: $0).value } }
 
     private mutating func remove(at index: Int) -> (key: Key, value: Value) {
@@ -118,8 +122,6 @@ public struct BoundedCache<Key: Hashable, Value> {
     }
 
     public mutating func removeAll() { self = Self(capacity: capacity, costLimit: costLimit, policy: policy) }
-
-    private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { cost > $0 } ?? false }
 
     // --- [ORDER_OF_USE]
 

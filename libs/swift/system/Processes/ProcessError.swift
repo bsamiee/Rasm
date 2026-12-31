@@ -10,14 +10,6 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MachStatus: StatusCode {
-    public static let errorDomain = NSMachErrorDomain
-
-    @Init(label: "_") public let code: kern_return_t
-
-    public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }
-}
-
 @CasePathable @DomainError public enum ProcessError: CancellableError, ClassifyingError {
     case subprocess(SubprocessError)
     case coding(CodingError)
@@ -44,4 +36,12 @@ public import System
             default: .foundation(error as NSError)
             }
     }
+}
+
+@MemberwiseInit(.public) public struct MachStatus: StatusCode {
+    public static let errorDomain = NSMachErrorDomain
+
+    @Init(label: "_") public let code: kern_return_t
+
+    public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }
 }

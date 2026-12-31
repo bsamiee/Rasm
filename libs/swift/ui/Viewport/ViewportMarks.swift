@@ -8,8 +8,6 @@ public import ViewportLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ROWS]
-
 extension viewport_mark {
     public init(
         _ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface, facing: viewport_facing = .any, sheet: UInt32 = 0
@@ -40,14 +38,12 @@ extension viewport_mark {
 }
 
 extension viewport_marks {
+    public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) }
+
     public static func following(_ axis: SIMD3<Float> = .zero, within radius: Float = 0, spacing: Float) -> Self {
         drawn.with { marks in (marks.paper, marks.axis, marks.neighborhood, marks.unit) = (.surface, packed_float3(axis), radius, spacing) }
     }
-
-    public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) }
 }
-
-// --- [SURFACES]
 
 extension ViewportSurfaces {
     public func marked(
@@ -70,17 +66,6 @@ extension ViewportSurfaces {
         [marked(rows, as: marks, where: .hidden, hiding: scene.bound(.scene, .scene_depths), within: tolerance, into: ink)]
     }
 
-    private func marked(
-        _ rows: [viewport_mark], as marks: viewport_marks, where reading: viewport_reading, hiding scenes: [viewport_measure_role: any MTLTexture], within tolerance: Float, into ink: any MTLTexture
-    ) -> Pass {
-        let measure = viewport_measure.standard.with { measure in (measure.reading, measure.tolerance) = (reading, tolerance) }
-        let read = marks.with { marks in marks.weights = packed_float3(x: 1, y: 0, z: 0) }
-        return .transient(.plane(.rg32Float, over: ink.extent), label: "Viewport.Seen") { depths throws(RenderingError) in
-            Pass.plan(try measured(Reading(measure), hiding: scenes, into: depths))
-            Pass.plan(try marked(rows, as: read, toned: depths, into: ink))
-        }
-    }
-
     public static func capped(
         _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .pi / 4), as marks: viewport_marks = .capped, behind scene: Points? = nil,
         within tolerance: Float = 0.002, from camera: ViewportCamera, into ink: any MTLTexture
@@ -98,6 +83,17 @@ extension ViewportSurfaces {
             let hiding = before.merging(faces) { before, _ in before }
             let full = marks.with { marks in (marks.tone, marks.gamma) = (SIMD2(repeating: -.greatestFiniteMagnitude), 1) }
             try graph.encode(hiding.isEmpty ? .plan(caps.marked(rows, as: marks, into: ink)) : caps.marked(rows, as: full, where: .seen, hiding: hiding, within: tolerance, into: ink))
+        }
+    }
+
+    private func marked(
+        _ rows: [viewport_mark], as marks: viewport_marks, where reading: viewport_reading, hiding scenes: [viewport_measure_role: any MTLTexture], within tolerance: Float, into ink: any MTLTexture
+    ) -> Pass {
+        let measure = viewport_measure.standard.with { measure in (measure.reading, measure.tolerance) = (reading, tolerance) }
+        let read = marks.with { marks in marks.weights = packed_float3(x: 1, y: 0, z: 0) }
+        return .transient(.plane(.rg32Float, over: ink.extent), label: "Viewport.Seen") { depths throws(RenderingError) in
+            Pass.plan(try measured(Reading(measure), hiding: scenes, into: depths))
+            Pass.plan(try marked(rows, as: read, toned: depths, into: ink))
         }
     }
 }

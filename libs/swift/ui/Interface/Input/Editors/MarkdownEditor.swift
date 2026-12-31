@@ -12,6 +12,22 @@ public enum MarkdownMarks: Hashable, Sendable {
     case hidden
 }
 
+extension MarkdownMarks {
+    static func ranges(in line: String, at location: Int, runs: some Collection<MarkdownSourceRendering.Run>) -> RangeSet<Int> {
+        let end = location + line.trimmingSuffix(while: \.isNewline).utf16.count
+        let start = min(end, location + (MarkdownLineOpening(line[...])?.length ?? 0))
+        let covered = RangeSet(runs.map { run in run.range.lowerBound..<run.range.upperBound })
+        return runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
+    }
+
+    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<MarkdownSourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
+        let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
+        let vanishing = NSFont.systemFont(ofSize: 0.1)
+        let look: [NSAttributedString.Key: Any] = self == .hidden && !isRevealed ? [.font: vanishing, .kern: -vanishing.pointSize, .foregroundColor: NSColor.clear] : [.foregroundColor: dimmed]
+        marks.ranges.forEach { mark in line.addAttributes(look, range: NSRange(location: mark.lowerBound - range.location, length: mark.count)) }
+    }
+}
+
 public struct MarkdownEditingConfiguration: Sendable {
     public enum Link: Hashable, Sendable {
         case document(URL)
@@ -49,61 +65,6 @@ public struct MarkdownEditingConfiguration: Sendable {
     }
 }
 
-struct MarkdownSourceRendering: Sendable {
-    struct Run: Hashable, Sendable {
-        var range: NSRange
-        let intent: InlinePresentationIntent
-        let level: Int?
-        let target: MarkdownEditingConfiguration.Link?
-        let role: SyntaxRole?
-        let isCell: Bool
-    }
-
-    var runs: [Run]
-    var spans: [CodeSyntaxSpan]
-
-    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self { moved { range in edit.following(range, documentLength: documentLength) } }
-
-    private func moved(_ move: (NSRange) -> NSRange?) -> Self {
-        let movedRuns = runs.compactMap { run in
-            move(run.range).map { range in
-                var next = run
-                next.range = range
-                return next
-            }
-        }
-        return Self(runs: movedRuns, spans: spans.compactMap { span in move(span.range).map { range in CodeSyntaxSpan(range: range, role: span.role) } })
-    }
-
-    @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration, reusing known: [MarkdownBlock: Self] = [:]) async -> (whole: Self, blocks: [MarkdownBlock: Self]) {
-        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in await render(block, configuration: configuration) }
-        let placed = pieces.map { offset, rendering in rendering.moved { range in range.shifted(by: offset) } }
-        return (Self(runs: placed.flatMap(\.runs), spans: placed.flatMap(\.spans)), blocks)
-    }
-
-    @concurrent private static func render(_ block: MarkdownBlock, configuration: MarkdownEditingConfiguration) async -> Self {
-        let source = block.source
-        let parsed = configuration.parse(source)
-        let placed = parsed.sourceRuns(in: source).filter { entry in entry.range.upperBound <= block.utf16Length }
-        let runs = placed.map { run, range, isExact in
-            let kinds = run.presentationIntent?.components.map(\.kind) ?? []
-            let target = run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document)
-            let intent: InlinePresentationIntent = kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? []
-            return Run(
-                range: range, intent: isExact ? intent : [], level: kinds.lazy.compactMap(\.headingLevel).first, target: isExact ? target : nil,
-                role: isExact ? configuration.directiveRole(run.attributes) : nil, isCell: kinds.contains { kind in kind.tableColumn != nil })
-        }
-        let code = placed.compactMap { run, range, _ -> (language: String?, text: String, range: NSRange)? in
-            switch run.presentationIntent?.components.first?.kind {
-            case .codeBlock(let language)?: (language, String(parsed[run.range].characters), range)
-            default: nil
-            }
-        }
-        let spans = await code.concurrentMap { block in await configuration.highlight?.spans(of: block.text, language: block.language, at: block.range, in: source) ?? [] }.flatMap(\.self)
-        return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
-    }
-}
-
 public struct MarkdownEditor: View {
     private let title: LocalizedStringResource
     private let session: EditorSession
@@ -113,6 +74,7 @@ public struct MarkdownEditor: View {
     private let commands: [RichTextCommand]
 
     @FocusState private var isEditorFocused: Bool
+
     @State private var formatting = MarkdownFormatting()
 
     public init(
@@ -146,6 +108,61 @@ public struct MarkdownEditor: View {
     }
 }
 
+struct MarkdownSourceRendering: Sendable {
+    struct Run: Hashable, Sendable {
+        var range: NSRange
+        let intent: InlinePresentationIntent
+        let level: Int?
+        let target: MarkdownEditingConfiguration.Link?
+        let role: SyntaxRole?
+        let isCell: Bool
+    }
+
+    var runs: [Run]
+    var spans: [CodeSyntaxSpan]
+
+    @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration, reusing known: [MarkdownBlock: Self] = [:]) async -> (whole: Self, blocks: [MarkdownBlock: Self]) {
+        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in await render(block, configuration: configuration) }
+        let placed = pieces.map { offset, rendering in rendering.moved { range in range.shifted(by: offset) } }
+        return (Self(runs: placed.flatMap(\.runs), spans: placed.flatMap(\.spans)), blocks)
+    }
+
+    @concurrent private static func render(_ block: MarkdownBlock, configuration: MarkdownEditingConfiguration) async -> Self {
+        let source = block.source
+        let parsed = configuration.parse(source)
+        let placed = parsed.sourceRuns(in: source).filter { entry in entry.range.upperBound <= block.utf16Length }
+        let runs = placed.map { run, range, isExact in
+            let kinds = run.presentationIntent?.components.map(\.kind) ?? []
+            let target = run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document)
+            let intent: InlinePresentationIntent = kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? []
+            return Run(
+                range: range, intent: isExact ? intent : [], level: kinds.lazy.compactMap(\.headingLevel).first, target: isExact ? target : nil,
+                role: isExact ? configuration.directiveRole(run.attributes) : nil, isCell: kinds.contains { kind in kind.tableColumn != nil })
+        }
+        let code = placed.compactMap { run, range, _ -> (language: String?, text: String, range: NSRange)? in
+            switch run.presentationIntent?.components.first?.kind {
+            case .codeBlock(let language)?: (language, String(parsed[run.range].characters), range)
+            default: nil
+            }
+        }
+        let spans = await code.concurrentMap { block in await configuration.highlight?.spans(of: block.text, language: block.language, at: block.range, in: source) ?? [] }.flatMap(\.self)
+        return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
+    }
+
+    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self { moved { range in edit.following(range, documentLength: documentLength) } }
+
+    private func moved(_ move: (NSRange) -> NSRange?) -> Self {
+        let movedRuns = runs.compactMap { run in
+            move(run.range).map { range in
+                var next = run
+                next.range = range
+                return next
+            }
+        }
+        return Self(runs: movedRuns, spans: spans.compactMap { span in move(span.range).map { range in CodeSyntaxSpan(range: range, role: span.role) } })
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CodeHighlighter {
@@ -165,22 +182,6 @@ extension CodeHighlighter {
                 CodeSyntaxSpan(range: NSIntersectionRange(span.range, match.rendered).shifted(by: match.location - match.rendered.location), role: span.role)
             }
         }
-    }
-}
-
-extension MarkdownMarks {
-    static func ranges(in line: String, at location: Int, runs: some Collection<MarkdownSourceRendering.Run>) -> RangeSet<Int> {
-        let end = location + line.trimmingSuffix(while: \.isNewline).utf16.count
-        let start = min(end, location + (MarkdownLineOpening(line[...])?.length ?? 0))
-        let covered = RangeSet(runs.map { run in run.range.lowerBound..<run.range.upperBound })
-        return runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
-    }
-
-    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<MarkdownSourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
-        let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
-        let vanishing = NSFont.systemFont(ofSize: 0.1)
-        let look: [NSAttributedString.Key: Any] = self == .hidden && !isRevealed ? [.font: vanishing, .kern: -vanishing.pointSize, .foregroundColor: NSColor.clear] : [.foregroundColor: dimmed]
-        marks.ranges.forEach { mark in line.addAttributes(look, range: NSRange(location: mark.lowerBound - range.location, length: mark.count)) }
     }
 }
 

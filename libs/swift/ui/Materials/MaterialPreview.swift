@@ -11,42 +11,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum MaterialSubject: Equatable, Sendable {
-    case design(MaterialDesign, MaterialDesign.Revision?)
-    case program(MaterialProgram)
-
-    var library: MaterialLibrary {
-        switch self {
-        case .design(let design, _): design.library
-        case .program(let program): program.library
-        }
-    }
-
-    var program: MaterialProgram {
-        get async throws(RenderingError) {
-            switch self {
-            case .design(let design, _): try await design.program
-            case .program(let program): program
-            }
-        }
-    }
-
-    var isCurrent: Bool {
-        switch self {
-        case .design(let design, let revision): design.compilationRevision == revision
-        case .program: true
-        }
-    }
-
-    static func == (one: Self, other: Self) -> Bool {
-        switch (one, other) {
-        case (.design(let one, let first), .design(let other, let second)): one === other && first == second
-        case (.program(let one), .program(let other)): one === other
-        case (.design, .program), (.program, .design): false
-        }
-    }
-}
-
 public struct MaterialPreview: View {
     public enum Form: Hashable, Sendable {
         case tile
@@ -95,6 +59,7 @@ public struct MaterialPreview: View {
     }
 
     @Environment(\.displayScale) private var scale
+
     @State private var viewport = MaterialViewport()
     @State private var held: CameraPose?
     @State private var anchor: CameraPose?
@@ -103,8 +68,10 @@ public struct MaterialPreview: View {
     @State private var presented: MaterialViewport.Picture?
     @State private var failure: (request: Request, error: RenderingError)?
     @State private var attempt = 0
+
     @GestureState private var travel: CGSize?
     @GestureState private var magnification: CGFloat?
+
     private let subject: MaterialSubject
     private let stage: Stage
     private let focus: imaging_lens_focus
@@ -172,7 +139,6 @@ public struct MaterialPreview: View {
     }
 
     private func reset() { (held, isVoided) = (nil, isMoving) }
-
     private func zoom(by share: CGFloat) { held = moved(magnifying: share) }
 
     private func turn(_ direction: MoveCommandDirection) {
@@ -229,5 +195,41 @@ public struct MaterialPreview: View {
             MetalSurfaceContent(state: picture, program: program, cadence: .demand, device: picture.texture.device),
             onPresentation: { shown in presented = shown?.presented == nil ? presented : shown?.state }
         ).fallback { status in status.error.map { error in MaterialFailure(error: error) } }.accessibilityLabel(Text("Rendered material", bundle: .module)).accessibilityIgnoresInvertColors()
+    }
+}
+
+enum MaterialSubject: Equatable, Sendable {
+    case design(MaterialDesign, MaterialDesign.Revision?)
+    case program(MaterialProgram)
+
+    var library: MaterialLibrary {
+        switch self {
+        case .design(let design, _): design.library
+        case .program(let program): program.library
+        }
+    }
+
+    var program: MaterialProgram {
+        get async throws(RenderingError) {
+            switch self {
+            case .design(let design, _): try await design.program
+            case .program(let program): program
+            }
+        }
+    }
+
+    var isCurrent: Bool {
+        switch self {
+        case .design(let design, let revision): design.compilationRevision == revision
+        case .program: true
+        }
+    }
+
+    static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.design(let one, let first), .design(let other, let second)): one === other && first == second
+        case (.program(let one), .program(let other)): one === other
+        case (.design, .program), (.program, .design): false
+        }
     }
 }

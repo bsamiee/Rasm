@@ -25,16 +25,17 @@ struct WindowFocusTests {
         ("/Applications/Safari.app/Contents/MacOS/Safari", "Wine Cellar", false), (nil, "Wine", true), (nil, "Safari", false), (nil, nil, false)
     ]
 
-    @Test(arguments: Self.applications) func anAppRunningThroughWineIsToldByItsFileAndByItsNameOnlyWithoutOne(path: String?, name: String?, isWine: Bool) {
-        let wine = ApplicationSigns(executables: ["wine"], folders: ["winetemp-"], names: ["wine"])
-        expectNoDifference(wine.match(executable: path.map { URL(filePath: $0) }, name: name), isWine)
-    }
-
     private static let owner = ProcessSerial(number: 153)
+
     private static let handoffs: [(handoff: Duration?, raises: Bool, steps: [FocusStep])] = [
         (.milliseconds(12), true, [.keyFocus(owner, 7, isGained: false), .wait(.milliseconds(12)), .keyFocus(owner, 11, isGained: true), .front(owner, 11), .send(.raise, 11, .max)]),
         (nil, true, [.front(owner, 11), .send(.raise, 11, .max)]), (nil, false, [.front(owner, 11)])
     ]
+
+    @Test(arguments: Self.applications) func anAppRunningThroughWineIsToldByItsFileAndByItsNameOnlyWithoutOne(path: String?, name: String?, isWine: Bool) {
+        let wine = ApplicationSigns(executables: ["wine"], folders: ["winetemp-"], names: ["wine"])
+        expectNoDifference(wine.match(executable: path.map { URL(filePath: $0) }, name: name), isWine)
+    }
 
     @Test(arguments: Self.handoffs) func theKeyboardIsHandedOverBeforeTheWindowComesForward(handoff: Duration?, raises: Bool, steps: [FocusStep]) async throws {
         let taken = Recorded<FocusStep>()
@@ -47,8 +48,6 @@ struct WindowFocusTests {
         try await driver.focus(11, of: .max, through: access, raises: raises, replacing: 7, handoff: handoff, clock: HeldClock { delay in taken.append(.wait(delay)) })
         expectNoDifference(taken.elements, steps)
     }
-
-    // --- [VERIFICATION]
 
     @Test func aZeroLimitLooksOnceAndALongerOneGivesEachLookWhatIsLeft() async throws {
         let looks = Recorded<Duration?>()

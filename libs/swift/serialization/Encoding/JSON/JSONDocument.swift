@@ -28,5 +28,4 @@ public struct JSONDocument<Known: Codable>: Codable {
 }
 
 extension JSONDocument: Sendable where Known: Sendable {}
-
 extension JSONDocument: Equatable where Known: Equatable {}

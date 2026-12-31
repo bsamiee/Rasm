@@ -8,10 +8,14 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RULES]
+
 @CasePathable public enum FieldValidation: Equatable, Sendable {
     case valid
     case warning(Text?)
     case invalid(Text?)
+
+    public var isInvalid: Bool { traits.status == .invalid }
 
     var traits: (status: ValidationStatus, caption: Text?, role: SolvedColorScheme.Role?) {
         switch self {
@@ -20,8 +24,6 @@ public import SwiftUI
         case .invalid(let caption): (.invalid, caption, .destructive)
         }
     }
-
-    public var isInvalid: Bool { traits.status == .invalid }
 
     public func merging(with other: Self) -> Self {
         switch (self, other) {
@@ -128,19 +130,15 @@ public struct FormFieldState: Equatable, Sendable {
     public private(set) var hasSubmitted = false
     public private(set) var isSubmitting = false
     fileprivate private(set) var resets = 0
+
     @ObservationIgnored private var members: [FieldID: [Member]] = [:]
 
     public init(trigger: FormEvent = .blur) { self.trigger = trigger }
 
     public var isDirty: Bool { fields.values.contains(where: \.isDirty) }
-
-    private var invalidIDs: some Collection<FieldID> { fields.elements.lazy.filter(\.value.validation.isInvalid).map(\.key) }
-
     public var invalidFields: [FieldID] { Array(invalidIDs) }
-
     public var canSubmit: Bool { !isSubmitting && invalidIDs.isEmpty }
-
-    // --- [VALIDATION]
+    private var invalidIDs: some Collection<FieldID> { fields.elements.lazy.filter(\.value.validation.isInvalid).map(\.key) }
 
     public func register(_ id: FieldID, validate: @escaping @MainActor () -> FieldValidation) -> FormRegistration { register(id, as: FormRegistration.Entry(evaluate: validate)) }
 
@@ -151,10 +149,7 @@ public struct FormFieldState: Equatable, Sendable {
         return registration
     }
 
-    private func entries(of id: FieldID) -> [FormRegistration.Entry] { members[id, default: []].compactMap(\.registration?.entry) }
-
     public func validate() { fields.keys.forEach { update($0) } }
-
     public func setValidation(_ validation: FieldValidation, for id: FieldID) { update(id) { $0.assigned = validation } }
 
     public func visibleValidation(for id: FieldID) -> FieldValidation { visible(fields[id] ?? FormFieldState()) }
@@ -166,6 +161,7 @@ public struct FormFieldState: Equatable, Sendable {
         return visible(field)
     }
 
+    private func entries(of id: FieldID) -> [FormRegistration.Entry] { members[id, default: []].compactMap(\.registration?.entry) }
     private func visible(_ field: FormFieldState) -> FieldValidation { hasSubmitted || field.latestEvent.map { $0 >= trigger } == true ? field.validation : .valid }
 
     private func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
@@ -180,8 +176,6 @@ public struct FormFieldState: Equatable, Sendable {
         default: fields[id] = next
         }
     }
-
-    // --- [EVENTS]
 
     public func record(_ event: FormEvent, for id: FieldID) { update(id) { $0.record(event) } }
 
@@ -211,14 +205,18 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     let id: FieldID
     let form: FormController<FieldID>
     let evaluate: Reference<@MainActor () -> FieldValidation>
+
     @Binding var value: Value
 
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var original: Value
     @State private var draft = FieldValidation.valid
     @State private var registration: FormRegistration?
     @State private var place = ViewReference()
+
     @FocusState private var isFocused: Bool
+
     @AccessibilityFocusState private var isSpoken: Bool
 
     init(id: FieldID, form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value>?) {

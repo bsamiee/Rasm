@@ -36,9 +36,11 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public var contentBounds: CGRect? { nodes.first?.bounds }
 
-    public func bounds(for id: ID) -> CGRect? { leaves[id].map { entries[$0.entry].bounds } }
+    private func branches(of index: Int) -> (left: Int, right: Int) { (index + 1, nodes[index + 1].end) }
 
     // --- [QUERIES]
+
+    public func bounds(for id: ID) -> CGRect? { leaves[id].map { entries[$0.entry].bounds } }
 
     public func entries(intersecting rect: CGRect, margin: CGFloat = 0) -> [Entry] {
         let query = rect.standardized.insetBy(dx: -margin, dy: -margin)
@@ -86,8 +88,6 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
             }
         }.compactMap { entry in entry.map { entries[$0] } }
     }
-
-    private func branches(of index: Int) -> (left: Int, right: Int) { (index + 1, nodes[index + 1].end) }
 
     // --- [UPDATES]
 

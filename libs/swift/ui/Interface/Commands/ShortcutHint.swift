@@ -10,6 +10,20 @@ public import Tagged
     public var delay: Duration = .milliseconds(400)
 }
 
+public struct ShortcutBadge: View {
+    @Environment(\.theme) private var theme
+
+    private let printed: String
+
+    public init(_ shortcut: CommandShortcut) { self.init(printed: ShortcutDisplayFormatter.format(shortcut)) }
+    init(printed: String) { self.printed = printed }
+
+    public var body: some View {
+        Text(verbatim: printed).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
+            .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
+    }
+}
+
 enum ShortcutHintPhase: Equatable, Sendable {
     case idle
     case waiting
@@ -28,6 +42,7 @@ enum ShortcutHintPhase: Equatable, Sendable {
 
 @MainActor @Observable final class ShortcutHintReveal {
     private(set) var modifiers: EventModifiers = []
+
     @ObservationIgnored private var held: EventModifiers = []
     @ObservationIgnored private var phase = ShortcutHintPhase.idle
     @ObservationIgnored private var reveal: Task<Void, any Error>?
@@ -52,23 +67,10 @@ enum ShortcutHintPhase: Equatable, Sendable {
     private func show() { (phase, modifiers) = (.shown, held) }
 }
 
-public struct ShortcutBadge: View {
-    @Environment(\.theme) private var theme
-    private let printed: String
-
-    public init(_ shortcut: CommandShortcut) { self.init(printed: ShortcutDisplayFormatter.format(shortcut)) }
-
-    init(printed: String) { self.printed = printed }
-
-    public var body: some View {
-        Text(verbatim: printed).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
-            .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
-    }
-}
-
 private struct ShortcutHint: ViewModifier {
     let id: Command.ID
     let alignment: Alignment
+
     @Environment(\.commandCenter) private var center
     @Environment(\.theme) private var theme
 

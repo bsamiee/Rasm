@@ -8,41 +8,6 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct StoredLayout: Codable {
-    private enum CodingKeys: String, CodingKey { case bookmarks }
-
-    let layout: WorkspaceLayoutSnapshot
-    private let bookmarks: [String: Data]
-
-    init(_ layout: WorkspaceLayoutSnapshot) {
-        self.layout = layout.persistable
-        bookmarks = layout.files.compactMapValues { url in try? url.bookmarkData() }
-    }
-
-    init(from decoder: any Decoder) throws(any Error) {
-        layout = try WorkspaceLayoutSnapshot(from: decoder)
-        bookmarks = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Data].self, forKey: .bookmarks) ?? [:]
-    }
-
-    func encode(to encoder: any Encoder) throws(any Error) {
-        try layout.encode(to: encoder)
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(bookmarks.isEmpty ? nil : bookmarks, forKey: .bookmarks)
-    }
-
-    func located(_ request: WorkspaceLayoutSnapshot) -> WorkspaceLayoutSnapshot {
-        let files = (request.id == layout.id ? request.files : [:]).compactMapValues { url in
-            bookmarks[url.absoluteString].flatMap { bookmark in
-                var isStale = false
-                return try? url.status() == nil ? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) : nil
-            }
-        }
-        return files.isEmpty
-            ? request
-            : WorkspaceLayoutSnapshot(id: request.id, name: request.name, displays: request.displays, apps: request.apps.map { app in app.replacingFiles { url in files[url.absoluteString] ?? url } })
-    }
-}
-
 struct LayoutPersistence: Sendable {
     let loadAll: @Sendable () async throws(WindowControlError) -> [WorkspaceLayoutSnapshot]
     let save: @Sendable (WorkspaceLayoutSnapshot) async throws(WindowControlError) -> Void
@@ -78,6 +43,41 @@ struct LayoutPersistence: Sendable {
 
     private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
         try WindowControlError.catching(body(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
+    }
+}
+
+private struct StoredLayout: Codable {
+    private enum CodingKeys: String, CodingKey { case bookmarks }
+
+    let layout: WorkspaceLayoutSnapshot
+    private let bookmarks: [String: Data]
+
+    init(_ layout: WorkspaceLayoutSnapshot) {
+        self.layout = layout.persistable
+        bookmarks = layout.files.compactMapValues { url in try? url.bookmarkData() }
+    }
+
+    init(from decoder: any Decoder) throws(any Error) {
+        layout = try WorkspaceLayoutSnapshot(from: decoder)
+        bookmarks = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Data].self, forKey: .bookmarks) ?? [:]
+    }
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        try layout.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(bookmarks.isEmpty ? nil : bookmarks, forKey: .bookmarks)
+    }
+
+    func located(_ request: WorkspaceLayoutSnapshot) -> WorkspaceLayoutSnapshot {
+        let files = (request.id == layout.id ? request.files : [:]).compactMapValues { url in
+            bookmarks[url.absoluteString].flatMap { bookmark in
+                var isStale = false
+                return try? url.status() == nil ? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) : nil
+            }
+        }
+        return files.isEmpty
+            ? request
+            : WorkspaceLayoutSnapshot(id: request.id, name: request.name, displays: request.displays, apps: request.apps.map { app in app.replacingFiles { url in files[url.absoluteString] ?? url } })
     }
 }
 

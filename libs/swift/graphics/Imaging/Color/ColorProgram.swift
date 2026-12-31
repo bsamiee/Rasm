@@ -20,6 +20,12 @@ public struct ImageColorStep: Sendable {
     fileprivate let reads: [(offset: Int, texture: any MTLTexture)]
     fileprivate let refusals: [RenderingError.Refusal]
 
+    public init(_ step: ColorStep) { self.init(step, reading: [], refusing: []) }
+
+    public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, attaching handles: [(WritableKeyPath<Record, shading_texture_table>, (any MTLTexture)?)] = []) {
+        self.init(Record.code, record, reading: handles.map { member, texture in (member, texture) })
+    }
+
     init<Record: BitwiseCopyable>(
         _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(PartialKeyPath<Record>, (any MTLTexture)?)] = [], in space: imaging_working_space = .stored
     ) {
@@ -30,8 +36,6 @@ public struct ImageColorStep: Sendable {
         self.init(ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)), reading: reads, refusing: lost)
     }
 
-    public init(_ step: ColorStep) { self.init(step, reading: [], refusing: []) }
-
     private init(_ step: ColorStep, reading: [(offset: Int, texture: any MTLTexture)], refusing lost: [RenderingError.Refusal]) {
         let record = step.authored
         let follows = !record.members.isEmpty
@@ -39,10 +43,34 @@ public struct ImageColorStep: Sendable {
         (reads, refusals) = (reading, record.refusals + refused + lost)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
+}
 
-    public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, attaching handles: [(WritableKeyPath<Record, shading_texture_table>, (any MTLTexture)?)] = []) {
-        self.init(Record.code, record, reading: handles.map { member, texture in (member, texture) })
+extension ImageColorStep {
+    public static let premultiply = Self(.premultiplied, ())
+    public static let unpremultiply = Self(.unpremultiplied, ())
+    public static let opaque = Self(.opaque, ())
+    public static let normals = Self(.normals, ())
+
+    public static func depth(_ coding: shading_camera_depth) throws(RenderingError) -> Self {
+        try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
+        return Self(.depth, coding)
     }
+
+    public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
+
+    public static func cube(
+        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0, color: Float = 0,
+        extended: Bool = true, in space: imaging_working_space = .display
+    ) throws(RenderingError) -> Self {
+        try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
+        try RenderingError.require(ColorCube.isDomain(minimum, maximum), .parameters)
+        let record = imaging_cube(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)
+        return Self(.cube, record, reading: [(\.volume, volume)], in: space)
+    }
+
+    public static func halftone(_ screens: ImagePrint.Screens, corner: SIMD2<Float>? = nil) -> Self { screens.step(at: corner) }
+
+    static func stored(as color: imaging_present_color) -> Self { Self(.present_step, color) }
 }
 
 public struct ImageColorProgram: Sendable {
@@ -83,34 +111,6 @@ public struct ImageColorProgram: Sendable {
             }
         }
     }
-}
-
-extension ImageColorStep {
-    public static let premultiply = Self(.premultiplied, ())
-    public static let unpremultiply = Self(.unpremultiplied, ())
-    public static let opaque = Self(.opaque, ())
-    public static let normals = Self(.normals, ())
-
-    public static func depth(_ coding: shading_camera_depth) throws(RenderingError) -> Self {
-        try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
-        return Self(.depth, coding)
-    }
-
-    public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
-
-    public static func cube(
-        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0, color: Float = 0,
-        extended: Bool = true, in space: imaging_working_space = .display
-    ) throws(RenderingError) -> Self {
-        try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
-        try RenderingError.require(ColorCube.isDomain(minimum, maximum), .parameters)
-        let record = imaging_cube(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)
-        return Self(.cube, record, reading: [(\.volume, volume)], in: space)
-    }
-
-    public static func halftone(_ screens: ImagePrint.Screens, corner: SIMD2<Float>? = nil) -> Self { screens.step(at: corner) }
-
-    static func stored(as color: imaging_present_color) -> Self { Self(.present_step, color) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

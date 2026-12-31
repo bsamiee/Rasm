@@ -65,7 +65,6 @@ extension SystemSleep {
         }
 
         public func rearm(timeout: Duration) throws(HostError) { try held.query.check(setTimeout(held.id, held.query.seconds(timeout))) }
-
         public consuming func release() throws(HostError) { try held.release() }
     }
 

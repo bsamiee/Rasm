@@ -23,14 +23,6 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SearchErrorTests {
-    @Test func encodesItsReasonAndMessage() throws {
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-        let error = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
-        expectNoDifference(
-            String(decoding: try encoder.encode(error), as: UTF8.self),
-            #"{"_tag":"SearchError","candidates":["one","two"],"message":"More than one window, candidates: one and two","reason":{"_tag":"Ambiguous"},"subject":"window"}"#)
-    }
-
     @Test(
         arguments: [
             ([7], "7", ["c"], .success(7), 0), ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"])), 1),
@@ -71,5 +63,13 @@ struct SearchErrorTests {
         expectNoDifference(narrowed.errorDescription, "No window matching x, nearest: 10 more")
         let six = SearchError(subject: "window", query: "open", candidates: (1...6).map { "Open \($0)" }, nearestLimit: 0)
         expectNoDifference(six.errorDescription, "No window matching open, nearest: 6 more")
+    }
+
+    @Test func encodesItsReasonAndMessage() throws {
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
+        let error = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
+        expectNoDifference(
+            String(decoding: try encoder.encode(error), as: UTF8.self),
+            #"{"_tag":"SearchError","candidates":["one","two"],"message":"More than one window, candidates: one and two","reason":{"_tag":"Ambiguous"},"subject":"window"}"#)
     }
 }

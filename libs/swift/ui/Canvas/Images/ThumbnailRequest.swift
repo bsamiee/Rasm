@@ -13,6 +13,62 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct ThumbnailRequest: Hashable, Sendable {
+    private static let pictures = RasterCache<Self, CGImage>(.init(count: 256, bytes: 256 << 20))
+
+    public let maximumPixelDimension: Int
+    public let allowsEmbedded: Bool
+    package let sourceFamily: ImageSourceFamily
+
+    public init(
+        _ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, allowsEmbedded: Bool = false
+    ) {
+        self.init(
+            sourceFamily: ImageSourceFamily(source: .image(source), region: region, index: index, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension,
+            allowsEmbedded: allowsEmbedded)
+    }
+
+    public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
+        self.init(sourceFamily: ImageSourceFamily(source: .raster(raster), region: region, index: nil, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension)
+    }
+
+    package init(sourceFamily: ImageSourceFamily, maximumPixelDimension: Int, allowsEmbedded: Bool = false) {
+        self.sourceFamily = sourceFamily
+        self.maximumPixelDimension = max(1, maximumPixelDimension)
+        self.allowsEmbedded = allowsEmbedded
+    }
+
+    var heldPicture: DecodedPicture? { sourceFamily.isImmutable ? Self.pictures[self].map(shown) : nil }
+
+    @concurrent func picture() async throws(RenderingError) -> DecodedPicture {
+        try sourceFamily.checkVersion()
+        let pixels = try await sourceFamily.isReusable ? Self.pictures.prepare(self, keeping: .untilWarning) { () async throws(RenderingError) in try await decoded() } : decoded()
+        try sourceFamily.checkVersion()
+        return shown(pixels)
+    }
+
+    private func shown(_ pixels: CGImage) -> DecodedPicture {
+        DecodedPicture(pixels: pixels, dynamicRange: sourceFamily.range.map { range in range.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil))
+    }
+
+    @concurrent private func decoded() async throws(RenderingError) -> CGImage {
+        let family = sourceFamily
+        return try await family.source.urls.withSecurityScope { () async throws(RenderingError) in
+            try family.checkVersion()
+            let pixels =
+                switch family.source {
+                case .image(let source):
+                    try await source.decode(longestSide: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range, allowsEmbedded: allowsEmbedded)
+                case .raster(let revision):
+                    try await revision.preview(longestSide: maximumPixelDimension, in: family.region, layout: revision.layout.covering(family.range), colorSpace: family.colorSpace)
+                }
+            try RenderingError.checkCancellation()
+            try family.checkVersion()
+            return pixels
+        }
+    }
+}
+
 package enum ImageFetchQuality: CGFloat, CaseIterable, Equatable, Hashable, Sendable {
     case preview = 0.5
     case standard = 1.0
@@ -93,7 +149,6 @@ package struct ImageSourceFamily: Hashable, Sendable {
     }
 
     package var isReusable: Bool { selection == nil }
-
     package var isCurrent: Bool { isReusable && source.version == version }
 
     fileprivate var isImmutable: Bool { source.urls.isEmpty }
@@ -113,62 +168,6 @@ package struct ImageSourceFamily: Hashable, Sendable {
         hasher.combine(index)
         hasher.combine(range)
         hasher.combine(colorSpace.map { CFHash($0) })
-    }
-}
-
-public struct ThumbnailRequest: Hashable, Sendable {
-    public let maximumPixelDimension: Int
-    public let allowsEmbedded: Bool
-    package let sourceFamily: ImageSourceFamily
-
-    package init(sourceFamily: ImageSourceFamily, maximumPixelDimension: Int, allowsEmbedded: Bool = false) {
-        self.sourceFamily = sourceFamily
-        self.maximumPixelDimension = max(1, maximumPixelDimension)
-        self.allowsEmbedded = allowsEmbedded
-    }
-
-    public init(
-        _ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, allowsEmbedded: Bool = false
-    ) {
-        self.init(
-            sourceFamily: ImageSourceFamily(source: .image(source), region: region, index: index, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension,
-            allowsEmbedded: allowsEmbedded)
-    }
-
-    public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        self.init(sourceFamily: ImageSourceFamily(source: .raster(raster), region: region, index: nil, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension)
-    }
-
-    private static let pictures = RasterCache<Self, CGImage>(.init(count: 256, bytes: 256 << 20))
-
-    var heldPicture: DecodedPicture? { sourceFamily.isImmutable ? Self.pictures[self].map(shown) : nil }
-
-    @concurrent func picture() async throws(RenderingError) -> DecodedPicture {
-        try sourceFamily.checkVersion()
-        let pixels = try await sourceFamily.isReusable ? Self.pictures.prepare(self, keeping: .untilWarning) { () async throws(RenderingError) in try await decoded() } : decoded()
-        try sourceFamily.checkVersion()
-        return shown(pixels)
-    }
-
-    private func shown(_ pixels: CGImage) -> DecodedPicture {
-        DecodedPicture(pixels: pixels, dynamicRange: sourceFamily.range.map { range in range.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil))
-    }
-
-    @concurrent private func decoded() async throws(RenderingError) -> CGImage {
-        let family = sourceFamily
-        return try await family.source.urls.withSecurityScope { () async throws(RenderingError) in
-            try family.checkVersion()
-            let pixels =
-                switch family.source {
-                case .image(let source):
-                    try await source.decode(longestSide: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range, allowsEmbedded: allowsEmbedded)
-                case .raster(let revision):
-                    try await revision.preview(longestSide: maximumPixelDimension, in: family.region, layout: revision.layout.covering(family.range), colorSpace: family.colorSpace)
-                }
-            try RenderingError.checkCancellation()
-            try family.checkVersion()
-            return pixels
-        }
     }
 }
 

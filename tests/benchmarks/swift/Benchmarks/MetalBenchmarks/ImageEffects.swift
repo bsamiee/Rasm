@@ -20,6 +20,8 @@ internal import simd
 private let across = Field.ramp(from: .zero, to: SIMD3(1, 0, 0))
 private let blue = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0, 0, 1))
 
+extension Stage { fileprivate var clipMotion: shading_motion_field { shading_motion_field_clip_space(SIMD2<Float>(size), 1.0 / 30) } }
+
 private func strokes(_ count: Int) -> [imaging_warp_stroke] {
     (0..<count).map { index in
         let turn = 2.399_963_2 * Float(index)
@@ -30,8 +32,6 @@ private func strokes(_ count: Int) -> [imaging_warp_stroke] {
             frozen: 0, resting: 0, reserved: 0)
     }
 }
-
-extension Stage { fileprivate var clipMotion: shading_motion_field { shading_motion_field_clip_space(SIMD2<Float>(size), 1.0 / 30) } }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -97,8 +97,6 @@ extension Workload {
         }.shows(light: 0.2...6, detail: 0.2...6, changed: 0.8...1)
     }
 
-    // --- [COLOR]
-
     @ListBuilder<Workload> static var color: [Self] {
         Self(Grade([.exposure(stops: 0.5)]), "exposure").shows(moving: [.timed, .instructions], light: 1.4...1.43, detail: 1.4...1.43)
         Self(Grade([.exposure(stops: 0, .varying(\.stops, following: Following(across, at: [.init(0, 0), .init(1, 2)], blend: .linear)))]), "exposure-by-field").shows(
@@ -160,8 +158,6 @@ extension Workload {
         }.shows(light: 0.8...1.2, changed: 0.8...1)
     }
 
-    // --- [FILM_AND_VIDEO]
-
     @ListBuilder<Workload> static var film: [Self] {
         Self(WornFilm(leaks: [.init(tint: .stated(.orange))], camera: nil, print: nil), "leak").shows(light: 1.001...4, detail: 0.9...1.6, changed: 0.02...1)
         Self(WornFilm(print: nil), "grain").shows(light: 0.8...1.2, detail: 1.001...6, changed: 0.3...1)
@@ -184,8 +180,6 @@ extension Workload {
         }.shows(light: 0.7...1.3, detail: 0.2...2, changed: 0.3...1)
         Self(SavedPicture(), "quality-75").shows(light: 0.95...1.05, detail: 0.4...1.05)
     }
-
-    // --- [PAINTING_AND_PRINT]
 
     @ListBuilder<Workload> static var painting: [Self] {
         Self(Mosaic(), "even-rows").shows(light: 0.3...1.05, detail: 0...6, changed: 0.95...1)
@@ -216,8 +210,6 @@ extension Workload {
         Self(PrintedSheet(steps: [.scan(.flatbed, printing: .office, times: 2)]), "copy-twice").shows(light: 0.2...4, detail: 0.05...12, changed: 0.95...1)
         Self("newsprint") { stage in HalftonePrint(screens: try await unsafe ImagePrint(.newsprint).screens(using: stage.renderer)) }.shows(light: 0.3...3, detail: 0.3...12, changed: 0.95...1)
     }
-
-    // --- [WARPING]
 
     @ListBuilder<Workload> static var warping: [Self] {
         Self(

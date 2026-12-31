@@ -9,6 +9,8 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RESOURCES]
+
 struct PlanContent: Hashable, Sendable {
     let kind: scheduling_resource_kind
     var format: MTLPixelFormat
@@ -140,6 +142,8 @@ final class VolumePages: Sendable {
         self.operations = Mutex(operations)
     }
 
+    var needsMapping: Bool { !operations.withLock(\.isEmpty) }
+
     static func back(_ texture: any MTLTexture, over regions: [scheduling_region], pageSize: MTLSparsePageSize) throws(RenderingError) {
         let device = texture.device
         let tile = device.sparseTileSize(textureType: texture.textureType, pixelFormat: texture.pixelFormat, sampleCount: texture.sampleCount, sparsePageSize: pageSize)
@@ -165,8 +169,6 @@ final class VolumePages: Sendable {
     }
 
     static func of(_ texture: any MTLTexture) -> VolumePages? { texture.textureType == .type3D ? volumes.withLock { volumes in volumes.object(forKey: texture) } : nil }
-
-    var needsMapping: Bool { !operations.withLock(\.isEmpty) }
 
     func map(_ texture: any MTLTexture, on queue: any MTL4CommandQueue) {
         let rows = operations.withLock { rows in exchange(&rows, with: []) }
@@ -248,14 +250,14 @@ struct PlanIntervals: Sendable {
             needsContent = !isZeroed && touches.prefix { touch in touch.step == start }.contains { touch in touch.reads }
         }
 
+        var storage: MTLStorageMode { isTarget && !isRead && !isStored && !needsContent && groups.count == 1 ? .memoryless : .private }
+
         func usage(of format: MTLPixelFormat) -> MTLTextureUsage {
             let flags: [(isSet: Bool, usage: MTLTextureUsage)] = [
                 (isTarget, .renderTarget), (isRead, .shaderRead), (isStored, .shaderWrite), (isRead && isStored && format.supportsAtomics, .shaderAtomic)
             ]
             return flags.filter(\.isSet).reduce(into: MTLTextureUsage()) { usage, flag in usage.formUnion(flag.usage) }
         }
-
-        var storage: MTLStorageMode { isTarget && !isRead && !isStored && !needsContent && groups.count == 1 ? .memoryless : .private }
     }
 
     fileprivate let groups: [Range<Int>]
@@ -367,8 +369,6 @@ private struct PlanLowering {
         return (ordered.flatMap(\.self), supplied.merging(kept.map { entry in (entry.role, entry.target) }) { _, last in last })
     }
 
-    // --- [PLACEMENT]
-
     private func scratch(_ resource: PlanResource, as use: PlanIntervals.Use, on device: any MTLDevice) throws(RenderingError) -> Pass.Plan.Resource? {
         try RenderingError.require(!use.needsContent, .requiredInput)
         return try resource.content.isSparse ? resource.content.made(on: device, usage: use.usage(of: resource.content.format)) : nil
@@ -426,8 +426,6 @@ private struct PlanLowering {
         return try content.made(on: device, usage: usage.union(.shaderRead))
     }
 
-    // --- [PREPARATION]
-
     private mutating func prepare(_ decoded: DecodedPlan, in pool: inout TransientPool) throws(RenderingError) -> (passes: [Pass], places: [Int: Pass.Plan.Resource]) {
         let (resources, uses) = (decoded.resources, decoded.intervals.uses)
         let native = unsafe listed(decoded.stated.resources, decoded.stated.resource_count)
@@ -473,8 +471,6 @@ private struct PlanLowering {
         let nested = try unsafe children.map { child throws(RenderingError) in try inputs(of: unsafe DecodedPlan(child.pointee, in: &pool), in: &pool) }
         return own.flatMap(\.self) + nested.flatMap(\.self)
     }
-
-    // --- [PASSES]
 
     @unsafe private func pass(
         running group: Slice<UnsafeBufferPointer<scheduling_pass>>, in places: [Pass.Plan.Resource?], ending: [Int], from pool: inout TransientPool
@@ -571,6 +567,8 @@ private struct PlanLowering {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ENCODING]
 
 extension PassGraph {
     @discardableResult public mutating func encode(_ plan: Pass.Plan) throws(RenderingError) -> Pass.Plan.Results {

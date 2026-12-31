@@ -11,19 +11,19 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
 
     private static let queue = DispatchQueue(label: String(reflecting: MemoryPressure.self))
 
-    private var event: DispatchSource.MemoryPressureEvent {
-        switch self {
-        case .normal: .normal
-        case .warning: .warning
-        case .critical: .critical
-        }
-    }
-
     public static var current: Self {
         get throws(HostError) {
             let query = Sysctl("kern.memorystatus_vm_pressure_level")
             let value = try query.value(as: UInt32.self)
             return try HostError.require(allCases.first { level in level.event.rawValue == UInt(value) }, or: .unrecognized(.sysctl(query.name), String(value)))
+        }
+    }
+
+    private var event: DispatchSource.MemoryPressureEvent {
+        switch self {
+        case .normal: .normal
+        case .warning: .warning
+        case .critical: .critical
         }
     }
 

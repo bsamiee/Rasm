@@ -70,9 +70,7 @@ public struct EdgeSnap: Hashable, Sendable {
     }
 
     public var displayID: Display.ID { candidate.displayID }
-
     public var edge: Direction { candidate.edge }
-
     public var region: CGRect { candidate.region }
 }
 

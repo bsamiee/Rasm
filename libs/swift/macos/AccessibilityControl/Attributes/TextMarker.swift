@@ -9,8 +9,10 @@ internal import Foundation
 
 private protocol MarkerValue {
     associatedtype Native: CoreFoundationType
+
     var owner: Element { get }
     var value: Native { get }
+
     init(owner: Element, value: Native)
 }
 
@@ -116,10 +118,6 @@ extension Element {
 }
 
 extension AXUIElement {
-    fileprivate func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try projectedValue(.stringForTextMarkerRange, passing: range, projecting: \.text) }
-
-    // --- [MARKER_RANGES]
-
     func fullTextMarkerRange() throws(AccessibilityError) -> AXTextMarkerRange? { try projectedValue(.textMarkerRangeForUIElement, passing: self, decoding: AXTextMarkerRange.decode) }
 
     func exactMarkerRange(for offsets: Range<Int>, in whole: AXTextMarkerRange, at indices: Range<Int>) throws(AccessibilityError) -> AXTextMarkerRange? {
@@ -163,6 +161,8 @@ extension AXUIElement {
     func index(of marker: AXTextMarker, using attribute: NSAccessibility.ParameterizedAttribute = .indexForTextMarker) throws(AccessibilityError) -> Int? {
         try value(attribute, passing: marker).flatMap { raw throws(AccessibilityError) in try AttributeValue.observe(raw).requiredValue().markerIndex }
     }
+
+    fileprivate func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try projectedValue(.stringForTextMarkerRange, passing: range, projecting: \.text) }
 }
 
 extension AttributeValue {
@@ -210,6 +210,7 @@ extension Element.Names {
     public var attributedStringForMarkerRange: ParameterizedAttribute<TextMarkerRange, AttributedText<Element>> {
         .init(kAXAttributedStringForTextMarkerRangeParameterizedAttribute, decoding: \.attributedText)
     }
+
     public var boundsForMarkerRange: ParameterizedAttribute<TextMarkerRange, CGRect> { .init(kAXBoundsForTextMarkerRangeParameterizedAttribute, decoding: \.rect) }
     public var elementForMarker: ParameterizedAttribute<TextMarker, Element> { .init(kAXUIElementForTextMarkerParameterizedAttribute, decoding: \.element) }
     public var indexForMarker: ParameterizedAttribute<TextMarker, Int> { .init(position: kAXIndexForTextMarkerParameterizedAttribute) }
@@ -217,24 +218,29 @@ extension Element.Names {
     public var lengthForMarkerRange: ParameterizedAttribute<TextMarkerRange, Int> { .init(kAXLengthForTextMarkerRangeParameterizedAttribute, decoding: \.index) }
     public var lineForMarker: ParameterizedAttribute<TextMarker, Int> { .init(position: kAXLineForTextMarkerParameterizedAttribute) }
     public var markerForIndex: ParameterizedAttribute<Int, TextMarker> { .init(kAXTextMarkerForIndexParameterizedAttribute) }
+
     public var markerForPosition: ParameterizedAttribute<CGPoint, TextMarker> {
         .init(
             .init(rawValue: kAXTextMarkerForPositionParameterizedAttribute),
             encoding: { point, _ throws(AccessibilityError) in try AttributeValue<AXElementHandle>.point(value: point).accessibility.required(or: .init(.illegalArgument)) },
             decoding: TextMarker.init(reading:on:))
     }
+
     public var markerRangeForElement: ParameterizedAttribute<Element, TextMarkerRange> {
         .init(
             .textMarkerRangeForUIElement, encoding: { subject, receiver throws(AccessibilityError) in try subject.handle(in: receiver.client, relativeTo: receiver).element },
             decoding: TextMarkerRange.init(reading:on:))
     }
+
     public var markerRangeForLine: ParameterizedAttribute<Int, TextMarkerRange> { .init(kAXTextMarkerRangeForLineParameterizedAttribute) }
+
     public var rangeForUnorderedMarkers: ParameterizedAttribute<(TextMarker, TextMarker), TextMarkerRange> {
         .init(
             .init(rawValue: kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute),
             encoding: { endpoints, receiver throws(AccessibilityError) in try [endpoints.0.value(on: receiver), endpoints.1.value(on: receiver)] as CFArray },
             decoding: TextMarkerRange.init(reading:on:))
     }
+
     public var stringForMarkerRange: ParameterizedAttribute<TextMarkerRange, String> { .init(kAXStringForTextMarkerRangeParameterizedAttribute, decoding: \.text) }
 
     // --- [NAVIGATION]

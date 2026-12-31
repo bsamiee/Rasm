@@ -27,7 +27,9 @@ public struct OneTimeCodeField: View {
     public enum Presentation: Hashable, Sendable { case inline, segmented }
 
     private let title: LocalizedStringResource
+
     @Binding private var text: String
+
     private let format: OneTimeCodeFormat
     private let presentation: Presentation
     private let onComplete: (String) -> Void
@@ -35,9 +37,11 @@ public struct OneTimeCodeField: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.fieldValidation.traits.role) private var refusal
+
     @State private var entry = ""
     @State private var selection: TextSelection?
     @State private var width: CGFloat = 1
+
     @FocusState private var isFocused: Bool
 
     public init(
@@ -66,6 +70,27 @@ public struct OneTimeCodeField: View {
         case .selection(let range)?: position(range.lowerBound)..<position(range.upperBound)
         default: entry.count..<entry.count
         }
+    }
+
+    private var cells: some View {
+        let characters = Array(entry)
+        let start = min(offsets.lowerBound, format.length - 1)
+        let highlighted = isEnabled && isFocused ? start..<max(start + 1, offsets.upperBound) : 0..<0
+        let shape = theme.surfaceShape(.control)
+        return HStack(spacing: spacing) {
+            ForEach(0..<format.length, id: \.self) { index in
+                let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
+                let selected = highlighted.contains(index)
+                Text(verbatim: (index < characters.count ? characters[index] : format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(
+                    maxWidth: .infinity, maxHeight: .infinity
+                ).background(.theme(selected ? .selected : .surface), in: shape).hairlineBorder(
+                    .theme(refusal ?? (selected ? .accent : .borderSubtle)), in: shape, widthMultiplier: selected ? theme.controls.validationBorderMultiplier : 1)
+            }
+        }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
+            measured in width = max(1, measured)
+        }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
+            TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
+        ).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
     }
 
     private func receive(_ typed: String) {
@@ -97,26 +122,5 @@ public struct OneTimeCodeField: View {
         let (first, last) = (cell(min(start, end)), cell(max(start, end)))
         selection = placed(first..<(first == last ? first : last + 1), in: entry)
         isFocused = true
-    }
-
-    private var cells: some View {
-        let characters = Array(entry)
-        let start = min(offsets.lowerBound, format.length - 1)
-        let highlighted = isEnabled && isFocused ? start..<max(start + 1, offsets.upperBound) : 0..<0
-        let shape = theme.surfaceShape(.control)
-        return HStack(spacing: spacing) {
-            ForEach(0..<format.length, id: \.self) { index in
-                let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
-                let selected = highlighted.contains(index)
-                Text(verbatim: (index < characters.count ? characters[index] : format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(
-                    maxWidth: .infinity, maxHeight: .infinity
-                ).background(.theme(selected ? .selected : .surface), in: shape).hairlineBorder(
-                    .theme(refusal ?? (selected ? .accent : .borderSubtle)), in: shape, widthMultiplier: selected ? theme.controls.validationBorderMultiplier : 1)
-            }
-        }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
-            measured in width = max(1, measured)
-        }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
-            TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
-        ).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
     }
 }

@@ -5,6 +5,7 @@ public import SwiftUI
 
 public struct SelectionBar<ID: Hashable & Sendable>: View {
     @Binding private var selection: Set<ID>
+
     private let page: Set<ID>
     private let results: Set<ID>
 

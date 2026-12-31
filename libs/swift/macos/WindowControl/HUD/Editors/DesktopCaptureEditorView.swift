@@ -103,8 +103,6 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
         set { values[kind] = newValue }
     }
 
-    mutating func choose(_ file: URL, for kind: Kind) { values[kind] = file.path(percentEncoded: false) }
-
     var target: WorkspaceLaunchTarget? {
         switch kind {
         case .application:
@@ -120,6 +118,8 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
 
     private var file: URL? { value.hasPrefix("/") ? URL(filePath: value) : URL(string: value).flatMap { url in url.isFileURL && url.path(percentEncoded: false).hasPrefix("/") ? url : nil } }
 
+    mutating func choose(_ file: URL, for kind: Kind) { values[kind] = file.path(percentEncoded: false) }
+
     mutating func addArgument() {
         arguments.append(Argument(id: nextArgumentID, value: ""))
         nextArgumentID += 1
@@ -128,7 +128,9 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
 
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
+
     @Binding var model: DesktopCaptureEditorModel<WindowID>
+
     var maxVisibleCandidateRows = 4
     var maxVisibleArgumentRows = 3
     var argumentLineLimit: ClosedRange<Int> = 1...3
@@ -176,9 +178,11 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
 
 private struct WorkspaceLaunchTargetEditor: View {
     @Environment(\.theme) private var theme
+
     @Binding var draft: WorkspaceLaunchDraft
     let maxVisibleArgumentRows: Int
     let argumentLineLimit: ClosedRange<Int>
+
     @State private var chooser: WorkspaceLaunchDraft.Kind?
     @State private var fileErrors: [WorkspaceLaunchDraft.Kind: String] = [:]
 

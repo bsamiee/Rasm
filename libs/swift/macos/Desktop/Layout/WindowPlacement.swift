@@ -107,30 +107,6 @@ internal import MemberwiseInit
             alignment: CGPoint(x: frame.maxX == original.maxX && frame.minX != original.minX ? 1 : 0, y: frame.maxY == original.maxY && frame.minY != original.minY ? 1 : 0))
     }
 
-    fileprivate init(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: Double = 0) {
-        let fitted = CGSize(width: min(bounds.width, max(1, min(size.width, bounds.width) - gap)), height: min(bounds.height, max(1, min(size.height, bounds.height) - gap)))
-        let origin = CGPoint(x: point.x - fitted.width * alignment.x, y: point.y - fitted.height * alignment.y)
-        self.init(frame: CGRect(origin: origin, size: fitted).clamped(to: bounds), bounds: bounds, alignment: alignment, at: point)
-    }
-
-    fileprivate init(_ size: CGSize, at anchor: CustomPlacement.Anchor, in bounds: CGRect, centerGap: Double) {
-        let (unit, interior) = (anchor.unit, 0.ulp..<1)
-        self.init(
-            size, at: CGPoint(x: bounds.minX + bounds.width * unit.x, y: bounds.minY + bounds.height * unit.y), alignment: unit, in: bounds,
-            gap: interior.contains(unit.x) && interior.contains(unit.y) ? centerGap : 0)
-    }
-
-    // --- [RESOLUTION]
-
-    public static func gridRegion(columns: Int = 1, rows: Int = 1, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) -> CGRect {
-        let cell = { (count: Int, index: Int, span: Int) -> (start: Double, length: Double) in
-            let (count, start) = (max(1, count), min(max(0, index), max(1, count) - 1))
-            return (Double(start) / Double(count), Double(min(max(1, span), count - start)) / Double(count))
-        }
-        let (x, y) = (cell(columns, column, columnSpan), cell(rows, row, rowSpan))
-        return CGRect(x: x.start, y: y.start, width: x.length, height: y.length)
-    }
-
     public init?(
         _ action: WindowAction, in workArea: CGRect, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
         minimumSize: CGSize = CGSize(width: 100, height: 100)
@@ -196,6 +172,30 @@ internal import MemberwiseInit
         _ action: WindowAction, on display: Display, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
         minimumSize: CGSize = CGSize(width: 100, height: 100)
     ) { self.init(action, in: display.paddedBounds(using: padding), current: current, initial: initial, lastApplied: lastApplied, padding: padding, minimumSize: minimumSize) }
+
+    fileprivate init(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: Double = 0) {
+        let fitted = CGSize(width: min(bounds.width, max(1, min(size.width, bounds.width) - gap)), height: min(bounds.height, max(1, min(size.height, bounds.height) - gap)))
+        let origin = CGPoint(x: point.x - fitted.width * alignment.x, y: point.y - fitted.height * alignment.y)
+        self.init(frame: CGRect(origin: origin, size: fitted).clamped(to: bounds), bounds: bounds, alignment: alignment, at: point)
+    }
+
+    fileprivate init(_ size: CGSize, at anchor: CustomPlacement.Anchor, in bounds: CGRect, centerGap: Double) {
+        let (unit, interior) = (anchor.unit, 0.ulp..<1)
+        self.init(
+            size, at: CGPoint(x: bounds.minX + bounds.width * unit.x, y: bounds.minY + bounds.height * unit.y), alignment: unit, in: bounds,
+            gap: interior.contains(unit.x) && interior.contains(unit.y) ? centerGap : 0)
+    }
+
+    // --- [RESOLUTION]
+
+    public static func gridRegion(columns: Int = 1, rows: Int = 1, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) -> CGRect {
+        let cell = { (count: Int, index: Int, span: Int) -> (start: Double, length: Double) in
+            let (count, start) = (max(1, count), min(max(0, index), max(1, count) - 1))
+            return (Double(start) / Double(count), Double(min(max(1, span), count - start)) / Double(count))
+        }
+        let (x, y) = (cell(columns, column, columnSpan), cell(rows, row, rowSpan))
+        return CGRect(x: x.start, y: y.start, width: x.length, height: y.length)
+    }
 
     public func frame(accepting size: CGSize) -> CGRect? {
         let point = point ?? CGPoint(x: frame.minX + frame.width * alignment.x, y: frame.minY + frame.height * alignment.y)

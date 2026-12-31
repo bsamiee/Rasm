@@ -14,8 +14,14 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     public init() {}
 
     public var result: Result<Success, Failure>? { state.withLock(\.outcome) }
-
     public var isResolved: Bool { result != nil }
+
+    private var settled: Result<Success, Failure> {
+        switch result {
+        case let outcome?: outcome
+        case nil: preconditionFailure("A waiter nobody cancels wakes to a stored outcome alone")
+        }
+    }
 
     // --- [RESOLUTION]
 
@@ -30,7 +36,6 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     }
 
     @discardableResult public func resolve(_ value: Success) -> Bool { resolve(with: .success(value)) }
-
     @discardableResult public func resolve() -> Bool where Success == Void { resolve(with: .success(())) }
 
     // --- [WAITING]
@@ -69,16 +74,8 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
             }()
     }
 
-    private var settled: Result<Success, Failure> {
-        switch result {
-        case let outcome?: outcome
-        case nil: preconditionFailure("A waiter nobody cancels wakes to a stored outcome alone")
-        }
-    }
-
-    private func suspend(_ id: UInt) async { await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in install({ continuation.resume() }, for: id) } }
-
     private func reserve() -> UInt { state.withLock { held in held.outcome == nil ? held.waiters.add({}) : 0 } }
+    private func suspend(_ id: UInt) async { await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in install({ continuation.resume() }, for: id) } }
 
     private func install(_ wake: @escaping @Sendable () -> Void, for id: UInt) {
         let displaced = state.withLock { held in held.waiters.entries.index(forKey: id).map { index in exchange(&held.waiters.entries.values[index], with: wake) } ?? wake }

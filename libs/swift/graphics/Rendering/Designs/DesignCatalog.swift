@@ -13,11 +13,6 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
     private var types: OrderedDictionary<String, Any.Type>
     private var files: [URL: Result<any Sendable, RenderingError>]
 
-    private init(_ types: [(String, Any.Type)], files: [URL: Result<any Sendable, RenderingError>] = [:]) {
-        self.types = OrderedDictionary(types) { first, _ in first }
-        self.files = files
-    }
-
     public init(dictionaryLiteral types: (String, Any.Type)...) { self.init(types) }
 
     public init(_ types: [Any.Type], under scope: Any.Type? = nil) {
@@ -26,6 +21,11 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
     }
 
     package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([], files: files) }
+
+    private init(_ types: [(String, Any.Type)], files: [URL: Result<any Sendable, RenderingError>] = [:]) {
+        self.types = OrderedDictionary(types) { first, _ in first }
+        self.files = files
+    }
 
     public static func + (left: Self, right: Self) -> Self {
         var joined = left
@@ -41,12 +41,11 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
 
 extension DesignCatalog {
     public var names: [String] { Array(types.keys) }
+    var registrations: Self { Self(Array(types.elements)) }
 
     public subscript(name: String) -> Any.Type? { types[name] }
 
     func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
-
-    var registrations: Self { Self(Array(types.elements)) }
 
     mutating func tag(of type: Any.Type) -> String {
         switch types.elements.first(where: { $0.value == type }) {

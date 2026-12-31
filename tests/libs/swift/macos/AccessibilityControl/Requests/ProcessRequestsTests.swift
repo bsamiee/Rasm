@@ -241,7 +241,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         expectNoDifference(cancelled, .failure(.cancelled))
     }
 
-    // --- [BATCHES_AND_LEASES]
+    // --- [BATCHES_LEASES_AND_ROLES]
 
     @Test func aBatchReadsEachDistinctRequestOnceAndAnswersEveryPosition() async throws {
         let reads = Recorded<[NSAccessibility.Attribute]>()

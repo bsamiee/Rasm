@@ -25,13 +25,16 @@ public struct NumberField: View {
     private let scrubbing: Axis?
     private let request: UUID?
     private let onDismiss: (() -> Void)?
+
     @Edited private var value: SIMD2<Double>
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
+
     @State private var held: Entry?
     @State private var selection: TextSelection?
+
     @FocusState private var isFocused: Bool
 
     public init(
@@ -97,8 +100,6 @@ public struct NumberField: View {
         case (nil, nil): nil
         }
     }
-
-    // --- [ENTRY]
 
     private func receive(_ press: KeyPress) -> Bool {
         let steps = theme.adjustment.factor(for: press.modifiers)

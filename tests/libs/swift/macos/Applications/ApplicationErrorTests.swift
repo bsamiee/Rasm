@@ -10,8 +10,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let unsigned = NSError(domain: NSOSStatusErrorDomain, code: Int(errSecCSUnsigned))
 private let foreign = NSError(domain: "com.example.custom", code: Int(ENOENT))
+private let unsigned = NSError(domain: NSOSStatusErrorDomain, code: Int(errSecCSUnsigned))
 
 private let securityFailures: [(failure: NSError, reason: ApplicationError)] = [
     (NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT)), .system(.noSuchFileOrDirectory)), (unsigned, .security(SecurityStatus(errSecCSUnsigned), unsigned)), (foreign, .foundation(foreign))

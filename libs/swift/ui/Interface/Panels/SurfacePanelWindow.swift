@@ -34,7 +34,6 @@ open class SurfacePanelWindow: NSPanel {
     private var focusedEscape: (owner: UUID, action: Reference<@MainActor () -> Bool>)?
 
     public override var canBecomeKey: Bool { allowsKeyFocus }
-
     public override var canBecomeMain: Bool { allowsMainFocus }
 
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
@@ -67,7 +66,6 @@ open class SurfacePanelWindow: NSPanel {
     // --- [ESCAPE]
 
     private var defersEscape: Bool { attachedSheet != nil || hasMarkedText }
-
     private var isEditingText: Bool { (firstResponder as? NSTextView)?.isEditable == true || (firstResponder as? NSControl)?.currentEditor() != nil }
 
     private var escapeTarget: EscapeTarget? {
@@ -80,10 +78,6 @@ open class SurfacePanelWindow: NSPanel {
     func registerEscapeMonitor(_ monitor: EventMonitor, for owner: EscapeOwner, accepting accepts: @escaping @MainActor (NSEvent) -> Bool) {
         escapeClaims = (escapeClaims.filter { claim in claim.monitor !== monitor } + [EscapeClaim(monitor: monitor, owner: owner, accepts: accepts)]).filter { claim in claim.monitor?.isActive == true
         }
-    }
-
-    private func claimant(of event: NSEvent) -> EventMonitor? {
-        escapeClaims.reversed().lazy.filter { claim in claim.monitor?.isActive == true && claim.accepts(event) }.min { first, second in first.owner.rawValue < second.owner.rawValue }?.monitor
     }
 
     func acceptsEscape(_ event: NSEvent, for monitor: EventMonitor) -> Bool { !defersEscape && !isEditingText && claimant(of: event) === monitor }
@@ -122,6 +116,10 @@ open class SurfacePanelWindow: NSPanel {
         }
     }
 
+    private func claimant(of event: NSEvent) -> EventMonitor? {
+        escapeClaims.reversed().lazy.filter { claim in claim.monitor?.isActive == true && claim.accepts(event) }.min { first, second in first.owner.rawValue < second.owner.rawValue }?.monitor
+    }
+
     // --- [PRESS]
 
     public override func sendEvent(_ event: NSEvent) {
@@ -132,6 +130,8 @@ open class SurfacePanelWindow: NSPanel {
         }
         super.sendEvent(event)
     }
+
+    func owns(_ candidate: NSWindow) -> Bool { sequence(first: candidate) { $0.sheetParent ?? $0.parent }.contains { $0 === self } }
 
     private func leavesTextInput(at point: NSPoint) -> Bool {
         switch (firstResponder, contentView) {
@@ -144,16 +144,12 @@ open class SurfacePanelWindow: NSPanel {
         default: return false
         }
     }
-
-    func owns(_ candidate: NSWindow) -> Bool { sequence(first: candidate) { $0.sheetParent ?? $0.parent }.contains { $0 === self } }
 }
 
 @MainActor private final class EscapeSlot {
     private let owner = UUID()
     private weak var panel: SurfacePanelWindow?
     var action: (@MainActor () -> Bool)? { didSet { register() } }
-
-    private func register() { panel?.setEscapeAction(action, for: owner) }
 
     func receive(_ event: WindowEvent) {
         switch event {
@@ -167,6 +163,8 @@ open class SurfacePanelWindow: NSPanel {
         panel = window as? SurfacePanelWindow
         register()
     }
+
+    private func register() { panel?.setEscapeAction(action, for: owner) }
 }
 
 private struct EscapeActionModifier: ViewModifier {

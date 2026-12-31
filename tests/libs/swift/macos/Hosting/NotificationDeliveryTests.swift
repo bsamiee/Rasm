@@ -10,6 +10,11 @@ internal import UserNotifications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let answers: [(action: String, text: String?, read: NotificationDelivery.Response.Action)] = [
+    (UNNotificationDefaultActionIdentifier, nil, .opened), (UNNotificationDismissActionIdentifier, nil, .dismissed), ("later", nil, .chosen("later")),
+    ("reply", "soon", .answered("reply", text: "soon"))
+]
+
 private final class Notifications: Sendable {
     struct State: Sendable {
         var status = UNAuthorizationStatus.authorized
@@ -34,6 +39,12 @@ private final class Notifications: Sendable {
             removeDelivered: { [self] identifiers in state.withLock { $0.log.append("remove \(identifiers.joined(separator: " "))") } })
     }
 
+    func log(of operation: () async throws -> Void) async rethrows -> [String] {
+        state.withLock { $0.log = [] }
+        try await operation()
+        return state.withLock(\.log)
+    }
+
     private func add(_ request: UNNotificationRequest) async throws {
         await Task.yield()
         let answer: Result<Void, Refusal> = state.withLock { held in
@@ -41,12 +52,6 @@ private final class Notifications: Sendable {
             return held.refused.contains(request.identifier) ? .failure(Refusal(request.identifier)) : .success(())
         }
         try answer.get()
-    }
-
-    func log(of operation: () async throws -> Void) async rethrows -> [String] {
-        state.withLock { $0.log = [] }
-        try await operation()
-        return state.withLock(\.log)
     }
 }
 
@@ -57,11 +62,6 @@ private func notices(_ titles: String..., after delay: TimeInterval? = nil) -> [
         return (title.lowercased(), content, delay.map { delay in UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) })
     }
 }
-
-private let answers: [(action: String, text: String?, read: NotificationDelivery.Response.Action)] = [
-    (UNNotificationDefaultActionIdentifier, nil, .opened), (UNNotificationDismissActionIdentifier, nil, .dismissed), ("later", nil, .chosen("later")),
-    ("reply", "soon", .answered("reply", text: "soon"))
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

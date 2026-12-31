@@ -39,7 +39,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }
 
         fileprivate func at(_ stage: Stage) -> Self { Self(source: source, stage: stage, previous: previous) }
-
         fileprivate func isRestored(to live: [UInt64]) -> Bool { stage == .restoring(destination) && live == previous }
 
         fileprivate func submitted(isConfirmed: Bool) -> Self? {
@@ -56,8 +55,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     fileprivate var isEmpty: Bool { symbolicHotKeys.isEmpty && keyMappings.isEmpty }
 }
-
-// --- [JOURNAL]
 
 @MainActor final class SystemOverrideJournal {
     private let store: (file: JSONFile<SystemOverrides>, path: FilePath, boot: UUID)?
@@ -125,8 +122,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     }
 }
 
-// --- [SYMBOLIC_HOT_KEYS]
-
 @MainActor struct SymbolicHotKeyReservation {
     let client: HotKeyClient
     let journal: SystemOverrideJournal
@@ -180,8 +175,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }.map { failure in (entry, failure) }
     }
 }
-
-// --- [KEY_MAPPINGS]
 
 @MainActor final class HyperKeyController {
     private enum Standing: Equatable {
@@ -242,7 +235,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let allowingUnset: Bool
 
         var isDisplaced: Bool { sources.contains(where: \.isDisplaced) }
-
         var intent: [SystemOverrides.KeyMapping] { sources.compactMap(\.intent) }
 
         func retained(after refusal: KeyboardError?) -> [SystemOverrides.KeyMapping] {

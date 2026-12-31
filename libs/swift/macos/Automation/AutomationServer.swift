@@ -118,9 +118,11 @@ enum AutomationRequest: Decodable, Sendable {
     case query(instance: ProcessInstance, query: InterfaceQuery)
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
+
     case launch(
         url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, openParameters: [String: AppleEventValue], instance: ProcessInstance?, activate: Bool?,
         within: Milliseconds?)
+
     case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?, observe: Set<ActionPolicy.Observation>?, through: InputRoute.Kind?, batch: ActionPolicy.Batch?)
     case activate(instance: ProcessInstance)
     case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode, within: Milliseconds?)
@@ -305,8 +307,6 @@ extension RunningApplication {
             self.listeningPorts = EncodedResult(state.running.flatMap { _ in listeningPorts } ?? .success([]))
         }
     }
-
-    fileprivate var installedBundle: (url: URL, identifier: String)? { bundleURL.flatMap { url in self.bundleIdentifier.map { (url, $0) } } }
 }
 
 @TaggedEncodable private enum ServerEvent: Sendable {
@@ -315,13 +315,6 @@ extension RunningApplication {
     case changed(referenceScope: UUID, read: EncodedResult<InstanceEvent>)
     case observed(ApplicationSession.SessionSnapshot)
     case session(read: EncodedResult<LoginSession>)
-}
-
-extension SessionRegistry.Reports {
-    var notifications: [any Encodable & Sendable] {
-        let changes = events.map { event in ServerEvent.changed(referenceScope: event.referenceScope, read: EncodedResult(event.read)) }
-        return changes + observations.sorted { first, second in first.key < second.key }.map { _, observation in ServerEvent.observed(observation.snapshot) }
-    }
 }
 
 private struct ExecuteResult: Encodable, Sendable {
@@ -365,19 +358,30 @@ private struct ScaledImage: Encodable, Sendable {
     init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RunningApplication { fileprivate var installedBundle: (url: URL, identifier: String)? { bundleURL.flatMap { url in self.bundleIdentifier.map { (url, $0) } } } }
+
+extension SessionRegistry.Reports {
+    var notifications: [any Encodable & Sendable] {
+        let changes = events.map { event in ServerEvent.changed(referenceScope: event.referenceScope, read: EncodedResult(event.read)) }
+        return changes + observations.sorted { first, second in first.key < second.key }.map { _, observation in ServerEvent.observed(observation.snapshot) }
+    }
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public enum AutomationServer: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Sendable {
-        public static func defaultSessionPolicy() -> SessionPolicy {
-            SessionPolicy(
-                accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.flatMap { executable in FilePath(executable) }.map { executable in (executable, [recoveryArgument]) })
-        }
-
         public var listeningPortLifetime: Duration = .seconds(2)
         public var sessionPolicy: SessionPolicy = defaultSessionPolicy()
         public var actionPolicy: ActionPolicy = ActionPolicy()
         public var server: JSONRPC::Server.Configuration = JSONRPC::Server.Configuration()
+
+        public static func defaultSessionPolicy() -> SessionPolicy {
+            SessionPolicy(
+                accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.flatMap { executable in FilePath(executable) }.map { executable in (executable, [recoveryArgument]) })
+        }
     }
 
     private static let recoveryArgument = "--recover-foreground"

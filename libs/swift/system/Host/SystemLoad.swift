@@ -68,11 +68,6 @@ public struct SystemLoad: Encodable, Sendable {
             start[counter].flatMap { earlier in end[counter].map { later in Int64(truncatingIfNeeded: later) &- Int64(truncatingIfNeeded: earlier) } }
         }
 
-        private static func idle(_ ticks: SIMD4<UInt64>) -> Double? {
-            let total: UInt64 = ticks.wrappedSum()
-            return total == 0 ? nil : Double(ticks[Int(CPU_STATE_IDLE)]) / Double(total)
-        }
-
         public func encode(to encoder: any Encoder) throws(any Error) {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
@@ -81,6 +76,11 @@ public struct SystemLoad: Encodable, Sendable {
             try SystemLoad.gauges.forEach { name, field in try changes.encodeIfPresent(count(field), forKey: name) }
             try SystemLoad.counters.forEach { name, field in try changes.encodeIfPresent(count(field), forKey: name) }
             try container.encode(end, forKey: .end)
+        }
+
+        private static func idle(_ ticks: SIMD4<UInt64>) -> Double? {
+            let total: UInt64 = ticks.wrappedSum()
+            return total == 0 ? nil : Double(ticks[Int(CPU_STATE_IDLE)]) / Double(total)
         }
     }
 

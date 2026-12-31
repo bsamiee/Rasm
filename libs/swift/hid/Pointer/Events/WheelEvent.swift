@@ -30,6 +30,7 @@ internal import MemberwiseInit
             0: [], CGScrollPhase.began.rawValue: .began, CGScrollPhase.changed.rawValue: .changed, CGScrollPhase.ended.rawValue: .ended, CGScrollPhase.cancelled.rawValue: .cancelled,
             CGScrollPhase.mayBegin.rawValue: .mayBegin
         ]
+
         private static let momentumPhases: [UInt32: NSEvent.Phase] = [
             CGMomentumScrollPhase.none.rawValue: [], CGMomentumScrollPhase.begin.rawValue: .began, CGMomentumScrollPhase.continuous.rawValue: .changed, CGMomentumScrollPhase.end.rawValue: .ended
         ]
@@ -57,7 +58,6 @@ internal import MemberwiseInit
         public var phase: NSEvent.Phase { isMomentum ? momentum : direct }
         public var isMomentum: Bool { !momentum.isEmpty }
         public var startsSequence: Bool { stage == .impulse || stage == .gesture(.began) }
-        var hasChanged: Bool { phase.contains(.changed) }
 
         public var stage: Stage {
             switch (GesturePhase(phase), phase) {
@@ -67,6 +67,8 @@ internal import MemberwiseInit
             case (nil, _): .ignored
             }
         }
+
+        var hasChanged: Bool { phase.contains(.changed) }
     }
 
     @MemberwiseInit(.private) public struct Quartz: Equatable, Sendable {

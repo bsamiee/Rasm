@@ -21,22 +21,6 @@ internal import ShadingLayout
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { storm.refusals + look.refusals + lamps.refusals + (amount.follows?.field.refusals ?? []) }
 
-    private func plan(
-        size: SIMD2<Int>, raining share: Double, seen views: (seen: shading_camera_view, whole: shading_camera_view), under shelter: shading_camera_view = shading_camera_view(), at time: Double,
-        lit lamps: [BoundLamp], reading: [effect_precipitation_role: Pass.Plan.Resource?], writing: [effect_precipitation_role: Pass.Plan.Resource] = [:]
-    ) throws(RenderingError) -> Pass.Plan {
-        let (storm, surroundings) = (try storm.record(raining: share), scene.environment)
-        return Pass.Plan(size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) { [look, travel] request, storage, bytes, refusal in
-            lamps.map(\.record).withUnsafeBufferPointer { lamps in
-                var scene = unsafe effect_precipitation_scene()
-                unsafe (scene.storm, scene.time, scene.look, scene.travel) = (storm, time, look, packed_float3(travel))
-                unsafe (scene.view, scene.whole, scene.shelter, scene.surroundings) = (views.seen, views.whole, shelter, surroundings)
-                unsafe (scene.lamps, scene.lamp_count, scene.encoding) = (lamps.baseAddress, UInt32(lamps.count), shading_color_encoding())
-                return withUnsafePointer(to: scene) { scene in unsafe effect_precipitation_plan(scene, request, storage, bytes, refusal) }
-            }
-        }
-    }
-
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)
         let given: [effect_precipitation_role: Bool] = [
@@ -63,6 +47,22 @@ internal import ShadingLayout
                 size: size, raining: share.value, seen: scene.views(of: size, in: frame), under: shelter.view, at: frame.context.time, lit: lit, reading: .pictures(fields),
                 writing: [.picture: .texture(target)])
             try graph.encode(plan)
+        }
+    }
+
+    private func plan(
+        size: SIMD2<Int>, raining share: Double, seen views: (seen: shading_camera_view, whole: shading_camera_view), under shelter: shading_camera_view = shading_camera_view(), at time: Double,
+        lit lamps: [BoundLamp], reading: [effect_precipitation_role: Pass.Plan.Resource?], writing: [effect_precipitation_role: Pass.Plan.Resource] = [:]
+    ) throws(RenderingError) -> Pass.Plan {
+        let (storm, surroundings) = (try storm.record(raining: share), scene.environment)
+        return Pass.Plan(size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) { [look, travel] request, storage, bytes, refusal in
+            lamps.map(\.record).withUnsafeBufferPointer { lamps in
+                var scene = unsafe effect_precipitation_scene()
+                unsafe (scene.storm, scene.time, scene.look, scene.travel) = (storm, time, look, packed_float3(travel))
+                unsafe (scene.view, scene.whole, scene.shelter, scene.surroundings) = (views.seen, views.whole, shelter, surroundings)
+                unsafe (scene.lamps, scene.lamp_count, scene.encoding) = (lamps.baseAddress, UInt32(lamps.count), shading_color_encoding())
+                return withUnsafePointer(to: scene) { scene in unsafe effect_precipitation_plan(scene, request, storage, bytes, refusal) }
+            }
         }
     }
 }

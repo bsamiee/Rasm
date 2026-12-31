@@ -28,6 +28,12 @@ extension HIDPP {
         private var serial: Data?
         private var directDevice: HIDConnection.Target?
 
+        init(_ descriptor: HIDConnection.Descriptor) {
+            (input, output) = (Self.reports(.input, in: descriptor), Self.reports(.output, in: descriptor))
+            receiver = Receiver.Kind(descriptor.productID)
+            isBluetooth = HIDPP.usages.contains { $0.page == 0xFF43 && descriptor.supports($0) }
+        }
+
         var restorations: [Deferred<Void, Never>] { claims.restorations }
 
         static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
@@ -37,12 +43,6 @@ extension HIDPP {
 
         private static func reports(_ type: HIDReportType, in descriptor: HIDConnection.Descriptor) -> [UInt8] {
             [0x10, 0x11].filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0)) == HIDPP.length($0) }
-        }
-
-        init(_ descriptor: HIDConnection.Descriptor) {
-            (input, output) = (Self.reports(.input, in: descriptor), Self.reports(.output, in: descriptor))
-            receiver = Receiver.Kind(descriptor.productID)
-            isBluetooth = HIDPP.usages.contains { $0.page == 0xFF43 && descriptor.supports($0) }
         }
 
         func accepts(_ target: HIDConnection.Target) -> Bool { target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true }
@@ -123,16 +123,6 @@ extension HIDPP {
 
         // --- [INPUT]
 
-        private func link(in report: HIDReport) -> Slot.Link? {
-            let isShort = HIDPP.isMessage(report) && report.id?.rawValue == 0x10
-            let notice = isShort ? receiver?.notice(report[2], report[3]) : nil
-            return switch notice {
-            case .disconnection? where report.bytes(4..<7).allSatisfy({ $0 == 0 }): .unknown
-            case .connection?: report[4] & 0x40 == 0 ? .online : .offline
-            default: nil
-            }
-        }
-
         mutating func receive(_ report: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification {
             let address = report.wireBytes.dropFirst().first ?? 0
             switch (HIDPP.isMessage(report), link(in: report), positions[address]) {
@@ -153,6 +143,16 @@ extension HIDPP {
             }
         }
 
+        private func link(in report: HIDReport) -> Slot.Link? {
+            let isShort = HIDPP.isMessage(report) && report.id?.rawValue == 0x10
+            let notice = isShort ? receiver?.notice(report[2], report[3]) : nil
+            return switch notice {
+            case .disconnection? where report.bytes(4..<7).allSatisfy({ $0 == 0 }): .unknown
+            case .connection?: report[4] & 0x40 == 0 ? .online : .offline
+            default: nil
+            }
+        }
+
         // --- [REQUESTS]
 
         func request(_ feature: Feature, _ function: UInt8, _ arguments: [UInt8], tag: UInt8) throws(DeviceError) -> HIDReport {
@@ -164,17 +164,6 @@ extension HIDPP {
         func authorize(_ request: HIDReport, isExplicit: Bool, on turn: HIDConnection.Turn) async throws(DeviceError) {
             try DeviceError.require(!HIDPP.isMessage(request) || admits(request, to: turn.target, isExplicit: isExplicit), .staleTarget)
             try await turn.verifyOccupant(turn.target)
-        }
-
-        private func isRegister(_ request: HIDReport) -> Bool { receiver != nil && request[1] == 0xFF && (0x80...0x83).contains(request[2]) }
-
-        private func admits(_ request: HIDReport, to target: HIDConnection.Target, isExplicit: Bool) -> Bool {
-            let (address, isTagged) = (request[1], request[3] & 15 != 0)
-            return switch receiver {
-            case let kind? where isRegister(request): kind.admits(request, to: target, isExplicit: isExplicit)
-            case .some: isTagged && target.isOccupant && address == target.address
-            case nil: isTagged && target.position == nil && (address == 0xFF || address == target.address || isBluetooth && address == 0)
-            }
         }
 
         func replies(to request: HIDReport, at target: HIDConnection.Target) throws(DeviceError) -> [HIDConnection.Expectation]? {
@@ -202,6 +191,17 @@ extension HIDPP {
             try DeviceError.require(isNotice || alternatives.contains { !$0.isRefusal }, .unsupportedReport)
             return isNotice ? nil : .init(use: .wait, alternatives: alternatives)
         }
+
+        private func admits(_ request: HIDReport, to target: HIDConnection.Target, isExplicit: Bool) -> Bool {
+            let (address, isTagged) = (request[1], request[3] & 15 != 0)
+            return switch receiver {
+            case let kind? where isRegister(request): kind.admits(request, to: target, isExplicit: isExplicit)
+            case .some: isTagged && target.isOccupant && address == target.address
+            case nil: isTagged && target.position == nil && (address == 0xFF || address == target.address || isBluetooth && address == 0)
+            }
+        }
+
+        private func isRegister(_ request: HIDReport) -> Bool { receiver != nil && request[1] == 0xFF && (0x80...0x83).contains(request[2]) }
 
         // --- [CLAIMS]
 

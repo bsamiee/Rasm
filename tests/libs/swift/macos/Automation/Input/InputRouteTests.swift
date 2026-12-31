@@ -83,9 +83,7 @@ struct InputRouteTests {
     private let desktop = Desktop()
     private let environment = ActionStep.InputEnvironment(policy: ActionPolicy(), clock: ContinuousClock())
 
-    private func post(_ input: consuming sending InputTimeline, clock: HeldClock = HeldClock()) async throws -> (proof: Result<Bool, AutomationError>, posted: Int, restored: AutomationError?) {
-        try await InputRoute.window(number: shown.id).post(input, for: owner.pid, on: desktop.host(), clock: clock, expected: (shown, owner), matching: { _ in true })
-    }
+    // --- [POSTING]
 
     @Test(arguments: [(.button(.left), [SIMD2(120, 220)], [.mouseMoved, .leftMouseDown, .leftMouseUp]), (.key(.code(0)), [], [.keyDown, .keyUp])] as [(InputContact, [SIMD2<Double>], [CGEventType])])
     func eachEventGoesToTheProcessThatOwnsTheWindowUnderItsConnection(contact: InputContact, path: [SIMD2<Double>], types: [CGEventType]) async throws {
@@ -118,32 +116,11 @@ struct InputRouteTests {
         expectNoDifference(desktop.state.withLock(\.posted), posts([.mouseMoved, .leftMouseDown]))
     }
 
+    private func post(_ input: consuming sending InputTimeline, clock: HeldClock = HeldClock()) async throws -> (proof: Result<Bool, AutomationError>, posted: Int, restored: AutomationError?) {
+        try await InputRoute.window(number: shown.id).post(input, for: owner.pid, on: desktop.host(), clock: clock, expected: (shown, owner), matching: { _ in true })
+    }
+
     // --- [HOLDS]
-
-    private func hold(_ contact: InputContact) async throws -> ActionStep.HeldContact {
-        let route = InputRoute.window(number: shown.id)
-        var held: ActionStep.HeldContact?
-        _ = try await route.post(
-            timeline(contact, along: [SIMD2(120, 220)], pacing: .init(edge: .down)), for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (shown, owner), matching: { _ in true },
-            onPosted: { release, window, receiver in
-                held = release.map { release in
-                    ActionStep.HeldContact(
-                        contact: contact, stroke: nil, modifiers: [], target: nil, host: window.id, clickState: 1, route: route, window: window, receiver: receiver, release: release)
-                }
-            })
-        let pressed = try #require(held)
-        environment.held.withLock { contacts in contacts[contact] = pressed }
-        return pressed
-    }
-
-    private func lift(_ contact: InputContact, pressure: Double? = nil, ending held: ActionStep.HeldContact) async throws -> Int {
-        let input = Input(contact, along: [ActionStep.Sample(at: SIMD2(120, 220), pressure: pressure)], pacing: .init(edge: .up))
-        let host = await ActionStep.InputEnvironment<ContinuousClock>.Host(reading: nil, displays: false)
-        var generator = SeededGenerator(seed: 1)
-        let raised = try environment.assemble([input], clickState: held.clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in throw .refused }
-        let ended = try await held.route.post(raised, for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (held.window, held.receiver), ending: held.release, matching: { _ in true })
-        return ended.posted
-    }
 
     @Test(
         arguments: [(.button(.left), .button(.left), [.leftMouseDown, .leftMouseUp]), (.wheel(by: SIMD2(3, -8), unit: .pixel), .wheel(by: .zero, unit: .pixel), [.scrollWheel, .scrollWheel])]
@@ -170,5 +147,30 @@ struct InputRouteTests {
         await #expect(throws: AutomationError.refused) { try await lift(.button(.left), pressure: 0.5, ending: held) }
         expectNoDifference(held.release.post(), [])
         expectNoDifference(desktop.state.withLock(\.posted), posts([.mouseMoved, .leftMouseDown, .leftMouseUp]))
+    }
+
+    private func hold(_ contact: InputContact) async throws -> ActionStep.HeldContact {
+        let route = InputRoute.window(number: shown.id)
+        var held: ActionStep.HeldContact?
+        _ = try await route.post(
+            timeline(contact, along: [SIMD2(120, 220)], pacing: .init(edge: .down)), for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (shown, owner), matching: { _ in true },
+            onPosted: { release, window, receiver in
+                held = release.map { release in
+                    ActionStep.HeldContact(
+                        contact: contact, stroke: nil, modifiers: [], target: nil, host: window.id, clickState: 1, route: route, window: window, receiver: receiver, release: release)
+                }
+            })
+        let pressed = try #require(held)
+        environment.held.withLock { contacts in contacts[contact] = pressed }
+        return pressed
+    }
+
+    private func lift(_ contact: InputContact, pressure: Double? = nil, ending held: ActionStep.HeldContact) async throws -> Int {
+        let input = Input(contact, along: [ActionStep.Sample(at: SIMD2(120, 220), pressure: pressure)], pacing: .init(edge: .up))
+        let host = await ActionStep.InputEnvironment<ContinuousClock>.Host(reading: nil, displays: false)
+        var generator = SeededGenerator(seed: 1)
+        let raised = try environment.assemble([input], clickState: held.clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in throw .refused }
+        let ended = try await held.route.post(raised, for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (held.window, held.receiver), ending: held.release, matching: { _ in true })
+        return ended.posted
     }
 }

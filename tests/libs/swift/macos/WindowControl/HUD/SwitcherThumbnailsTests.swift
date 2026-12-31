@@ -37,7 +37,6 @@ internal import Testing
     }
 
     private func picture(_ side: Int) throws -> Result<SwitcherThumbnails.Outcome, PrivacyError> { .success(.captured(try CGImage.drawn(width: side, height: side))) }
-
     private func width(_ window: WindowSnapshot, in thumbnails: SwitcherThumbnails) -> Int? { thumbnails.picture(of: SwitcherCandidate.window(window).target, .tile).outcome?[case: \.captured]?.width }
 
     @Test func aCaptureUnderWayIsShownThoughTheSelectionMovedOn() async throws {

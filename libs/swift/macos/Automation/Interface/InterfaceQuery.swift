@@ -20,6 +20,72 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum InterfaceQuery: Decodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case root
+        case candidates
+        case matching
+        case attributes
+        case details
+        case checkingSettable
+        case offset
+        case limit
+        case maxArrayCount
+        case arrayOffsets
+        case inspection
+        case parameterized
+    }
+
+    case select(Selection)
+    case inspect(root: Root, inspection: Inspection)
+    case parameterized(root: Root, attribute: Parameterized)
+
+    public static let defaultAttributes: [NSAccessibility.Attribute] = [.role, .identifier, .title]
+    public static let defaultLimit = 32
+
+    public init(
+        root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes,
+        details: ElementSnapshotRequest.Details = [], checkingSettable: [NSAccessibility.Attribute] = [], offset: Int = 0, limit: Int = defaultLimit, maxArrayCount: Int? = nil,
+        arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
+    ) {
+        let implied: Candidates =
+            switch root {
+            case .application, .window: .descendants()
+            case .focused, .point, .element: .root
+            }
+        self = .select(
+            .init(
+                root: root, candidates: candidates ?? implied, criteria: criteria, attributes: attributes, details: details, checkingSettable: checkingSettable, offset: offset, limit: limit,
+                maxArrayCount: maxArrayCount, arrayOffsets: arrayOffsets))
+    }
+
+    public init(root: Root = .application, inspection: Inspection) { self = .inspect(root: root, inspection: inspection) }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let root = try fields.decode(forKey: .root, as: Root.self, default: .application)
+        let inspection = try fields.decodeIfPresent(Inspection.self, forKey: .inspection)
+        let parameterized = try fields.decodeIfPresent(Parameterized.self, forKey: .parameterized)
+        self =
+            switch (inspection, parameterized) {
+            case (let inspection?, nil) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .inspection }): .inspect(root: root, inspection: inspection)
+            case (nil, let attribute?) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .parameterized }): .parameterized(root: root, attribute: attribute)
+            case (.some, _): throw DecodingError.dataCorruptedError(forKey: .inspection, in: fields, debugDescription: "Inspection accepts only a root and inspection options")
+            case (_, .some): throw DecodingError.dataCorruptedError(forKey: .parameterized, in: fields, debugDescription: "A parameterized read accepts only a root and one attribute")
+            case (nil, nil):
+                try Self(
+                    root: root, candidates: fields.decode(forKey: .candidates), matching: fields.decode(forKey: .matching, as: Criteria.self, default: Criteria()),
+                    attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
+                    details: ElementSnapshotRequest.Details(named: fields.decode(forKey: .details, as: [String].self, default: [])),
+                    checkingSettable: fields.decode(forKey: .checkingSettable, as: [String].self, default: []).map(NSAccessibility.Attribute.init(rawValue:)),
+                    offset: fields.decode(forKey: .offset, as: Int.self, default: 0), limit: fields.decode(forKey: .limit, as: Int.self, default: Self.defaultLimit),
+                    maxArrayCount: fields.decode(forKey: .maxArrayCount),
+                    arrayOffsets: Dictionary(
+                        uniqueKeysWithValues: fields.decode(forKey: .arrayOffsets, as: [String: Int].self, default: [:]).map { name, offset in (NSAccessibility.Attribute(rawValue: name), offset) }))
+            }
+    }
+}
+
+extension InterfaceQuery {
     @TaggedDecodable public enum Root: Sendable {
         case application
         case window(id: CGWindowID)
@@ -39,6 +105,7 @@ public enum InterfaceQuery: Decodable, Sendable {
         case root
         case children
         case descendants(depth: Int? = nil, order: TraversalOrder = .breadthFirst)
+
         case search(
             keys: [NSAccessibilitySearchKey] = [], visibleOnly: Bool? = nil, direction: SearchPredicate.Direction = .next, start: ElementReference? = nil, text: String? = nil,
             immediateDescendantsOnly: Bool? = nil)
@@ -98,6 +165,39 @@ public enum InterfaceQuery: Decodable, Sendable {
         }
     }
 
+    public struct Selection: Sendable {
+        public let root: Root
+        public let candidates: Candidates
+        public let criteria: Criteria
+        public let attributes: [NSAccessibility.Attribute]
+        public let details: ElementSnapshotRequest.Details
+        public let checkingSettable: [NSAccessibility.Attribute]
+        public let offset: Int
+        public let limit: Int
+        public let maxArrayCount: Int?
+        public let arrayOffsets: [NSAccessibility.Attribute: Int]
+    }
+
+    @TaggedDecodable public enum Parameterized: Sendable {
+        case stringForRange(start: Int, end: Int)
+        case boundsForRange(start: Int, end: Int)
+        case attributedStringForRange(start: Int, end: Int)
+        case rtfForRange(start: Int, end: Int)
+        case lineForIndex(index: Int)
+        case rangeForLine(line: Int)
+        case rangeForIndex(index: Int)
+        case styleRangeForIndex(index: Int)
+        case rangeForPosition(at: CGPoint)
+        case layoutPointForScreenPoint(at: CGPoint)
+        case screenPointForLayoutPoint(point: CGPoint)
+        case layoutSizeForScreenSize(size: CGSize)
+        case screenSizeForLayoutSize(size: CGSize)
+        case cellForColumnAndRow(column: Int, row: Int)
+        case indexForChild(child: ElementReference)
+        case indexForChildInNavigationOrder(child: ElementReference)
+        case convertRelativeFrame(frame: CGRect)
+    }
+
     public struct Results: Encodable, Sendable {
         public enum Observation<Element: Hashable & Sendable>: Hashable, Sendable {
             case read(AttributeObservation<Element>)
@@ -136,103 +236,6 @@ public enum InterfaceQuery: Decodable, Sendable {
         public var inspection: Inspection.Result? = nil
         public var parameterized: Parameterized? = nil
     }
-
-    private enum CodingKeys: CodingKey {
-        case root
-        case candidates
-        case matching
-        case attributes
-        case details
-        case checkingSettable
-        case offset
-        case limit
-        case maxArrayCount
-        case arrayOffsets
-        case inspection
-        case parameterized
-    }
-
-    public static let defaultAttributes: [NSAccessibility.Attribute] = [.role, .identifier, .title]
-    public static let defaultLimit = 32
-
-    public struct Selection: Sendable {
-        public let root: Root
-        public let candidates: Candidates
-        public let criteria: Criteria
-        public let attributes: [NSAccessibility.Attribute]
-        public let details: ElementSnapshotRequest.Details
-        public let checkingSettable: [NSAccessibility.Attribute]
-        public let offset: Int
-        public let limit: Int
-        public let maxArrayCount: Int?
-        public let arrayOffsets: [NSAccessibility.Attribute: Int]
-    }
-
-    case select(Selection)
-    case inspect(root: Root, inspection: Inspection)
-    case parameterized(root: Root, attribute: Parameterized)
-
-    @TaggedDecodable public enum Parameterized: Sendable {
-        case stringForRange(start: Int, end: Int)
-        case boundsForRange(start: Int, end: Int)
-        case attributedStringForRange(start: Int, end: Int)
-        case rtfForRange(start: Int, end: Int)
-        case lineForIndex(index: Int)
-        case rangeForLine(line: Int)
-        case rangeForIndex(index: Int)
-        case styleRangeForIndex(index: Int)
-        case rangeForPosition(at: CGPoint)
-        case layoutPointForScreenPoint(at: CGPoint)
-        case screenPointForLayoutPoint(point: CGPoint)
-        case layoutSizeForScreenSize(size: CGSize)
-        case screenSizeForLayoutSize(size: CGSize)
-        case cellForColumnAndRow(column: Int, row: Int)
-        case indexForChild(child: ElementReference)
-        case indexForChildInNavigationOrder(child: ElementReference)
-        case convertRelativeFrame(frame: CGRect)
-    }
-
-    public init(
-        root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes,
-        details: ElementSnapshotRequest.Details = [], checkingSettable: [NSAccessibility.Attribute] = [], offset: Int = 0, limit: Int = defaultLimit, maxArrayCount: Int? = nil,
-        arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
-    ) {
-        let implied: Candidates =
-            switch root {
-            case .application, .window: .descendants()
-            case .focused, .point, .element: .root
-            }
-        self = .select(
-            .init(
-                root: root, candidates: candidates ?? implied, criteria: criteria, attributes: attributes, details: details, checkingSettable: checkingSettable, offset: offset, limit: limit,
-                maxArrayCount: maxArrayCount, arrayOffsets: arrayOffsets))
-    }
-
-    public init(root: Root = .application, inspection: Inspection) { self = .inspect(root: root, inspection: inspection) }
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let root = try fields.decode(forKey: .root, as: Root.self, default: .application)
-        let inspection = try fields.decodeIfPresent(Inspection.self, forKey: .inspection)
-        let parameterized = try fields.decodeIfPresent(Parameterized.self, forKey: .parameterized)
-        self =
-            switch (inspection, parameterized) {
-            case (let inspection?, nil) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .inspection }): .inspect(root: root, inspection: inspection)
-            case (nil, let attribute?) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .parameterized }): .parameterized(root: root, attribute: attribute)
-            case (.some, _): throw DecodingError.dataCorruptedError(forKey: .inspection, in: fields, debugDescription: "Inspection accepts only a root and inspection options")
-            case (_, .some): throw DecodingError.dataCorruptedError(forKey: .parameterized, in: fields, debugDescription: "A parameterized read accepts only a root and one attribute")
-            case (nil, nil):
-                try Self(
-                    root: root, candidates: fields.decode(forKey: .candidates), matching: fields.decode(forKey: .matching, as: Criteria.self, default: Criteria()),
-                    attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
-                    details: ElementSnapshotRequest.Details(named: fields.decode(forKey: .details, as: [String].self, default: [])),
-                    checkingSettable: fields.decode(forKey: .checkingSettable, as: [String].self, default: []).map(NSAccessibility.Attribute.init(rawValue:)),
-                    offset: fields.decode(forKey: .offset, as: Int.self, default: 0), limit: fields.decode(forKey: .limit, as: Int.self, default: Self.defaultLimit),
-                    maxArrayCount: fields.decode(forKey: .maxArrayCount),
-                    arrayOffsets: Dictionary(
-                        uniqueKeysWithValues: fields.decode(forKey: .arrayOffsets, as: [String: Int].self, default: [:]).map { name, offset in (NSAccessibility.Attribute(rawValue: name), offset) }))
-            }
-    }
 }
 
 extension InterfaceQuery.Results.Observation: Encodable where Element: Encodable {
@@ -260,19 +263,19 @@ extension InterfaceQuery.Results.Observation {
         }
     }
 
-    func resolving<Other: Hashable & Sendable>(_ transform: (Element) -> Other?) -> InterfaceQuery.Results.Observation<Other> {
-        switch self {
-        case .read(let observation): .read(observation.resolving(transform))
-        case .protected: .protected
-        }
-    }
-
     fileprivate var isAnswered: Bool {
         switch self {
         case .read(.value(.malformed)), .read(.value(.unresolved)), .read(.value(.truncated)), .read(.value(.refused)), .read(.value(.null)): false
         case .read(.value), .protected: true
         case .read(.refused(let status)): status == .noValue || status == .attributeUnsupported
         case .read: false
+        }
+    }
+
+    func resolving<Other: Hashable & Sendable>(_ transform: (Element) -> Other?) -> InterfaceQuery.Results.Observation<Other> {
+        switch self {
+        case .read(let observation): .read(observation.resolving(transform))
+        case .protected: .protected
         }
     }
 
@@ -303,7 +306,6 @@ extension InterfaceQuery.Results {
         let countError: AccessibilityError?
         let referenceErrors: [Int: AccessibilityError]
         let truncated: Bool
-        fileprivate var remaining: Int? { count.map { $0 - (offset ?? 0) } }
 
         init(_ field: ElementSnapshot<Reference>.Field, limit: Int, withheld: Observation<Reference>? = nil) {
             let visible = withheld == nil ? field : nil
@@ -319,6 +321,8 @@ extension InterfaceQuery.Results {
             (name, self.observation, count, offset, nextOffset, error, countError) = (field.name, observation, field.count, field.offset, field.nextOffset, field.error, field.countError)
             (referenceErrors, truncated) = (field.referenceErrors, field.truncated)
         }
+
+        fileprivate var remaining: Int? { count.map { $0 - (offset ?? 0) } }
 
         func resolving<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> Field<Other> { Field<Other>(self, observation: observation.resolving(transform)) }
 
@@ -617,19 +621,6 @@ extension ApplicationSession {
         return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: OrderedSet(found.limits).union(cuts).elements)
     }
 
-    func bind(_ identities: OrderedSet<Element>) -> (references: [Element: ElementReference], limits: [TraversalLimit]) {
-        let scope = instance.process
-        let candidates = identities.compactMap { element in SessionElement(element).map { (element: element, target: $0) } }
-        let current = candidates.filter { $0.element.client === accessibility && $0.target.isCurrent(in: scope) }
-        let selected = current.prefix(policy.limits.handles)
-        let held = Set(elementReferences.liveHandleIDs)
-        let (existing, new) = selected.partitioned { _, target in elementReferences.identities[target.element].map(held.contains) != true }
-        let references = Dictionary(uniqueKeysWithValues: (existing + new).map { element, target in (element, bind(target)) })
-        pruneHandles()
-        let limits: [(reason: TraversalLimit, reached: Bool)] = [(.unavailable, current.count < identities.count), (.results, selected.count < current.count)]
-        return (references, limits.filter(\.reached).map(\.reason))
-    }
-
     private func resolveSearchStart(_ candidates: InterfaceQuery.Candidates, under root: SessionElement) throws(AutomationError) -> SessionElement? {
         switch candidates {
         case .search(_, _, _, let reference?, _, _):
@@ -757,6 +748,36 @@ extension ApplicationSession {
 
     // --- [PARAMETERIZED_ATTRIBUTES]
 
+    public func value<Input: Sendable, Value: Sendable>(
+        of attribute: ParameterizedAttribute<Input, Value>, passing parameter: Input, on reference: ElementReference
+    ) async throws(AutomationError) -> Value? {
+        try requireOpen()
+        let target = try scopedElement(reference)
+        let bound = target.bound(to: accessibility)
+        let read = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility, call: attribute.call) { element throws(AccessibilityError) -> Value?? in
+                try element.unprotected(call: attribute.call) { () throws(AccessibilityError) in try attribute.value(passing: parameter, on: bound) }
+            }
+        }
+        let value = try AutomationError.require(read, or: .secureField)
+        switch attribute.call {
+        case .action: ()
+        case .read: try requireOpen()
+        }
+        return value
+    }
+
+    public func cell(column: Int, row: Int, in table: ElementReference) async throws(AutomationError) -> ElementReference? {
+        let related = try await value(of: Element.Names().cellForColumnAndRow, passing: (column: column, row: row), on: table)
+        let reference: ElementReference? =
+            switch related.flatMap(SessionElement.init) {
+            case let cell? where policy.limits.handles > 0 && cell.isCurrent(in: instance.process): bind(cell)
+            default: nil
+            }
+        pruneHandles()
+        return reference
+    }
+
     private func parameterized(_ request: InterfaceQuery.Parameterized, under root: InterfaceQuery.Root) async throws(AutomationError) -> InterfaceQuery.Results {
         switch policy.limits.handles {
         case ...0: return .init(matches: [], visited: 0, limits: [.results])
@@ -829,37 +850,20 @@ extension ApplicationSession {
         return .init(matches: [], visited: 1, limits: limits, parameterized: result)
     }
 
-    public func value<Input: Sendable, Value: Sendable>(
-        of attribute: ParameterizedAttribute<Input, Value>, passing parameter: Input, on reference: ElementReference
-    ) async throws(AutomationError) -> Value? {
-        try requireOpen()
-        let target = try scopedElement(reference)
-        let bound = target.bound(to: accessibility)
-        let read = try await AutomationError.catching {
-            try await target.read(in: instance.process, via: accessibility, call: attribute.call) { element throws(AccessibilityError) -> Value?? in
-                try element.unprotected(call: attribute.call) { () throws(AccessibilityError) in try attribute.value(passing: parameter, on: bound) }
-            }
-        }
-        let value = try AutomationError.require(read, or: .secureField)
-        switch attribute.call {
-        case .action: ()
-        case .read: try requireOpen()
-        }
-        return value
-    }
-
-    public func cell(column: Int, row: Int, in table: ElementReference) async throws(AutomationError) -> ElementReference? {
-        let related = try await value(of: Element.Names().cellForColumnAndRow, passing: (column: column, row: row), on: table)
-        let reference: ElementReference? =
-            switch related.flatMap(SessionElement.init) {
-            case let cell? where policy.limits.handles > 0 && cell.isCurrent(in: instance.process): bind(cell)
-            default: nil
-            }
-        pruneHandles()
-        return reference
-    }
-
     // --- [REFERENCES]
+
+    func bind(_ identities: OrderedSet<Element>) -> (references: [Element: ElementReference], limits: [TraversalLimit]) {
+        let scope = instance.process
+        let candidates = identities.compactMap { element in SessionElement(element).map { (element: element, target: $0) } }
+        let current = candidates.filter { $0.element.client === accessibility && $0.target.isCurrent(in: scope) }
+        let selected = current.prefix(policy.limits.handles)
+        let held = Set(elementReferences.liveHandleIDs)
+        let (existing, new) = selected.partitioned { _, target in elementReferences.identities[target.element].map(held.contains) != true }
+        let references = Dictionary(uniqueKeysWithValues: (existing + new).map { element, target in (element, bind(target)) })
+        pruneHandles()
+        let limits: [(reason: TraversalLimit, reached: Bool)] = [(.unavailable, current.count < identities.count), (.results, selected.count < current.count)]
+        return (references, limits.filter(\.reached).map(\.reason))
+    }
 
     func bind(_ element: AXUIElement) -> ElementReference? {
         switch policy.limits.handles {
@@ -869,7 +873,6 @@ extension ApplicationSession {
     }
 
     func bind(_ target: SessionElement) -> ElementReference { .bound(ElementReference.Slot(session: referenceScope, slot: elementReferences.bind(target))) }
-
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
     func scopedElement(_ reference: ElementReference, matching expected: (id: ElementID, binding: Element)? = nil) throws(AutomationError) -> SessionElement {

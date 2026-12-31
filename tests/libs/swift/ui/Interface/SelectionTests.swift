@@ -103,7 +103,7 @@ struct SelectionTests {
         expectNoDifference(Set(["one", "three"]).selecting(touched, modifiers: modifiers), selected)
     }
 
-    // --- [STATE]
+    // --- [INTERACTION]
 
     @Test(
         arguments: [

@@ -2,16 +2,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct ReloadTarget: ViewModifier {
-    @Environment(\.refresh) private var refresh
-    @State private var run = ActionRun()
-
-    func body(content: Content) -> some View {
-        let start: (@MainActor () -> Void)? = run.isRunning ? nil : refresh.map { refresh in { @MainActor in run.start(action: { _ in await refresh() }, onCompletion: { _ in }) } }
-        return content.focusedValue(\.reload, start).onDisappear { run.cancel() }
-    }
-}
-
 public struct ReloadCommand: Commands {
     @FocusedValue(\.reload) private var reload
 
@@ -20,7 +10,16 @@ public struct ReloadCommand: Commands {
     public var body: some Commands { CommandGroup(before: .toolbar) { Button(LocalizedStringResource.reload) { reload?() }.keyboardShortcut("r").disabled(reload == nil) } }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+private struct ReloadTarget: ViewModifier {
+    @Environment(\.refresh) private var refresh
+
+    @State private var run = ActionRun()
+
+    func body(content: Content) -> some View {
+        let start: (@MainActor () -> Void)? = run.isRunning ? nil : refresh.map { refresh in { @MainActor in run.start(action: { _ in await refresh() }, onCompletion: { _ in }) } }
+        return content.focusedValue(\.reload, start).onDisappear { run.cancel() }
+    }
+}
 
 extension FocusedValues {
     private struct ReloadKey<Value>: FocusedValueKey {}
@@ -30,5 +29,7 @@ extension FocusedValues {
         set { self[ReloadKey<@MainActor () -> Void>.self] = newValue }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View { public func offersReload() -> some View { modifier(ReloadTarget()) } }

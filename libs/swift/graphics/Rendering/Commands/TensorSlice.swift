@@ -12,8 +12,6 @@ public struct TensorSlice: Sendable {
     let count: Int
     let storage: (allocation: any MTLAllocation, bytes: Range<Int>?)
 
-    var bytes: Double { Double(count) * Double(type.bits) / Double(UInt8.bitWidth) }
-
     public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(RenderingError) {
         let auxiliary = tensor.auxiliaryPlanes.first { held in held.planeType == plane }
         try RenderingError.require(plane == .data || auxiliary != nil, .parameters)
@@ -40,6 +38,8 @@ public struct TensorSlice: Sendable {
         let allocation: any MTLAllocation = auxiliary?.buffer ?? tensor
         storage = (allocation, bytes)
     }
+
+    var bytes: Double { Double(count) * Double(type.bits) / Double(UInt8.bitWidth) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

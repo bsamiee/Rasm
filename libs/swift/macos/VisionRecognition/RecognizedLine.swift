@@ -90,8 +90,6 @@ extension NLTokenizer {
     }
 }
 
-extension Float { var finite: Self? { isFinite ? self : nil } }
-
 extension String {
     func mapWords<Value, Failure: Error>(in ranges: [Range<String.Index>], _ transform: (Substring) throws(Failure) -> Value) throws(Failure) -> [Value] {
         let starts = chain(CollectionOfOne(startIndex), ranges.lazy.map(\.upperBound))
@@ -99,6 +97,8 @@ extension String {
         return try chain(pieces, self[(ranges.last?.upperBound ?? startIndex)...].split(whereSeparator: \.isWhitespace)).map(transform)
     }
 }
+
+extension Float { var finite: Self? { isFinite ? self : nil } }
 
 extension RecognizedTextObservation.Direction: NamedCase {}
 

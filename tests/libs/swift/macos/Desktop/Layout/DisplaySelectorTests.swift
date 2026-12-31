@@ -12,6 +12,8 @@ struct DisplaySelectorTests {
         Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080), isMain: id == 1))
     }
 
+    // --- [STEPPING]
+
     @Test func wrappingStaysInTheSameRowOrColumnRegardlessOfEnumerationOrder() {
         let displays = (0..<4).map { index in Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: CGRect(x: index % 2 * 800, y: index / 2 * 600, width: 800, height: 600))) }
         [displays, Array(displays.reversed())].forEach { screens in
@@ -39,19 +41,6 @@ struct DisplaySelectorTests {
         expectNoDifference(Self.row.outermost(toward: edge)?.id, expected)
     }
 
-    @Test(
-        arguments: [
-            (CGRect(x: 1700, y: 100, width: 1400, height: 800), 2), (CGRect(x: 1500, y: 100, width: 4000, height: 800), 1), (CGRect(x: 1920, y: -5000, width: 1400, height: 800), 1), (.zero, nil)
-        ] as [(CGRect, Display.ID?)]) func aWindowBelongsToTheDisplayWithOverHalfOfItAndElseToTheMainOne(frame: CGRect, expected: Display.ID?)
-    { expectNoDifference(Self.row.home(of: frame)?.id, expected) }
-
-    @Test(
-        arguments: [
-            (CGRect(x: 0, y: 0, width: 1920, height: 1080), .inside), (CGRect(x: -10, y: 0, width: 1940, height: 1080), .contains),
-            (CGRect(x: 1820, y: 980, width: 400, height: 300), .partial(area: 10_000)), (CGRect(x: 1920, y: 0, width: 400, height: 300), .disjoint)
-        ] as [(CGRect, DisplayOverlap)]) func aFrameIsInsideAroundAcrossOrApartFromADisplay(frame: CGRect, expected: DisplayOverlap)
-    { expectNoDifference(frame.overlap(with: CGRect(x: 0, y: 0, width: 1920, height: 1080)), expected) }
-
     @Test func outerEdgeRoutingFollowsSourceRowNotAnUnrelatedExteriorDisplay() {
         let upper = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)))
         let source = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 0, y: 900, width: 500, height: 700)))
@@ -67,6 +56,29 @@ struct DisplaySelectorTests {
         expectNoDifference(exteriorLeft, source.id)
     }
 
+    @Test func verticallyOverlappingMonitorsFormARowDespiteUnequalOrigins() {
+        let right = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 1200, y: 0, width: 900, height: 900)))
+        let left = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 0, y: 240, width: 1200, height: 700)))
+        let lower = Display(unobstructed: .init(id: 3, bounds: CGRect(x: 0, y: 940, width: 900, height: 700)))
+
+        expectNoDifference([right, lower, left].arranged(.rows, by: \.bounds).map(\.id), [2, 1, 3])
+    }
+
+    // --- [HOLDING]
+
+    @Test(
+        arguments: [
+            (CGRect(x: 1700, y: 100, width: 1400, height: 800), 2), (CGRect(x: 1500, y: 100, width: 4000, height: 800), 1), (CGRect(x: 1920, y: -5000, width: 1400, height: 800), 1), (.zero, nil)
+        ] as [(CGRect, Display.ID?)]) func aWindowBelongsToTheDisplayWithOverHalfOfItAndElseToTheMainOne(frame: CGRect, expected: Display.ID?)
+    { expectNoDifference(Self.row.home(of: frame)?.id, expected) }
+
+    @Test(
+        arguments: [
+            (CGRect(x: 0, y: 0, width: 1920, height: 1080), .inside), (CGRect(x: -10, y: 0, width: 1940, height: 1080), .contains),
+            (CGRect(x: 1820, y: 980, width: 400, height: 300), .partial(area: 10_000)), (CGRect(x: 1920, y: 0, width: 400, height: 300), .disjoint)
+        ] as [(CGRect, DisplayOverlap)]) func aFrameIsInsideAroundAcrossOrApartFromADisplay(frame: CGRect, expected: DisplayOverlap)
+    { expectNoDifference(frame.overlap(with: CGRect(x: 0, y: 0, width: 1920, height: 1080)), expected) }
+
     @Test(arguments: [(false, 2, 2), (false, nil, nil), (false, 9, nil), (true, 2, 1), (true, nil, 1)] as [(Bool, Display.ID?, Display.ID?)])
     func theLockScreenTakesTheDisplayOfTheMenuBarWhateverWasChosen(isLocked: Bool, chosen: Display.ID?, expected: Display.ID?) {
         let displays = [
@@ -75,14 +87,6 @@ struct DisplaySelectorTests {
         ]
         let session = LoginSession(onConsole: true, locked: isLocked, asleep: false)
         expectNoDifference(displays.display(chosen: chosen, during: session)?.id, expected)
-    }
-
-    @Test func verticallyOverlappingMonitorsFormARowDespiteUnequalOrigins() {
-        let right = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 1200, y: 0, width: 900, height: 900)))
-        let left = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 0, y: 240, width: 1200, height: 700)))
-        let lower = Display(unobstructed: .init(id: 3, bounds: CGRect(x: 0, y: 940, width: 900, height: 700)))
-
-        expectNoDifference([right, lower, left].arranged(.rows, by: \.bounds).map(\.id), [2, 1, 3])
     }
 
     @Test func aWindowSplitEquallyBelongsToTheMainDisplay() {
@@ -104,6 +108,8 @@ struct DisplaySelectorTests {
         expectNoDifference([left, right].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
         expectNoDifference([right, left].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
     }
+
+    // --- [PADDING]
 
     @Test(arguments: [
         (Direction?.none, CGRect(x: 12, y: 68, width: 1704, height: 1039)), (.left, CGRect(x: 212, y: 68, width: 1504, height: 1039)), (.right, CGRect(x: 12, y: 68, width: 1504, height: 1039))

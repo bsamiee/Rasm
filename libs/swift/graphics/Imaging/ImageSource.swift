@@ -34,45 +34,6 @@ public struct ImageProperties: Equatable, Sendable {
     public let frameCount: Int
 }
 
-private struct JPEGScan {
-    private enum Position: Equatable {
-        case marker
-        case code
-        case high(UInt8)
-        case low(UInt8, high: UInt8)
-        case segment(UInt8, left: Int)
-        case light
-        case escape
-        case ended
-        case broken
-    }
-
-    private var position = Position.marker
-    private var hasLight = false
-
-    var isWhole: Bool { position == .ended }
-    var isFinished: Bool { position == .ended || position == .broken }
-
-    mutating func read(_ byte: UInt8) {
-        func segment(_ code: UInt8, left: Int) -> Position { left > 0 ? .segment(code, left: left) : code == 0xDA ? .light : .marker }
-        position =
-            switch (position, byte) {
-            case (.marker, 0xFF), (.code, 0xFF): .code
-            case (.code, 0x01), (.code, 0xD8), (.code, 0xD0...0xD7): .marker
-            case (.code, 0xD9), (.escape, 0xD9): hasLight ? .ended : .broken
-            case (.marker, _), (.code, 0x00): .broken
-            case (.light, 0xFF), (.escape, 0xFF): .escape
-            case (.light, _), (.escape, 0x00), (.escape, 0xD0...0xD7): .light
-            case (.code, let code), (.escape, let code): .high(code)
-            case (.high(let code), let high): .low(code, high: high)
-            case (.low(let code, let high), let low): segment(code, left: Int(high) << 8 + Int(low) - 2)
-            case (.segment(let code, let left), _): segment(code, left: left - 1)
-            case (.ended, _), (.broken, _): position
-            }
-        hasLight = hasLight || position == .light
-    }
-}
-
 public enum ImageSource: Hashable, Sendable {
     public enum Frames: Sendable {
         case primary
@@ -85,9 +46,17 @@ public enum ImageSource: Hashable, Sendable {
         case capture(orientation: CGImagePropertyOrientation? = nil, date: Date? = nil)
     }
 
+    private struct Selection: Sendable {
+        var region: CGRect? = nil
+        var longestSide: Int? = nil
+        var colorSpace: CGColorSpace? = nil
+    }
+
     case file(URL)
     case data(Data)
     case movie(URL, at: Duration = .zero)
+
+    package var fileVersion: Stat? { url.flatMap { url in [url].withSecurityScope { try? url.status()?.contentVersion } } }
 
     private var url: URL? {
         switch self {
@@ -96,7 +65,24 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
-    package var fileVersion: Stat? { url.flatMap { url in [url].withSecurityScope { try? url.status()?.contentVersion } } }
+    private var scope: [URL] { [url].compactMap(\.self) }
+
+    private var endsWhole: Bool {
+        let length = 1 << 20
+        func isWhole(after scan: JPEGScan = JPEGScan(), _ next: () -> Data?) -> Bool {
+            let bytes = next() ?? Data()
+            let read = bytes.reduce(into: scan) { scan, byte in scan.read(byte) }
+            return bytes.isEmpty || read.isFinished ? read.isWhole : isWhole(after: read, next)
+        }
+        switch self {
+        case .data(let data):
+            var chunks = data.chunks(ofCount: length).makeIterator()
+            return isWhole { chunks.next() }
+        case .file(let url), .movie(let url, _):
+            let file: FileHandle? = try? FileHandle(forReadingFrom: url)
+            return isWhole { try? file?.read(upToCount: length) }
+        }
+    }
 
     private func opened() throws(RenderingError) -> CGImageSource {
         let reading = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -121,29 +107,10 @@ public enum ImageSource: Hashable, Sendable {
 
     private func read<Value>(_ value: Value?) throws(RenderingError) -> Value { try RenderingError.require(value, or: .unreadable(url)) }
 
-    private var scope: [URL] { [url].compactMap(\.self) }
-
     private func accessing<Value>(_ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value { try scope.withSecurityScope(body) }
 
     private func reading<Value: Sendable>(_ index: Int?, _ body: @escaping @Sendable (SourceFrame) throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         try await OperationQueue.reading.run { [self] () throws(RenderingError) in try accessing { () throws(RenderingError) in try body(frame(index, of: opened())) } }
-    }
-
-    private var endsWhole: Bool {
-        let length = 1 << 20
-        func isWhole(after scan: JPEGScan = JPEGScan(), _ next: () -> Data?) -> Bool {
-            let bytes = next() ?? Data()
-            let read = bytes.reduce(into: scan) { scan, byte in scan.read(byte) }
-            return bytes.isEmpty || read.isFinished ? read.isWhole : isWhole(after: read, next)
-        }
-        switch self {
-        case .data(let data):
-            var chunks = data.chunks(ofCount: length).makeIterator()
-            return isWhole { chunks.next() }
-        case .file(let url), .movie(let url, _):
-            let file: FileHandle? = try? FileHandle(forReadingFrom: url)
-            return isWhole { try? file?.read(upToCount: length) }
-        }
     }
 
     // --- [METADATA]
@@ -239,12 +206,6 @@ public enum ImageSource: Hashable, Sendable {
         try RenderingError.checkCancellation()
         try RenderingError.require(version == nil || fileVersion == version, .cancelled)
         return picture
-    }
-
-    private struct Selection: Sendable {
-        var region: CGRect? = nil
-        var longestSide: Int? = nil
-        var colorSpace: CGColorSpace? = nil
     }
 
     private func stored(_ index: Int?) async throws(RenderingError) -> StoredPicture {
@@ -457,7 +418,44 @@ public enum ImageSource: Hashable, Sendable {
     }
 }
 
-// --- [FRAMES]
+private struct JPEGScan {
+    private enum Position: Equatable {
+        case marker
+        case code
+        case high(UInt8)
+        case low(UInt8, high: UInt8)
+        case segment(UInt8, left: Int)
+        case light
+        case escape
+        case ended
+        case broken
+    }
+
+    private var position = Position.marker
+    private var hasLight = false
+
+    var isWhole: Bool { position == .ended }
+    var isFinished: Bool { position == .ended || position == .broken }
+
+    mutating func read(_ byte: UInt8) {
+        func segment(_ code: UInt8, left: Int) -> Position { left > 0 ? .segment(code, left: left) : code == 0xDA ? .light : .marker }
+        position =
+            switch (position, byte) {
+            case (.marker, 0xFF), (.code, 0xFF): .code
+            case (.code, 0x01), (.code, 0xD8), (.code, 0xD0...0xD7): .marker
+            case (.code, 0xD9), (.escape, 0xD9): hasLight ? .ended : .broken
+            case (.marker, _), (.code, 0x00): .broken
+            case (.light, 0xFF), (.escape, 0xFF): .escape
+            case (.light, _), (.escape, 0x00), (.escape, 0xD0...0xD7): .light
+            case (.code, let code), (.escape, let code): .high(code)
+            case (.high(let code), let high): .low(code, high: high)
+            case (.low(let code, let high), let low): segment(code, left: Int(high) << 8 + Int(low) - 2)
+            case (.segment(let code, let left), _): segment(code, left: left - 1)
+            case (.ended, _), (.broken, _): position
+            }
+        hasLight = hasLight || position == .light
+    }
+}
 
 private struct StoredPicture: Sendable {
     let index: Int

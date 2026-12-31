@@ -185,21 +185,6 @@ private struct OpenPbrGraph {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TEXT]
-
-extension SurfaceGraph.Node {
-    var definition: String {
-        switch category {
-        case _ where category.hasPrefix("Usd"): category
-        case "displacement", "normalmap": "ND_\(category)_float"
-        case "extract", "magnitude": "ND_\(category)_\((inputs["in"]?.type ?? type).rawValue)"
-        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert":
-            "ND_\(category)_\(type.rawValue)\(type != .float && inputs.values.contains { value in value.type == .float } ? "FA" : "")"
-        default: "ND_\(category)_\(type.rawValue)"
-        }
-    }
-}
-
 extension SurfaceGraph {
     var text: String {
         let ports = [surface, displacement].compactMap(\.self).map { value in Self.input(value.type.rawValue, value) }
@@ -220,6 +205,19 @@ extension SurfaceGraph {
         attributes.compactMap { key, value in XMLNode.attribute(withName: key, stringValue: value) as? XMLNode }.forEach(element.addAttribute)
         children.forEach(element.addChild)
         return element
+    }
+}
+
+extension SurfaceGraph.Node {
+    var definition: String {
+        switch category {
+        case _ where category.hasPrefix("Usd"): category
+        case "displacement", "normalmap": "ND_\(category)_float"
+        case "extract", "magnitude": "ND_\(category)_\((inputs["in"]?.type ?? type).rawValue)"
+        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert":
+            "ND_\(category)_\(type.rawValue)\(type != .float && inputs.values.contains { value in value.type == .float } ? "FA" : "")"
+        default: "ND_\(category)_\(type.rawValue)"
+        }
     }
 }
 

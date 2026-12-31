@@ -16,32 +16,11 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct CodedView: Sendable {
-    let eye: ImageFrame.Eye?
-    let pixels: CVReadOnlyPixelBuffer
-    let levels: SIMD2<Float>?
-}
-
 private protocol PictureReceiver {
     var pixelBufferPool: CVMutablePixelBuffer.Pool? { get }
 
     func append(_ views: [CodedView], at time: CMTime) async throws(any Error)
     func finish()
-}
-
-extension AVAssetWriterInput.PixelBufferReceiver: PictureReceiver {
-    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
-        try await views.async.forEach { view async throws(any Error) in try await append(view.pixels, with: time) }
-    }
-}
-
-extension AVAssetWriterInput.TaggedPixelBufferGroupReceiver: PictureReceiver {
-    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
-        let eyes = views.compactMap { view in
-            view.eye.map { eye in CMTaggedDynamicBuffer(tags: [.videoLayerID(Int64(eye.rawValue)), .stereoView(eye == .left ? .leftEye : .rightEye)], content: view.pixels) }
-        }
-        try await append(eyes, with: time)
-    }
 }
 
 private actor ClipWriter {
@@ -104,6 +83,11 @@ private actor ClipWriter {
         bytesPerGroup = max(bytes * encoding.eyes.count, encoding.decodedBytes(at: coded))
     }
 
+    private func requireWriting() throws(RenderingError) {
+        try failure?.raise()
+        try RenderingError.checkCancellation()
+    }
+
     // --- [SAMPLES]
 
     func append(_ frames: [ImageFrame]) async throws(RenderingError) {
@@ -156,11 +140,6 @@ private actor ClipWriter {
                 sound?.receiver.finish()
             }
         } catch { await stop(for: error) }
-    }
-
-    private func requireWriting() throws(RenderingError) {
-        try failure?.raise()
-        try RenderingError.checkCancellation()
     }
 
     private func answering(_ body: () async throws(any Error) -> Void) async throws(RenderingError) {
@@ -231,7 +210,28 @@ private actor ClipWriter {
     }
 }
 
+private struct CodedView: Sendable {
+    let eye: ImageFrame.Eye?
+    let pixels: CVReadOnlyPixelBuffer
+    let levels: SIMD2<Float>?
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AVAssetWriterInput.PixelBufferReceiver: PictureReceiver {
+    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
+        try await views.async.forEach { view async throws(any Error) in try await append(view.pixels, with: time) }
+    }
+}
+
+extension AVAssetWriterInput.TaggedPixelBufferGroupReceiver: PictureReceiver {
+    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
+        let eyes = views.compactMap { view in
+            view.eye.map { eye in CMTaggedDynamicBuffer(tags: [.videoLayerID(Int64(eye.rawValue)), .stereoView(eye == .left ? .leftEye : .rightEye)], content: view.pixels) }
+        }
+        try await append(eyes, with: time)
+    }
+}
 
 extension ImagingQueue {
     public func export(

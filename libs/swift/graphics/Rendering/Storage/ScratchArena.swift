@@ -8,7 +8,6 @@ public struct ScratchSlice: Equatable, Sendable {
     public let byteCount: Int
 
     public var binding: BufferBinding { byteCount == 0 ? .address(0) : .buffer(buffer, offset: offset) }
-
     public var gpuAddress: MTLGPUAddress { byteCount == 0 ? 0 : buffer.gpuAddress + UInt64(offset) }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.buffer === rhs.buffer && lhs.offset == rhs.offset && lhs.byteCount == rhs.byteCount }
@@ -16,10 +15,10 @@ public struct ScratchSlice: Equatable, Sendable {
 
 public struct ScratchArena: ~Copyable, Sendable {
     public struct Configuration: Equatable, Sendable {
+        public static let standard = Self()
+
         public var initialCapacity: Int
         public var idleFrameRetention: Int
-
-        public static let standard = Self()
 
         public init(initialCapacity: Int = 4_096, idleFrameRetention: Int = 60) {
             self.initialCapacity = max(initialCapacity, 1)

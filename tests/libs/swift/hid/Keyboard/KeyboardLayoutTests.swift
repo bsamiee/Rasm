@@ -9,6 +9,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+// --- [RESOURCES]
+
+private let (silent, stateOutput, sequenceOutput) = (UInt16(0xFFFE), UInt16(kUCKeyOutputStateIndexMask), UInt16(kUCKeyOutputSequenceIndexMask))
+
 private struct LayoutResource {
     private(set) var bytes: Data
 
@@ -29,9 +33,7 @@ private struct DeadState: Sendable {
     let entries: [(state: UInt16, output: UInt16, next: UInt16)]
 }
 
-private let (silent, stateOutput, sequenceOutput) = (UInt16(0xFFFE), UInt16(kUCKeyOutputStateIndexMask), UInt16(kUCKeyOutputSequenceIndexMask))
-
-private func words<Word: FixedWidthInteger>(_ values: [Word]) -> Data { values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value) { bytes in unsafe data.append(contentsOf: bytes) } } }
+func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLayout(data: layoutData([(0...0, [keys.mapValues { letter in UInt16(letter.value) }])]), keyboardType: 40) }
 
 private func layoutData(_ types: [(types: ClosedRange<UInt32>, tables: [[Int: UInt16]])], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []) -> Data {
     var resource = LayoutResource(types: types.count)
@@ -57,7 +59,7 @@ private func layoutData(_ types: [(types: ClosedRange<UInt32>, tables: [[Int: UI
     return resource.headed(by: words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([0, UInt32(types.count)] + entries))
 }
 
-func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLayout(data: layoutData([(0...0, [keys.mapValues { letter in UInt16(letter.value) }])]), keyboardType: 40) }
+private func words<Word: FixedWidthInteger>(_ values: [Word]) -> Data { values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value) { bytes in unsafe data.append(contentsOf: bytes) } } }
 
 // --- [LAYOUTS]
 
@@ -73,15 +75,15 @@ private let accented: Data = {
     return layoutData([(0...0, [plain] + others), (41...42, [greek] + others)], states: states, terminators: [0x00B4, 0x02C6, 0x1EBF], sequences: ["😀", "x\u{0301}"])
 }()
 
+private let columns: [(modifiers: Set<Modifier>, carbon: Int)] = [
+    ([], 0), ([.shift], shiftKey), ([.option], optionKey), ([.shift, .option], shiftKey | optionKey), ([.control], controlKey), ([.command], cmdKey)
+]
+
 private func accentedLayout(keyboardType: UInt32 = 40, editing edit: (inout Data) -> Void = { _ in }) -> KeyboardLayout {
     var data = accented
     edit(&data)
     return unsafe KeyboardLayout(data: data, keyboardType: keyboardType)
 }
-
-private let columns: [(modifiers: Set<Modifier>, carbon: Int)] = [
-    ([], 0), ([.shift], shiftKey), ([.option], optionKey), ([.shift, .option], shiftKey | optionKey), ([.control], controlKey), ([.command], cmdKey)
-]
 
 private func systemTranslation(of key: CGKeyCode, carbon: Int, keyboardType: UInt32) throws -> (text: String, isPending: Bool) {
     try withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
@@ -98,6 +100,9 @@ private func systemTranslation(of key: CGKeyCode, carbon: Int, keyboardType: UIn
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeyboardLayoutTests {
+
+    // --- [TRANSLATION]
+
     @Test(arguments: [(40, "a"), (41, "α"), (42, "α")] as [(UInt32, String)]) func everyKeyTranslatesAsTheSystemDoesOnItsKeyboardType(keyboardType: UInt32, letter: String) throws {
         let layout = accentedLayout(keyboardType: keyboardType)
         expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_A))?.text, letter)

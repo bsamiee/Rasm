@@ -38,12 +38,6 @@ extension WindowQuery {
     }
 }
 
-private enum Verb: String {
-    case query
-    case execute
-    case command
-}
-
 public enum WindowControlRequest: Codable, Hashable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused, modifiers: Set<Modifier> = [])
     case query(kind: WindowQuery = .state)
@@ -87,6 +81,12 @@ extension WindowControlRequest {
     case interactionMode(mode: DesktopSnapshot.Mode)
 }
 
+private enum Verb: String {
+    case query
+    case execute
+    case command
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [HANDLING]
@@ -128,9 +128,7 @@ extension WindowController {
 
 extension KeyedDecodingContainer {
     fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(any Error) -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused }
-
     fileprivate func decode(_: Set<Modifier>.Type, forKey key: Key) throws(any Error) -> Set<Modifier> { try decodeIfPresent(Set<Modifier>.self, forKey: key) ?? [] }
-
     fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(any Error) -> WindowQuery { try decodeIfPresent(WindowQuery.self, forKey: key) ?? .state }
 }
 

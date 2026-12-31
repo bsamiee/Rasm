@@ -31,6 +31,16 @@ extension NSRegularExpression {
         return found || complete ? found : nil
     }
 
+    static func status(_ previous: Bool?, match: NSTextCheckingResult?, flags: MatchingFlags, in bounds: NSRange, canContinue: () -> Bool, accept: (NSTextCheckingResult) -> Bool) -> Bool? {
+        switch match {
+        case _ where previous != nil: previous
+        case _ where flags.contains(.internalError): false
+        case nil where flags.contains(.completed): true
+        case let hit? where bounds.contains(hit.range) && !accept(hit): false
+        default: canContinue() ? nil : false
+        }
+    }
+
     private func enumerate<Timing: Clock<Duration>>(
         in text: String, options: MatchingOptions, ranges: some Sequence<NSRange>, until deadline: Timing.Instant, clock: Timing, accept: (NSTextCheckingResult) -> Bool
     ) -> Bool {
@@ -46,16 +56,6 @@ extension NSRegularExpression {
             return result == true
         }
         return ranges.allSatisfy { range in canContinue && document.contains(range) && isComplete(over: range) }
-    }
-
-    static func status(_ previous: Bool?, match: NSTextCheckingResult?, flags: MatchingFlags, in bounds: NSRange, canContinue: () -> Bool, accept: (NSTextCheckingResult) -> Bool) -> Bool? {
-        switch match {
-        case _ where previous != nil: previous
-        case _ where flags.contains(.internalError): false
-        case nil where flags.contains(.completed): true
-        case let hit? where bounds.contains(hit.range) && !accept(hit): false
-        default: canContinue() ? nil : false
-        }
     }
 }
 

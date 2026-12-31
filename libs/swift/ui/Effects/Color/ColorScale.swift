@@ -41,6 +41,13 @@ extension ColorScale {
         self.init(scale: shading_value_scale(from: range.lowerBound, to: range.upperBound), stops: stops, blend: blend)
     }
 
+    var authoredColors: [EffectColor] { stops.map(\.color) + [missing.color, missing.ink] + [ink].compactMap(\.self) }
+
+    var isDrawable: Bool {
+        let shares = stops.map(\.share)
+        return shares.allSatisfy(\.isFinite) && zip(shares, shares.dropFirst()).allSatisfy { former, latter in former <= latter } && scale.isProjectable && opacity.isFinite
+    }
+
     public func contoured(
         every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5,
         light: SIMD2<Float> = .zero, gap: Float = 0, minimum: Float = 0.25
@@ -50,30 +57,6 @@ extension ColorScale {
         (contoured.lines, contoured.ink) = (chart_isolines(origin: origin, interval: interval, every: count, widths: widths, ink: .zero, light: light, gap: gap, minimum: minimum), ink)
         return contoured
     }
-
-    var authoredColors: [EffectColor] { stops.map(\.color) + [missing.color, missing.ink] + [ink].compactMap(\.self) }
-
-    func knots(in context: EffectContext) -> [field_knot] { stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: opacity)) } }
-
-    var isDrawable: Bool {
-        let shares = stops.map(\.share)
-        return shares.allSatisfy(\.isFinite) && zip(shares, shares.dropFirst()).allSatisfy { former, latter in former <= latter } && scale.isProjectable && opacity.isFinite
-    }
-
-    func answer(in context: EffectContext, from source: shading_value_scale? = nil) -> @Sendable (Float) -> SIMD4<Float>? {
-        let (knots, scale, blend, axis) = (knots(in: context), scale, blend, shading_value_scale_axis(scale))
-        return { value in
-            let share = source.map { source in shading_value_scale_share_from(scale, source, value) } ?? scale.share(of: value)
-            let banded = scale.interval > 0 && scale.banding > 0 ? share + scale.banding * (shading_value_scale_band(scale, axis, share).share - share) : share
-            let answered = knots.withUnsafeBufferPointer { knots in
-                let rows = unsafe field_knot_rows(first: knots.baseAddress, count: UInt32(knots.count), offset: 0)
-                return unsafe field_response_at(field_response(knots: rows, blend: blend, measure: .value), SIMD4(repeating: banded))
-            }
-            return value.isFinite && banded.isFinite && !knots.isEmpty ? answered : nil
-        }
-    }
-
-    func isolines(in context: EffectContext) -> chart_isolines? { lines.map { lines in lines.with { drawn in drawn.ink = ink?.sRGB(in: context) ?? lines.ink } } }
 
     public func pass(
         _ values: any MTLTexture, in channel: field_lane = .x, covering coverage: field_lane = .w, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
@@ -105,6 +88,22 @@ extension ColorScale {
                 }
             })
     }
+
+    func answer(in context: EffectContext, from source: shading_value_scale? = nil) -> @Sendable (Float) -> SIMD4<Float>? {
+        let (knots, scale, blend, axis) = (knots(in: context), scale, blend, shading_value_scale_axis(scale))
+        return { value in
+            let share = source.map { source in shading_value_scale_share_from(scale, source, value) } ?? scale.share(of: value)
+            let banded = scale.interval > 0 && scale.banding > 0 ? share + scale.banding * (shading_value_scale_band(scale, axis, share).share - share) : share
+            let answered = knots.withUnsafeBufferPointer { knots in
+                let rows = unsafe field_knot_rows(first: knots.baseAddress, count: UInt32(knots.count), offset: 0)
+                return unsafe field_response_at(field_response(knots: rows, blend: blend, measure: .value), SIMD4(repeating: banded))
+            }
+            return value.isFinite && banded.isFinite && !knots.isEmpty ? answered : nil
+        }
+    }
+
+    func knots(in context: EffectContext) -> [field_knot] { stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: opacity)) } }
+    func isolines(in context: EffectContext) -> chart_isolines? { lines.map { lines in lines.with { drawn in drawn.ink = ink?.sRGB(in: context) ?? lines.ink } } }
 }
 
 extension ColorScale: Ranged {

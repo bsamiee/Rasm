@@ -12,45 +12,6 @@ public import ShadingLayout
 
 public protocol RenderedTransition: Ranged<TransitionStage>, Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
-public enum TransitionExposure: Sendable {
-    case film(imaging_film_burning, wear: WornPicture? = nil)
-    case tape(imaging_video_path, seconds: Double, glitch: imaging_glitch_settings? = nil)
-    case transmitted(any MTLTexture)
-    case played(any MTLTexture)
-}
-
-@MemberwiseInit(.public) public struct TransitionMaps: Sendable {
-    public var exposure: TransitionExposure? = nil
-    public var labels: (any MTLTexture)? = nil
-    public var guide: (any MTLTexture)? = nil
-    public var motion: (any MTLTexture)? = nil
-    public var returning: (any MTLTexture)? = nil
-    public var sourceDepth: (any MTLTexture)? = nil
-    public var destinationDepth: (any MTLTexture)? = nil
-}
-
-public struct TransitionPair: Sendable {
-    public let source: any MTLTexture
-    public let destination: (any MTLTexture)?
-    public let output: any MTLTexture
-    public let stage: TransitionStage
-    public let maps: TransitionMaps
-    public let pixels: (source: shading_color_pixel, destination: shading_color_pixel, output: shading_color_pixel)
-    let session: ComputeEffectSession?
-
-    fileprivate func texture(of grid: TransitionFieldGrid, for role: effect_transition_role, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
-        switch session {
-        case let session?:
-            try session.instance(role.rawValue).resources(of: TransitionFieldGrid.self, for: .init(grid), in: graph) { allocator throws(RenderingError) -> any MTLTexture in
-                let texture = try grid.texture(on: allocator.device)
-                allocator.track(texture)
-                return texture
-            }
-        case nil: try grid.texture(on: output.device)
-        }
-    }
-}
-
 extension RenderedTransition {
     public func refusals(in _: TransitionStage) -> [RenderingError.Refusal] { [] }
 
@@ -67,6 +28,13 @@ extension RenderedTransition {
             pixels: (.stated(pixels.source, in: source.pixelFormat), arriving, .stated(pixels.output, in: output.pixelFormat)), session: session)
         try fades ? PictureTransition<FlatGeometry>.crossfade.encode(pair, into: &graph) : encode(pair, into: &graph)
     }
+}
+
+public enum TransitionExposure: Sendable {
+    case film(imaging_film_burning, wear: WornPicture? = nil)
+    case tape(imaging_video_path, seconds: Double, glitch: imaging_glitch_settings? = nil)
+    case transmitted(any MTLTexture)
+    case played(any MTLTexture)
 }
 
 extension TransitionExposure {
@@ -113,33 +81,39 @@ extension TransitionExposure {
     }
 }
 
+@MemberwiseInit(.public) public struct TransitionMaps: Sendable {
+    public var exposure: TransitionExposure? = nil
+    public var labels: (any MTLTexture)? = nil
+    public var guide: (any MTLTexture)? = nil
+    public var motion: (any MTLTexture)? = nil
+    public var returning: (any MTLTexture)? = nil
+    public var sourceDepth: (any MTLTexture)? = nil
+    public var destinationDepth: (any MTLTexture)? = nil
+}
+
+public struct TransitionPair: Sendable {
+    public let source: any MTLTexture
+    public let destination: (any MTLTexture)?
+    public let output: any MTLTexture
+    public let stage: TransitionStage
+    public let maps: TransitionMaps
+    public let pixels: (source: shading_color_pixel, destination: shading_color_pixel, output: shading_color_pixel)
+    let session: ComputeEffectSession?
+
+    fileprivate func texture(of grid: TransitionFieldGrid, for role: effect_transition_role, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
+        switch session {
+        case let session?:
+            try session.instance(role.rawValue).resources(of: TransitionFieldGrid.self, for: .init(grid), in: graph) { allocator throws(RenderingError) -> any MTLTexture in
+                let texture = try grid.texture(on: allocator.device)
+                allocator.track(texture)
+                return texture
+            }
+        case nil: try grid.texture(on: output.device)
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension shading_color_pixel {
-    static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
-        switch (encoding, format) {
-        case (let value?, _): value.stored(in: format)
-        case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
-        case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
-        case (nil, .bgr10a2Unorm): .init(space: .displayP3)
-        default: .init(space: .extendedLinearDisplayP3)
-        }
-    }
-
-    fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
-}
-
-extension EffectFrame {
-    fileprivate var canvasRegion: SIMD4<Float>? {
-        canvas.flatMap { canvas in
-            canvas == bounds
-                ? nil
-                : SIMD4(Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
-        }
-    }
-}
-
-// --- [PICTURES]
 
 extension PictureTransition: RenderedTransition {
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try encode(pair, stating: nil, into: &graph) }
@@ -211,5 +185,29 @@ private func filterable(
     case (...source.mipmapLevelCount, true): (source, pixels)
     case (_, true): (try graph.pyramid(of: source, levels: levels, pixelFormat: format), pixels)
     case (_, false): (try graph.pyramid(of: source, levels: levels, pixelFormat: format, converting: (from: pixels, to: linear)), linear)
+    }
+}
+
+extension shading_color_pixel {
+    fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
+
+    static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
+        switch (encoding, format) {
+        case (let value?, _): value.stored(in: format)
+        case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
+        case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
+        case (nil, .bgr10a2Unorm): .init(space: .displayP3)
+        default: .init(space: .extendedLinearDisplayP3)
+        }
+    }
+}
+
+extension EffectFrame {
+    fileprivate var canvasRegion: SIMD4<Float>? {
+        canvas.flatMap { canvas in
+            canvas == bounds
+                ? nil
+                : SIMD4(Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
+        }
     }
 }

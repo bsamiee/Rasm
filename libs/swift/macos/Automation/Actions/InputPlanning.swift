@@ -20,9 +20,9 @@ internal import WindowServer
 
 extension ActionStep {
     struct PressSurface: Equatable, Sendable {
-        private static let chrome: [NSAccessibility.Attribute] = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .titleUIElement]
         fileprivate static let passive: Set<NSAccessibility.Action> = [.raise, .showMenu, .scrollToVisibleAction]
         fileprivate static let stops: Set<NSAccessibility.Role> = [.window, .toolbar, .application, .webAreaRole]
+        private static let chrome: [NSAccessibility.Attribute] = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .titleUIElement]
         @MainActor private static let titleBar = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
 
         let point: CGPoint
@@ -66,33 +66,6 @@ extension ActionStep.PressSurface {
                 let responsive = try await surface.isOnBar ? hit?.isResponsive(within: window, budget: session.policy.limits.lineage) == true : false
                 return Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: responsive)
             }
-        }
-    }
-}
-
-extension Element {
-    fileprivate var enclosingWindow: Element? {
-        get async throws(AutomationError) {
-            try await AutomationError.catching {
-                let (role, window) = try await observations(\.role, \.window)
-                return try role.available() == .window ? self : window.available()
-            }
-        }
-    }
-
-    fileprivate func isResponsive(within window: Element, budget: Int) async throws(AutomationError) -> Bool {
-        try await AutomationError.catching {
-            try await firstAncestor(reading: .init(attributes: [.role]), includingRoot: true, budget: budget) { ancestor async throws(AccessibilityError) -> Bool? in
-                switch try ancestor.value(\.role) {
-                case let role where ancestor.id == window || ActionStep.PressSurface.stops.contains(role): return false
-                default:
-                    let capable = try await ancestor.id.snapshot(.init(attributes: [], details: .actions, checkingSettable: [.focused, .value])).metadata
-                    let isActing = try capable.actions.required(or: .missing).get().contains { action in !ActionStep.PressSurface.passive.contains(action) }
-                    let isFocusable = try isActing ? true : capable.isWritable(.focused)
-                    let isWritable = try isFocusable ? true : capable.isWritable(.value)
-                    return isWritable ? true : nil
-                }
-            } ?? false
         }
     }
 }
@@ -250,17 +223,18 @@ extension ActionStep.Execution {
     }
 }
 
-extension AXUIElement { var reportedWindow: CGWindowID? { get throws(AccessibilityError) { do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent { return nil } } } }
-
-extension WindowRecord {
-    func serves(_ process: pid_t) -> Bool { ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process) }
-
-    func isHosted(in host: CGWindowID, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) -> Bool {
-        serves(process) && (id == host || parentID == host || records.projected(id, receiver: ownerPID, owner: process)?.id == host)
-    }
-}
-
 extension Element {
+    var reportedWindow: CGWindowID? { get async throws(AccessibilityError) { try await access { raw throws(AccessibilityError) in try raw.reportedWindow } } }
+
+    fileprivate var enclosingWindow: Element? {
+        get async throws(AutomationError) {
+            try await AutomationError.catching {
+                let (role, window) = try await observations(\.role, \.window)
+                return try role.available() == .window ? self : window.available()
+            }
+        }
+    }
+
     func keyboardWindow(_ requested: CGWindowID?, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) async throws(AccessibilityError) -> (window: CGWindowID, drawing: CGWindowID?)? {
         let (focused, key) = try await observations(\.focusedUIElement, \.focusedWindow, retryingOmissions: true)
         let held = try await focused.observedValue?.inputWindows(using: records)
@@ -271,8 +245,6 @@ extension Element {
             return (host, numbers.first { drawing in related && (window == nil || window?.host == host || window?.receiver == drawing) })
         }
     }
-
-    var reportedWindow: CGWindowID? { get async throws(AccessibilityError) { try await access { raw throws(AccessibilityError) in try raw.reportedWindow } } }
 
     func inputWindows(using records: IdentifiedArrayOf<WindowRecord>) async throws(AccessibilityError) -> (receiver: CGWindowID?, host: CGWindowID?) {
         let (window, number): (Element?, CGWindowID?) =
@@ -293,5 +265,31 @@ extension Element {
             }
         default: return (nil, nil)
         }
+    }
+
+    fileprivate func isResponsive(within window: Element, budget: Int) async throws(AutomationError) -> Bool {
+        try await AutomationError.catching {
+            try await firstAncestor(reading: .init(attributes: [.role]), includingRoot: true, budget: budget) { ancestor async throws(AccessibilityError) -> Bool? in
+                switch try ancestor.value(\.role) {
+                case let role where ancestor.id == window || ActionStep.PressSurface.stops.contains(role): return false
+                default:
+                    let capable = try await ancestor.id.snapshot(.init(attributes: [], details: .actions, checkingSettable: [.focused, .value])).metadata
+                    let isActing = try capable.actions.required(or: .missing).get().contains { action in !ActionStep.PressSurface.passive.contains(action) }
+                    let isFocusable = try isActing ? true : capable.isWritable(.focused)
+                    let isWritable = try isFocusable ? true : capable.isWritable(.value)
+                    return isWritable ? true : nil
+                }
+            } ?? false
+        }
+    }
+}
+
+extension AXUIElement { var reportedWindow: CGWindowID? { get throws(AccessibilityError) { do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent { return nil } } } }
+
+extension WindowRecord {
+    func serves(_ process: pid_t) -> Bool { ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process) }
+
+    func isHosted(in host: CGWindowID, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) -> Bool {
+        serves(process) && (id == host || parentID == host || records.projected(id, receiver: ownerPID, owner: process)?.id == host)
     }
 }

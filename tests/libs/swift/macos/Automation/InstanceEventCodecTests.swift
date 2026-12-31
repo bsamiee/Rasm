@@ -12,8 +12,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func unread(_ reason: String) -> String { #""_tag":"unread","failure":{"_tag":"AutomationError","message":"\#(reason)","reason":"\#(reason)","values":[]}"# }
-
 private let changes: [(change: InstanceEvent.Change, written: String)] = [
     (.hidden(hidden: true), #"{"_tag":"hidden","hidden":true}"#), (.started(identifier: nil, name: "Finder", url: nil), #"{"_tag":"started","name":"Finder"}"#),
     (.status(status: .launching), #"{"_tag":"status","status":{"_tag":"launching"}}"#),
@@ -26,6 +24,8 @@ private let terminations: [(exit: ProcessExit, report: InstanceState.Termination
     (.unobserved(.signaled(9)), .pending, #"{"_tag":"signal","reportPending":true,"signal":9}"#),
     (.statusWithheld(detail: [.memory]), .pending, #"{\#(unread("refused")),"detail":["memory"],"reportPending":true}"#), (.unobserved(nil), .completed(nil), #"{\#(unread("absent"))}"#)
 ]
+
+private func unread(_ reason: String) -> String { #""_tag":"unread","failure":{"_tag":"AutomationError","message":"\#(reason)","reason":"\#(reason)","values":[]}"# }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

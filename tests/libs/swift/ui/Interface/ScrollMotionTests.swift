@@ -11,6 +11,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollMotionTests {
+
+    // --- [MOMENTUM]
+
     @Test func momentumCoversTheDistanceItsVelocityStates() async {
         await propertyCheck(
             input: Gen.double(in: 1...6_000), Gen.bool, Gen.double(in: 0.001...0.999),
@@ -39,6 +42,8 @@ struct ScrollMotionTests {
         expectNoDifference(curve.residual(at: curve.restDuration), 0)
     }
 
+    // --- [STEPS]
+
     @Test(arguments: [0, -1, CGFloat.nan, .infinity]) func pixelStepsRefuseASizeThatCountsNothing(size: CGFloat) { expectNoDifference(PixelStepAccumulator(stepSize: size), nil) }
 
     @Test func pixelStepsAndRemainderAddUpToTheDistanceSinceTheLastTurn() async {
@@ -56,6 +61,8 @@ struct ScrollMotionTests {
                 }
             }, sourceLocation: #Testing::sourceLocation)
     }
+
+    // --- [PACING]
 
     @Test func aFrameLastsSinceTheOneBeforeItAndIsCountedOnce() {
         var state = FramePacerState()

@@ -13,78 +13,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
-    let content: MetalSurfaceContent<State>
-    let configuration: MetalSurfaceConfiguration
-    let context: EffectContext
-    let budget: EffectBudget
-    let activity: RenderActivity
-    let clock: EffectClock?
-    let lead: SurfaceLead?
-    let playback: SurfaceLink.Playback
-    let interval: TimeInterval?
-    let extent: CGSize?
-    let referencePeak: Float?
-    let size: CGSize
-    let drawn: CGSize
-    let layer: UInt64
-    let isObserved: Bool
-
-    var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
-    var isActive: Bool { extent != nil && content.cadence != .request(nil) }
-
-    func change(after last: Self, _ stated: SurfaceDemand.Change) -> SurfaceDemand.Change {
-        let isKept: Bool = last.extent != nil && extent != nil
-        let isSized: Bool = isKept && (last.extent != extent || last.drawn != drawn || last.size != size)
-        let isPlaced: Bool = last.layer != layer || (last.extent == nil) != (extent == nil) || last.lead?.frame.owner !== lead?.frame.owner
-        let isAimed: Bool = isPlaced || last.configuration != configuration || last.cadence != cadence || last.referencePeak != referencePeak
-        let isSeen: Bool = last.context.still != context.still || last.budget != budget || last.activity != activity || last.clock != clock
-        return switch (stated, isSized, isAimed) {
-        case (.program, _, _): .program
-        case (_, true, _), (.value, _, true): .size
-        case (_, false, true): .target
-        case (.unchanged, false, false): isSeen ? .look : .unchanged
-        case (.look, _, _), (.value, _, _), (.target, _, _), (.size, _, _): stated
-        }
-    }
-}
-
-final class SurfaceLead: Sendable {
-    let frame: SurfaceFrame
-    private let isTaken = Atomic(false)
-
-    init(_ frame: SurfaceFrame) { self.frame = frame }
-
-    @MainActor func present() { (isTaken.exchange(true, ordering: .relaxed) ? nil : frame)?.present() }
-}
-
-enum SurfaceEvent<State: Equatable & Sendable>: Sendable {
-    case changed(RenderingError?)
-    case skipped(SurfaceLead)
-    case status(MetalSurfaceStatus)
-    case presented(SurfacePresentation<State>, drawable: Int, attempt: SurfaceAttempt, lead: SurfaceLead?, layer: UInt64, clears: Bool)
-}
-
-private final class SurfaceTargets: Sendable {
-    enum Use { case scene, enlarged }
-
-    private let held = Mutex<[Use: any MTLTexture]>([:])
-
-    func texture(_ use: Use, over size: CGSize, format: MTLPixelFormat, beside drawable: any MTLTexture) throws(RenderingError) -> any MTLTexture {
-        try held.withLock { held throws(RenderingError) in
-            let (width, height) = (Int(size.width), Int(size.height))
-            let kept = held[use].flatMap { texture in (texture.width, texture.height, texture.pixelFormat) == (width, height, format) && texture.device === drawable.device ? texture : nil }
-            let texture =
-                switch kept {
-                case let kept?: kept
-                case nil: try drawable.device.texture(.plane(format, over: SIMD2(width, height), usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Effects.MetalSurface.Scene")
-                }
-            held[use] = texture
-            return texture
-        }
-    }
-}
-
 final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
     private struct Run: Sendable {
         let link: SurfaceLink
@@ -523,4 +451,74 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
+    let content: MetalSurfaceContent<State>
+    let configuration: MetalSurfaceConfiguration
+    let context: EffectContext
+    let budget: EffectBudget
+    let activity: RenderActivity
+    let clock: EffectClock?
+    let lead: SurfaceLead?
+    let playback: SurfaceLink.Playback
+    let interval: TimeInterval?
+    let extent: CGSize?
+    let referencePeak: Float?
+    let size: CGSize
+    let drawn: CGSize
+    let layer: UInt64
+    let isObserved: Bool
+
+    var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
+    var isActive: Bool { extent != nil && content.cadence != .request(nil) }
+
+    func change(after last: Self, _ stated: SurfaceDemand.Change) -> SurfaceDemand.Change {
+        let isKept: Bool = last.extent != nil && extent != nil
+        let isSized: Bool = isKept && (last.extent != extent || last.drawn != drawn || last.size != size)
+        let isPlaced: Bool = last.layer != layer || (last.extent == nil) != (extent == nil) || last.lead?.frame.owner !== lead?.frame.owner
+        let isAimed: Bool = isPlaced || last.configuration != configuration || last.cadence != cadence || last.referencePeak != referencePeak
+        let isSeen: Bool = last.context.still != context.still || last.budget != budget || last.activity != activity || last.clock != clock
+        return switch (stated, isSized, isAimed) {
+        case (.program, _, _): .program
+        case (_, true, _), (.value, _, true): .size
+        case (_, false, true): .target
+        case (.unchanged, false, false): isSeen ? .look : .unchanged
+        case (.look, _, _), (.value, _, _), (.target, _, _), (.size, _, _): stated
+        }
+    }
+}
+
+final class SurfaceLead: Sendable {
+    let frame: SurfaceFrame
+    private let isTaken = Atomic(false)
+
+    init(_ frame: SurfaceFrame) { self.frame = frame }
+
+    @MainActor func present() { (isTaken.exchange(true, ordering: .relaxed) ? nil : frame)?.present() }
+}
+
+enum SurfaceEvent<State: Equatable & Sendable>: Sendable {
+    case changed(RenderingError?)
+    case skipped(SurfaceLead)
+    case status(MetalSurfaceStatus)
+    case presented(SurfacePresentation<State>, drawable: Int, attempt: SurfaceAttempt, lead: SurfaceLead?, layer: UInt64, clears: Bool)
+}
+
+private final class SurfaceTargets: Sendable {
+    enum Use { case scene, enlarged }
+
+    private let held = Mutex<[Use: any MTLTexture]>([:])
+
+    func texture(_ use: Use, over size: CGSize, format: MTLPixelFormat, beside drawable: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        try held.withLock { held throws(RenderingError) in
+            let (width, height) = (Int(size.width), Int(size.height))
+            let kept = held[use].flatMap { texture in (texture.width, texture.height, texture.pixelFormat) == (width, height, format) && texture.device === drawable.device ? texture : nil }
+            let texture =
+                switch kept {
+                case let kept?: kept
+                case nil: try drawable.device.texture(.plane(format, over: SIMD2(width, height), usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Effects.MetalSurface.Scene")
+                }
+            held[use] = texture
+            return texture
+        }
+    }
+}

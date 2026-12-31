@@ -53,7 +53,6 @@ public struct HIDReport: Equatable, Sendable {
     public let type: HIDReportType
     public let id: HIDReportID?
     public let wireBytes: Data
-    public var payload: Data { id == nil ? wireBytes : wireBytes.dropFirst() }
 
     public init(type: HIDReportType, id: HIDReportID?, payload: Data) {
         (self.type, self.id) = (type, id)
@@ -69,14 +68,12 @@ public struct HIDReport: Equatable, Sendable {
         self.init(type: type, id: id.flatMap(HIDReportID.init(rawValue:)), payload: Data(payload.padded(to: length - (id == nil ? 0 : 1))))
     }
 
-    // --- [FIELDS]
+    public var payload: Data { id == nil ? wireBytes : wireBytes.dropFirst() }
 
     subscript(offset: Int) -> UInt8 { wireBytes.bytes.load(fromByteOffset: offset, as: UInt8.self) }
-
     subscript(ifPresent offset: Int) -> UInt8? { offset < wireBytes.count ? self[offset] : nil }
 
     func word(at offset: Int, _ order: ByteOrder = .bigEndian) -> UInt16 { wireBytes.bytes.load(fromByteOffset: offset, as: UInt16.self, order) }
-
     func bytes(_ range: Range<Int>) -> Data { Data(wireBytes.dropFirst(range.lowerBound).prefix(range.count)) }
 }
 

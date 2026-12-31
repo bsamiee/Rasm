@@ -9,32 +9,16 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct OutputPipe: ~Copyable {
-    let reader: ChunkReader
-    let destination: FileDescriptorOutput
-    private var writer: OwnedFileDescriptor?
-
-    init() throws(Errno) {
-        let ends = try FileDescriptor.pipe(options: .closeOnExec)
-        let owner = OwnedFileDescriptor(ends.writeEnd)
-        reader = try ChunkReader(pipe: OwnedFileDescriptor(ends.readEnd))
-        destination = .fileDescriptor(ends.writeEnd, closeAfterSpawningProcess: false)
-        writer = consume owner
-    }
-
-    mutating func closeWriter() throws(Errno) { try writer.take()?.close() }
-
-    static func closeWriters(_ output: inout Self, _ error: inout Self) throws(ProcessError) {
-        let failures = [Errno.failure { () throws(Errno) in try output.closeWriter() }, Errno.failure { () throws(Errno) in try error.closeWriter() }]
-        try failures.compactMap(\.self).first.map(ProcessError.system)?.raise()
-        try ProcessError.checkCancellation()
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Configuration {
+    fileprivate enum Completion {
+        case drained
+        case prefix
+        case answer
+    }
+
     public static let outputByteLimit = 1 << 20
+
+    // --- [INVOCATION]
 
     @discardableResult public func output<Output: OutputProtocol>(
         _ output: Output = StringOutput<UTF8>.string(limit: Configuration.outputByteLimit), input: some InputProtocol = .none, errorLimit: Int = Configuration.outputByteLimit,
@@ -128,12 +112,6 @@ extension Configuration {
     }
 
     // --- [EXECUTION]
-
-    fileprivate enum Completion {
-        case drained
-        case prefix
-        case answer
-    }
 
     private func admit() throws(ProcessError) {
         try ProcessError.checkCancellation()
@@ -270,12 +248,31 @@ extension Configuration {
     }
 }
 
-extension Execution {
-    fileprivate func finishInput() async throws(ProcessError) {
-        let writer = (self as? Execution<CustomWriteInput, Output, Error>)?.standardInputWriter
-        _ = try await ProcessError.catching { try await withTaskCancellationShield { try await writer?.finish() } }
+private struct OutputPipe: ~Copyable {
+    let reader: ChunkReader
+    let destination: FileDescriptorOutput
+    private var writer: OwnedFileDescriptor?
+
+    init() throws(Errno) {
+        let ends = try FileDescriptor.pipe(options: .closeOnExec)
+        let owner = OwnedFileDescriptor(ends.writeEnd)
+        reader = try ChunkReader(pipe: OwnedFileDescriptor(ends.readEnd))
+        destination = .fileDescriptor(ends.writeEnd, closeAfterSpawningProcess: false)
+        writer = consume owner
     }
 
+    static func closeWriters(_ output: inout Self, _ error: inout Self) throws(ProcessError) {
+        let failures = [Errno.failure { () throws(Errno) in try output.closeWriter() }, Errno.failure { () throws(Errno) in try error.closeWriter() }]
+        try failures.compactMap(\.self).first.map(ProcessError.system)?.raise()
+        try ProcessError.checkCancellation()
+    }
+
+    mutating func closeWriter() throws(Errno) { try writer.take()?.close() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Execution {
     fileprivate func ending(_ completion: Configuration.Completion, exit: Deferred<TerminationStatus, Errno>, stop: Deferred<Bool, Never>) async throws(ProcessError) -> TerminationStatus? {
         do throws(ProcessError) {
             switch completion {
@@ -299,6 +296,11 @@ extension Execution {
             stop.resolve(error[case: \.system] != .noChildProcess)
             throw error
         }
+    }
+
+    fileprivate func finishInput() async throws(ProcessError) {
+        let writer = (self as? Execution<CustomWriteInput, Output, Error>)?.standardInputWriter
+        _ = try await ProcessError.catching { try await withTaskCancellationShield { try await writer?.finish() } }
     }
 
     fileprivate func shutDown(using options: PlatformOptions) async throws(ProcessError) {

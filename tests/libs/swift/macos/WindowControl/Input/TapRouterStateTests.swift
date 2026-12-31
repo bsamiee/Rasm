@@ -15,6 +15,18 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TapRouterStateTests {
+    private static let sender = GestureSender(id: 42, registrationID: DesktopFixtures.secondaryUUID, inventory: 1)
+    private static let binding = (GestureBinding.swipe(direction: .left, fingerCount: 3), GestureBinding.Action.execute(.tile(.balance)))
+
+    private static func state(_ edit: (inout EventTapPolicy) -> Void = { _ in }) -> TapRouterState {
+        var policy = EventTapPolicy(systemGestureHoldDuration: .milliseconds(40), drag: nil)
+        edit(&policy)
+        var context = TapContext(gestureSenders: [sender.id: sender])
+        context.desktop.projection.bindings = [binding.0: binding.1]
+        return TapRouterState(policy: policy, context: context)
+    }
+
+    private static func replayed(by state: inout TapRouterState) -> [UInt8] { state.replay.takeReady().flatMap(\.data) }
 
     // --- [KEYS]
 
@@ -38,33 +50,6 @@ struct TapRouterStateTests {
     }
 
     // --- [DOCK_SWIPES]
-
-    private static let sender = GestureSender(id: 42, registrationID: DesktopFixtures.secondaryUUID, inventory: 1)
-    private static let binding = (GestureBinding.swipe(direction: .left, fingerCount: 3), GestureBinding.Action.execute(.tile(.balance)))
-
-    private static func state(_ edit: (inout EventTapPolicy) -> Void = { _ in }) -> TapRouterState {
-        var policy = EventTapPolicy(systemGestureHoldDuration: .milliseconds(40), drag: nil)
-        edit(&policy)
-        var context = TapContext(gestureSenders: [sender.id: sender])
-        context.desktop.projection.bindings = [binding.0: binding.1]
-        return TapRouterState(policy: policy, context: context)
-    }
-
-    private static func gesture(_ transition: TouchRecognizer.Transition, threshold: Int, receivedAt: Int) -> TrackpadGestureEvent {
-        let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: nil, display: nil, surface: nil, region: .anywhere)
-        let session = TrackpadGestureEvent.Session(
-            id: DesktopFixtures.primaryUUID, registrationID: sender.registrationID, sender: sender, onset: .milliseconds(90), threshold: .milliseconds(threshold),
-            decision: .binding(binding.0, binding.1, origin))
-        return TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, receivedAt: .milliseconds(receivedAt))
-    }
-
-    private static func dock(_ phase: GesturePhase, at stamp: Int, decided: Int, from sender: UInt64 = sender.id, in state: inout TapRouterState) -> TapRouting {
-        let sample = TapEventSample(
-            kind: DockSwipe.eventType ?? .null, timestamp: .milliseconds(stamp), data: Data([UInt8(stamp)]), dockSwipe: DockSwipe(senderID: sender, motion: .horizontal, phase: phase))
-        return state.step(sample, at: .milliseconds(decided), claim: { _ in GestureClaim(tracking: DesktopFixtures.primaryUUID, terminal: nil) }).routing
-    }
-
-    private static func replayed(by state: inout TapRouterState) -> [UInt8] { state.replay.takeReady().flatMap(\.data) }
 
     @Test(arguments: [(139, 42, TapRouting.swallow), (140, 42, .passThrough), (139, 41, .passThrough)] as [(Int, UInt64, TapRouting)])
     func aDockSwipeThatFollowsAGestureIsKeptWhileTheGestureStillWaits(decided: Int, sender: UInt64, routing: TapRouting) {
@@ -99,23 +84,21 @@ struct TapRouterStateTests {
         expectNoDifference(Self.replayed(by: &state), copies)
     }
 
+    private static func gesture(_ transition: TouchRecognizer.Transition, threshold: Int, receivedAt: Int) -> TrackpadGestureEvent {
+        let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: nil, display: nil, surface: nil, region: .anywhere)
+        let session = TrackpadGestureEvent.Session(
+            id: DesktopFixtures.primaryUUID, registrationID: sender.registrationID, sender: sender, onset: .milliseconds(90), threshold: .milliseconds(threshold),
+            decision: .binding(binding.0, binding.1, origin))
+        return TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, receivedAt: .milliseconds(receivedAt))
+    }
+
+    private static func dock(_ phase: GesturePhase, at stamp: Int, decided: Int, from sender: UInt64 = sender.id, in state: inout TapRouterState) -> TapRouting {
+        let sample = TapEventSample(
+            kind: DockSwipe.eventType ?? .null, timestamp: .milliseconds(stamp), data: Data([UInt8(stamp)]), dockSwipe: DockSwipe(senderID: sender, motion: .horizontal, phase: phase))
+        return state.step(sample, at: .milliseconds(decided), claim: { _ in GestureClaim(tracking: DesktopFixtures.primaryUUID, terminal: nil) }).routing
+    }
+
     // --- [RAISES]
-
-    private static let targets = ([1, 2, 3] as [CGWindowID]).map { id in DesktopFixtures.makeWindow(id: .init(rawValue: id), frame: CGRect(x: 100 * Int(id), y: 0, width: 100, height: 100)) }
-
-    private static func raising(_ edit: (inout EventTapPolicy) -> Void) -> TapRouterState {
-        var state = state(edit)
-        var context = state.context
-        context.desktop.projection.windows = Dictionary(uniqueKeysWithValues: targets.map { window in (window.id, window) })
-        _ = state.adopt(context)
-        return state
-    }
-
-    private static func scroll(_ phase: NSEvent.Phase, over window: WindowSnapshot, copy: UInt8) -> TapEventSample {
-        TapEventSample(
-            kind: .scrollWheel, location: CGPoint(x: window.frame.midX, y: window.frame.midY), timestamp: .milliseconds(Int(copy)), data: Data([copy]),
-            wheel: WheelEvent.Timing(direct: phase, timestamp: .milliseconds(Int(copy))))
-    }
 
     @Test(arguments: [true, false]) func aScrollRaisesWhatItBeganOverAndReplaysInTheOrderItCame(raises: Bool) throws {
         var state = Self.raising { policy in policy.scrollToRaise = raises }
@@ -146,5 +129,21 @@ struct TapRouterStateTests {
         expectNoDifference(Self.replayed(by: &state), [])
         state.replay.raises.forEach { request in state.replay.decide(request.id) }
         expectNoDifference(Self.replayed(by: &state), copies)
+    }
+
+    private static let targets = ([1, 2, 3] as [CGWindowID]).map { id in DesktopFixtures.makeWindow(id: .init(rawValue: id), frame: CGRect(x: 100 * Int(id), y: 0, width: 100, height: 100)) }
+
+    private static func raising(_ edit: (inout EventTapPolicy) -> Void) -> TapRouterState {
+        var state = state(edit)
+        var context = state.context
+        context.desktop.projection.windows = Dictionary(uniqueKeysWithValues: targets.map { window in (window.id, window) })
+        _ = state.adopt(context)
+        return state
+    }
+
+    private static func scroll(_ phase: NSEvent.Phase, over window: WindowSnapshot, copy: UInt8) -> TapEventSample {
+        TapEventSample(
+            kind: .scrollWheel, location: CGPoint(x: window.frame.midX, y: window.frame.midY), timestamp: .milliseconds(Int(copy)), data: Data([copy]),
+            wheel: WheelEvent.Timing(direct: phase, timestamp: .milliseconds(Int(copy))))
     }
 }

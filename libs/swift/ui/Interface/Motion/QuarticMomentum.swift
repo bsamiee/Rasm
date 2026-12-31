@@ -23,7 +23,6 @@ public struct QuarticMomentum: Equatable, Hashable, Sendable {
     }
 
     public var duration: TimeInterval { min(maxDuration, abs(initialVelocity) / deceleration) }
-
     public var totalOffset: Double { initialVelocity * (duration / 4) }
 
     public func sample(at elapsed: TimeInterval) -> Sample {

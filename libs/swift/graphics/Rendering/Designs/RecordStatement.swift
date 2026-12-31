@@ -70,9 +70,14 @@ extension AuthoredRecord.Member {
 
 // --- [WRITING]
 
-extension RecordLayout {
-    private func active(in bytes: Data) -> [Field] { unsafe bytes.withUnsafeBytes { bytes in unsafe active(in: bytes) } }
+extension AuthoredRecord {
+    package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] {
+        try RenderingError.require(none: refusals)
+        return try layout.stated(bytes, members, of: name, by: parts).entries ?? [:]
+    }
+}
 
+extension RecordLayout {
     func stated(_ bytes: Data, _ members: [AuthoredRecord.Member] = [], of record: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
         let entries = Dictionary(grouping: members, by: \.row)
         let own = Dictionary((entries[nil] ?? []).map { member in (member.offset, member) }) { _, last in last }
@@ -89,6 +94,8 @@ extension RecordLayout {
             return try whole.setting(value, at: entry.key) ?? whole
         }
     }
+
+    private func active(in bytes: Data) -> [Field] { unsafe bytes.withUnsafeBytes { bytes in unsafe active(in: bytes) } }
 
     private func stated(
         _ lanes: [Field], in bytes: Data, reading own: [Int: AuthoredRecord.Member], over entries: [AuthoredRecord.Member.Row?: [AuthoredRecord.Member]], of place: String, by parts: DesignParts
@@ -110,13 +117,6 @@ extension RecordLayout {
     }
 }
 
-extension AuthoredRecord {
-    package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] {
-        try RenderingError.require(none: refusals)
-        return try layout.stated(bytes, members, of: name, by: parts).entries ?? [:]
-    }
-}
-
 extension AuthoredRecord.Member {
     fileprivate var count: Int? {
         switch content {
@@ -128,12 +128,16 @@ extension AuthoredRecord.Member {
 
 // --- [READING]
 
-extension Data {
-    fileprivate func storing(_ numbers: [(field: RecordLayout.Field, value: JSONValue)]) -> Self {
-        var bytes = self
-        unsafe bytes.withUnsafeMutableBytes { bytes in numbers.forEach { field, value in unsafe field.store(value, in: bytes) } }
-        return bytes
+extension AuthoredRecord: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).record(JSONValue(from: decoder)) }
+
+    package init(_ stated: [String: JSONValue], as record: any ListedRecord.Type, by parts: DesignParts) throws(RenderingError) {
+        let (name, layout) = (String(describing: record), record.layout)
+        let read = try layout.read(.object(stated.filter { name, _ in name != "stage" }), as: name, by: parts)
+        self.init(name: name, layout: layout, stating: read.bytes, read.members, refusals: read.refusals)
     }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).stating(["stage": .string(name)]).encode(to: encoder) }
 }
 
 extension RecordLayout {
@@ -194,14 +198,10 @@ extension RecordLayout {
     }
 }
 
-extension AuthoredRecord: Codable {
-    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).record(JSONValue(from: decoder)) }
-
-    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).stating(["stage": .string(name)]).encode(to: encoder) }
-
-    package init(_ stated: [String: JSONValue], as record: any ListedRecord.Type, by parts: DesignParts) throws(RenderingError) {
-        let (name, layout) = (String(describing: record), record.layout)
-        let read = try layout.read(.object(stated.filter { name, _ in name != "stage" }), as: name, by: parts)
-        self.init(name: name, layout: layout, stating: read.bytes, read.members, refusals: read.refusals)
+extension Data {
+    fileprivate func storing(_ numbers: [(field: RecordLayout.Field, value: JSONValue)]) -> Self {
+        var bytes = self
+        unsafe bytes.withUnsafeMutableBytes { bytes in numbers.forEach { field, value in unsafe field.store(value, in: bytes) } }
+        return bytes
     }
 }

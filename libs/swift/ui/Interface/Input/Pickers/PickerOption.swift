@@ -20,8 +20,14 @@ public struct PickerOption<Content: View>: ~Sendable {
     }
 
     var isOffered: Bool { !isDisabled && explain == nil }
-
     var isLocked: Bool { !isDisabled && explain != nil }
+    @MainActor var view: Content { content(PickerOptionLabel(title: text.title, subtitle: text.subtitle, icon: icon)) }
+
+    public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> Self {
+        var locked = self
+        locked.explain = explain
+        return locked
+    }
 
     @MainActor func activate(_ choose: () -> Void) {
         switch (isDisabled, explain) {
@@ -30,14 +36,6 @@ public struct PickerOption<Content: View>: ~Sendable {
         case (false, nil): choose()
         }
     }
-
-    public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> Self {
-        var locked = self
-        locked.explain = explain
-        return locked
-    }
-
-    @MainActor var view: Content { content(PickerOptionLabel(title: text.title, subtitle: text.subtitle, icon: icon)) }
 }
 
 public struct PickerOptionLabel: View {
@@ -71,13 +69,10 @@ public struct PickerOptionLabel: View {
     private let limit: Int?
 
     init(_ id: Binding<ID>) { (binding, isRequired, limit) = (id.onlyMember, true, nil) }
-
     init(_ id: Binding<ID?>) { (binding, isRequired, limit) = (id.members, false, nil) }
-
     init(_ ids: Binding<Set<ID>>, limit: Int?) { (binding, isRequired, self.limit) = (ids, false, max(0, limit ?? .max)) }
 
     var allowsSeveral: Bool { limit != nil }
-
     var ids: Set<ID> { binding.wrappedValue }
 
     func canSelect(_ id: ID) -> Bool {
@@ -86,9 +81,7 @@ public struct PickerOptionLabel: View {
     }
 
     func toggle(_ id: ID?) { select(id.map(toggling) ?? ids) }
-
     func choose(_ id: ID?) { select(id.map { allowsSeveral ? toggling($0) : [$0] } ?? ids) }
-
     func select(_ ids: Set<ID>) { binding.commit(ids) }
 
     func bulk(over options: @autoclosure () -> [ID]) -> (selects: Bool, ids: Set<ID>)? {

@@ -27,10 +27,6 @@ public struct Design: Equatable, Sendable {
 
     private let registrations: DesignCatalog
 
-    private init(_ content: JSONValue, relativeTo directory: URL?, holding held: [String: FieldPicture], knowing registrations: DesignCatalog = [:]) {
-        (self.content, self.directory, self.held, self.registrations) = (content, directory, held, registrations)
-    }
-
     public init(_ value: some Encodable, knowing catalog: DesignCatalog = [:], relativeTo directory: URL? = nil) throws(RenderingError) {
         let blank = Self(.object([:]), relativeTo: directory, holding: [:])
         let parts = blank.parts(knowing: catalog)
@@ -49,7 +45,9 @@ public struct Design: Equatable, Sendable {
         try self.init(text, relativeTo: url.deletingLastPathComponent())
     }
 
-    public static func == (left: Self, right: Self) -> Bool { left.content == right.content && left.directory == right.directory && left.held == right.held }
+    private init(_ content: JSONValue, relativeTo directory: URL?, holding held: [String: FieldPicture], knowing registrations: DesignCatalog = [:]) {
+        (self.content, self.directory, self.held, self.registrations) = (content, directory, held, registrations)
+    }
 
     public var text: String {
         get throws(RenderingError) {
@@ -58,7 +56,16 @@ public struct Design: Equatable, Sendable {
         }
     }
 
-    // --- [VALUES]
+    public static func == (left: Self, right: Self) -> Bool { left.content == right.content && left.directory == right.directory && left.held == right.held }
+
+    public func value<Value: Decodable>(_: Value.Type = Value.self, at place: String = "", knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Value {
+        try parts(knowing: catalog).decoded(from: stated(at: place), at: place)
+    }
+
+    public func matches(_ query: String) -> Bool {
+        let words = content.leaves().map { place, value in "\(place) \(value.string ?? "")" }.joined(separator: " ").replacing("_", with: " ")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in words.localizedStandardContains(word) }
+    }
 
     private func parts(knowing catalog: DesignCatalog = [:]) -> DesignParts { DesignParts(knowing: catalog + registrations, relativeTo: directory, within: content, holding: held) }
 
@@ -72,10 +79,6 @@ public struct Design: Equatable, Sendable {
 
     private func stated(at place: String) throws(RenderingError) -> JSONValue {
         try RenderingError.require(content.value(along: DesignStep.steps(to: place)[...]), or: .refused(.init(.absent, at: place, stating: "The design states nothing at \(place)")))
-    }
-
-    public func value<Value: Decodable>(_: Value.Type = Value.self, at place: String = "", knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Value {
-        try parts(knowing: catalog).decoded(from: stated(at: place), at: place)
     }
 
     // --- [EDITS]
@@ -118,13 +121,32 @@ public struct Design: Equatable, Sendable {
 
     public var variants: [String] { (content["variants"]?.entries ?? [:]).keys.sorted() }
 
-    private var base: JSONValue { .object((content.entries ?? [:]).filter { name, _ in name != "variants" }) }
-
     public func changes(from earlier: Self) -> [String: JSONValue] { base.changes(from: earlier.base) }
 
     public func approval(of variant: String) -> Date? {
         content["variants"]?[variant]?["approved"]?.double.flatMap { seconds in seconds.isFinite && seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil }
     }
+
+    public func keeping(_ changed: Self, asVariant name: String) throws(RenderingError) -> Self {
+        let conflicts = changed.held.filter { name, picture in held[name].map { held in held != picture } == true }.keys.sorted()
+        let taken = Set(held.keys).union(changed.held.keys).union(content.mentions).union(changed.content.mentions)
+        let names = conflicts.reduce(into: [String: String]()) { names, name in names[name] = DesignParts.unused(name, among: taken.union(names.values)) }
+        let rewritten = changed.base.replacing { key, text in key == "path" ? names[text] ?? text : text }
+        let pictures = Dictionary(uniqueKeysWithValues: changed.held.map { name, picture in (names[name] ?? name, picture) })
+        let variants = (content["variants"] ?? .object([:])).stating([name: .object(["edits": .object(rewritten.changes(from: base))])])
+        try requireChange(to: variants, at: [.name("variants"), .name(name)])
+        return Self(content.stating(["variants": variants]), relativeTo: directory, holding: held.merging(pictures) { held, _ in held }, knowing: registrations + changed.registrations)
+    }
+
+    public func showing(variant name: String) throws(RenderingError) -> Self {
+        let path = DesignStep.inner(name, of: "variants")
+        let edits = try stated(at: path)["edits"]?.entries ?? [:]
+        let shown = try edits.sorted { one, other in one.key < other.key }.folded(from: base) { shown, edit throws(RenderingError) in try shown.setting(edit.value, at: edit.key) ?? .object([:]) }
+        try RenderingError.require(shown.entries != nil && shown["variants"] == nil, .invalid, at: path, stating: "The edits of a variant leave a design and its variants in place")
+        return Self(shown.stating(["variants": content["variants"]]), relativeTo: directory, holding: held, knowing: registrations)
+    }
+
+    private var base: JSONValue { .object((content.entries ?? [:]).filter { name, _ in name != "variants" }) }
 
     private func requireChange(to variants: JSONValue?, at steps: [DesignStep]) throws(RenderingError) {
         let previous = content["variants"]
@@ -146,29 +168,8 @@ public struct Design: Equatable, Sendable {
         try RenderingError.require(none: refusals)
     }
 
-    public func keeping(_ changed: Self, asVariant name: String) throws(RenderingError) -> Self {
-        let conflicts = changed.held.filter { name, picture in held[name].map { held in held != picture } == true }.keys.sorted()
-        let taken = Set(held.keys).union(changed.held.keys).union(content.mentions).union(changed.content.mentions)
-        let names = conflicts.reduce(into: [String: String]()) { names, name in names[name] = DesignParts.unused(name, among: taken.union(names.values)) }
-        let rewritten = changed.base.replacing { key, text in key == "path" ? names[text] ?? text : text }
-        let pictures = Dictionary(uniqueKeysWithValues: changed.held.map { name, picture in (names[name] ?? name, picture) })
-        let variants = (content["variants"] ?? .object([:])).stating([name: .object(["edits": .object(rewritten.changes(from: base))])])
-        try requireChange(to: variants, at: [.name("variants"), .name(name)])
-        return Self(content.stating(["variants": variants]), relativeTo: directory, holding: held.merging(pictures) { held, _ in held }, knowing: registrations + changed.registrations)
-    }
+    // --- [FILES]
 
-    public func showing(variant name: String) throws(RenderingError) -> Self {
-        let path = DesignStep.inner(name, of: "variants")
-        let edits = try stated(at: path)["edits"]?.entries ?? [:]
-        let shown = try edits.sorted { one, other in one.key < other.key }.folded(from: base) { shown, edit throws(RenderingError) in try shown.setting(edit.value, at: edit.key) ?? .object([:]) }
-        try RenderingError.require(shown.entries != nil && shown["variants"] == nil, .invalid, at: path, stating: "The edits of a variant leave a design and its variants in place")
-        return Self(shown.stating(["variants": content["variants"]]), relativeTo: directory, holding: held, knowing: registrations)
-    }
-}
-
-// --- [FILES]
-
-extension Design {
     public var pictures: [Picture] {
         let parts = parts()
         let stated = content.leaves { _, value in value["content"] != nil && value["path"] != nil }
@@ -189,10 +190,5 @@ extension Design {
     package func naming(_ paths: [String: String], relativeTo directory: URL) -> Self {
         let named = content.replacing { key, text in ["path", "clip"].contains(key) ? paths[text] ?? text : text }
         return Self(named, relativeTo: directory, holding: held.filter { path, _ in paths[path] == nil }, knowing: registrations)
-    }
-
-    public func matches(_ query: String) -> Bool {
-        let words = content.leaves().map { place, value in "\(place) \(value.string ?? "")" }.joined(separator: " ").replacing("_", with: " ")
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in words.localizedStandardContains(word) }
     }
 }

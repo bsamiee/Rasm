@@ -26,10 +26,6 @@ public import SimulationLayout
 
         func height(in unit: parameter_unit, scale: Float) -> Field { grid.field(of: heights, share: share, lanes: 0..<1, unit: unit, scale: scale) }
 
-        private func reached(_ lane: Int, in unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
-            grid.field(share < 1 ? states.before : states.after, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
-        }
-
         func field(_ reading: simulation_reaction_quantity, heightScale: Float) -> Field {
             var came: Field { reached(3, in: parameter_unit_one).combined(.above, with: .value(-0.5)) }
             return switch reading {
@@ -40,6 +36,10 @@ public import SimulationLayout
             case .age: reached(2, in: parameter_unit_second, scale: -1, offset: Float(time)).combined(.product, with: came)
             case .distance: reached(3, in: parameter_unit_meter)
             }
+        }
+
+        private func reached(_ lane: Int, in unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
+            grid.field(share < 1 ? states.before : states.after, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
         }
     }
 
@@ -59,10 +59,10 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    private var followed: [Field] { [raised, quieted, rates, pace, grain, walls].compactMap(\.self) }
-
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union([.clock, spots.drivers]) }
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
+
+    private var followed: [Field] { [raised, quieted, rates, pace, grain, walls].compactMap(\.self) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { parameters.refusals }
 

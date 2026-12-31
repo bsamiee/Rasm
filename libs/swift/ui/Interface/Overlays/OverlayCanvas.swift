@@ -7,6 +7,8 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [ROOT]
+
 public struct WindowRoot<Content: View>: View {
     @Environment(\.overlayFocusStack) private var enclosing
 
@@ -65,6 +67,7 @@ private struct WindowPage: ViewModifier {
     }
 
     @Environment(WindowAttachment.self) private var attachment: WindowAttachment?
+
     @State private var claim = Claim()
 
     let page: NavigationPage
@@ -113,6 +116,7 @@ private struct OverlayHost<Content: View>: View {
     @Environment(\.windowInputTracker) private var inheritedInputTracker
     @Environment(\.windowObserver) private var windowObserver
     @Environment(WindowAttachment.self) private var attachment: WindowAttachment?
+
     @State private var installation = OverlayInstallation()
     @State private var commands = CommandCenter()
     @State private var focusStack = FocusRestoreStack()
@@ -243,20 +247,6 @@ private struct Placed: Layout {
     }
 }
 
-private struct LeavingCard: LayoutValueKey { static let defaultValue = false }
-
-private struct SlotLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let (standing, leaving) = subviews.partitioned { $0[LeavingCard.self] }
-        let sizes = (standing.isEmpty ? leaving : standing).map { $0.sizeThatFits(proposal) }
-        return CGSize(width: sizes.lazy.map(\.width).max() ?? 0, height: sizes.lazy.map(\.height).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        subviews.forEach { $0.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: proposal) }
-    }
-}
-
 struct OverlayStack: View {
     private struct Slot: Identifiable {
         let id: Tagged<OverlaySchedule.Slot, UUID>
@@ -266,7 +256,9 @@ struct OverlayStack: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
+
     @State private var isHovered = false
+
     @FocusState private var holdsFocus: Bool
 
     let controller: OverlayController
@@ -330,6 +322,20 @@ private struct HeldBackCards: View {
     }
 }
 
+private struct SlotLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let (standing, leaving) = subviews.partitioned { $0[LeavingCard.self] }
+        let sizes = (standing.isEmpty ? leaving : standing).map { $0.sizeThatFits(proposal) }
+        return CGSize(width: sizes.lazy.map(\.width).max() ?? 0, height: sizes.lazy.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.forEach { $0.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: proposal) }
+    }
+}
+
+private struct LeavingCard: LayoutValueKey { static let defaultValue = false }
+
 struct FittedLayout: Layout {
     let maxWidth: Extent?
     let maxHeight: Extent?
@@ -340,16 +346,16 @@ struct FittedLayout: Layout {
         return subviews.first?.sizeThatFits(bounded) ?? .zero
     }
 
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.forEach { $0.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+    }
+
     private func limited(_ room: CGFloat?, to limit: Extent?, content: CGFloat?) -> CGFloat? {
         switch limit {
         case .points(let length)?: min(length, room ?? length)
         case .fraction?, .content?: room.flatMap { room in limit?.resolve(in: room, content: content) } ?? room
         case nil: room
         }
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        subviews.forEach { $0.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }
 
@@ -378,7 +384,9 @@ private struct OverlayBackdrop: View {
 private struct OverlayCard: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.commandCenter) private var commands
+
     @FocusState private var hasFocus: Bool
+
     @AccessibilityFocusState(for: .voiceOver) private var hasVoiceOver: Bool
 
     let controller: OverlayController

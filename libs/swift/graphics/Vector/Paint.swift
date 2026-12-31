@@ -30,8 +30,6 @@ public struct VectorPaint: Sendable {
     public var frame: packed_float3x2
     public var laterInks: [VectorPaint]
 
-    public var image: (any MTLTexture)? { if case .image(let texture, _, _) = style { texture } else { nil } }
-
     public init(_ style: Style, tint: SIMD4<Float> = .one, frame: packed_float3x2 = .identity, laterInks: [VectorPaint] = []) {
         self.tint = tint
         self.style = style
@@ -40,6 +38,8 @@ public struct VectorPaint: Sendable {
     }
 
     public init(_ tint: SIMD4<Float> = .one, image: (any MTLTexture)? = nil, laterInks: [VectorPaint] = []) { self.init(image.map { .image($0) } ?? .solid, tint: tint, laterInks: laterInks) }
+
+    public var image: (any MTLTexture)? { if case .image(let texture, _, _) = style { texture } else { nil } }
 
     public static func linear(_ gradient: Gradient, from start: SIMD2<Float>, to end: SIMD2<Float>, tint: SIMD4<Float> = .one) -> Self {
         let along = SIMD2<Double>(end) - SIMD2<Double>(start)
@@ -61,10 +61,6 @@ public struct VectorPaint: Sendable {
     public static func conic(_ gradient: Gradient, center: SIMD2<Float>, angle: Float = 0, sweep: Float = 1, tint: SIMD4<Float> = .one) -> Self {
         let (cosine, sine) = (cos(Double(angle)), sin(Double(angle)))
         return Self(.conic(gradient, sweep: sweep), tint: tint, frame: frame(across: SIMD2(cosine, -sine), down: SIMD2(sine, cosine), from: center))
-    }
-
-    private static func frame(across: SIMD2<Double>, down: SIMD2<Double>, from origin: SIMD2<Float>) -> packed_float3x2 {
-        packed_float3x2(rows: (SIMD2(across), SIMD2(down), SIMD2(-(Double(origin.x) * across + Double(origin.y) * down))))
     }
 
     func record(into tables: inout VectorPaintTables) -> vector_paint {
@@ -94,6 +90,10 @@ public struct VectorPaint: Sendable {
         case .image(_, let across, let down): (record.kind, record.across, record.down) = (.image, across, down)
         }
         return Pass.attach(record, [(\.image, image)])
+    }
+
+    private static func frame(across: SIMD2<Double>, down: SIMD2<Double>, from origin: SIMD2<Float>) -> packed_float3x2 {
+        packed_float3x2(rows: (SIMD2(across), SIMD2(down), SIMD2(-(Double(origin.x) * across + Double(origin.y) * down))))
     }
 }
 

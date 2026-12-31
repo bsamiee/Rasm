@@ -5,6 +5,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct JSONMergePatchTests {
+    private static let documents = ["7", "[1,2]", #"{}"#, #"{"a":"b"}"#, #"{"a":{"b":"c"},"d":[1,2]}"#, #"{"a":{"b":{"c":1},"e":true}}"#, #"{"a":{},"d":[2,1]}"#]
+
     @Test(arguments: [
         (#"{"a":"b"}"#, #"{"a":"c"}"#, #"{"a":"c"}"#), (#"{"a":"b"}"#, #"{"b":"c"}"#, #"{"a":"b","b":"c"}"#), (#"{"a":"b"}"#, #"{"a":null}"#, "{}"),
         (#"{"a":"b","b":"c"}"#, #"{"a":null}"#, #"{"b":"c"}"#), (#"{"a":["b"]}"#, #"{"a":"c"}"#, #"{"a":"c"}"#), (#"{"a":"c"}"#, #"{"a":["b"]}"#, #"{"a":["b"]}"#),
@@ -15,8 +17,6 @@ struct JSONMergePatchTests {
         let patched = try decoded(JSONValue.self, original).applying(decoded(JSONValue.self, patch))
         expectNoDifference(patched, try decoded(JSONValue.self, result))
     }
-
-    private static let documents = ["7", "[1,2]", #"{}"#, #"{"a":"b"}"#, #"{"a":{"b":"c"},"d":[1,2]}"#, #"{"a":{"b":{"c":1},"e":true}}"#, #"{"a":{},"d":[2,1]}"#]
 
     @Test(arguments: documents, documents) func aPatchLeadsFromOneDocumentToTheOther(from: String, to: String) throws {
         let (original, target) = try (decoded(JSONValue.self, from), decoded(JSONValue.self, to))

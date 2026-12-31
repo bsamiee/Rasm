@@ -30,13 +30,6 @@ public import System
     indirect case at(URL, HostingError)
     case aggregate([Self])
 
-    public var recoverySuggestion: String? {
-        switch self {
-        case .temporaryPlace(let bundle): "Move \(bundle.lastPathComponent) to the Applications folder and open it again."
-        default: underlyingRecoverySuggestion
-        }
-    }
-
     public init(classifying error: any Error) {
         self =
             switch error {
@@ -49,6 +42,13 @@ public import System
             case let code as Errno: .system(code)
             default: .source(error)
             }
+    }
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .temporaryPlace(let bundle): "Move \(bundle.lastPathComponent) to the Applications folder and open it again."
+        default: underlyingRecoverySuggestion
+        }
     }
 
     public static func catching<Value: ~Copyable>(at file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value { try catching(body()) { .at(file, Self($0)) } }

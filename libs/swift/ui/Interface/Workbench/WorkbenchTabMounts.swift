@@ -111,17 +111,6 @@ final class WorkbenchTabSlotView: NSView {
         requestFocus(onFocus)
     }
 
-    private func replaceHost(with next: WorkbenchTabMount) {
-        let hadFocus = FocusTrap.containsResponder((unsafe window)?.firstResponder, inside: self)
-        detach()
-        next.slot?.detach()
-        inheritsFocus = hadFocus
-        next.view.frame = bounds
-        addSubview(next.view)
-        host = next
-        next.slot = self
-    }
-
     fileprivate func requestFocus(_ onFocus: (@MainActor () -> Void)?) {
         self.onFocus = onFocus
         scheduleFocus()
@@ -138,23 +127,6 @@ final class WorkbenchTabSlotView: NSView {
     }
 
     func scheduleFocus() { focusTask = focusTask ?? (inheritsFocus || onFocus != nil ? resolving() : nil) }
-
-    private func resolving() -> Task<Void, any Error> {
-        Task { @MainActor [weak self] in
-            try Task.checkCancellation()
-            self?.resolveFocus()
-        }
-    }
-
-    private func resolveFocus() {
-        focusTask = nil
-        switch unsafe window {
-        case let window? where window.isKeyWindow && window.attachedSheet == nil && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty && focusContent(in: window):
-            inheritsFocus = false
-            onFocus.take()?()
-        case .some, nil: ()
-        }
-    }
 
     func focusContent(in window: NSWindow) -> Bool {
         host.map { mount in
@@ -175,6 +147,34 @@ final class WorkbenchTabSlotView: NSView {
         detached?.bridge([])
         detached?.view.removeFromSuperview()
         onDetach?()
+    }
+
+    private func replaceHost(with next: WorkbenchTabMount) {
+        let hadFocus = FocusTrap.containsResponder((unsafe window)?.firstResponder, inside: self)
+        detach()
+        next.slot?.detach()
+        inheritsFocus = hadFocus
+        next.view.frame = bounds
+        addSubview(next.view)
+        host = next
+        next.slot = self
+    }
+
+    private func resolving() -> Task<Void, any Error> {
+        Task { @MainActor [weak self] in
+            try Task.checkCancellation()
+            self?.resolveFocus()
+        }
+    }
+
+    private func resolveFocus() {
+        focusTask = nil
+        switch unsafe window {
+        case let window? where window.isKeyWindow && window.attachedSheet == nil && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty && focusContent(in: window):
+            inheritsFocus = false
+            onFocus.take()?()
+        case .some, nil: ()
+        }
     }
 }
 

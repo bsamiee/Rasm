@@ -22,13 +22,13 @@ private let topLeft = CGRect(x: 0, y: 40, width: 960, height: 520)
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TilingTests {
-    // --- [TILING]
-
     private func tiled(_ ids: [WindowSnapshot.ID], as mode: LayoutMode, policy: DesktopPolicy = .standard) -> DesktopState {
         var state = DesktopFixtures.makeState(windows: ids.map { id in DesktopFixtures.makeWindow(id: id) }, policy: policy)
         state.run(.workspace(.setLayoutMode(mode: mode)))
         return state
     }
+
+    // --- [TILING]
 
     @Test func aWindowTakesHalfOfTheLastTileAcrossItsLongerSide() {
         let quarter = CGRect(x: 960, y: 40, width: 960, height: 520)

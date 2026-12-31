@@ -66,15 +66,6 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         try isEntered(nil) ? leaving(nil, after: body) : nil
     }
 
-    // --- [TURNS]
-
-    private func isEntered(_ key: Key?) -> Bool { queues.withLock { held in held[key, default: Queue()].enterIfAvailable(width: width) } }
-
-    private func leaving<Value: ~Copyable, Failure: Error>(_ key: Key?, after body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        defer { leave(key, withdrawing: nil) }
-        return try body()
-    }
-
     private func inTurn<Value: ~Copyable, Failure: CancellableError>(on key: Key?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try Failure.checkCancellation()
         let turn = queues.withLock { held in held[key, default: Queue()].enter(width: width) }
@@ -82,6 +73,13 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         defer { leave(key, withdrawing: withdrawn) }
         try Failure.checkCancellation()
         return try await body()
+    }
+
+    private func isEntered(_ key: Key?) -> Bool { queues.withLock { held in held[key, default: Queue()].enterIfAvailable(width: width) } }
+
+    private func leaving<Value: ~Copyable, Failure: Error>(_ key: Key?, after body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        defer { leave(key, withdrawing: nil) }
+        return try body()
     }
 
     private func leave(_ key: Key?, withdrawing turn: Deferred<Void, Never>?) {

@@ -24,12 +24,6 @@ internal import SwiftUI
     public var drivers: EffectDriver { form?.drivers ?? [] }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
-    private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
-        imaging_coherent_lines(
-            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: Float(frame.pixels(width)),
-            threshold: threshold, softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: Float(frame.pixels(smoothing))), origin: .init(), whole: .init())
-    }
-
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -37,6 +31,12 @@ internal import SwiftUI
         let lines = lines(in: frame, over: frame.context.working(for: source)).held
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
         try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, along: form, into: output))] }
+    }
+
+    private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
+        imaging_coherent_lines(
+            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: Float(frame.pixels(width)),
+            threshold: threshold, softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: Float(frame.pixels(smoothing))), origin: .init(), whole: .init())
     }
 }
 
@@ -92,11 +92,12 @@ internal import SwiftUI
     public var seed: UInt32 = 0
 
     public var clock: SimulationClock { guides.clock }
+    public var authoredColors: [EffectColor] { [ink, paper] }
+
     public var drivers: EffectDriver {
         let laid: [FieldPicture?] = grounds.flatMap { ground in [ground.form, ground.area] }
         return [laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers]
     }
-    public var authoredColors: [EffectColor] { [ink, paper] }
 
     private var isStraight: Bool {
         let isEven = layers.allSatisfy { layer in layer.crowding == .zero }
@@ -107,10 +108,6 @@ internal import SwiftUI
         let limits = 0...Int(imaging_hatch_most_layers)
         let crowded: RenderingError.Refusal? = .count(layers.count, within: limits, at: "layers") ?? .count(grounds.count, within: limits, at: "grounds")
         return crowded.map(RenderingError.refused)
-    }
-
-    private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> imaging_hatching {
-        imaging_hatching(ink: ink, paper: paper, luminance: .init(weights), course: course, toning: toning, bend: scale * bend, relief: relief, layers: UInt32(clamping: layers.count), seed: seed)
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -148,6 +145,10 @@ internal import SwiftUI
                 return try guided.plan(of: given.compactMapValues(\.self), led: led, in: spaced, over: own.grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
             }
         }
+    }
+
+    private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> imaging_hatching {
+        imaging_hatching(ink: ink, paper: paper, luminance: .init(weights), course: course, toning: toning, bend: scale * bend, relief: relief, layers: UInt32(clamping: layers.count), seed: seed)
     }
 }
 

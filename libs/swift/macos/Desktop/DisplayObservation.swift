@@ -99,7 +99,7 @@ final class DisplayObservation: Sendable {
         return attachment.map { attachment in isAttached(attachment, to: display) } ?? hardware.withLock { state in state.revision == revision } ? value : nil
     }
 
-    // --- [PREFERENCES]
+    // --- [SETTINGS]
 
     @MainActor var preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling) {
         defaults.withLock { domains in
@@ -120,8 +120,6 @@ final class DisplayObservation: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Display {
     package struct Observation: Equatable, Sendable {
         let source: UUID
@@ -130,14 +128,14 @@ extension Display {
         package var isCurrent: Bool { DisplayObservation.system.observation == self }
     }
 
-    package static func settingChanges() -> AsyncStream<Void> { DisplayObservation.system.settingChanges() }
-
     public static func reconfigurations() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable { merge(try DisplayObservation.system.hardwareChanges(), settingChanges()) }
 
     @MainActor public static func changes(bezelRadii: @escaping @MainActor @Sendable (ID) -> BezelRadii = { _ in .zero }) throws(DesktopError) -> some AsyncSequence<[Self], Never> & Sendable {
         merge(try reconfigurations(), NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)).compactReadings(
             { await observedScreens(bezelRadii: bezelRadii)?.displays }, removingDuplicates: ==)
     }
+
+    package static func settingChanges() -> AsyncStream<Void> { DisplayObservation.system.settingChanges() }
 
     @MainActor package static func observedScreens(bezelRadii: @MainActor (ID) -> BezelRadii = { _ in .zero }) -> (displays: [Self], observation: Observation)? {
         DisplayObservation.system.observation.flatMap { observation in
@@ -146,6 +144,8 @@ extension Display {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Display.SystemTiling {
     package init(windowManager: UserDefaults?, dock: UserDefaults?, separateSpaces: Bool) {

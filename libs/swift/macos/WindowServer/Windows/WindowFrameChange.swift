@@ -11,11 +11,6 @@ internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowFrameCapabilities: Equatable, Sendable {
-    public let canMove: Bool
-    public let canResize: Bool
-}
-
 @MemberwiseInit(.public) public struct WindowFrameChange: Codable, Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         case unchanged
@@ -37,9 +32,20 @@ public struct WindowFrameCapabilities: Equatable, Sendable {
     }
 }
 
+public struct WindowFrameCapabilities: Equatable, Sendable {
+    public let canMove: Bool
+    public let canResize: Bool
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
+    @discardableResult func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
+        let window = try WindowServerError.require(window(id: previous.id, reading: []), or: .absent)
+        try WindowServerError.require(previous.sameOwner(as: window), .absent)
+        return window
+    }
+
     // --- [CAPABILITIES]
 
     public func frameCapabilities(of window: WindowRecord) async throws(WindowServerError) -> WindowFrameCapabilities {
@@ -161,12 +167,6 @@ extension ServerConnection {
             case .superseded?, nil: .failure(.cancelled)
             }
         return (result, report.restorationFailures[request.pid])
-    }
-
-    @discardableResult func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
-        let window = try WindowServerError.require(window(id: previous.id, reading: []), or: .absent)
-        try WindowServerError.require(previous.sameOwner(as: window), .absent)
-        return window
     }
 }
 

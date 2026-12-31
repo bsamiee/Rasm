@@ -15,12 +15,6 @@ internal import Synchronization
     public var name: String { AudioHardwareError(code).errorDescription ?? String(code) }
 }
 
-@MemberwiseInit(.fileprivate) private struct ChangeObserver: PropertyListenerDelegate, Sendable {
-    fileprivate let changed: @Sendable () -> Void
-
-    func propertiesChanged(properties _: [AudioObjectPropertyAddress]) { changed() }
-}
-
 struct AudioHardware: Sendable {
     struct Address: Hashable, Sendable {
         static let devices = Self(kAudioHardwarePropertyDevices)
@@ -29,8 +23,6 @@ struct AudioHardware: Sendable {
 
         let objectID: AudioObjectID
         let property: AudioObjectPropertyAddress
-
-        fileprivate var object: AudioHardwareObject { AudioHardwareObject(id: objectID) }
 
         init(
             _ selector: AudioObjectPropertySelector, of objectID: AudioObjectID = AudioObjectID(kAudioObjectSystemObject), _ direction: AudioHardwareDirection? = nil,
@@ -44,16 +36,20 @@ struct AudioHardware: Sendable {
             self.objectID = objectID
             property = PropertyAddress(kAudioObjectPropertySelectorWildcard, scope: kAudioObjectPropertyScopeWildcard, element: kAudioObjectPropertyElementWildcard)
         }
+
+        fileprivate var object: AudioHardwareObject { AudioHardwareObject(id: objectID) }
     }
 
     var contains: @Sendable (Address) -> Bool = { address in address.object.hasProperty(address: address.property) }
     var isSettable: @Sendable (Address) throws(any Error) -> Bool = { address in try address.object.isPropertySettable(address: address.property) }
     var read: @Sendable (Address) throws(any Error) -> Data = { address in try address.object.propertyData(address: address.property) }
+
     var write: @Sendable (Address, Data) async throws(any Error) -> Data = { address, data in
         var data = data
         try await address.object.setPropertyData(address: address.property, data: &data)
         return data
     }
+
     var listen: @Sendable (Address, DispatchQueue, @escaping @Sendable () -> Void) throws(any Error) -> Registration = { address, queue, changed in
         let object = address.object
         object.delegates = [ChangeObserver(changed: changed)]
@@ -63,11 +59,14 @@ struct AudioHardware: Sendable {
             try? object.removeListener(forProperties: [address.property], dispatchQueue: queue)
         }
     }
+
     var resolve: @Sendable (String) throws(HostError) -> AudioObjectID? = { uid throws(HostError) in try HostQuery.audioDevices.readAudio { try AudioHardwareSystem.shared.device(forUID: uid)?.id } }
+
     var identify: @Sendable (AudioObjectID) throws(HostError) -> (uid: String, name: String) = { objectID throws(HostError) in
         let device = AudioHardwareDevice(id: objectID)
         return try HostQuery.audioDevices.readAudio { try (device.uid, device.name) }
     }
+
     var channels: @Sendable (AudioObjectID, AudioHardwareDirection) throws(HostError) -> [UInt32] = { objectID, direction throws(HostError) in
         try HostQuery.audioDevices.readAudio {
             try AudioHardwareDevice(id: objectID).streams.filter { stream in try stream.direction == direction }.flatMap { stream -> Range<UInt32> in
@@ -76,9 +75,11 @@ struct AudioHardware: Sendable {
             }.sorted()
         }
     }
+
     var describe: @Sendable (AudioObjectID, Result<[AudioDevice.Control], HostError>) throws(HostError) -> AudioDevice = { objectID, controls throws(HostError) in
         try HostQuery.audioDevices.readAudio { try AudioDevice(objectID, controls: controls) }
     }
+
     var process: @Sendable (AudioObjectID) throws(HostError) -> AudioProcess = { objectID throws(HostError) in try HostQuery.audioProcesses.readAudio { try AudioProcess(objectID) } }
 }
 
@@ -123,11 +124,16 @@ final class AudioListeners: Sendable {
     }
 }
 
+@MemberwiseInit(.fileprivate) private struct ChangeObserver: PropertyListenerDelegate, Sendable {
+    fileprivate let changed: @Sendable () -> Void
+
+    func propertiesChanged(properties _: [AudioObjectPropertyAddress]) { changed() }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HostQuery {
     func readAudio<Value>(_ body: () throws(any Error) -> Value) throws(HostError) -> Value { do { return try body() } catch { throw refusal(error) } }
-
     func writeAudio<Value>(_ body: () async throws(any Error) -> Value) async throws(HostError) -> Value { do { return try await body() } catch { throw refusal(error) } }
 
     func word<Value: ConvertibleFromBytes>(_ data: Data, as _: Value.Type = Value.self) throws(HostError) -> Value {

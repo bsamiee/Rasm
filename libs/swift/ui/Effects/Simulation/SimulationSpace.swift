@@ -12,13 +12,13 @@ public import SimulationLayout
 
 @DefaultedCodable @MemberwiseInit(.public) public struct SimulationSpace: Hashable, Sendable {
     @DefaultedCodable @MemberwiseInit(.public) public struct Sides: Hashable, Sendable {
-        public var lower: simulation_side = .closed
-        public var upper: simulation_side = .closed
-
         public static let closed = Self()
         public static let open = Self(lower: .open, upper: .open)
         public static let periodic = Self(lower: .periodic, upper: .periodic)
         public static let floor = Self(lower: .open, upper: .closed)
+
+        public var lower: simulation_side = .closed
+        public var upper: simulation_side = .closed
 
         fileprivate var wrap: shading_texture_wrap { self == .periodic ? .periodic : .clamp }
     }
@@ -52,8 +52,6 @@ public import SimulationLayout
 }
 
 extension SimulationSpace.Grid {
-    func with(cells: SIMD3<Int>) -> Self { Self(size: size, cells: cells, space: space) }
-
     var extent: [Int] { [cells.x, cells.y, cells.z] }
     var counts: (UInt32, UInt32, UInt32) { (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)) }
 
@@ -61,6 +59,8 @@ extension SimulationSpace.Grid {
         simulation_domain(
             origin: .init(), size: packed_float3(size), lower: (space.across.lower, space.down.lower, space.inward.lower), upper: (space.across.upper, space.down.upper, space.inward.upper))
     }
+
+    func with(cells: SIMD3<Int>) -> Self { Self(size: size, cells: cells, space: space) }
 
     func evolve<Role: Hashable>(
         _ owner: Any.Type, as id: Int, of solver: ComputeEffectSession.Identity, by clock: SimulationClock, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph,

@@ -12,19 +12,20 @@ public struct Sinowealth: HIDConnection.Peripheral {
         public let firmware: Data
         public let slots: UInt8?
         public let report: HIDReport
+
         public var slot: UInt8 { report[2] }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.activeProfile() }
     }
 
     struct Session: HIDConnection.Session {
+        init(_: HIDConnection.Descriptor) {}
+
         static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
             let isConfigured = [4, 6].contains { descriptor.wireLength(.feature, id: HIDReportID(rawValue: $0)) != nil }
             let isFramed = descriptor.wireLength(.feature, id: HIDReportID(rawValue: 5)) == 6
             return descriptor.vendorID == 0x258A && [0x0036, 0x0051].contains(descriptor.productID) && isConfigured && isFramed && descriptor.supports(.genericDesktop(.keyboard))
         }
-
-        init(_: HIDConnection.Descriptor) {}
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             switch (request.type, request.id?.rawValue, request.payload.first, request.payload.dropFirst().first) {
@@ -35,10 +36,10 @@ public struct Sinowealth: HIDConnection.Peripheral {
         }
     }
 
-    public static var collections: [HIDDiscovery.ReportCollection] { [0x0036, 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) } }
-
     public let target: HIDConnection.Target
     let connection: HIDConnection
+
+    public static var collections: [HIDDiscovery.ReportCollection] { [0x0036, 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) } }
 
     public func activeProfile(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Profile {
         try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await turn.activeProfile() }
@@ -57,6 +58,8 @@ public struct Sinowealth: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try peripheral(Sinowealth.self) } }
+
 extension HIDConnection.Turn {
     fileprivate func activeProfile() async throws(DeviceError) -> Sinowealth.Profile {
         let firmware = try await query(Sinowealth.request([1])).bytes(2..<6)
@@ -69,5 +72,3 @@ extension HIDConnection.Turn {
         return Sinowealth.Profile(target: target, firmware: firmware, slots: slots, report: try await query(Sinowealth.request([2])))
     }
 }
-
-extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try peripheral(Sinowealth.self) } }

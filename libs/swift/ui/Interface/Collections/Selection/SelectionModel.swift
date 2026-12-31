@@ -55,7 +55,6 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     public mutating func clear() { (ids, anchor) = count.lowerBound == 0 ? ([], nil) : (ids, anchor) }
-
     public mutating func keep(only order: some BidirectionalCollection<ID>) { self = Self(ids, in: order, anchor: anchor, focus: focus, count: count) }
 
     private func extended<Order: RandomAccessCollection<ID>>(_ kept: Set<ID>, from start: Order.Index, to target: Order.Index, in order: Order) -> Set<ID> {

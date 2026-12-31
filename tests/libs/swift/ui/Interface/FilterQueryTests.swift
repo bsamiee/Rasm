@@ -32,12 +32,12 @@ private let calendar: Calendar = {
     return calendar
 }()
 
-private func day(_ offset: Double, hour: Double = 0) -> Date { calendar.startOfDay(for: .testEpoch).addingTimeInterval(offset * 86_400 + hour * 3_600) }
-
 private let records = [
     Record(title: "Café Launch", score: 5, ratio: 0.5, due: day(0, hour: 9), status: "open", tags: ["swift", "ui"], done: false),
     Record(title: "Legacy Audit", score: 4, ratio: 0.25, due: nil, status: "closed", tags: [], done: true)
 ]
+
+private func day(_ offset: Double, hour: Double = 0) -> Date { calendar.startOfDay(for: .testEpoch).addingTimeInterval(offset * 86_400 + hour * 3_600) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -47,6 +47,14 @@ public import SwiftUI
 }
 
 extension Population {
+    public static func rectangles(
+        _ elements: Scatter = Scatter(spacing: 0.16, size: 0.06, density: 0.6, evenness: 0.5, levels: 2, growth: 0.6), sides: CGSize = CGSize(width: 0.7, height: 0.7), corner: Float = 0.045,
+        smoothness: Float = 0, rim: Float = 0.003
+    ) -> Self {
+        let outline = field_instruction(operation: .box, frame: .identity, first: SIMD4(Float(sides.width), Float(sides.height), corner, smoothness), second: .zero)
+        return Self(elements, sprite: .disc.with { sprite in (sprite.style.outline_offset, sprite.style.outline_width) = (-rim / 2, rim) }, outline: field_figure(shape: outline, carried: 0))
+    }
+
     public func receding(to depth: Double, varying variation: Double = 0.85, focused share: Double = 1, layers count: Int = 4) -> Self {
         let far = max(1, depth)
         let layers = speed == 0 || variation <= 0 || far == 1 ? 1 : Int(shading_scatter_settings.held(Double(max(count, 1)), at: \.layers))
@@ -64,14 +72,6 @@ extension Population {
             population.sprite.style.roughness = roughness
         }
     }
-
-    public static func rectangles(
-        _ elements: Scatter = Scatter(spacing: 0.16, size: 0.06, density: 0.6, evenness: 0.5, levels: 2, growth: 0.6), sides: CGSize = CGSize(width: 0.7, height: 0.7), corner: Float = 0.045,
-        smoothness: Float = 0, rim: Float = 0.003
-    ) -> Self {
-        let outline = field_instruction(operation: .box, frame: .identity, first: SIMD4(Float(sides.width), Float(sides.height), corner, smoothness), second: .zero)
-        return Self(elements, sprite: .disc.with { sprite in (sprite.style.outline_offset, sprite.style.outline_width) = (-rim / 2, rim) }, outline: field_figure(shape: outline, carried: 0))
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,8 +79,6 @@ extension Population {
 extension effect_population_sprite {
     public static let disc = Self(program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0, colors: 0, whole: 0)
 }
-
-// --- [PRESETS]
 
 extension SurfaceEffect where Self == Population {
     public static var bokeh: Self {

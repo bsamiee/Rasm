@@ -78,47 +78,47 @@ public struct ImageWarp: FieldFollower, Sendable {
     }
 }
 
-// --- [MAPS]
-
-extension ImageWarp.Map {
-    private init<Record: BitwiseCopyable & Sendable>(_ record: Record, _ members: [FieldMember<Record>], reads: [any MTLTexture] = []) {
-        let authored = AuthoredRecord(record, members)
-        self.init { conditions, device throws(RenderingError) in try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: Data(), reads: reads, under: conditions, on: device) }
-    }
-
-    private static func stated(_ kind: imaging_warp_map_kind, share: Float, across: imaging_warp_edge, down: imaging_warp_edge) -> imaging_warp_map {
-        imaging_warp_map(kind: kind, share: share, across: across, down: down, fields: 0)
-    }
-
-    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<Record>] = []) {
-        var stated = record
-        stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
-        self.init(stated, members)
-    }
-
-    public init<Row: WarpRow & BitwiseCopyable>(
-        _ rows: some Collection<Row>, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<imaging_warp_rows>] = []
-    ) {
-        let record = imaging_warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))
-        let (authored, held, count) = (AuthoredRecord(record, members), Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) }, rows.count)
-        self.init { conditions, device throws(RenderingError) in
-            try RenderingError.require(count <= Int(imaging_warp_most_rows), .capacity(count, limit: Int(imaging_warp_most_rows)))
-            return try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: held, reads: [], under: conditions, on: device)
+extension ImageWarp {
+    public func plan(
+        of planes: [Plane] = [], in source: SIMD2<Int>? = nil, size: SIMD2<Int>? = nil, into targets: [any MTLTexture] = [], places: (any MTLTexture)? = nil,
+        placement: imaging_warp_placement = .init(), regions: (any MTLTexture)? = nil, delays: (any MTLTexture)? = nil, tiles: imaging_warp_regions = .init()
+    ) throws(RenderingError) -> Pass.Plan {
+        let count = planes.first?.frames.count ?? 1
+        let isEven = planes.allSatisfy { plane in plane.frames.count == count }
+        try RenderingError.require(isEven, .requiredInput)
+        let extent: SIMD2<Int> =
+            switch (source, planes.first?.frames.first?.picture) {
+            case (let source?, _): source
+            case (nil, let picture?): picture.extent
+            case (nil, nil): throw .unmet(.requiredInput)
+            }
+        let writing = try imaging_warp_role.plane.resources(following: targets, beside: [.places: places, .regions: regions, .delays: delays], limit: Int(imaging_warp_most_planes))
+        let encoded = try encoded(over: extent, frames: count, on: (targets.first ?? places ?? regions ?? delays)?.device)
+        let frames = planes.flatMap { plane in
+            plane.frames.map { frame in
+                Pass.attach(imaging_warp_frame(picture: .init(), motion: .init(), field: plane.field, absent: plane.absent, reserved: 0), [(\.picture, frame.picture), (\.motion, frame.motion)])
+            }
+        }
+        let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
+        return unsafe Pass.Plan(imaging_warp_plan, size: size, writing: writing, library: .imaging, reaching: encoded.reads + pictures) { arena in
+            unsafe imaging_warp(
+                sampling: encoded.sampling, moments: arena.copy(encoded.moments), bytes: encoded.moments.count, frames: arena.list(frames), frame_count: frames.count,
+                contents: arena.list(planes.map(\.content)), plane_count: planes.count, placement: placement, regions: tiles)
         }
     }
 
-    public init<Record: WarpPicture & BitwiseCopyable>(
-        _ record: Record, in plane: any MTLTexture, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<Record>] = []
-    ) {
-        var stated = Pass.attach(record, [(\.plane, plane)])
-        stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
-        self.init(stated, members, reads: [plane])
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [.plan(try plan(of: [Plane(source)], into: [target]))] }
+
+    public func reach(of part: imaging_warp_box? = nil, in source: SIMD2<Int>) throws(RenderingError) -> imaging_warp_bounds {
+        let encoded = try encoded(over: source, frames: Int(sampling.frames), on: nil)
+        let extent = encoded.sampling.region.size
+        return withUnsafePointer(to: encoded.sampling) { sampling in
+            unsafe encoded.moments.withUnsafeBytes { bytes in
+                unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, part ?? imaging_warp_box(low: .zero, high: extent))
+            }
+        }
     }
-}
 
-// --- [ENCODING]
-
-extension ImageWarp {
     fileprivate static func followed<Record>(
         _ record: AuthoredRecord, by member: KeyPath<Record, UInt32>, behind rows: Data, reads: [any MTLTexture], under conditions: FieldConditions, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Step {
@@ -166,62 +166,64 @@ extension ImageWarp {
             sampling: unsafe head.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: imaging_warp_sampling.self) },
             moments: head.bytes.dropFirst(MemoryLayout<imaging_warp_sampling>.stride), reads: head.reads + chains.reads)
     }
+}
 
-    public func plan(
-        of planes: [Plane] = [], in source: SIMD2<Int>? = nil, size: SIMD2<Int>? = nil, into targets: [any MTLTexture] = [], places: (any MTLTexture)? = nil,
-        placement: imaging_warp_placement = .init(), regions: (any MTLTexture)? = nil, delays: (any MTLTexture)? = nil, tiles: imaging_warp_regions = .init()
-    ) throws(RenderingError) -> Pass.Plan {
-        let count = planes.first?.frames.count ?? 1
-        let isEven = planes.allSatisfy { plane in plane.frames.count == count }
-        try RenderingError.require(isEven, .requiredInput)
-        let extent: SIMD2<Int> =
-            switch (source, planes.first?.frames.first?.picture) {
-            case (let source?, _): source
-            case (nil, let picture?): picture.extent
-            case (nil, nil): throw .unmet(.requiredInput)
-            }
-        let writing = try imaging_warp_role.plane.resources(following: targets, beside: [.places: places, .regions: regions, .delays: delays], limit: Int(imaging_warp_most_planes))
-        let encoded = try encoded(over: extent, frames: count, on: (targets.first ?? places ?? regions ?? delays)?.device)
-        let frames = planes.flatMap { plane in
-            plane.frames.map { frame in
-                Pass.attach(imaging_warp_frame(picture: .init(), motion: .init(), field: plane.field, absent: plane.absent, reserved: 0), [(\.picture, frame.picture), (\.motion, frame.motion)])
-            }
-        }
-        let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
-        return unsafe Pass.Plan(imaging_warp_plan, size: size, writing: writing, library: .imaging, reaching: encoded.reads + pictures) { arena in
-            unsafe imaging_warp(
-                sampling: encoded.sampling, moments: arena.copy(encoded.moments), bytes: encoded.moments.count, frames: arena.list(frames), frame_count: frames.count,
-                contents: arena.list(planes.map(\.content)), plane_count: planes.count, placement: placement, regions: tiles)
+extension ImageWarp.Map {
+    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<Record>] = []) {
+        var stated = record
+        stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
+        self.init(stated, members)
+    }
+
+    public init<Row: WarpRow & BitwiseCopyable>(
+        _ rows: some Collection<Row>, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<imaging_warp_rows>] = []
+    ) {
+        let record = imaging_warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))
+        let (authored, held, count) = (AuthoredRecord(record, members), Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) }, rows.count)
+        self.init { conditions, device throws(RenderingError) in
+            try RenderingError.require(count <= Int(imaging_warp_most_rows), .capacity(count, limit: Int(imaging_warp_most_rows)))
+            return try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: held, reads: [], under: conditions, on: device)
         }
     }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [.plan(try plan(of: [Plane(source)], into: [target]))] }
+    public init<Record: WarpPicture & BitwiseCopyable>(
+        _ record: Record, in plane: any MTLTexture, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<Record>] = []
+    ) {
+        var stated = Pass.attach(record, [(\.plane, plane)])
+        stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
+        self.init(stated, members, reads: [plane])
+    }
 
-    public func reach(of part: imaging_warp_box? = nil, in source: SIMD2<Int>) throws(RenderingError) -> imaging_warp_bounds {
-        let encoded = try encoded(over: source, frames: Int(sampling.frames), on: nil)
-        let extent = encoded.sampling.region.size
-        return withUnsafePointer(to: encoded.sampling) { sampling in
-            unsafe encoded.moments.withUnsafeBytes { bytes in
-                unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, part ?? imaging_warp_box(low: .zero, high: extent))
-            }
-        }
+    private init<Record: BitwiseCopyable & Sendable>(_ record: Record, _ members: [FieldMember<Record>], reads: [any MTLTexture] = []) {
+        let authored = AuthoredRecord(record, members)
+        self.init { conditions, device throws(RenderingError) in try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: Data(), reads: reads, under: conditions, on: device) }
+    }
+
+    private static func stated(_ kind: imaging_warp_map_kind, share: Float, across: imaging_warp_edge, down: imaging_warp_edge) -> imaging_warp_map {
+        imaging_warp_map(kind: kind, share: share, across: across, down: down, fields: 0)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CONFORMANCES]
+
+extension imaging_warp_edges: WarpRecord { public static var kind: imaging_warp_map_kind { .edges } }
 extension imaging_warp_homography: WarpRecord { public static var kind: imaging_warp_map_kind { .homography } }
 extension imaging_warp_lens: WarpRecord { public static var kind: imaging_warp_map_kind { .lens } }
-extension imaging_warp_picture: WarpPicture { public static var kind: imaging_warp_map_kind { .picture } }
-extension imaging_warp_motion: WarpPicture { public static var kind: imaging_warp_map_kind { .motion } }
 extension imaging_warp_polar: WarpRecord { public static var kind: imaging_warp_map_kind { .polar } }
-extension imaging_warp_waves: WarpRecord { public static var kind: imaging_warp_map_kind { .waves } }
 extension imaging_warp_turbulence: WarpRecord { public static var kind: imaging_warp_map_kind { .turbulence } }
-extension imaging_warp_edges: WarpRecord { public static var kind: imaging_warp_map_kind { .edges } }
-extension imaging_warp_ripple: WarpRow { public static var kind: imaging_warp_map_kind { .ripples } }
-extension imaging_warp_pole: WarpRow { public static var kind: imaging_warp_map_kind { .poles } }
-extension imaging_warp_stroke: WarpRow { public static var kind: imaging_warp_map_kind { .strokes } }
+extension imaging_warp_waves: WarpRecord { public static var kind: imaging_warp_map_kind { .waves } }
+
+extension imaging_warp_motion: WarpPicture { public static var kind: imaging_warp_map_kind { .motion } }
+extension imaging_warp_picture: WarpPicture { public static var kind: imaging_warp_map_kind { .picture } }
+
 extension imaging_warp_face: WarpRow { public static var kind: imaging_warp_map_kind { .faces } }
+extension imaging_warp_pole: WarpRow { public static var kind: imaging_warp_map_kind { .poles } }
+extension imaging_warp_ripple: WarpRow { public static var kind: imaging_warp_map_kind { .ripples } }
+extension imaging_warp_stroke: WarpRow { public static var kind: imaging_warp_map_kind { .strokes } }
+
+// --- [RECORDS]
 
 extension imaging_warp_sampling {
     public init(
@@ -246,17 +248,20 @@ extension imaging_warp_picture {
     }
 }
 
-extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(Int64(right) - Int64(left)), Float(Int64(bottom) - Int64(top))) } }
-
 extension packed_float4x4 {
     public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 
     public static func moving(by ways: SIMD2<Float>) -> Self { Self(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))) }
 }
 
+extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(Int64(right) - Int64(left)), Float(Int64(bottom) - Int64(top))) } }
+
 // --- [STROKES]
 
 extension Collection<imaging_warp_stroke> {
+    public func detail(over picture: SIMD2<Int>) -> Float { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_detail(brushing) } }
+    public func farthest(over picture: SIMD2<Int>) -> SIMD2<Float> { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_farthest(brushing) } }
+
     fileprivate func brushed<Value>(over picture: SIMD2<Int>, kept: Float = 0, _ run: (UnsafePointer<imaging_warp_brushing>) -> Value) -> Value {
         let work = imaging_warp_brushwork(width: UInt32(clamping: picture.x), height: UInt32(clamping: picture.y), count: UInt32(clamping: count), kept: kept)
         func brush(_ strokes: UnsafeBufferPointer<imaging_warp_stroke>) -> Value {
@@ -264,10 +269,6 @@ extension Collection<imaging_warp_stroke> {
         }
         return withContiguousStorageIfAvailable(brush) ?? Array(self).withUnsafeBufferPointer(brush)
     }
-
-    public func detail(over picture: SIMD2<Int>) -> Float { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_detail(brushing) } }
-
-    public func farthest(over picture: SIMD2<Int>) -> SIMD2<Float> { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_farthest(brushing) } }
 }
 
 extension Pass.Plan {

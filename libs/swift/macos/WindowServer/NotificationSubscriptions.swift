@@ -83,6 +83,11 @@ final class NotificationSubscriptions: Sendable {
         (self.transport, self.connection, self.thread, self.readMissionControl) = (transport, connection, thread, readMissionControl)
     }
 
+    var isMissionControlActive: Bool {
+        let known = state.withLock(\.missionControl)
+        return known.isActive ?? state.withLock { [isActive = readMissionControl()] held in held.admit(missionControl: isActive, readAt: known.revision) }
+    }
+
     // --- [SUBSCRIPTION]
 
     func subscribe(
@@ -128,21 +133,12 @@ final class NotificationSubscriptions: Sendable {
         state.withLock { $0.submitted = watch?.windows ?? $0.submitted }
     }
 
-    // --- [DELIVERY]
-
     private func deliver(to id: UUID, _ event: @escaping @Sendable () -> WindowServerEvent) {
         thread.runLoop.perform { [weak self] in
             let isLive = self?.state.withLock { $0.subscribers?[id] != nil } == true
             let decoded = isLive ? event() : nil
             decoded.flatMap { event in self?.state.withLock { $0.delivery(of: event, to: id) } }?.send()
         }
-    }
-
-    // --- [MISSION_CONTROL]
-
-    var isMissionControlActive: Bool {
-        let known = state.withLock(\.missionControl)
-        return known.isActive ?? state.withLock { [isActive = readMissionControl()] held in held.admit(missionControl: isActive, readAt: known.revision) }
     }
 
     // --- [RETIREMENT]
@@ -154,8 +150,6 @@ final class NotificationSubscriptions: Sendable {
 
     func cancel(_ id: UUID) { thread.runLoop.run { [self] in finish(state.withLock { $0.subscribers?.removeValue(forKey: id) }) } }
 
-    private func finish(_ subscriber: Subscriber?) { subscriber?.finish(throwing: WindowServerError.failure { () throws(WindowServerError) in try submitWatch() }) }
-
     func close() {
         let ended = state.withLock { $0.subscribers.take() }
         thread.runLoop.run { [connection] in
@@ -163,19 +157,13 @@ final class NotificationSubscriptions: Sendable {
             connection.close()
         }
     }
+
+    private func finish(_ subscriber: Subscriber?) { subscriber?.finish(throwing: WindowServerError.failure { () throws(WindowServerError) in try submitWatch() }) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowServerEvent {
-    fileprivate func isAwaited(watching windows: Set<CGWindowID>) -> Bool {
-        switch self {
-        case .window(_, .created), .window(_, .shown): true
-        case .window(let id, _): windows.contains(id)
-        case .application, .frontmostApplicationChanged, .activeSpaceChanged, .missionControlChanged, .secureInputChanged: true
-        }
-    }
-
     fileprivate var destroyedWindow: CGWindowID? {
         switch self {
         case .window(let id, .destroyed): id
@@ -188,6 +176,14 @@ extension WindowServerEvent {
         case .missionControlChanged(let isActive): .some(isActive)
         case .window(_, .created), .window(_, .destroyed), .window(_, .shown), .window(_, .hidden), .activeSpaceChanged, .frontmostApplicationChanged: .some(nil)
         case .window, .application, .secureInputChanged: nil
+        }
+    }
+
+    fileprivate func isAwaited(watching windows: Set<CGWindowID>) -> Bool {
+        switch self {
+        case .window(_, .created), .window(_, .shown): true
+        case .window(let id, _): windows.contains(id)
+        case .application, .frontmostApplicationChanged, .activeSpaceChanged, .missionControlChanged, .secureInputChanged: true
         }
     }
 }

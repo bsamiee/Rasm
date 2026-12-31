@@ -14,6 +14,7 @@ import simd
 
 @Suite(.gpu) struct LayerBodyTests {
     private static let dark = LayerLighting(lamps: [], room: LayerRoom(intensity: 0))
+    private static let lens = LayerProfile(rise: 10, width: .share(0.125), cornerShare: 1)
 
     private static func glass(index: Float = 1.5, dispersion: Float = 0) -> LayerMaterial {
         var material = LayerMaterial.glass(dispersion: dispersion)
@@ -24,8 +25,6 @@ import simd
     private static func pane(
         corners: EffectLength = 0, profile: LayerProfile = LayerProfile(dome: .share(0.24)), backing: LayerBacking = LayerBacking(), material: LayerMaterial = Self.glass()
     ) -> LayerBody { LayerBody(outline: .rounded(.even(corners)), surface: LayerSurface(profile: profile, material: material, backing: backing, lighting: Self.dark)) }
-
-    private static let lens = LayerProfile(rise: 10, width: .share(0.125), cornerShare: 1)
 
     @Test(arguments: [
         Self.pane(corners: 24, material: Self.glass(dispersion: 4)), Self.pane(corners: 24, profile: Self.lens, backing: LayerBacking(thickness: 10), material: Self.glass(dispersion: 1.8))

@@ -52,6 +52,8 @@ internal import Tagged
         panel = SurfacePanel(profile: profile, host: host)
     }
 
+    func hide() { panel.dismiss(animated: false) }
+
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {
         let display = navigation.display.bounds
         let usable = navigation.display.usableBounds
@@ -108,8 +110,6 @@ internal import Tagged
         }
         return bounds.isFiniteNonEmpty && size.isPositiveFinite ? vacant : nil
     }
-
-    func hide() { panel.dismiss(animated: false) }
 }
 
 struct WorkspaceNavigationView: View {
@@ -117,6 +117,7 @@ struct WorkspaceNavigationView: View {
         let item: StripEdgePeek
         let index: Int
         let count: Int
+
         var id: UUID { item.column }
 
         func segment(of band: CGRect) -> CGRect {
@@ -141,6 +142,7 @@ struct WorkspaceNavigationView: View {
     struct Tab: Identifiable {
         let group: WorkspaceNavigation.Tabs
         let band: CGRect
+
         var id: WorkspaceNavigation.Tabs.ID { group.id }
     }
 
@@ -149,6 +151,7 @@ struct WorkspaceNavigationView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+
     @State private var hovered: UUID?
     @FocusState private var focusedColumn: UUID?
 

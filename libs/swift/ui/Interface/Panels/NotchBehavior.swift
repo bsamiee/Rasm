@@ -6,31 +6,6 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor public final class NotchSurfacePin {
-    private var releaseAction: (@MainActor () -> Void)?
-
-    fileprivate init(releaseAction: @escaping @MainActor () -> Void) { self.releaseAction = releaseAction }
-
-    isolated deinit { invalidate() }
-
-    public func invalidate() { releaseAction.take()?() }
-}
-
-@MainActor private final class DisplayWatch {
-    private let screens: NotificationCenter.ObservationToken
-    private var reconfigurations: Task<Void, Never>?
-
-    init(_ changed: @escaping @MainActor () -> Void, failed: (DesktopError) -> Void) {
-        screens = NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed() }
-        switch Result(catching: Desktop.Display.reconfigurations) {
-        case .success(let changes): reconfigurations = Task { @MainActor in await changes.prefix { _ in !Task.isCancelled }.forEach { _ in changed() } }
-        case .failure(let error): failed(error)
-        }
-    }
-
-    isolated deinit { reconfigurations?.cancel() }
-}
-
 @MainActor @Observable public final class NotchBehavior {
     fileprivate struct Attachment {
         let choice: DisplayChoice
@@ -54,12 +29,12 @@ internal import SwiftUI
         fileprivate let scene: NotchScene
     }
 
+    public var hidesStrip = false
     private(set) var scene = NotchScene()
     private(set) var envelope = CGRect.null
     private(set) var lastDisplayError: DesktopError?
     private var hover = NotchHover()
     private var admission = Admission()
-    public var hidesStrip = false
 
     @ObservationIgnored public var hoverSlop: CGFloat
     @ObservationIgnored public var pressDelay: Duration
@@ -95,6 +70,8 @@ internal import SwiftUI
     public var isExpanded: Bool { admission.staysOpen || hover.isOpen }
     public var stage: NotchStage { isExpanded ? .open : scene.peek == nil ? .closed : .peeking }
 
+    // --- [PLACEMENT]
+
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         screen.display().map { display in
             MenuBarClearance(
@@ -103,7 +80,7 @@ internal import SwiftUI
         }
     }
 
-    // --- [PLACEMENT]
+    private var pointerRegion: NotchHover.Event? { displays.map { _ in .regionChanged(under: NSEvent.mouseLocation) } }
 
     public func bind(to choice: DisplayChoice = .notched) {
         attachment = Attachment(choice: choice)
@@ -162,8 +139,6 @@ internal import SwiftUI
         return geometry
     }
 
-    private var pointerRegion: NotchHover.Event? { displays.map { _ in .regionChanged(under: NSEvent.mouseLocation) } }
-
     private func refreshDisplayGeometry() {
         let resolved = geometry(of: attachment, floating: scene.style.floatingGap)
         change(pointerRegion) { scene in scene.geometry = resolved }
@@ -203,15 +178,6 @@ internal import SwiftUI
         let frame = scene.frame(in: isExpanded ? .open : .closed)
         let region = frame.insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
         return [region] + (isExpanded ? scene.companions(in: .open, around: frame) : [])
-    }
-
-    private func dwelling(_ pending: HoverIntentState.Pending) -> Task<Void, Never> {
-        Task { [weak self, clock] in
-            switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: pending.delay) }) {
-            case .success where !Task.isCancelled: self?.change(.dwelled(target: pending.target))
-            case .success, .failure: ()
-            }
-        }
     }
 
     public func startMonitoring(pointer: PointerEventSource = .appKit) {
@@ -254,12 +220,18 @@ internal import SwiftUI
         change(step.opens.map { opens in opens ? .opened : .closed })
     }
 
+    private func dwelling(_ pending: HoverIntentState.Pending) -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: pending.delay) }) {
+            case .success where !Task.isCancelled: self?.change(.dwelled(target: pending.target))
+            case .success, .failure: ()
+            }
+        }
+    }
+
     // --- [CONTROL]
 
-    func click() { change(admission.takesPointer ? .clicked : nil) }
-
     public func open() { change(.opened) }
-
     public func close() { change(.closed) }
 
     public func acquirePin() -> NotchSurfacePin {
@@ -267,4 +239,31 @@ internal import SwiftUI
         change(.held(id))
         return NotchSurfacePin { [weak self] in self?.change(.released(id)) }
     }
+
+    func click() { change(admission.takesPointer ? .clicked : nil) }
+}
+
+@MainActor public final class NotchSurfacePin {
+    private var releaseAction: (@MainActor () -> Void)?
+
+    fileprivate init(releaseAction: @escaping @MainActor () -> Void) { self.releaseAction = releaseAction }
+
+    isolated deinit { invalidate() }
+
+    public func invalidate() { releaseAction.take()?() }
+}
+
+@MainActor private final class DisplayWatch {
+    private let screens: NotificationCenter.ObservationToken
+    private var reconfigurations: Task<Void, Never>?
+
+    init(_ changed: @escaping @MainActor () -> Void, failed: (DesktopError) -> Void) {
+        screens = NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed() }
+        switch Result(catching: Desktop.Display.reconfigurations) {
+        case .success(let changes): reconfigurations = Task { @MainActor in await changes.prefix { _ in !Task.isCancelled }.forEach { _ in changed() } }
+        case .failure(let error): failed(error)
+        }
+    }
+
+    isolated deinit { reconfigurations?.cancel() }
 }

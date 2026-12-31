@@ -3,7 +3,7 @@ public import Encoding
 public import Foundation
 public import System
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension URL {
     public enum Durability: Sendable {
@@ -11,6 +11,8 @@ extension URL {
         case ordered
         case persisted
         case persistedWithDirectory
+
+        var directoryAccess: FileDescriptor.AccessMode { flushes.directory.isEmpty ? .init(rawValue: O_SEARCH) : .readOnly }
 
         fileprivate var flushes: (file: [FileDescriptor.Flush], directory: [FileDescriptor.Flush]) {
             switch self {
@@ -20,8 +22,6 @@ extension URL {
             case .persistedWithDirectory: ([.barrier], [.full])
             }
         }
-
-        var directoryAccess: FileDescriptor.AccessMode { flushes.directory.isEmpty ? .init(rawValue: O_SEARCH) : .readOnly }
     }
 
     private struct Place: Equatable {
@@ -37,6 +37,10 @@ extension URL {
         }
     }
 
+    public var localPath: FilePath { get throws(FileError) { try FileError.require(FilePath(self), or: .invalidPath(self)) } }
+
+    // --- [PATHS]
+
     public func canonical() throws(FileError) -> URL {
         let path = try localPath
         return try FileError.catching(at: path) { try path.resolved() }.url(isDirectory: hasDirectoryPath)
@@ -47,9 +51,7 @@ extension URL {
         return try FileError.catching(at: path) { try path.status(followingLinks: followingLinks) }
     }
 
-    public var localPath: FilePath { get throws(FileError) { try FileError.require(FilePath(self), or: .invalidPath(self)) } }
-
-    // --- [CONTENTS]
+    // --- [ITEMS]
 
     public func contents() throws(FileError) -> Data? { try FileError.ifPresent(self) { try Data(contentsOf: self) } }
 
@@ -94,6 +96,14 @@ extension URL {
     }
 
     @discardableResult public func remove() throws(FileError) -> Bool { try FileError.ifPresent(self) { try FileManager.default.removeItem(at: self) } != nil }
+
+    @discardableResult public func trash() throws(FileError) -> URL? {
+        try FileError.catching(at: localPath) {
+            var resulting: NSURL?
+            try unsafe FileManager.default.trashItem(at: self, resultingItemURL: &resulting)
+            return resulting as URL?
+        }
+    }
 
     // --- [DIRECTORIES]
 
@@ -146,15 +156,9 @@ extension URL {
         let outcome = await Result { () async throws(Failure) in try await body(directory) }
         return (outcome, FileError.failure { () throws(FileError) in _ = try directory.remove() })
     }
-
-    @discardableResult public func trash() throws(FileError) -> URL? {
-        try FileError.catching(at: localPath) {
-            var resulting: NSURL?
-            try unsafe FileManager.default.trashItem(at: self, resultingItemURL: &resulting)
-            return resulting as URL?
-        }
-    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Sequence<URL> {
     public func withSecurityScope<Value, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Failure) -> Value {

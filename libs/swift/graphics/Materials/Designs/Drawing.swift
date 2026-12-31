@@ -16,6 +16,7 @@ extension MaterialDesign {
             fileprivate let member: String
 
             public var id: String { parameter.name }
+
             fileprivate var stated: [Int] { numbers.isEmpty ? Array(1...max(limit, 1)) : numbers }
         }
 
@@ -40,10 +41,6 @@ extension MaterialDesign {
         public var rows: Int { squares.count / columns }
         public var lines: [Line] { [threading, treadling].compactMap(\.self) }
 
-        public func holds(_ control: Control) -> Bool { ([parameter, across] + lines.map(\.parameter)).contains { held in "\(place).\(held.name)" == control.place } }
-
-        public func letter(column: Int, row: Int) -> Int { (0..<columns).contains(column) && (0..<rows).contains(row) ? squares[row * columns + column] : 0 }
-
         public var cloth: Cloth? {
             switch (threading?.stated, treadling?.stated) {
             case (let ends?, let picks?): Cloth(ends: ends.count, picks: picks.count, isWarpUp: picks.flatMap { pick in ends.map { end in raised.contains(letter(column: end - 1, row: pick - 1)) } })
@@ -51,7 +48,14 @@ extension MaterialDesign {
             }
         }
 
+        // --- [READING]
+
+        public func holds(_ control: Control) -> Bool { ([parameter, across] + lines.map(\.parameter)).contains { held in "\(place).\(held.name)" == control.place } }
+        public func letter(column: Int, row: Int) -> Int { (0..<columns).contains(column) && (0..<rows).contains(row) ? squares[row * columns + column] : 0 }
+
         // --- [EDITS]
+
+        public var restored: Edit { .stated(place) { [names = [across.name, parameter.name]] _, place in names.map { name in .restore("\(place).\(name)") } } }
 
         public func painted(_ letter: Int, at places: [Int]) -> Edit {
             let selected = Set(places)
@@ -71,8 +75,6 @@ extension MaterialDesign {
             return numbered(line, (0..<max(0, straight)).map { index in index < line.numbers.count ? line.numbers[index] : index % max(line.limit, 1) + 1 })
         }
 
-        public var restored: Edit { .stated(place) { [names = [across.name, parameter.name]] _, place in names.map { name in .restore("\(place).\(name)") } } }
-
         public func restored(_ line: Line) -> Edit { .restore("\(place).\(line.parameter.name)") }
 
         private func stated(_ squares: [Int], across columns: Int) -> Edit {
@@ -84,8 +86,6 @@ extension MaterialDesign {
         }
     }
 }
-
-// --- [READING]
 
 private struct DrawingMembers: Sendable {
     static let known: [String: Self] = unsafe [

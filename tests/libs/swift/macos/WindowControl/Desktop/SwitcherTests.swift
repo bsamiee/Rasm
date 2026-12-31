@@ -24,6 +24,9 @@ private let listed = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SwitcherTests {
+
+    // --- [LISTING]
+
     @Test(
         arguments: [
             ([], .recentlyUsed, "", [2, 3, 1, 4]), ([], .alphabetical, "", [2, 4, 3, 1]), ([], .creationOrder, "", [1, 4, 3, 2]), ([], .spaceOrder, "", [2, 1, 4, 3]),
@@ -37,46 +40,6 @@ struct SwitcherTests {
         let profile = SwitcherProfile(slot: 1, title: "Windows", filter: SwitcherFilter(conditions: conditions), order: order)
         let state = SwitcherState(profile, query: query, input: .init(session: 1), displayID: nil, in: DesktopFixtures.makeState(windows: listed, focusedWindowID: 2))
         expectNoDifference(state.groups.map(\.representative.window?.id), expected.map(Optional.some))
-    }
-
-    @Test func anotherProfileOpensInTheSamePanelWithTheSameSearch() throws {
-        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
-        state.run(.switcher(.open(slot: 1)))
-        let first = try #require(state.overlays.panel?.switcher)
-        _ = state.reduce(.input(.switcher(.acted(.query("Shell", ordinal: 1), from: .panel(first.id)))))
-        state.run(.switcher(.open(slot: 2)))
-        let second = try #require(state.overlays.panel?.switcher)
-        expectNoDifference(second.id, first.id)
-        expectNoDifference(second.groups.map(\.representative.window?.id), [4])
-    }
-
-    @Test func aCommandInTheSwitcherActsOnTheWindowChosenThere() {
-        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
-        state.run(.switcher(.open(slot: 1)))
-        state.run(.switcher(.move(direction: .next)))
-        expectNoDifference(state.run(.switcher(.perform(command: .close))), [.performSystemCommand(window: listed[2], command: .close)])
-    }
-
-    @Test func aWindowStaysChosenWhileTheListChangesAroundIt() throws {
-        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
-        state.run(.switcher(.open(slot: 1)))
-        state.run(.switcher(.move(direction: .next)))
-        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 9, pid: 109, mruRank: -1)))
-        let switcher = try #require(state.overlays.panel?.switcher)
-        expectNoDifference(switcher.groups.map(\.representative.window?.id), [9, 2, 3, 1, 4])
-        expectNoDifference(switcher.selectedCandidate?.window?.id, 3)
-    }
-
-    @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, Set<WindowSnapshot.ID>)]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(
-        ending: SwitcherEvent.Action, focused: Set<WindowSnapshot.ID>
-    ) throws {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, pid: 101), DesktopFixtures.makeWindow(id: 2, pid: 102, mruRank: 2)])
-        state.run(.switcher(.open(slot: 1)))
-        state.run(.switcher(.move(direction: .next)))
-        let session = try #require(state.overlays.panel?.switcher?.id)
-        expectNoDifference(Set(state.reduce(.input(.switcher(.acted(ending, from: .panel(session))))).focused), focused)
-        expectNoDifference(state.focusedWindowID, focused.first ?? 1)
-        expectNoDifference(state.overlays.panel, nil)
     }
 
     @Test func switcherTabGroupIdentityCannotCollideWithStandaloneWindowIDsOrOtherApps() {
@@ -126,5 +89,47 @@ struct SwitcherTests {
         ]
         let state = SwitcherState(SwitcherProfile(slot: 1, title: "All"), query: "", input: .init(session: 1), displayID: nil, in: desktop)
         expectNoDifference(windows.map { window in state.desktop(of: .window(window)) }, [.ordinal(2), nil, .fullscreen])
+    }
+
+    // --- [SESSION]
+
+    @Test func anotherProfileOpensInTheSamePanelWithTheSameSearch() throws {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        state.run(.switcher(.open(slot: 1)))
+        let first = try #require(state.overlays.panel?.switcher)
+        _ = state.reduce(.input(.switcher(.acted(.query("Shell", ordinal: 1), from: .panel(first.id)))))
+        state.run(.switcher(.open(slot: 2)))
+        let second = try #require(state.overlays.panel?.switcher)
+        expectNoDifference(second.id, first.id)
+        expectNoDifference(second.groups.map(\.representative.window?.id), [4])
+    }
+
+    @Test func aCommandInTheSwitcherActsOnTheWindowChosenThere() {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        state.run(.switcher(.open(slot: 1)))
+        state.run(.switcher(.move(direction: .next)))
+        expectNoDifference(state.run(.switcher(.perform(command: .close))), [.performSystemCommand(window: listed[2], command: .close)])
+    }
+
+    @Test func aWindowStaysChosenWhileTheListChangesAroundIt() throws {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        state.run(.switcher(.open(slot: 1)))
+        state.run(.switcher(.move(direction: .next)))
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 9, pid: 109, mruRank: -1)))
+        let switcher = try #require(state.overlays.panel?.switcher)
+        expectNoDifference(switcher.groups.map(\.representative.window?.id), [9, 2, 3, 1, 4])
+        expectNoDifference(switcher.selectedCandidate?.window?.id, 3)
+    }
+
+    @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, Set<WindowSnapshot.ID>)]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(
+        ending: SwitcherEvent.Action, focused: Set<WindowSnapshot.ID>
+    ) throws {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, pid: 101), DesktopFixtures.makeWindow(id: 2, pid: 102, mruRank: 2)])
+        state.run(.switcher(.open(slot: 1)))
+        state.run(.switcher(.move(direction: .next)))
+        let session = try #require(state.overlays.panel?.switcher?.id)
+        expectNoDifference(Set(state.reduce(.input(.switcher(.acted(ending, from: .panel(session))))).focused), focused)
+        expectNoDifference(state.focusedWindowID, focused.first ?? 1)
+        expectNoDifference(state.overlays.panel, nil)
     }
 }

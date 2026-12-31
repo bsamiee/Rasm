@@ -25,10 +25,6 @@ private let replacement = WindowRecord(id: document.id, ownerPID: bystander, bou
 private let resting = [document, palette, inspector, canvas, backdrop]
 private let risen = [canvas, document, palette, inspector, backdrop]
 
-private func snapshot(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint? = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> InteractionSnapshot {
-    InteractionSnapshot(pointer: .init(locating: { pointer }, counting: { motion }), front: front, keyFocus: keyFocus, listing: IdentifiedArray(uniqueElements: stack), stacked: stack.map(\.id))
-}
-
 private let covers: [(before: InteractionSnapshot, after: InteractionSnapshot, covered: Set<CGWindowID>, raises: [CGWindowID])] = [
     (snapshot(resting), snapshot(resting), [], []), (snapshot(resting), snapshot(risen), [1, 3], [3, 2, 1]),
     (snapshot(resting), snapshot([document, palette, canvas, inspector, backdrop]), [3], [3, 2, 1]), (snapshot(resting), snapshot([canvas, replacement, palette, inspector, backdrop]), [3], [3, 2]),
@@ -36,6 +32,7 @@ private let covers: [(before: InteractionSnapshot, after: InteractionSnapshot, c
     (snapshot(resting), snapshot([document, palette, inspector, panel, canvas, backdrop]), [], []), (snapshot(resting), snapshot(risen, front: bystander), [1, 3], []),
     (snapshot([document, palette, inspector, backdrop]), snapshot([panel, document, palette, inspector, backdrop]), [1, 2, 5], [5, 3, 2, 1])
 ]
+
 private let breaks:
     [(
         before: InteractionSnapshot, after: InteractionSnapshot, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
@@ -51,10 +48,15 @@ private let breaks:
         (snapshot(resting), snapshot(risen, front: target, keyFocus: target, pointer: .zero), 4, .foreground, [.pointer]),
         (snapshot(resting, front: target, keyFocus: target), snapshot(risen, front: target, keyFocus: target), 4, [], [])
     ]
+
 private let settlings: [(reads: [(read: Result<InteractionSnapshot, AutomationError>, last: Bool)], repaired: Bool)] = [
     ([(.success(snapshot(risen)), false), (.success(snapshot(resting)), false), (.success(snapshot(risen)), true)], true),
     ([(.success(snapshot(risen)), false), (.success(snapshot(risen)), true)], false)
 ]
+
+private func snapshot(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint? = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> InteractionSnapshot {
+    InteractionSnapshot(pointer: .init(locating: { pointer }, counting: { motion }), front: front, keyFocus: keyFocus, listing: IdentifiedArray(uniqueElements: stack), stacked: stack.map(\.id))
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

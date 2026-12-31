@@ -27,6 +27,8 @@ final class Peer: Sendable {
         state = Mutex(Exchange(over: wire))
     }
 
+    private var isOpen: Bool { state.withLock { $0.input == .open } }
+
     @discardableResult func update<Value: Sendable, Failure: Error>(_ transition: (inout Exchange) throws(Failure) -> Value) throws(Failure) -> Value {
         let (value, activity) = try state.withLock { held throws(Failure) -> (Value, Exchange.Activity) in (try transition(&held), held.activity) }
         switch activity {
@@ -188,8 +190,6 @@ final class Peer: Sendable {
         }
         return nil
     }
-
-    private var isOpen: Bool { state.withLock { $0.input == .open } }
 
     private func reject(_ error: DecodingError, _ code: JSONRPCError.ErrorObject.Code, in batch: UUID? = nil) throws(JSONRPCError) {
         onDrop?(.decoding(error))

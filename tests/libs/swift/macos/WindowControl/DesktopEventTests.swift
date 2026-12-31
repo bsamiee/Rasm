@@ -35,15 +35,14 @@ extension [DesktopEvent] {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DesktopEventTests {
-
-    // --- [BACKLOG]
-
     private static let drags = [Duration.zero, .seconds(1)].flatMap { start in
         let grip = DragGrip(window: DesktopFixtures.makeWindow(id: 1).record(), origin: CGPoint(x: 960, y: 560), beganAt: start)
         return [GesturePhase.began, .changed, .changed, .ended].enumerated().map { step, phase in
             DesktopEvent.input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: 200 + step, y: 200), phase: phase)))
         }
     }
+
+    // --- [BACKLOG]
 
     @Test func aBusyReaderStillGetsTheEndOfEachDrag() async {
         let received = await Self.drags.deliveredToBusyReader(limit: 3)

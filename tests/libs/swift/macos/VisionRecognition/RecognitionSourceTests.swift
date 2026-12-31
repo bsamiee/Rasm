@@ -12,6 +12,11 @@ internal import Vision
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let failures: [(error: any Error, isCancelled: Bool)] = [
+    (CancellationError(), true), (VisionError.requestCancelled("stopped"), true), (NSError(domain: VNErrorDomain, code: VNErrorCode.requestCancelled.rawValue), true),
+    (VisionError.invalidImage("empty"), false), (NSError(domain: "com.example", code: VNErrorCode.requestCancelled.rawValue), false)
+]
+
 private let spots: [(region: NormalizedRect, corners: [CGPoint], quad: [CGPoint]?)] = [
     (
         NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), [CGPoint(x: 0.1, y: 0.6), CGPoint(x: 0.3, y: 0.6), CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.3, y: 0.2)],
@@ -27,6 +32,13 @@ private let spots: [(region: NormalizedRect, corners: [CGPoint], quad: [CGPoint]
     ), (NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), [CGPoint(x: 0.125, y: 0.75), CGPoint(x: 0.75, y: 0.875), CGPoint(x: 0.25, y: 0.125), CGPoint(x: CGFloat.nan, y: 0.25)], nil)
 ]
 
+private func isCancellation(_ error: RecognitionError) -> Bool {
+    switch error {
+    case .cancelled: true
+    case .decodeFailed, .vision: false
+    }
+}
+
 private func pairOfPictures() throws -> Data {
     let data = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 2, nil))
@@ -35,18 +47,6 @@ private func pairOfPictures() throws -> Data {
     CGImageDestinationAddImage(destination, try CGImage.drawn(width: 600, height: 800), primary as CFDictionary)
     try #require(CGImageDestinationFinalize(destination))
     return data as Data
-}
-
-private let failures: [(error: any Error, isCancelled: Bool)] = [
-    (CancellationError(), true), (VisionError.requestCancelled("stopped"), true), (NSError(domain: VNErrorDomain, code: VNErrorCode.requestCancelled.rawValue), true),
-    (VisionError.invalidImage("empty"), false), (NSError(domain: "com.example", code: VNErrorCode.requestCancelled.rawValue), false)
-]
-
-private func isCancellation(_ error: RecognitionError) -> Bool {
-    switch error {
-    case .cancelled: true
-    case .decodeFailed, .vision: false
-    }
 }
 
 private func thousandths(_ point: CGPoint) -> CGPoint {

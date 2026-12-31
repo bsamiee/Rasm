@@ -48,7 +48,6 @@ public struct Typography: Codable, Hashable, Sendable {
         }
 
         public var defaultPointSize: CGFloat { Font.system(textStyle).resolve(in: EnvironmentValues().fontResolutionContext).pointSize }
-
         public var design: Font.Design? { self == .code ? .monospaced : nil }
     }
 
@@ -157,6 +156,15 @@ public struct Typography: Codable, Hashable, Sendable {
         (ownStackingScale, ownLargeControlScale, ownMinimumPointSize) = (stackingScale, largeControlScale, minimumPointSize)
     }
 
+    public init(from decoder: any Decoder) throws(any Error) {
+        try decoder.rejectUnknownKeys(CodingKeys.self)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            styles: fields.decodeIfPresent([Role: Style].self, forKey: .styles) ?? [:], scale: fields.decodeIfPresent(Scale.self, forKey: .scale),
+            stackingScale: fields.decodeIfPresent(Double.self, forKey: .ownStackingScale), largeControlScale: fields.decodeIfPresent(Double.self, forKey: .ownLargeControlScale),
+            minimumPointSize: fields.decodeIfPresent(CGFloat.self, forKey: .ownMinimumPointSize))
+    }
+
     public var stackingScale: Double {
         get { ownStackingScale ?? 1.4 }
         set { ownStackingScale = newValue }
@@ -170,15 +178,6 @@ public struct Typography: Codable, Hashable, Sendable {
     public var minimumPointSize: CGFloat {
         get { ownMinimumPointSize ?? 10 }
         set { ownMinimumPointSize = newValue }
-    }
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        try decoder.rejectUnknownKeys(CodingKeys.self)
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            styles: fields.decodeIfPresent([Role: Style].self, forKey: .styles) ?? [:], scale: fields.decodeIfPresent(Scale.self, forKey: .scale),
-            stackingScale: fields.decodeIfPresent(Double.self, forKey: .ownStackingScale), largeControlScale: fields.decodeIfPresent(Double.self, forKey: .ownLargeControlScale),
-            minimumPointSize: fields.decodeIfPresent(CGFloat.self, forKey: .ownMinimumPointSize))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

@@ -91,12 +91,12 @@ struct AccessibilitySnapshot: Editable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ElementSnapshot<ElementID> {
+    var invalidated: Bool { failures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }
+
     fileprivate var failures: [AccessibilityError] {
         let fields = observations.compactMap(\.error) + observations.compactMap(\.countError)
         return (metadata.failures + fields).map(\.cause)
     }
-
-    var invalidated: Bool { failures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }
 
     func hasCompleteReferences(in attribute: NSAccessibility.Attribute) -> Bool {
         observations.firstIndex { $0.name == attribute }.map { index in referenceFailures[index] == nil && observations[index].hasCompleteReferences } ?? false

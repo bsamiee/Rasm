@@ -26,6 +26,9 @@ private func field(_ corners: [SIMD2<Float>], _ color: SIMD4<Float>, on device: 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct GlyphFieldTests {
+
+    // --- [DRAWING]
+
     @Test func lettersOfTwoFieldsAreDrawnInTheirOwnOrderFromTheirOwnOutlines() async throws {
         let device = try GPU.current.device
         let triangles = try field([SIMD2(1, 1), SIMD2(13, 1), SIMD2(1, 13)], SIMD4(1, 0, 0, 0.5), on: device)

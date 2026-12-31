@@ -4,54 +4,10 @@ internal import CoreGraphics
 internal import Desktop
 internal import Pointer
 
-// --- [INPUTS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let display = CGRect(x: 0, y: 0, width: 3_840, height: 2_160)
 private let gap: CGFloat = 8
-
-private func windows(_ count: Int) -> [CGRect] {
-    (0..<count).map { (index: Int) -> CGRect in
-        let width = CGFloat(180 + index * 97 % 460)
-        let height = CGFloat(140 + index * 61 % 320)
-        let x = CGFloat(index * 211).truncatingRemainder(dividingBy: display.width - width)
-        let y = CGFloat(index * 137).truncatingRemainder(dividingBy: display.height - height)
-        return CGRect(x: x, y: y, width: width, height: height)
-    }
-}
-
-private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
-    let xs: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minX, obstacle.maxX] }).union([display.minX, display.maxX]).sorted()
-    let ys: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minY, obstacle.maxY] }).union([display.minY, display.maxY]).sorted()
-    let areas = xs.indices.flatMap { (left: Int) -> [CGFloat] in
-        xs[(left + 1)...].map { (right: CGFloat) -> CGFloat in
-            let blocking = obstacles.filter { obstacle in obstacle.minX < right && obstacle.maxX > xs[left] }
-            let heights = ys.lazy.map { top in
-                let bottom = blocking.lazy.filter { obstacle in obstacle.maxY > top }.map(\.minY).min() ?? display.maxY
-                return max(0, bottom - top)
-            }
-            return (right - xs[left]) * (heights.max() ?? 0)
-        }
-    }
-    return areas.max() ?? 0
-}
-
-private func fillsDisplay(_ frames: [CGRect]) -> Bool {
-    let area = frames.reduce(CGFloat.zero) { total, frame in total + (frame.width + gap) * (frame.height + gap) }
-    let whole: CGFloat = (display.width + gap) * (display.height + gap)
-    return frames.allSatisfy(display.contains) && abs(area - whole) < 1
-}
-
-private func columnWidth(_ index: Int) -> CGFloat { CGFloat(640 + index * 7 % 5 * 80) }
-
-private func stripFrames(_ count: Int, at offset: Double) -> [Int: CGRect] {
-    let height: CGFloat = (display.height - gap) / 2
-    let columns = sequence(first: (index: 0, start: -CGFloat(offset))) { column in (index: column.index + 1, start: column.start + columnWidth(column.index) + gap) }
-    let frames = columns.prefix(count).flatMap { index, start -> [(Int, CGRect)] in
-        let upper = CGRect(x: start, y: 0, width: columnWidth(index), height: height)
-        return [(2 * index, upper), (2 * index + 1, upper.offsetBy(dx: 0, dy: height + gap))]
-    }
-    return Dictionary(uniqueKeysWithValues: frames)
-}
 
 private struct Swipe: Sendable {
     let strip: StripWorkspace<Int>
@@ -101,7 +57,51 @@ private struct Routing: Equatable, Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+private func windows(_ count: Int) -> [CGRect] {
+    (0..<count).map { (index: Int) -> CGRect in
+        let width = CGFloat(180 + index * 97 % 460)
+        let height = CGFloat(140 + index * 61 % 320)
+        let x = CGFloat(index * 211).truncatingRemainder(dividingBy: display.width - width)
+        let y = CGFloat(index * 137).truncatingRemainder(dividingBy: display.height - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
+    let xs: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minX, obstacle.maxX] }).union([display.minX, display.maxX]).sorted()
+    let ys: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minY, obstacle.maxY] }).union([display.minY, display.maxY]).sorted()
+    let areas = xs.indices.flatMap { (left: Int) -> [CGFloat] in
+        xs[(left + 1)...].map { (right: CGFloat) -> CGFloat in
+            let blocking = obstacles.filter { obstacle in obstacle.minX < right && obstacle.maxX > xs[left] }
+            let heights = ys.lazy.map { top in
+                let bottom = blocking.lazy.filter { obstacle in obstacle.maxY > top }.map(\.minY).min() ?? display.maxY
+                return max(0, bottom - top)
+            }
+            return (right - xs[left]) * (heights.max() ?? 0)
+        }
+    }
+    return areas.max() ?? 0
+}
+
+private func fillsDisplay(_ frames: [CGRect]) -> Bool {
+    let area = frames.reduce(CGFloat.zero) { total, frame in total + (frame.width + gap) * (frame.height + gap) }
+    let whole: CGFloat = (display.width + gap) * (display.height + gap)
+    return frames.allSatisfy(display.contains) && abs(area - whole) < 1
+}
+
+private func columnWidth(_ index: Int) -> CGFloat { CGFloat(640 + index * 7 % 5 * 80) }
+
+private func stripFrames(_ count: Int, at offset: Double) -> [Int: CGRect] {
+    let height: CGFloat = (display.height - gap) / 2
+    let columns = sequence(first: (index: 0, start: -CGFloat(offset))) { column in (index: column.index + 1, start: column.start + columnWidth(column.index) + gap) }
+    let frames = columns.prefix(count).flatMap { index, start -> [(Int, CGRect)] in
+        let upper = CGRect(x: start, y: 0, width: columnWidth(index), height: height)
+        return [(2 * index, upper), (2 * index + 1, upper.offsetBy(dx: 0, dy: height + gap))]
+    }
+    return Dictionary(uniqueKeysWithValues: frames)
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     [8, 64].forEach { count in

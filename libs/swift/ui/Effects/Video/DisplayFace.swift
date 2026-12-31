@@ -13,10 +13,10 @@ internal import SwiftUI
     public var display: imaging_display = .televisionLcd
     public var view: imaging_display_viewing? = nil
 
-    private var seen: imaging_display_viewing { view ?? imaging_display_view(display) }
-
     public var drivers: EffectDriver { display.screen.rate > 0 && (display.cells.dither > 0 || seen.shutter > 0) ? .clock : [] }
     public var withoutFlashes: Self { with { face in face.view = seen.unshuttered } }
+
+    private var seen: imaging_display_viewing { view ?? imaging_display_view(display) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size

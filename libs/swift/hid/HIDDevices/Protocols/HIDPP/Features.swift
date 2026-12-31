@@ -25,7 +25,6 @@ extension HIDPP {
         var isRegister: Bool { id == 0 && index != 0 }
 
         static func root(_ target: HIDConnection.Target) -> Self { Self(target: target, id: 0, index: 0, flags: 0, version: nil) }
-
         static func register(_ index: UInt8, on target: HIDConnection.Target) -> Self { Self(target: target, id: 0, index: index, flags: 0, version: nil) }
 
         func echo(of function: UInt8, _ arguments: some Collection<UInt8>) -> [UInt8?] {

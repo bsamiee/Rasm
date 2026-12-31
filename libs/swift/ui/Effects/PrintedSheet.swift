@@ -100,6 +100,8 @@ internal import ShadingLayout
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) + steps.flatMap(\.plates).flatMap { $0.members.compactMap(\.part.read).flatMap(\.refusals) } }
 
+    // --- [TEXTURES]
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         let texel = Float(width / Double(picture.width))
@@ -151,6 +153,8 @@ internal import ShadingLayout
         }
         return try held.mapKeyedValues { role, picture throws(RenderingError) in try role == .artwork ? picture.planes() : picture }
     }
+
+    // --- [PLANS]
 
     private func passes(
         of step: Step, at index: Int, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture], in run: Run,

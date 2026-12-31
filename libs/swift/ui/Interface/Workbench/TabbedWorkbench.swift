@@ -13,6 +13,7 @@ private struct TabCloseOverlay<Close: View>: ViewModifier {
     let close: Close?
 
     @Environment(\.workbenchMetrics.tab.closeVisibility) private var visibility
+
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
@@ -39,6 +40,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     }
 
     @Binding private var layout: WorkbenchTabLayout<Pane, Document>
+
     private let title: (Pane) -> LocalizedStringResource
     private let newPane: (@MainActor () -> Pane)?
     private let content: @MainActor (WorkbenchTab<Document>) -> Content
@@ -51,10 +53,12 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics.tab) private var metrics
+
     @State private var window = WorkbenchWindow<WorkbenchTab<Document>.ID, Document>()
     @State private var mounts = WorkbenchTabMounts<WorkbenchTab<Document>.ID, Document>()
     @State private var drag = SplitDrag()
     @State private var history: History<WorkbenchTabLayout<Pane, Document>.Arrangement>
+
     @FocusState private var focusedTabControl: TabControlFocus?
 
     public init(
@@ -334,6 +338,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     // --- [LAYOUT]
 
+    private var closing: WorkbenchWindow<WorkbenchTab<Document>.ID, Document>.Closing { .init(overlays: overlays) { id in finishClosing(id) } }
+
     private func select(_ id: WorkbenchTab<Document>.ID?, in pane: Pane) {
         switch id.flatMap({ layout.groups[pane]?[$0] }) {
         case let tab?:
@@ -360,11 +366,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     }
 
     private func step(_ direction: NavigationDirection, in pane: Pane) { show(layout.stepping(direction, in: pane, allowsSplit: permitsSplit)) }
-
     private func move(_ id: WorkbenchTab<Document>.ID, to target: WorkbenchTabLayout<Pane, Document>.Destination) { show(layout.moving(id, to: target, allowsSplit: permitsSplit), focusing: id) }
-
     private func restore(_ step: (inout History<WorkbenchTabLayout<Pane, Document>.Arrangement>) -> Bool) { show(step(&history) ? layout.restoring(history.current) : nil) }
-
     private func show(_ next: WorkbenchTabLayout<Pane, Document>?) { show(next, focusing: next.flatMap { layout in layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id } }) }
 
     private func show(_ next: WorkbenchTabLayout<Pane, Document>?, focusing tab: WorkbenchTab<Document>.ID?) {
@@ -375,10 +378,6 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         case .some, nil: ()
         }
     }
-
-    // --- [CLOSING]
-
-    private var closing: WorkbenchWindow<WorkbenchTab<Document>.ID, Document>.Closing { .init(overlays: overlays) { id in finishClosing(id) } }
 
     private func finishClosing(_ id: WorkbenchTab<Document>.ID) {
         switch layout.owner(of: id)?.pane {

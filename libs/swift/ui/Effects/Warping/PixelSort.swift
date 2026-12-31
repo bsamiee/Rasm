@@ -87,8 +87,6 @@ internal import simd
             seed: shading_random_seed(seed: seed, stream: "pixel-sort"))
     }
 
-    // --- [VIEWS]
-
     private func farthest(_ record: imaging_spans, in frame: EffectFrame) -> (pixels: SIMD2<Float>, run: Float) {
         switch path {
         case .line:
@@ -98,6 +96,8 @@ internal import simd
         case .motion: return (imaging_sort_reach(record, 1) + 1, 0)
         }
     }
+
+    // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
@@ -122,11 +122,6 @@ internal import simd
 
     // --- [STEPS]
 
-    private func map(moving moves: (any MTLTexture)? = nil, in frame: EffectFrame) throws(RenderingError) -> WarpMap {
-        let record = try record(in: frame, encoding: frame.context.destination.displayEncoding)
-        return WarpMap(moving: moves, farthest: farthest(record.held, in: frame).pixels, measures: window, refusals: unsafe record.refusals + imaging_sort.refusals(of: hold, at: \.hold), in: frame)
-    }
-
     public func maps(in frame: EffectFrame) -> [WarpMap] {
         switch Result(catching: { () throws(RenderingError) in try map(in: frame) }) {
         case .success(let map): [map]
@@ -142,20 +137,22 @@ internal import simd
         return Warp.Laid(map: try map(moving: moves, in: frame), share: share)
     }
 
+    private func map(moving moves: (any MTLTexture)? = nil, in frame: EffectFrame) throws(RenderingError) -> WarpMap {
+        let record = try record(in: frame, encoding: frame.context.destination.displayEncoding)
+        return WarpMap(moving: moves, farthest: farthest(record.held, in: frame).pixels, measures: window, refusals: unsafe record.refusals + imaging_sort.refusals(of: hold, at: \.hold), in: frame)
+    }
+
     // --- [TEXTURES]
 
-    private func motion(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: shading_motion_field)? {
-        switch path {
-        case .line: nil
-        case .motion(.picture(let picture), let field): try graph.motion(laying: picture, by: field, over: textures, in: frame)
-        case .motion(.grid(let texels, let columns), let field):
-            try graph.motion(
-                laying: .texture(
-                    textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: .init(texels, columns), in: graph) { allocator throws(RenderingError) in
-                        let table = try ImageColorTable(texels, on: allocator.device, rowWidth: columns).texture
-                        allocator.track(table)
-                        return table
-                    }), by: field, over: textures, in: frame)
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let primaries = frame.context.destination.stored(in: try textures.content().pixelFormat).displayEncoding.primaries
+        try textures.drawing(share: share, in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
+            let record = try record(in: frame, share: share.value, encoding: shading_color_encoding(primaries: primaries, transfer: .linear)).held
+            try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+                [.plan(try plan(record, of: input, share: share.picture, picture: output, over: textures, in: frame, into: &graph))]
+            }
         }
     }
 
@@ -173,15 +170,18 @@ internal import simd
             stream: runs.stream)
     }
 
-    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let primaries = frame.context.destination.stored(in: try textures.content().pixelFormat).displayEncoding.primaries
-        try textures.drawing(share: share, in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
-            let record = try record(in: frame, share: share.value, encoding: shading_color_encoding(primaries: primaries, transfer: .linear)).held
-            try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
-                [.plan(try plan(record, of: input, share: share.picture, picture: output, over: textures, in: frame, into: &graph))]
-            }
+    private func motion(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: shading_motion_field)? {
+        switch path {
+        case .line: nil
+        case .motion(.picture(let picture), let field): try graph.motion(laying: picture, by: field, over: textures, in: frame)
+        case .motion(.grid(let texels, let columns), let field):
+            try graph.motion(
+                laying: .texture(
+                    textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: .init(texels, columns), in: graph) { allocator throws(RenderingError) in
+                        let table = try ImageColorTable(texels, on: allocator.device, rowWidth: columns).texture
+                        allocator.track(table)
+                        return table
+                    }), by: field, over: textures, in: frame)
         }
     }
 }

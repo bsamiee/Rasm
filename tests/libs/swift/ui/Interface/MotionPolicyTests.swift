@@ -8,12 +8,15 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let motion = Motion(reducedDuration: 0.25)
 private let crossfade = Animation.timingCurve(.easeOut, duration: 0.25)
+private let motion = Motion(reducedDuration: 0.25)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MotionPolicyTests {
+
+    // --- [POLICY]
+
     @Test(arguments: [(Motion.Policy.system, Motion.Fallback.cut, Animation.bouncy as Animation?), (.reduced, .fade, crossfade), (.reduced, .cut, nil), (.disabled, .fade, nil)])
     func policyDecidesWhatRunsInPlaceOfAnAnimation(policy: Motion.Policy, fallback: Motion.Fallback, expected: Animation?) {
         expectNoDifference(motion.animation(.custom(.bouncy), policy: policy, fallback: fallback), expected)
@@ -51,6 +54,8 @@ struct MotionPolicyTests {
         expectNoDifference(Motion.relativeVelocity(gestureVelocity: 200, from: 50, to: 50), 0)
         expectNoDifference(Motion.relativeVelocity(gestureVelocity: .nan, from: 0, to: 100), 0)
     }
+
+    // --- [ACTIVITY]
 
     @Test(arguments: [
         (RenderActivity.active, RenderActivity.throttled(hz: 0), RenderActivity.throttled(hz: 1)), (.throttled(hz: 60), .throttled(hz: 30), .throttled(hz: 30)), (.throttled(hz: 30), .paused, .paused)
@@ -93,6 +98,8 @@ struct MotionPolicyTests {
         expectNoDifference(monitor.thermalState, .critical)
         #expect(!monitor.isLowPowerModeEnabled)
     }
+
+    // --- [INTERACTION]
 
     @Test(arguments: [(CGPoint(x: 1.5, y: -0.2), CGPoint(x: 1, y: 0)), (CGPoint(x: 0.25, y: 1), CGPoint(x: 0.25, y: 1)), (CGPoint(x: CGFloat.nan, y: .infinity), CGPoint(x: 0.5, y: 0.5))])
     func aPointerOutsideItsSurfaceIsHeldAtTheEdge(measured: CGPoint, stored: CGPoint) {

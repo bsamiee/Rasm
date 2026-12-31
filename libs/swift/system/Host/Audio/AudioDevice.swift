@@ -64,6 +64,7 @@ public struct AudioDevice: Equatable, Identifiable, Sendable {
     public let isAlive: Bool
     public let isHidden: Bool
     public let controls: Result<[Control], HostError>
+
     let channelCounts: [AudioHardwareDirection: Result<Int, HostError>]
     let eligibility: [Route: Result<Bool, HostError>]
 
@@ -83,15 +84,9 @@ extension AudioDevice {
             ])
     }
 
-    public func channelCount(in direction: AudioHardwareDirection) -> Result<Int, HostError> { channelCounts[direction] ?? .failure(.unsupported(.audioDevices)) }
-
-    public func canBeDefault(for route: Route) -> Result<Bool, HostError> {
-        channelCount(in: route.direction).flatMap { count in isAlive && count > 0 ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
-    }
+    var target: AudioSystem.Target { AudioSystem.Target(uid: uid, objectID: objectID) }
 
     // --- [READINGS]
-
-    var target: AudioSystem.Target { AudioSystem.Target(uid: uid, objectID: objectID) }
 
     public static var all: [Self] { get throws(HostError) { try AudioSystem.shared.allDevices() } }
 
@@ -100,6 +95,12 @@ extension AudioDevice {
             let devices = try system.allDevices()
             return (devices, devices.map(\.objectID))
         }
+    }
+
+    public func channelCount(in direction: AudioHardwareDirection) -> Result<Int, HostError> { channelCounts[direction] ?? .failure(.unsupported(.audioDevices)) }
+
+    public func canBeDefault(for route: Route) -> Result<Bool, HostError> {
+        channelCount(in: route.direction).flatMap { count in isAlive && count > 0 ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
     }
 
     // --- [REQUESTS]

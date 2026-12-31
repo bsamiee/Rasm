@@ -6,6 +6,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let photograph = 24_000_000.0
+
 extension CommandCosts {
     fileprivate mutating func run(_ works: ArraySlice<Work>, costing cost: (Work) -> TimeInterval) -> [Range<Int>] {
         let command = works.prefix(count(of: works, within: 0.008))
@@ -14,12 +16,11 @@ extension CommandCosts {
     }
 }
 
-private let photograph = 24_000_000.0
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandCostsTests {
     private static let blurs = (0..<40).map { CommandCosts.Work(.pass("blur \($0 % 4)"), photograph) }[...]
+
     private static func milliseconds(_ cost: Double) -> (CommandCosts.Work) -> TimeInterval { { work in cost / 1_000 * work.amount / photograph } }
 
     @Test func sendsAPassNobodyMeasuredInACommandOfItsOwn() {

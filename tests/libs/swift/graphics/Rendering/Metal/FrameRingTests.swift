@@ -14,6 +14,8 @@ internal import Testing
 
     init() throws { device = try GPU.current.device }
 
+    // --- [FAULTS]
+
     @Test func aCommandTheQueueNeverStartsEndsItsWaitAndTheRingWorksOnceItIsAnswered() async throws {
         let limit = Duration.milliseconds(50)
         let late = RenderingError.renderTimedOut(limit)
@@ -103,6 +105,8 @@ internal import Testing
         #expect(lent == nil)
     }
 
+    // --- [TIMING]
+
     @Test func aProgramCountsTheTimeItsCommandsRanAndNoneBetweenThem() async throws {
         let (source, target) = (try device.buffer([UInt32(7)]), try device.buffer([UInt32(0)]))
         let ticket = try await FrameRing.alone(on: device).submit { graph throws(RenderingError) in
@@ -117,7 +121,7 @@ internal import Testing
         #expect(abs(whole.gpuTime - last.gpuTime - 4) < 1e-6)
     }
 
-    // --- [ORDER]
+    // --- [EVENTS]
 
     @Test func aFrameIsSentAfterTheEventItWaitsForAndSignalsTheNext() async throws {
         let ring = try FrameRing(device: device)

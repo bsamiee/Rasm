@@ -127,14 +127,14 @@ extension Warp {
 
         public var drivers: EffectDriver { share.drivers.union(cyclesPerSecond != 0 ? .clock : []) }
 
+        public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
+
         func record(at time: Double) -> imaging_warp_waves {
             imaging_warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
                 direction: Float(direction.radians), spread: Float(spread.radians), phase: Float((phase - time * cyclesPerSecond).truncatingRemainder(dividingBy: 1)), decay: decay,
                 turn: Float(turn.radians), radius: radius, profile: profile, count: count, seed: shading_random_seed(seed: seed, stream: "wave-warp"))
         }
-
-        public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Turbulence: WarpStep {
@@ -183,12 +183,6 @@ extension Warp {
         public var border: Border = .open
         public var share: Varying = 1
 
-        private static func refusal(columns: Int, rows: Int) -> RenderingError.Refusal? {
-            let most = Int(imaging_warp_most_cells)
-            return .count(columns, within: 2...(most + 1), at: "columns", of: "nodes along a row") ?? .count(rows, within: 2...(most + 1), at: "points", of: "whole rows")
-                ?? .count((columns - 1) * (rows - 1), within: 1...most, at: "points", of: "cells")
-        }
-
         public static func resting(columns: Int, rows: Int) throws(RenderingError) -> Self {
             try RenderingError.require(none: refusal(columns: columns, rows: rows))
             let last = SIMD2(Float(columns - 1), Float(rows - 1))
@@ -210,6 +204,22 @@ extension Warp {
             return Self(points: Array(rows.joined()), columns: columns)
         }
 
+        public func maps(in frame: EffectFrame) -> [WarpMap] {
+            let rows = columns > 0 && points.count.isMultiple(of: columns) ? points.count / columns : 0
+            return switch (nodes, Self.refusal(columns: columns, rows: rows)) {
+            case _ where points.isEmpty: []
+            case (_, let refusal?): [.refused(.refused(refusal), in: frame)]
+            case (.landings, nil): landed(in: frame, rows: rows)
+            case (.sources, nil): [WarpMap(.grid(points.map { point in SIMD4(lowHalf: point, highHalf: SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
+            }
+        }
+
+        private static func refusal(columns: Int, rows: Int) -> RenderingError.Refusal? {
+            let most = Int(imaging_warp_most_cells)
+            return .count(columns, within: 2...(most + 1), at: "columns", of: "nodes along a row") ?? .count(rows, within: 2...(most + 1), at: "points", of: "whole rows")
+                ?? .count((columns - 1) * (rows - 1), within: 1...most, at: "points", of: "cells")
+        }
+
         private func landed(in frame: EffectFrame, rows: Int) -> [WarpMap] {
             let nodes = points.enumerated().map { index, point in SIMD4(lowHalf: point, highHalf: SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
             let extent = frame.bounds.size.extent
@@ -220,16 +230,6 @@ extension Warp {
                     let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
                     return [WarpMap(.grid(plane, columns: columns), reading: .landings, farthest: farthest * extent / extent.min(), in: frame)]
                 } ?? []
-            }
-        }
-
-        public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let rows = columns > 0 && points.count.isMultiple(of: columns) ? points.count / columns : 0
-            return switch (nodes, Self.refusal(columns: columns, rows: rows)) {
-            case _ where points.isEmpty: []
-            case (_, let refusal?): [.refused(.refused(refusal), in: frame)]
-            case (.landings, nil): landed(in: frame, rows: rows)
-            case (.sources, nil): [WarpMap(.grid(points.map { point in SIMD4(lowHalf: point, highHalf: SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
             }
         }
     }
@@ -307,13 +307,6 @@ extension Warp {
 
         public var drivers: EffectDriver { share.drivers.union(vectors.plane.drivers) }
 
-        private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
-            let extent = frame.bounds.size.extent
-            let rate = -Float(seconds) / (field.span * extent.min())
-            let placed = field.laid(texels, columns: columns, over: extent) { way, trust in trust * rate * way }
-            return WarpMap(.grid(placed, columns: columns), reading: .offsets, farthest: placed.reduce(.zero) { held, way in simd_max(held, simd_abs(way.lowHalf)) }, in: frame)
-        }
-
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let moves = seconds != 0 && seconds.isFinite && field.span != 0
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
@@ -325,6 +318,13 @@ extension Warp {
             case (.grid(let texels, let columns), .failure(let error)): [WarpMap(.grid(texels, columns: columns), reading: .offsets, in: frame).refused(by: error)]
             case (_, .success(nil)): []
             }
+        }
+
+        private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
+            let extent = frame.bounds.size.extent
+            let rate = -Float(seconds) / (field.span * extent.min())
+            let placed = field.laid(texels, columns: columns, over: extent) { way, trust in trust * rate * way }
+            return WarpMap(.grid(placed, columns: columns), reading: .offsets, farthest: placed.reduce(.zero) { held, way in simd_max(held, simd_abs(way.lowHalf)) }, in: frame)
         }
     }
 }

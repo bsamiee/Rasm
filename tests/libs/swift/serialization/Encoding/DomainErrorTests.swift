@@ -9,11 +9,12 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct PlainFailure: LocalizedError { let errorDescription: String? }
+// --- [FAILURES]
 
 private struct CodedFailure: Error { let code: Int }
-
+private struct Miss: RepresentativeError { let subject: String }
 private struct OtherFailure: LocalizedError { let errorDescription: String? }
+private struct PlainFailure: LocalizedError { let errorDescription: String? }
 
 private struct Advice: LocalizedError {
     let text: any CustomStringConvertible & Sendable
@@ -21,30 +22,10 @@ private struct Advice: LocalizedError {
     var recoverySuggestion: String? { text.description }
 }
 
-private struct Opaque: Sendable { let value: Int }
-
 private struct Refusal: StatusCode {
     let code: Int32
 
     var name: String { "refused" }
-}
-
-private struct Tied: Hashable, CustomStringConvertible, Sendable {
-    let id: Int
-
-    var description: String { "same" }
-}
-
-@DomainError private enum LabeledAggregate: Equatable {
-    case first
-    case second
-    case aggregate(causes: [Self])
-}
-
-@DomainError private enum UnlabeledAggregate: AggregateError, Equatable {
-    case first
-    case second
-    case aggregate(_ failures: [Self])
 }
 
 private struct DebuggedFailure: CustomNSError, LocalizedError {
@@ -52,7 +33,23 @@ private struct DebuggedFailure: CustomNSError, LocalizedError {
     var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "by policy"] }
 }
 
-private struct Miss: RepresentativeError { let subject: String }
+private final class CyclicFailure: CustomNSError, Sendable {
+    private let underlying = Mutex<CyclicFailure?>(nil)
+
+    var errorUserInfo: [String: Any] { underlying.withLock { held in held.map { error in [NSUnderlyingErrorKey: error] } ?? [:] } }
+
+    func setUnderlying(_ error: CyclicFailure?) { underlying.withLock { held in held = error } }
+}
+
+// --- [PAYLOADS]
+
+private struct Opaque: Sendable { let value: Int }
+
+private struct Tied: Hashable, CustomStringConvertible, Sendable {
+    let id: Int
+
+    var description: String { "same" }
+}
 
 private final class CountedText: CustomStringConvertible, Sendable {
     private let reads = Atomic(0)
@@ -64,6 +61,8 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case commandQueue
     case texture(width: Int, height: Int)
 }
+
+// --- [DOMAIN_ERRORS]
 
 @CasePathable @DomainError private enum SampleError: ClassifyingError, Equatable {
     case notOnConsole
@@ -88,8 +87,6 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case aggregate(function: String)
     case cancelled
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
-
     init(classifying error: any Error) {
         self =
             switch error {
@@ -97,6 +94,8 @@ private final class CountedText: CustomStringConvertible, Sendable {
             default: .caused(error)
             }
     }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 }
 
 @DomainError private enum StatedError {
@@ -113,14 +112,22 @@ private final class CountedText: CustomStringConvertible, Sendable {
     }
 }
 
-private enum Session { @DomainError enum Failure { case ended } }
+@DomainError private enum LabeledAggregate: Equatable {
+    case first
+    case second
+    case aggregate(causes: [Self])
+}
+
+@DomainError private enum UnlabeledAggregate: AggregateError, Equatable {
+    case first
+    case second
+    case aggregate(_ failures: [Self])
+}
 
 @DomainError private enum Stepped: RepresentativeError {
     case ended
     case blocked(PlainFailure)
 }
-
-@DomainError private enum NumericFailure { case aggregate([Int]) }
 
 @DomainError private enum Routed {
     case undelivered
@@ -128,13 +135,14 @@ private enum Session { @DomainError enum Failure { case ended } }
     var underlyingErrors: [any Error] { [PlainFailure(errorDescription: "offline")] }
 }
 
-private final class CyclicFailure: CustomNSError, Sendable {
-    private let underlying = Mutex<CyclicFailure?>(nil)
+@DomainError private enum NumericFailure { case aggregate([Int]) }
+private enum Session { @DomainError enum Failure { case ended } }
 
-    var errorUserInfo: [String: Any] { underlying.withLock { held in held.map { error in [NSUnderlyingErrorKey: error] } ?? [:] } }
+// --- [CASES]
 
-    func setUnderlying(_ error: CyclicFailure?) { underlying.withLock { held in held = error } }
-}
+private let cause = PlainFailure(errorDescription: "offline")
+private let failures = Dictionary(uniqueKeysWithValues: (0..<20).map { index in ("\(index)", PlainFailure(errorDescription: "\(index)")) })
+private let roomyFailures = failures.reduce(into: [String: PlainFailure](minimumCapacity: 1_000)) { fields, field in fields[field.key] = field.value }
 
 private let statedErrors: [(any DomainError, String)] = [
     (SampleError.notOnConsole, #"{"_tag":"SampleError","message":"not on console","reason":"notOnConsole","values":[]}"#),
@@ -163,10 +171,6 @@ private let statedErrors: [(any DomainError, String)] = [
     (NumericFailure.aggregate([1, 2]), #"{"_tag":"NumericFailure","message":"aggregate 1, 2","reason":"aggregate","values":["1, 2"]}"#)
 ]
 
-private let failures = Dictionary(uniqueKeysWithValues: (0..<20).map { index in ("\(index)", PlainFailure(errorDescription: "\(index)")) })
-
-private let roomyFailures = failures.reduce(into: [String: PlainFailure](minimumCapacity: 1_000)) { fields, field in fields[field.key] = field.value }
-
 private let comparedErrors: [(SampleError, SampleError, Bool)] = [
     (.notOnConsole, .notOnConsole, true), (.notOnConsole, .cancelled, false), (.pair(1, "a"), .pair(1, "a"), true), (.pair(1, "a"), .pair(1, "b"), false), (.bounded(1, nil), .bounded(1, nil), true),
     (.bounded(1, nil), .bounded(nil, 1), false), (.titled(["a", "b"]), .titled(["b", "a"]), true), (.titled(["a, b"]), .titled(["a", "b"]), false),
@@ -176,8 +180,6 @@ private let comparedErrors: [(SampleError, SampleError, Bool)] = [
     (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 1)), true), (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 2)), false), (.failed(failures), .failed(roomyFailures), true),
     (.caused(PlainFailure(errorDescription: "offline")), .caused(OtherFailure(errorDescription: "offline")), false), (.caused(SampleError.pair(1, "a")), .caused(SampleError.pair(1, "a")), true)
 ]
-
-private let cause = PlainFailure(errorDescription: "offline")
 
 private let encodedCauses: [(any Error, EncodedError.Causes, Int, String)] = {
     let name = String(reflecting: ChainedError.self)
@@ -200,7 +202,6 @@ private let encodedCauses: [(any Error, EncodedError.Causes, Int, String)] = {
 
 struct DomainErrorTests {
     @Test(arguments: statedErrors) private func statesItsCaseAndPayload(error: any DomainError, expected: String) throws { expectNoDifference(try json(error), expected) }
-
     @Test(arguments: comparedErrors) private func comparesCaseAndPayload(left: SampleError, right: SampleError, equal: Bool) { expectNoDifference(left == right, equal) }
 
     @Test func formatsAPayloadOnceForItsValuesAndMessage() throws {

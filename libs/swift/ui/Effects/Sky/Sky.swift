@@ -46,19 +46,6 @@ internal import simd
             follows = try fields.decode(forKey: .follows, default: follows)
         }
 
-        public func encode(to encoder: any Encoder) throws(any Error) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(stated, forKey: .form)
-            try fields.encode(colors, forKey: .colors)
-            try fields.encode(glow, forKey: .glow)
-            try fields.encode(follows, forKey: .follows)
-        }
-
-        @safe public var form: effect_sky_fog {
-            get { unsafe stated.stated() }
-            set { stated = unsafe AuthoredRecord(newValue) }
-        }
-
         @safe public init(_ form: effect_sky_fog, in colors: FieldPicture, glow: FieldPicture? = nil) { unsafe (stated, self.colors, self.glow) = (AuthoredRecord(form), colors, glow) }
 
         public init(
@@ -73,7 +60,20 @@ internal import simd
             self.init(fog, in: colors)
         }
 
+        @safe public var form: effect_sky_fog {
+            get { unsafe stated.stated() }
+            set { stated = unsafe AuthoredRecord(newValue) }
+        }
+
         fileprivate var refusals: [RenderingError.Refusal] { stated.refusals }
+
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(stated, forKey: .form)
+            try fields.encode(colors, forKey: .colors)
+            try fields.encode(glow, forKey: .glow)
+            try fields.encode(follows, forKey: .follows)
+        }
 
         fileprivate func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
             let named = (colors: try textures.number(of: colors), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow) } ?? 0)
@@ -103,9 +103,11 @@ internal import simd
     public var exposure: Float = 1.27e-5
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    private var painted: [FieldPicture] {
-        let painted: [[FieldPicture?]] = [bodies.map(\.face), fogs.flatMap { fog in [fog.colors, fog.glow] }, [night?.galaxy, cover, shade?.depth]]
-        return painted.joined().compactMap(\.self)
+    public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
+        var turned = night ?? Night()
+        let stated = withUnsafePointer(to: place) { place in withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
+        let bodies = unsafe withUnsafeBytes(of: stated.bodies) { rows in unsafe rows.bindMemory(to: effect_sky_body.self).prefix(Int(stated.count)).map { Body($0) } }
+        unsafe self.init(through: stated.air, bodies: bodies, night: night.map { _ in turned }, samples: Int(stated.samples), exposure: stated.exposure, in: scene)
     }
 
     public var drivers: EffectDriver {
@@ -114,24 +116,14 @@ internal import simd
         return EffectDriver(above + fogs.compactMap { fog in fog.follows?.field.drivers })
     }
 
+    private var painted: [FieldPicture] {
+        let painted: [[FieldPicture?]] = [bodies.map(\.face), fogs.flatMap { fog in [fog.colors, fog.glow] }, [night?.galaxy, cover, shade?.depth]]
+        return painted.joined().compactMap(\.self)
+    }
+
     private var readsContent: Bool {
         let followed = fogs.contains { fog in fog.follows?.field.readsContent == true }
         return scene.readsContent || painted.readsContent || followed || clouds?.readsContent == true || aurora?.readsContent == true
-    }
-
-    public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
-        var turned = night ?? Night()
-        let stated = withUnsafePointer(to: place) { place in withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
-        let bodies = unsafe withUnsafeBytes(of: stated.bodies) { rows in unsafe rows.bindMemory(to: effect_sky_body.self).prefix(Int(stated.count)).map { Body($0) } }
-        unsafe self.init(through: stated.air, bodies: bodies, night: night.map { _ in turned }, samples: Int(stated.samples), exposure: stated.exposure, in: scene)
-    }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let stated = unsafe [effect_sky_scene.refusals(of: Double(samples), at: \.samples), effect_sky_scene.refusals(of: exposure, at: \.exposure)]
-        let above: [[RenderingError.Refusal]] = [
-            air.refusals, bodies.flatMap(\.form.refusals), towns.flatMap(\.refusals), night?.form.refusals ?? [], aurora?.refusals(in: frame) ?? [], fogs.flatMap(\.refusals), clouds?.refusals ?? []
-        ]
-        return excess + (stated + above).joined()
     }
 
     private var excess: [RenderingError.Refusal] {
@@ -142,13 +134,13 @@ internal import simd
         return counts.compactMap { count in RenderingError.Refusal.count(count.value, within: 0...count.most, at: count.name) }
     }
 
-    private func requireScene() throws(RenderingError) {
-        let steps = unsafe effect_sky_scene.refusals(of: Double(samples), at: \.samples)
-        try RenderingError.require(none: excess + effect_sky_air.refusals(of: Double(air.count), at: \.count) + steps)
-        try clouds?.admit()
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let stated = unsafe [effect_sky_scene.refusals(of: Double(samples), at: \.samples), effect_sky_scene.refusals(of: exposure, at: \.exposure)]
+        let above: [[RenderingError.Refusal]] = [
+            air.refusals, bodies.flatMap(\.form.refusals), towns.flatMap(\.refusals), night?.form.refusals ?? [], aurora?.refusals(in: frame) ?? [], fogs.flatMap(\.refusals), clouds?.refusals ?? []
+        ]
+        return excess + (stated + above).joined()
     }
-
-    // --- [PASSES]
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_sky_role: Bool] = [.scene: true, .depth: scene.depth != nil, .aurora: aurora != nil]
@@ -257,6 +249,12 @@ internal import simd
         }
         try RenderingError.require(lamps.count == expected, .parameters)
         return lamps
+    }
+
+    private func requireScene() throws(RenderingError) {
+        let steps = unsafe effect_sky_scene.refusals(of: Double(samples), at: \.samples)
+        try RenderingError.require(none: excess + effect_sky_air.refusals(of: Double(air.count), at: \.count) + steps)
+        try clouds?.admit()
     }
 
     @safe private func withScene<Answer>(

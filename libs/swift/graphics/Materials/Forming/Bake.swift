@@ -29,6 +29,16 @@ public enum MaterialLanes: Sendable {
     }
 }
 
+extension MaterialLanes: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.every(let property, let range), .every(let second, let limits)): property == second && range == limits
+        case (.each(let lanes), .each(let others)): lanes.elementsEqual(others, by: identical)
+        case (.every, .each), (.each, .every): false
+        }
+    }
+}
+
 @safe public final class MaterialBake: Sendable {
     public struct Plane: @unsafe LibraryRecord, Sendable {
         public var texture: any MTLTexture
@@ -70,7 +80,6 @@ public enum MaterialLanes: Sendable {
             private let owner: (any AnyObject & Sendable)?
 
             public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil) { self.init(rows, at: place, refusing: RecordLayout(of: Row.self).unowned(in: rows.span), holding: nil) }
-
             @unsafe public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil, holding owner: any AnyObject & Sendable) { self.init(rows, at: place, refusing: [], holding: owner) }
 
             private init<Row: BitwiseCopyable>(_ rows: [Row], at place: String?, refusing refusals: [RenderingError.Refusal], holding owner: (any AnyObject & Sendable)?) {
@@ -155,12 +164,6 @@ public enum MaterialLanes: Sendable {
         try await turns.reporting(progress) { report async throws(RenderingError) in try await measured(rowMask, reporting: report) }
     }
 
-    func measured(_ rowMask: UInt64 = 0, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) -> material_measure {
-        var measure = material_measure()
-        try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
-        return measure
-    }
-
     @concurrent public func write(_ window: Window, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
         try await turns.reporting(progress) { report async throws(RenderingError) in try await written(window, reporting: report) }
     }
@@ -168,16 +171,6 @@ public enum MaterialLanes: Sendable {
     @concurrent public func encode(_ window: Window, into commands: any MTLCommandBuffer) async throws(RenderingError) {
         try RenderingError.require(commands.device === library.device, .sameDevice)
         try await turns.withLock { () async throws(RenderingError) in try await written(window, into: commands) }
-    }
-
-    func written(_ window: Window, into commands: (any MTLCommandBuffer)? = nil, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) {
-        let arena = RecordArena()
-        defer { extendLifetime((self, window, arena, commands)) }
-        var record = try unsafe window.record(in: library, arena: arena)
-        switch commands {
-        case let commands?: try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, &record, commands, 0, nil, nil, error) }
-        case nil: try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in unsafe library.runtime.bake_write(handle, &record, nil, parts, cancelled, share, error) }
-        }
     }
 
     @concurrent public func maps(
@@ -193,6 +186,22 @@ public enum MaterialLanes: Sendable {
                 try await written(Window(rows: rows, rowMask: varying), reporting: report)
                 return MaterialMaps(rows: rows, texel: domain.placement.texel, rowMask: varying, uniform: measure.least)
             }
+        }
+    }
+
+    func measured(_ rowMask: UInt64 = 0, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) -> material_measure {
+        var measure = material_measure()
+        try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
+        return measure
+    }
+
+    func written(_ window: Window, into commands: (any MTLCommandBuffer)? = nil, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) {
+        let arena = RecordArena()
+        defer { extendLifetime((self, window, arena, commands)) }
+        var record = try unsafe window.record(in: library, arena: arena)
+        switch commands {
+        case let commands?: try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, &record, commands, 0, nil, nil, error) }
+        case nil: try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in unsafe library.runtime.bake_write(handle, &record, nil, parts, cancelled, share, error) }
         }
     }
 
@@ -226,16 +235,6 @@ public enum MaterialLanes: Sendable {
     }
 }
 
-extension MaterialLanes: Equatable {
-    public static func == (one: Self, other: Self) -> Bool {
-        switch (one, other) {
-        case (.every(let property, let range), .every(let second, let limits)): property == second && range == limits
-        case (.each(let lanes), .each(let others)): lanes.elementsEqual(others, by: identical)
-        case (.every, .each), (.each, .every): false
-        }
-    }
-}
-
 extension MaterialBake.Instance: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
         (one.object, one.instance, one.face, one.walls, one.given) == (other.object, other.instance, other.face, other.walls, other.given) && one.textures.elementsEqual(other.textures, by: ===)
@@ -243,8 +242,6 @@ extension MaterialBake.Instance: Equatable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [TURNS]
 
 extension AsyncLock where Key == Never {
     func reporting<Value: Sendable>(

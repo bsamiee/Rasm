@@ -58,13 +58,10 @@ public struct ViewportLines: Sendable {
     }
 
     public var meshes: [ViewportMesh]
+
     private let topologies: [Topology]
 
     public init(_ drawings: [Self]) { (meshes, topologies) = (drawings.flatMap(\.meshes), drawings.flatMap(\.topologies)) }
-
-    private init(_ mesh: ViewportMesh, by record: viewport_topology, in buffers: [any MTLBuffer]) {
-        (meshes, topologies) = ([mesh], [Topology(record: record, source: mesh.columns, buffers: buffers)])
-    }
 
     public init(_ lines: [[SIMD3<Float>]], from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
         let (none, points) = (UInt32(viewport_none), lines.flatMap(\.self))
@@ -105,6 +102,10 @@ public struct ViewportLines: Sendable {
             row.drawn_edges = counts.drawn
         }
         self.init(mesh, by: record, in: [edges, sides, marks, values].compactMap(\.self))
+    }
+
+    private init(_ mesh: ViewportMesh, by record: viewport_topology, in buffers: [any MTLBuffer]) {
+        (meshes, topologies) = ([mesh], [Topology(record: record, source: mesh.columns, buffers: buffers)])
     }
 }
 
@@ -210,8 +211,6 @@ extension ViewportLines {
             func reach(_ isDrawing: Bool) -> Float { pens.compactMap(\.self).filter { pen in pen.isDrawing == isDrawing }.map { pen in pen.reach(in: extent) }.reduce(0, max) }
             let (margin, wide, spacing) = (reach(false) + 2, reach(true), viewport_lines.held(lines.spacing / camera.pixel, at: \.spacing))
 
-            // --- [ROOM]
-
             let kinds = rules.reduce(into: viewport_line_flags()) { held, rule in held.formUnion(rule.kinds) }
             let own = section.planes.indices.map { index in UInt32(index + 1) }.filter { cut in kinds.contains(.cut) && !levels.contains { level in level.cut == cut } }
             let crossings = levels + own.map { cut in viewport_level(.distance, as: .cut, cut: cut) }
@@ -234,8 +233,6 @@ extension ViewportLines {
             try require(segments, within: Int(viewport_most_segments))
             try require(samples, within: Int(UInt32.max / 2))
             try require(max(whole.x + whole.y, whole.z * rules.count), within: Int(UInt32.max) - 1)
-
-            // --- [ROWS]
 
             let none = UInt32(viewport_none)
             let palettes = pens.map { pen in pen.map { pen in [pen.color] + pen.materials } ?? [] }
@@ -262,8 +259,6 @@ extension ViewportLines {
                 (row.spacing, row.margin, row.reach, row.stations) = (spacing, margin, wide, UInt32(stations))
             }.held
 
-            // --- [CURVES]
-
             let columns = topologies.flatMap(\.buffers).map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
             let reached = try columns + meshes.map { mesh throws(RenderingError) in try mesh.reads(in: .dispatch) }.flatMap(\.self)
             let model: [viewport_drawing_role: Pass.Plan.Resource?] = [.bodies: .array(bodies, accesses: reached), .topologies: .array(placed, accesses: reached)]
@@ -283,8 +278,6 @@ extension ViewportLines {
                     writing: Pass.Plan.Role.numbered(written), library: EffectLibrary.planLibrary
                 ) { arena in unsafe viewport_drawing(lines: settings, pens: arena.copy(rows), levels: arena.buffer(crossings)) })
 
-            // --- [INK]
-
             let paints = palettes.flatMap(\.self)
             let drawn = VectorRibbons(
                 strokes: pens.map { pen in VectorRibbons.Stroke(width: pen?.width ?? 0, style: pen?.style ?? .standard, sketch: pen?.sketch, medium: pen?.medium) }, paints: paints,
@@ -302,8 +295,6 @@ extension ViewportLines {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension viewport_lines { public static let drafted = Self().with { lines in (lines.crease, lines.bias, lines.spacing, lines.steadied) = (.pi / 6, 0.002, 1, 2) } }
-
 extension viewport_level {
     public init(
         _ field: viewport_field, as kind: viewport_line_flags, on plane: viewport_plane = viewport_plane(), toward light: SIMD4<Float> = .zero, first: Float = 0, every interval: Float = .infinity,
@@ -315,3 +306,5 @@ extension viewport_level {
         return max(0, Int(exactly: step(most) - step(least)) ?? 0)
     }
 }
+
+extension viewport_lines { public static let drafted = Self().with { lines in (lines.crease, lines.bias, lines.spacing, lines.steadied) = (.pi / 6, 0.002, 1, 2) } }

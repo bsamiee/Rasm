@@ -23,12 +23,6 @@ private func reading(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ResourceUsageTests {
-    @Test func aChangeOfAnyByteOfTheKernelRecordIsUnequal() {
-        let equal = (0..<MemoryLayout<rusage_info_current>.size).filter { offset in reading() == reading { usage in withUnsafeMutableBytes(of: &usage) { bytes in unsafe bytes[offset] = 1 } } }
-        expectNoDifference(equal, [])
-        expectNoDifference(reading(), reading())
-    }
-
     private static let spending: [(ResourceUsage.Interval.Cause, @Sendable (inout rusage_info_current) -> Void)] = [
         (.idle, { usage in usage.ri_user_time = ticks(milliseconds: 499) }), (.running, { usage in usage.ri_user_time = ticks(milliseconds: 500) }),
         (.running, { usage in (usage.ri_user_time, usage.ri_system_time) = (ticks(milliseconds: 250), ticks(milliseconds: 250)) }),
@@ -37,6 +31,12 @@ struct ResourceUsageTests {
         (.idle, { usage in usage.ri_page_wait_time_mach = ticks(milliseconds: 499) }), (.paging, { usage in usage.ri_page_wait_time_mach = ticks(milliseconds: 500) }),
         (.reading, { usage in (usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten) = (1, 1) }), (.writing, { usage in (usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten) = (1, 2) })
     ]
+
+    @Test func aChangeOfAnyByteOfTheKernelRecordIsUnequal() {
+        let equal = (0..<MemoryLayout<rusage_info_current>.size).filter { offset in reading() == reading { usage in withUnsafeMutableBytes(of: &usage) { bytes in unsafe bytes[offset] = 1 } } }
+        expectNoDifference(equal, [])
+        expectNoDifference(reading(), reading())
+    }
 
     @Test(arguments: spending) func namesWhatHeldHalfOfTheIntervalAheadOfTheLargerTransfer(cause: ResourceUsage.Interval.Cause, spent: @Sendable (inout rusage_info_current) -> Void) throws {
         expectNoDifference(try ResourceUsage.Interval(from: reading(), to: reading(after: .seconds(1), spent)).cause, cause)

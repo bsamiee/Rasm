@@ -86,7 +86,7 @@ extension ClipSound {
     private static let mostLaps = 1 << 16
     private static let framesPerBlock: AVAudioFrameCount = 1 << 16
 
-    // --- [PIECES]
+    // --- [SLICING]
 
     private func pieces(over timeline: ImageTimeline, of track: AVAssetTrack, in range: Range<Double>, sampleRate: Double) throws(RenderingError) -> [Piece] {
         let (opens, closes) = ((timeline.drawn.lowerBound - at) / .seconds(1), (timeline.drawn.upperBound - at) / .seconds(1))
@@ -246,6 +246,22 @@ extension [ClipSound] {
     }
 }
 
+extension ClipEncoding.Sound {
+    func settings(_ format: ClipSound.Format) -> [String: Any] {
+        var settings = format.settings
+        switch self {
+        case .aac(let bitsPerSecond):
+            settings[AVFormatIDKey] = kAudioFormatMPEG4AAC
+            settings[AVSampleRateKey] = min(format.sampleRate, 48_000)
+            settings[AVEncoderBitRateKey] = bitsPerSecond
+        case .lossless:
+            settings[AVFormatIDKey] = kAudioFormatAppleLossless
+            settings[AVEncoderBitDepthHintKey] = 24
+        }
+        return settings
+    }
+}
+
 extension CMTimeRange {
     fileprivate init(_ range: Range<Double>, sampleRate: Double) {
         let ends = [range.lowerBound, range.upperBound].map { seconds in CMTime(value: CMTimeValue((seconds * sampleRate).rounded()), timescale: CMTimeScale(sampleRate.rounded())) }
@@ -276,21 +292,5 @@ extension AVAudioPCMBuffer {
             var samples = unsafe UnsafeMutableBufferPointer(start: floatChannelData?[channel], count: Int(frameLength))
             unsafe samples.reverse()
         }
-    }
-}
-
-extension ClipEncoding.Sound {
-    func settings(_ format: ClipSound.Format) -> [String: Any] {
-        var settings = format.settings
-        switch self {
-        case .aac(let bitsPerSecond):
-            settings[AVFormatIDKey] = kAudioFormatMPEG4AAC
-            settings[AVSampleRateKey] = min(format.sampleRate, 48_000)
-            settings[AVEncoderBitRateKey] = bitsPerSecond
-        case .lossless:
-            settings[AVFormatIDKey] = kAudioFormatAppleLossless
-            settings[AVEncoderBitDepthHintKey] = 24
-        }
-        return settings
     }
 }

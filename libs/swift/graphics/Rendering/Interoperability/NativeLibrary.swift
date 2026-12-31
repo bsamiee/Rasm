@@ -34,30 +34,27 @@ internal import Synchronization
         unsafe held.handle.map { handle in _ = unsafe dlclose(handle) }
     }
 
-    @unsafe private static func base(of address: UnsafeMutableRawPointer) -> UInt? {
-        var info = unsafe Dl_info()
-        return unsafe dladdr(address, &info) == 0 ? nil : info.dli_fbase.map { UInt(bitPattern: $0) }
-    }
-
-    @unsafe private static func provider(of address: UnsafeMutableRawPointer, keepLoaded: Bool) -> NativeLibrary? {
-        switch unsafe base(of: address) {
-        case nil: return nil
-        case let base? where unsafe base == UInt(bitPattern: _dyld_get_image_header(0)): return NativeLibrary(nil, mode: RTLD_LAZY | RTLD_FIRST)
-        case let base?:
-            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
-            let length = unsafe proc_regionfilename(getpid(), UInt64(base), &path, UInt32(MAXPATHLEN))
-            let file = path.firstIndex(of: 0).flatMap { end in length > 0 && end > 0 ? String(validating: path[..<end], as: UTF8.self) : nil }
-            return file.flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) }
+    @unsafe package static func interface<Verifier: Sendable, Reader: Sendable, Table: Sendable>(
+        _ prefix: String, for resource: RenderingError.Resource, in paths: [String?], verifier: Verifier.Type, reader: Reader.Type, verify: (Verifier) -> scheduling_status, read: (Reader) -> Table
+    ) throws(RenderingError) -> (library: NativeLibrary, table: Table) {
+        let symbol = "\(prefix)_interface_read"
+        var firstFailure: RenderingError?
+        let loaded = paths.firstNonNil { path -> (NativeLibrary, Table)? in
+            do throws(RenderingError) {
+                let resolved = try unsafe resolve("\(prefix)_interface_verify", as: verifier, in: path, for: resource, keepLoaded: true)
+                return try resolved.map { library, function throws(RenderingError) in
+                    defer { extendLifetime(library) }
+                    let status = verify(function)
+                    try RenderingError.require(status == .done, .operationFailed(status, nil))
+                    let load = try unsafe RenderingError.require(library.function(symbol, as: reader), or: .functionNotFound([symbol]))
+                    return (library, read(load))
+                }
+            } catch .unavailable { return nil } catch {
+                firstFailure = firstFailure ?? error
+                return nil
+            }
         }
-    }
-
-    @unsafe package func function<Function: Sendable>(_ name: String, as type: Function.Type) -> Function? {
-        defer { extendLifetime(self) }
-        let held = image.withLock(\.self)
-        return switch unsafe (held.base, dlsym(held.handle, name)) {
-        case (let base?, let address?) where unsafe Self.base(of: address) == base: unsafe unsafeBitCast(address, to: type)
-        default: nil
-        }
+        return try RenderingError.require(loaded, or: firstFailure ?? .unavailable(resource))
     }
 
     @unsafe package static func resolve<Function: Sendable>(
@@ -82,26 +79,29 @@ internal import Synchronization
         }
     }
 
-    @unsafe package static func interface<Verifier: Sendable, Reader: Sendable, Table: Sendable>(
-        _ prefix: String, for resource: RenderingError.Resource, in paths: [String?], verifier: Verifier.Type, reader: Reader.Type, verify: (Verifier) -> scheduling_status, read: (Reader) -> Table
-    ) throws(RenderingError) -> (library: NativeLibrary, table: Table) {
-        let symbol = "\(prefix)_interface_read"
-        var firstFailure: RenderingError?
-        let loaded = paths.firstNonNil { path -> (NativeLibrary, Table)? in
-            do throws(RenderingError) {
-                let resolved = try unsafe resolve("\(prefix)_interface_verify", as: verifier, in: path, for: resource, keepLoaded: true)
-                return try resolved.map { library, function throws(RenderingError) in
-                    defer { extendLifetime(library) }
-                    let status = verify(function)
-                    try RenderingError.require(status == .done, .operationFailed(status, nil))
-                    let load = try unsafe RenderingError.require(library.function(symbol, as: reader), or: .functionNotFound([symbol]))
-                    return (library, read(load))
-                }
-            } catch .unavailable { return nil } catch {
-                firstFailure = firstFailure ?? error
-                return nil
-            }
+    @unsafe package func function<Function: Sendable>(_ name: String, as type: Function.Type) -> Function? {
+        defer { extendLifetime(self) }
+        let held = image.withLock(\.self)
+        return switch unsafe (held.base, dlsym(held.handle, name)) {
+        case (let base?, let address?) where unsafe Self.base(of: address) == base: unsafe unsafeBitCast(address, to: type)
+        default: nil
         }
-        return try RenderingError.require(loaded, or: firstFailure ?? .unavailable(resource))
+    }
+
+    @unsafe private static func provider(of address: UnsafeMutableRawPointer, keepLoaded: Bool) -> NativeLibrary? {
+        switch unsafe base(of: address) {
+        case nil: return nil
+        case let base? where unsafe base == UInt(bitPattern: _dyld_get_image_header(0)): return NativeLibrary(nil, mode: RTLD_LAZY | RTLD_FIRST)
+        case let base?:
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            let length = unsafe proc_regionfilename(getpid(), UInt64(base), &path, UInt32(MAXPATHLEN))
+            let file = path.firstIndex(of: 0).flatMap { end in length > 0 && end > 0 ? String(validating: path[..<end], as: UTF8.self) : nil }
+            return file.flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) }
+        }
+    }
+
+    @unsafe private static func base(of address: UnsafeMutableRawPointer) -> UInt? {
+        var info = unsafe Dl_info()
+        return unsafe dladdr(address, &info) == 0 ? nil : info.dli_fbase.map { UInt(bitPattern: $0) }
     }
 }

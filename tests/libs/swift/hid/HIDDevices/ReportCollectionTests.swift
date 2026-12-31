@@ -8,6 +8,7 @@ internal import Testing
 
 private let numbered = device(0x1234, 0x5678, input: [0x11: 20])
 private let unnumbered = device(0x1234, 0x5678, input: [nil: 2])
+
 private let invalidCallbacks: [(status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, error: DeviceError)] = [
     (-17, .input, 0x11, 20, 20, .ioKit(-17)), (0, nil, 0x11, 20, 20, .inputLost), (0, .output, 0x11, 20, 20, .inputLost), (0, .feature, 0x11, 20, 20, .inputLost),
     (0, .input, 0x111, 20, 20, .inputLost), (0, .input, 0x11, -1, 20, .inputLost), (0, .input, 0x11, 20, 19, .inputLost)

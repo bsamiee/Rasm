@@ -23,8 +23,6 @@ public import VectorLayout
     public var color: SIMD4<Float>
     public var frame: packed_float3x2 = .identity
 
-    // --- [PASSES]
-
     public func plan(
         _ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into results: [vector_deposit_role: any MTLTexture] = [:], making made: Set<vector_deposit_role> = []
     ) throws(RenderingError) -> Pass.Plan {

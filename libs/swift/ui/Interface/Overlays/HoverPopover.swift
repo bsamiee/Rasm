@@ -64,6 +64,7 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.hoverSession) private var shared
     @Environment(\.continuousClock) private var clock
+
     @State private var own = HoverSession()
     @State private var pointer = HoverCardPointer()
     @State private var isOpen = false

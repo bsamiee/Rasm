@@ -15,6 +15,15 @@ struct ParticleSystemTests {
 
     private static func system(_ emissions: simulation_particle_emission...) -> ParticleSystem { ParticleSystem(sources: emissions.map { emission in .burst(.box, emission, of: birth) }) }
 
+    private static func look(_ fields: [String: JSONValue], in stage: String = "simulation_particle_look") throws -> (colors: [[EffectColor]]?, stored: JSONValue?) {
+        let content = JSONValue.object(["covers": .bool(false), "fade_start": .number(1), "record": .object(["stage": .string(stage)])].merging(fields) { _, stated in stated })
+        let parts = DesignParts(knowing: .effects, relativeTo: nil, within: content, holding: [:])
+        let look = try parts.decoded(ParticleLook.self, from: content, at: "look")
+        return try (look.colors, parts.encoded(look)["colors"])
+    }
+
+    // --- [SOURCES]
+
     @Test func aSystemThatEndsSaysWhen() {
         let frame = EffectFrame(size: .zero, budget: .full)
         expectNoDifference(Self.system(.init(rate: 100)).animationWindows(in: frame), nil)
@@ -52,14 +61,7 @@ struct ParticleSystemTests {
         #expect(!EffectBudget.resolve(motionPolicy: policy, load: .critical).permitsShaders)
     }
 
-    // --- [DOCUMENTS]
-
-    private static func look(_ fields: [String: JSONValue], in stage: String = "simulation_particle_look") throws -> (colors: [[EffectColor]]?, stored: JSONValue?) {
-        let content = JSONValue.object(["covers": .bool(false), "fade_start": .number(1), "record": .object(["stage": .string(stage)])].merging(fields) { _, stated in stated })
-        let parts = DesignParts(knowing: .effects, relativeTo: nil, within: content, holding: [:])
-        let look = try parts.decoded(ParticleLook.self, from: content, at: "look")
-        return try (look.colors, parts.encoded(look)["colors"])
-    }
+    // --- [LOOKS]
 
     @Test(arguments: [([:], nil, .null), (["colors": .null], nil, .null), (["colors": .array([])], [], .array([]))] as [([String: JSONValue], [[EffectColor]]?, JSONValue)])
     func aLookTellsNoColorsFromAnEmptyRamp(fields: [String: JSONValue], colors: [[EffectColor]]?, stored: JSONValue) throws {

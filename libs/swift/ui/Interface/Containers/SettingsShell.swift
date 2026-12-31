@@ -12,6 +12,8 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [MODELS]
+
 @MemberwiseInit(.public) public struct SettingsSearchEntry: Identifiable, Sendable {
     public let id: String
     public let title: LocalizedStringResource
@@ -58,6 +60,22 @@ private struct SettingsSelection: Equatable {
     let activeTargets: Set<String>
 }
 
+// --- [SEARCH]
+
+@MainActor @Observable public final class SettingsSearch {
+    public internal(set) var query = ""
+    fileprivate var reveal: SettingsReveal?
+    fileprivate private(set) var isPending = false
+    fileprivate private(set) var focusRequests = 0
+
+    public var target: String? { reveal?.target.row }
+
+    fileprivate func focus() { focusRequests += 1 }
+    fileprivate func keep(while isCurrent: Bool) { (reveal, isPending) = isCurrent ? (reveal, isPending) : (nil, false) }
+    fileprivate func start(_ next: SettingsReveal?) { (reveal, isPending) = (next, next != nil) }
+    fileprivate func finish(_ current: SettingsReveal) { isPending = isPending && reveal !== current }
+}
+
 @MainActor private final class SettingsReveal {
     let page: NavigationPage
     let target: SettingsLocation
@@ -78,24 +96,7 @@ private struct SettingsSelection: Equatable {
     }
 }
 
-@MainActor @Observable public final class SettingsSearch {
-    public internal(set) var query = ""
-    fileprivate var reveal: SettingsReveal?
-
-    public var target: String? { reveal?.target.row }
-
-    fileprivate private(set) var isPending = false
-
-    fileprivate private(set) var focusRequests = 0
-
-    fileprivate func focus() { focusRequests += 1 }
-
-    fileprivate func keep(while isCurrent: Bool) { (reveal, isPending) = isCurrent ? (reveal, isPending) : (nil, false) }
-
-    fileprivate func start(_ next: SettingsReveal?) { (reveal, isPending) = (next, next != nil) }
-
-    fileprivate func finish(_ current: SettingsReveal) { isPending = isPending && reveal !== current }
-}
+// --- [VIEWS]
 
 public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View {
     private let selection: Binding<Selection>?
@@ -104,6 +105,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     private let content: Content
 
     @Environment(\.theme) private var theme
+
     @State private var search = SettingsSearch()
     @State private var base: SettingsPane.ID?
     @State private var routes = NavigationRoutes<SettingsPane.ID>()
@@ -222,7 +224,9 @@ private struct SettingsSidebar: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
+
     @State private var highlighted: SettingsLocation?
+
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -311,8 +315,11 @@ private struct SettingsTargetModifier: ViewModifier {
     @Environment(\.settingsSearch) private var search
     @Environment(\.settingsPaneID) private var pane
     @Environment(\.navigationPage) private var navigation
+
     @FocusState private var isFocused: Bool
+
     @AccessibilityFocusState private var hasAccessibilityFocus: Bool
+
     @State private var reveals = 0
 
     func body(content: Content) -> some View {

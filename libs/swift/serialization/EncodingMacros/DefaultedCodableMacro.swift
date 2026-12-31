@@ -4,20 +4,6 @@ internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Field {
-    let name: TokenSyntax
-    let type: TypeSyntax?
-    let isSeconds: Bool
-    let isInitialized: Bool
-
-    var storage: String { isSeconds ? "_\(name.unescaped)" : name.text }
-
-    func assignment(from container: TokenSyntax, forKey key: String) -> String {
-        let wrapper: String? = isSeconds ? type.map { "Encoding::Seconds<\($0.trimmed)>.self, " } : nil
-        return "self.\(storage) = try \(container).decode(\(wrapper ?? "")forKey: \(key))"
-    }
-}
-
 struct DefaultedCodableMacro: ConformanceMacro {
     static func conformances(of declaration: AnnotatedDeclaration<StructDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
         let context = declaration.context
@@ -43,6 +29,20 @@ struct DefaultedCodableMacro: ConformanceMacro {
         }
         let writer = declaration.coding(.encode, types, keyedBy: "CodingKeys") { _, container in fields.map { field, key in "try \(container).encode(self.\(field.storage), forKey: \(key))" } }
         return [Conformance(type: nil, members: stated == nil && isCoded ? ["private enum CodingKeys: Swift::CodingKey {\(raw: cases)\n}"] : []), reader, writer]
+    }
+}
+
+private struct Field {
+    let name: TokenSyntax
+    let type: TypeSyntax?
+    let isSeconds: Bool
+    let isInitialized: Bool
+
+    var storage: String { isSeconds ? "_\(name.unescaped)" : name.text }
+
+    func assignment(from container: TokenSyntax, forKey key: String) -> String {
+        let wrapper: String? = isSeconds ? type.map { "Encoding::Seconds<\($0.trimmed)>.self, " } : nil
+        return "self.\(storage) = try \(container).decode(\(wrapper ?? "")forKey: \(key))"
     }
 }
 

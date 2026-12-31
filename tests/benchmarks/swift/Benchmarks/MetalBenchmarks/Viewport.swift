@@ -77,41 +77,10 @@ extension Stage {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
-    private static func surface(
-        _ regime: String, _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void
-    ) -> Self {
-        Self(ViewportSurfaces.self, regime) { stage in
-            let surface = try await stage.surface()
-            return { step, graph throws(RenderingError) in try draw(surface, stage, step, &graph) }
-        }.shows(light: 1e-4...3, detail: 1e-6...4, changed: 0.9...1)
-    }
-
-    private static func mesh(
-        _ regime: String, of meshes: @escaping @Sendable (Stage) throws(RenderingError) -> [ViewportMesh],
-        _ draw: @escaping @Sendable (_ meshes: [ViewportMesh], _ camera: ViewportCamera, _ stage: Stage, _ graph: inout PassGraph) throws(RenderingError) -> Void
-    ) -> Self {
-        Self(ViewportMesh.self, regime) { stage in
-            let (meshes, cameras) = (try meshes(stage), [ViewportCamera(try stage.camera()), ViewportCamera(try stage.camera(moved: 0.08))])
-            return { step, graph throws(RenderingError) in
-                try graph.encode(.render(into: stage.output, load: .clear))
-                try draw(meshes, cameras[step % cameras.count], stage, &graph)
-            }
-        }.shows(light: 1e-3...2, detail: 1e-3...3, changed: 0.2...1)
-    }
-
-    private static func daylight(
-        _ regime: String,
-        _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ scene: ViewportAcceleration, _ total: any MTLTexture, _ values: any MTLTexture, _ step: Int) throws(RenderingError) -> Pass
-    ) -> Self {
-        Self(ViewportAcceleration.self, regime) { stage in
-            let (surface, scene, total) = (try await stage.surface(), try await stage.shade(), try stage.device.texture(.rg32Float, stage.size.x, stage.size.y, storage: .private))
-            return { step, graph throws(RenderingError) in try graph.encode([try draw(surface, scene, total, stage.output, step)]) }
-        }.shows(light: 1e-4...30, detail: 0...30, changed: 0.5...1)
-    }
-
-    // --- [WORKLOADS]
-
     @ListBuilder<Workload> static var surfaces: [Self] {
+
+        // --- [GEOMETRY]
+
         let section = ViewportSection([ViewportPlane(origin: SIMD3(0, 0, -3.3), normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0))].compactMap(\.self))
         mesh(
             "\(side * side)-boxes-hatched-where-cut", of: { stage throws(RenderingError) in try stage.boxes() },
@@ -180,7 +149,7 @@ extension Workload {
             return try surface.skyExposure(as: sky, through: scene, total: total, into: values)
         }
 
-        // --- [SURFACES]
+        // --- [SHADING]
 
         surface("occluded-4-steps") { surface, stage, _, graph throws(RenderingError) in
             let near = viewport_occlusion.standard.with { record in (record.occlusion.slices, record.occlusion.steps) = (3, 4) }
@@ -298,5 +267,37 @@ extension Workload {
                             seeing: view, reading: [.depth: depths, .identifiers: identifiers], moved: objects, writing: [.motion: stage.output, .reactive: reactive])))
             }
         }.shows(light: -60...60, detail: 1e-3...50, changed: 0.9...1)
+    }
+
+    private static func mesh(
+        _ regime: String, of meshes: @escaping @Sendable (Stage) throws(RenderingError) -> [ViewportMesh],
+        _ draw: @escaping @Sendable (_ meshes: [ViewportMesh], _ camera: ViewportCamera, _ stage: Stage, _ graph: inout PassGraph) throws(RenderingError) -> Void
+    ) -> Self {
+        Self(ViewportMesh.self, regime) { stage in
+            let (meshes, cameras) = (try meshes(stage), [ViewportCamera(try stage.camera()), ViewportCamera(try stage.camera(moved: 0.08))])
+            return { step, graph throws(RenderingError) in
+                try graph.encode(.render(into: stage.output, load: .clear))
+                try draw(meshes, cameras[step % cameras.count], stage, &graph)
+            }
+        }.shows(light: 1e-3...2, detail: 1e-3...3, changed: 0.2...1)
+    }
+
+    private static func daylight(
+        _ regime: String,
+        _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ scene: ViewportAcceleration, _ total: any MTLTexture, _ values: any MTLTexture, _ step: Int) throws(RenderingError) -> Pass
+    ) -> Self {
+        Self(ViewportAcceleration.self, regime) { stage in
+            let (surface, scene, total) = (try await stage.surface(), try await stage.shade(), try stage.device.texture(.rg32Float, stage.size.x, stage.size.y, storage: .private))
+            return { step, graph throws(RenderingError) in try graph.encode([try draw(surface, scene, total, stage.output, step)]) }
+        }.shows(light: 1e-4...30, detail: 0...30, changed: 0.5...1)
+    }
+
+    private static func surface(
+        _ regime: String, _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void
+    ) -> Self {
+        Self(ViewportSurfaces.self, regime) { stage in
+            let surface = try await stage.surface()
+            return { step, graph throws(RenderingError) in try draw(surface, stage, step, &graph) }
+        }.shows(light: 1e-4...3, detail: 1e-6...4, changed: 0.9...1)
     }
 }

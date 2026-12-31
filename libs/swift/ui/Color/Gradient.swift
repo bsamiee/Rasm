@@ -18,14 +18,6 @@ internal import simd
     public var geometry: Geometry = .linear()
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ColorGradient {
-    public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
-        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
-    }
-}
-
 extension GradientFill { public func shapeStyle(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> AnyShapeStyle { geometry.shapeStyle(stops: gradient.sampledStops(maximumDeltaE: maximumDeltaE)) } }
 
 extension GradientFill.Geometry {
@@ -45,6 +37,14 @@ extension GradientFill.Geometry {
         case .angular(let point, let angleDegrees): return AnyShapeStyle(AngularGradient(stops: stops(), center: center(point), angle: .degrees(angleDegrees.isFinite ? angleDegrees : 0)))
         case .mesh(let grid): return AnyShapeStyle(MeshGradient(grid))
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ColorGradient {
+    public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
+        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
     }
 }
 

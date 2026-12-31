@@ -1,6 +1,6 @@
 public import Security
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SecCSFlags {
     public static let checkAllArchitectures = Self(rawValue: kSecCSCheckAllArchitectures)

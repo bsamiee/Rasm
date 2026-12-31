@@ -16,41 +16,6 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension ScriptingDictionary {
-    @MemberwiseInit(.public) public struct Discovery: Sendable {
-        public static let applicationCaches: URL? = Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) }
-
-        public var cacheDirectory: URL? = Self.applicationCaches
-        public var replyDeadline: Duration? = nil
-        public var replyDepthLimit: Int? = nil
-        public var fallbackDefinition: @Sendable (Installation) -> [URL] = { _ in [] }
-    }
-}
-
-struct DefinitionSources: Sendable {
-    let installation: Installation
-    let cache: URL?
-    let running: @Sendable () async throws(ApplicationError) -> [(process: ProcessInstance, definition: @Sendable (_ prompting: Bool) async throws(ApplicationError) -> Data)]
-    let terminology: @Sendable () async throws(ApplicationError) -> Data?
-}
-
-extension DefinitionSources {
-    init(of installation: Installation, receiver: RunningApplication? = nil, cacheDirectory: URL?, by deadline: ContinuousClock.Instant?) {
-        let directory = receiver != nil && installation.scriptingDefinitionIsDynamic ? nil : cacheDirectory
-        self.init(
-            installation: installation,
-            cache: directory.flatMap { directory in installation.build.map { build in directory.appending(component: Self.fingerprint(installation.url, build)).appendingPathExtension("sdef") } },
-            running: { () async throws(ApplicationError) in
-                let receivers = if let receiver { [receiver] } else { try await installation.runningInstances }
-                return receivers.map { application in
-                    (application.process, { prompting async throws(ApplicationError) in try await ScriptingDictionary.definition(of: application, by: deadline, prompting: prompting) })
-                }
-            }, terminology: { () async throws(ApplicationError) in try await ScriptingDictionary.definition(terminology: installation.url) })
-    }
-
-    private static func fingerprint(_ bundle: URL, _ build: String) -> String { SHA256.hash(bytes: "\(bundle.absoluteString)\n\(build)".utf8Span.span.bytes).hexEncodedString() }
-}
-
 public final class ScriptingDictionaries: Sendable {
     private enum Source: Hashable, Sendable {
         case file(URL, Stat)
@@ -99,9 +64,9 @@ public final class ScriptingDictionaries: Sendable {
         parses = Mutex(Parses(kept: BoundedCache(capacity: capacity)))
     }
 
-    // --- [DICTIONARIES]
-
     private func cutoff(_ deadline: ContinuousClock.Instant?) -> ContinuousClock.Instant? { [deadline, discovery.replyDeadline.map { ContinuousClock.now.advanced(by: $0) }].compactMap(\.self).min() }
+
+    // --- [DICTIONARIES]
 
     @concurrent public func dictionary(of installation: Installation, by deadline: ContinuousClock.Instant? = nil) async throws(ApplicationError) -> ScriptingDictionary {
         let limit = cutoff(deadline)
@@ -269,9 +234,16 @@ public final class ScriptingDictionaries: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+extension ScriptingDictionary {
+    @MemberwiseInit(.public) public struct Discovery: Sendable {
+        public static let applicationCaches: URL? = Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) }
 
-extension ApplicationError { fileprivate var requiresConsent: Bool { self[case: \.notPermitted]?.code == OSStatus(errAEEventWouldRequireUserConsent) } }
+        public var cacheDirectory: URL? = Self.applicationCaches
+        public var replyDeadline: Duration? = nil
+        public var replyDepthLimit: Int? = nil
+        public var fallbackDefinition: @Sendable (Installation) -> [URL] = { _ in [] }
+    }
+}
 
 extension RunningApplication {
     package struct OpenRequest: Sendable {
@@ -311,7 +283,35 @@ extension RunningApplication {
             return replies.count == 1 ? replies[0] : .list(replies)
         }
     }
+}
 
+struct DefinitionSources: Sendable {
+    let installation: Installation
+    let cache: URL?
+    let running: @Sendable () async throws(ApplicationError) -> [(process: ProcessInstance, definition: @Sendable (_ prompting: Bool) async throws(ApplicationError) -> Data)]
+    let terminology: @Sendable () async throws(ApplicationError) -> Data?
+}
+
+extension DefinitionSources {
+    init(of installation: Installation, receiver: RunningApplication? = nil, cacheDirectory: URL?, by deadline: ContinuousClock.Instant?) {
+        let directory = receiver != nil && installation.scriptingDefinitionIsDynamic ? nil : cacheDirectory
+        self.init(
+            installation: installation,
+            cache: directory.flatMap { directory in installation.build.map { build in directory.appending(component: Self.fingerprint(installation.url, build)).appendingPathExtension("sdef") } },
+            running: { () async throws(ApplicationError) in
+                let receivers = if let receiver { [receiver] } else { try await installation.runningInstances }
+                return receivers.map { application in
+                    (application.process, { prompting async throws(ApplicationError) in try await ScriptingDictionary.definition(of: application, by: deadline, prompting: prompting) })
+                }
+            }, terminology: { () async throws(ApplicationError) in try await ScriptingDictionary.definition(terminology: installation.url) })
+    }
+
+    private static func fingerprint(_ bundle: URL, _ build: String) -> String { SHA256.hash(bytes: "\(bundle.absoluteString)\n\(build)".utf8Span.span.bytes).hexEncodedString() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RunningApplication {
     @discardableResult public func open(
         _ documents: [URL], with parameters: [String: AppleEventValue] = [:], within limit: Duration? = nil, dictionaries: ScriptingDictionaries = .shared
     ) async throws(ApplicationError) -> AppleEventValue {
@@ -328,3 +328,5 @@ extension RunningApplication {
         return try await dictionaries.send(command, arguments, using: dictionary, to: self, by: deadline, activation: activation)
     }
 }
+
+extension ApplicationError { fileprivate var requiresConsent: Bool { self[case: \.notPermitted]?.code == OSStatus(errAEEventWouldRequireUserConsent) } }

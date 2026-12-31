@@ -11,12 +11,6 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let lateralControl = "00 C3 00 A9 31 01 01 81 01"
-private let bothControls = listed(lateralControl, "00 52 00 03 31 02 01 81 00")
-private let bothDiverted = [reading("01"), reading("01", of: "52")]
-private let installation = [reading("00"), setting("03"), reading("01")]
-private let restoration = [reading("01"), setting("02"), reading("00")]
-private let refusedSetting: Exchange = "11 FF 09 3t 00 C3 02 > 11 FF FF 09 3t 07"
-private let settingRefusal = DeviceError.refused(report("11 FF FF 09 31 07 @20"))
 
 private func listed(_ controls: String...) -> [Exchange] {
     let rows = controls.enumerated().map { index, control in Exchange("11 FF 09 1t 0\(index) > 11 FF 09 1t \(control)") }
@@ -24,7 +18,6 @@ private func listed(_ controls: String...) -> [Exchange] {
 }
 
 private func reading(_ state: String, of control: String = "C3") -> Exchange { "11 FF 09 2t 00 \(control) > 11 FF 09 2t 00 \(control) \(state)" }
-
 private func setting(_ state: String) -> Exchange { "11 FF 09 3t 00 C3 \(state) > 11 FF 09 3t 00 C3 \(state)" }
 
 private func controls(_ controls: [Exchange] = listed(lateralControl), version: String = "05") -> [Exchange] { directMouse + [feature("1B 04", at: "09", version: version)] + controls }
@@ -35,11 +28,10 @@ private func everyReporting(of mouse: HIDPP.Device) async throws -> [Result<HIDP
 
 private func reporting(of mouse: HIDPP.Device) async throws -> HIDPP.Reporting { try #require(try await everyReporting(of: mouse).first).get() }
 
-extension HIDPP.Reporting {
-    fileprivate var settings: [Setting: Bool] { Dictionary(uniqueKeysWithValues: Setting.allCases.compactMap { setting in value(.control(control.id, setting)).map { isOn in (setting, isOn) } }) }
-}
+// --- [SETTINGS]
 
-// --- [EDITS]
+private let unadvertised: [HIDPP.Reporting.Change] = [.init(persistent: true), .init(forcedXY: true), .init(analytics: true), .init(rawWheel: true)]
+private let remapGroups: [(group: Int, isAllowed: Bool)] = [(0, false), (1, true), (2, false), (7, false), (8, true), (9, false)]
 
 private struct Capabilities: Sendable {
     let version: String
@@ -48,12 +40,6 @@ private struct Capabilities: Sendable {
     let settings: [HIDPP.Reporting.Setting: Bool]
     let remap: UInt16?
 }
-
-private let capabilities = [
-    Capabilities(version: "00", group: nil, additionalFlags: nil, settings: [.diverted: true], remap: nil),
-    Capabilities(version: "01", group: 1, additionalFlags: nil, settings: [.diverted: true], remap: 0x52),
-    Capabilities(version: "02", group: 1, additionalFlags: 1, settings: [.diverted: true, .rawXY: true], remap: 0x52)
-]
 
 private struct ReportingEdit: Sendable {
     var control = lateralControl
@@ -65,6 +51,12 @@ private struct ReportingEdit: Sendable {
     let settings: [HIDPP.Reporting.Setting: Bool]
     let remap: UInt16?
 }
+
+private let capabilities = [
+    Capabilities(version: "00", group: nil, additionalFlags: nil, settings: [.diverted: true], remap: nil),
+    Capabilities(version: "01", group: 1, additionalFlags: nil, settings: [.diverted: true], remap: 0x52),
+    Capabilities(version: "02", group: 1, additionalFlags: 1, settings: [.diverted: true, .rawXY: true], remap: 0x52)
+]
 
 private let edits = [
     ReportingEdit(
@@ -79,8 +71,16 @@ private let edits = [
         settings: [.diverted: false, .persistent: true, .rawXY: false, .forcedXY: true, .analytics: true, .rawWheel: true], remap: nil),
     ReportingEdit(before: "00 00 C4", change: .init(remap: .original), request: "00 00 C3", after: "00", fields: [.remap(0xC3)], settings: [.diverted: false, .rawXY: false], remap: nil)
 ]
-private let unadvertised: [HIDPP.Reporting.Change] = [.init(persistent: true), .init(forcedXY: true), .init(analytics: true), .init(rawWheel: true)]
-private let remapGroups: [(group: Int, isAllowed: Bool)] = [(0, false), (1, true), (2, false), (7, false), (8, true), (9, false)]
+
+extension HIDPP.Reporting {
+    fileprivate var settings: [Setting: Bool] { Dictionary(uniqueKeysWithValues: Setting.allCases.compactMap { setting in value(.control(control.id, setting)).map { isOn in (setting, isOn) } }) }
+}
+
+// --- [RESET]
+
+private let bothControls = listed(lateralControl, "00 52 00 03 31 02 01 81 00")
+private let bothDiverted = [reading("01"), reading("01", of: "52")]
+
 private let refusedResets: [(version: String, expected: Int, script: [Exchange], error: DeviceError)] = [
     ("05", 2, bothDiverted, .unsupportedReport), ("06", 2, bothDiverted + [resetCapability("00")], .unsupportedReport), ("06", 2, bothDiverted + [resetCapability("02")], .unsupportedReport),
     ("06", 1, [reading("01"), resetCapability("01")] + bothControls, .conflict), ("06", 2, [reading("01"), reading("00", of: "52"), resetCapability("01")] + bothControls, .conflict)
@@ -90,14 +90,21 @@ private func resetCapability(_ flags: String) -> Exchange { "11 FF 09 4t > 11 FF
 
 // --- [SCOPES]
 
+private let installation = [reading("00"), setting("03"), reading("01")]
+private let restoration = [reading("01"), setting("02"), reading("00")]
+private let refusedSetting: Exchange = "11 FF 09 3t 00 C3 02 > 11 FF FF 09 3t 07"
+private let settingRefusal = DeviceError.refused(report("11 FF FF 09 31 07 @20"))
+
 private let refusedScopes: [(change: HIDPP.Reporting.Change, script: [Exchange], error: DeviceError)] = [
     (.init(), [], .unsupportedReport), (.init(persistent: true), [], .unsupportedReport), (.init(remap: .original), [], .unsupportedReport), (.init(diverted: true), [reading("00")], .unsupportedRoute)
 ]
+
 private let releases: [(before: String, script: [Exchange], error: DeviceError?)] = [
     ("01", [reading("01")], nil), ("00", installation + restoration, nil), ("00", installation + [reading("01 00 52"), setting("02"), reading("00 00 52")], nil),
     ("00", installation + [reading("00 00 52")], .conflict), ("00", installation + [reading("01"), setting("02"), reading("01")], .conflict),
     ("00", installation + [reading("01"), refusedSetting], settingRefusal)
 ]
+
 private let sharedDeadlines: [(elapsed: Duration, remaining: [Exchange], errors: [DeviceError])] = [
     (.milliseconds(40), restoration, [.coreHID(.timeout)]), (.milliseconds(100), [], [.coreHID(.timeout), .deadline])
 ]
@@ -124,6 +131,9 @@ extension HIDPP.Device {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ControlTests {
+
+    // --- [SETTINGS]
+
     @Test(arguments: capabilities) private func eachVersionReadsOnlyTheFieldsItAdded(row: Capabilities) async throws {
         try await Conversation(with: bluetoothMouse, controls(version: row.version), [reading("11 00 52")]).mouse { mouse in
             let state = try await reporting(of: mouse)

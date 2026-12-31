@@ -112,8 +112,6 @@ public import ShadingLayout
         holder.hold(&setter)
     }
 
-    // --- [PLANS]
-
     public func plan(
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
         on stream: Pass.Plan.Stream? = nil, time: Double = 0, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
@@ -163,8 +161,6 @@ public import ShadingLayout
     }
 }
 
-// --- [PRESSES]
-
 extension ImagePrint {
     public init(_ press: imaging_print_proof, inks: [imaging_ink] = [], on stock: imaging_paper_stock? = nil) {
         let own = unsafe listed(press.plates.first, press.plates.count)
@@ -198,10 +194,7 @@ extension ImagePrint.Sheet {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_mark_outline: FieldNumber {}
-
 extension imaging_print_role: @retroactive CodingKeyRepresentable {}
-
-// --- [CAPTURES]
 
 extension imaging_scan {
     public func plan(

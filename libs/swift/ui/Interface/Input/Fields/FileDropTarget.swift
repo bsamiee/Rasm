@@ -42,10 +42,12 @@ public struct FileDropZone<Content: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.fileDropZoneMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var isTargeted = false
     @State private var isImporterPresented = false
     @State private var refusal: FieldValidation = .valid
     @State private var attempt: UUID?
+
     @FocusState private var isFocused: Bool
 
     public init(policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool, @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content)

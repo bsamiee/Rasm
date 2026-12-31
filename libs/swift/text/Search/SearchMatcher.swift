@@ -96,7 +96,6 @@ public struct SearchMatcher: Sendable {
     // --- [MATCHING]
 
     public func matches(_ text: String) -> Bool { withMatching { matches, _ in matches(text) } }
-
     public func match(_ candidate: SearchableCandidate) -> Match? { withMatching { _, match in match(candidate) } }
 
     package func withMatching<Value, Failure: Error>(_ body: ((String) -> Bool, (SearchableCandidate) -> Match?) throws(Failure) -> Value) throws(Failure) -> Value {

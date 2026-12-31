@@ -26,15 +26,15 @@ public import ShadingLayout
     @Init(label: "_") public var colors: ColorScale
     public var reading: Reading = .light(.luminance)
 
+    public var drivers: EffectDriver { compared?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { colors.authoredColors + (compared?.authoredColors ?? []) }
+
     private var compared: FieldPicture? {
         switch reading {
         case .distance(let picture, _), .lightness(let picture, _): picture
         case .light, .stored: nil
         }
     }
-
-    public var drivers: EffectDriver { compared?.drivers ?? [] }
-    public var authoredColors: [EffectColor] { colors.authoredColors + (compared?.authoredColors ?? []) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (measure, lane, match): (effect_measure, field_lane, Match) =

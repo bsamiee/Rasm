@@ -5,9 +5,33 @@ internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct CodeSyntaxSpan: Hashable, Sendable {
-    public let range: NSRange
-    public let role: SyntaxRole
+public struct CodeHighlighter: Sendable {
+    struct ID: Hashable, Sendable {
+        var source = UUID()
+        var language: String?
+    }
+
+    public static let standard = Self(script: HighlightScript.bundled)
+
+    private(set) var id = ID()
+    private let provide: @Sendable (String?, String) async -> CodeSyntaxSnapshot?
+
+    public init(_ highlight: @escaping @Sendable (String?, String) async -> CodeSyntaxSnapshot?) { provide = highlight }
+
+    public init(script: URL?, limit: Int = 500_000) {
+        let script = HighlightScript(script, limit: limit)
+        self.init { language, code in await script.snapshot(of: code, language: language) }
+    }
+
+    public func language(_ language: String) -> Self {
+        var highlighter = self
+        highlighter.id.language = language
+        return highlighter
+    }
+
+    @concurrent func spans(of code: String, language: String? = nil) async -> [CodeSyntaxSpan]? {
+        await provide(language ?? id.language, code).flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil }
+    }
 }
 
 public struct CodeSyntaxSnapshot: Equatable, Sendable {
@@ -52,33 +76,9 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
     func matches(_ text: String) -> Bool { source.hasSameBytes(as: text) }
 }
 
-public struct CodeHighlighter: Sendable {
-    struct ID: Hashable, Sendable {
-        var source = UUID()
-        var language: String?
-    }
-
-    public static let standard = Self(script: HighlightScript.bundled)
-
-    private(set) var id = ID()
-    private let provide: @Sendable (String?, String) async -> CodeSyntaxSnapshot?
-
-    public init(_ highlight: @escaping @Sendable (String?, String) async -> CodeSyntaxSnapshot?) { provide = highlight }
-
-    public init(script: URL?, limit: Int = 500_000) {
-        let script = HighlightScript(script, limit: limit)
-        self.init { language, code in await script.snapshot(of: code, language: language) }
-    }
-
-    public func language(_ language: String) -> Self {
-        var highlighter = self
-        highlighter.id.language = language
-        return highlighter
-    }
-
-    @concurrent func spans(of code: String, language: String? = nil) async -> [CodeSyntaxSpan]? {
-        await provide(language ?? id.language, code).flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil }
-    }
+@MemberwiseInit(.public) public struct CodeSyntaxSpan: Hashable, Sendable {
+    public let range: NSRange
+    public let role: SyntaxRole
 }
 
 private actor HighlightScript {
@@ -101,6 +101,7 @@ private actor HighlightScript {
     private let script: URL?
     private let limit: Int
     private lazy var context = JSContext()
+
     private lazy var walk: JSValue? = {
         let library = script.flatMap { url in FileManager.default.contents(atPath: url.path(percentEncoded: false)) }.map { data in String(decoding: data, as: UTF8.self) }
         return library.flatMap { source in answer { context in context.evaluateScript(source) } }.flatMap { _ in answer { context in context.evaluateScript(Self.walk) } }

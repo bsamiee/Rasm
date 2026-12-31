@@ -37,13 +37,12 @@ public struct ZoneStore: Hashable, Codable, Sendable {
         appMemory = try fields.decode([AppZoneKey: [Int]].self, forKey: .appMemory).mapValues(Self.distinct)
     }
 
-    private static func distinct(_ zones: [Int]) -> [Int] { Array(zones.lazy.filter { zone in zone >= 0 }.uniqued()) }
-
     public var quickHotkeys: [Int: UUID] { Dictionary(uniqueKeysWithValues: layouts.values.compactMap { layout in layout.quickHotkey.map { digit in (digit, layout.id) } }) }
 
     public func layout(for surface: ZoneSurfaceKey) -> ZoneLayout? { activeLayouts[surface].flatMap { layoutID in layouts[layoutID] } }
-
     public func layout(forQuickHotkey hotkey: Int) -> ZoneLayout? { layouts.values.first { layout in layout.quickHotkey == hotkey } }
+
+    private static func distinct(_ zones: [Int]) -> [Int] { Array(zones.lazy.filter { zone in zone >= 0 }.uniqued()) }
 
     // --- [REGISTRATION]
 

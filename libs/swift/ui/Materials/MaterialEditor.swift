@@ -35,26 +35,25 @@ public struct MaterialEditor: View {
     }
 
     @Environment(\.theme) private var theme
+
     @Binding private var history: History<MaterialDesign>
+
     @State private var session = MaterialEditing.Session()
     @State private var operation = MaterialExporter.Operation()
     @State private var framing = Framing()
     @State private var spacing: Result<Spacing, RenderingError>?
     @State private var pane = Pane.controls
+
     @FocusState private var isTyping: Bool
+
     @State private var isFinding = false
     @State private var isExporting = false
+
     private let search: MaterialSearch?
     private let studio: Studio?
     private var report: @MainActor (Result<[URL], RenderingError>) -> Void = { _ in }
 
     public init(_ history: Binding<History<MaterialDesign>>, finding search: MaterialSearch? = nil, by studio: Studio? = nil) { (_history, self.search, self.studio) = (history, search, studio) }
-
-    public func onExport(_ action: @escaping @MainActor (Result<[URL], RenderingError>) -> Void) -> Self {
-        var editor = self
-        editor.report = action
-        return editor
-    }
 
     public var body: some View {
         let editing = MaterialEditing(session: session, history: $history)
@@ -92,7 +91,11 @@ public struct MaterialEditor: View {
         }
     }
 
-    // --- [COMMANDS]
+    public func onExport(_ action: @escaping @MainActor (Result<[URL], RenderingError>) -> Void) -> Self {
+        var editor = self
+        editor.report = action
+        return editor
+    }
 
     @ContentBuilder private func commands(_ editing: MaterialEditing, for shown: Result<MaterialDesign, RenderingError>) -> some View {
         Button(LocalizedStringResource("Open a material", bundle: .module), systemImage: "magnifyingglass") { isFinding = true }
@@ -120,8 +123,6 @@ public struct MaterialEditor: View {
             }
         }
     }
-
-    // --- [STAGE]
 
     private func stage(_ design: MaterialDesign) -> some View {
         let (subject, widths) = (MaterialSubject.design(design, session.revision), closingWidths(of: design))
@@ -207,6 +208,7 @@ public struct MaterialEditor: View {
         fileprivate(set) var variant: String? { didSet { (held, responses) = variant == oldValue ? (held, responses) : (nil, [:]) } }
         fileprivate(set) var refusals: [String: any Error] = [:]
         fileprivate(set) var source = UUID()
+
         fileprivate var draft: (text: String, root: MaterialDesign)?
         fileprivate var held: (root: MaterialDesign, shown: MaterialDesign)?
         fileprivate var responses: [String: (draft: MaterialResponse.Draft, accepted: MaterialResponse.Draft?)] = [:]
@@ -215,6 +217,7 @@ public struct MaterialEditor: View {
     @Observable final class Session {
         fileprivate(set) var document = Document()
         fileprivate(set) var revision: MaterialDesign.Revision?
+
         @ObservationIgnored fileprivate var group: Group<MaterialDesign>?
 
         @discardableResult func observe(_ design: MaterialDesign) -> MaterialSubject {
@@ -227,6 +230,7 @@ public struct MaterialEditor: View {
     static let variant = "variant"
 
     let session: Session
+
     @Binding var history: History<MaterialDesign>
 
     var document: Document { session.document }
@@ -238,14 +242,10 @@ public struct MaterialEditor: View {
         }
     }
 
-    private func projection(of root: MaterialDesign) throws(RenderingError) -> MaterialDesign { try document.variant.map { name throws(RenderingError) in try root.showing(variant: name) } ?? root }
-
     // --- [REFUSALS]
 
     func refusal(at place: String) -> (any Error)? { document.refusals[place] ?? document.refusals.values.first { error in (error as? RenderingError)?.refusal?.place == place } }
-
     func refuse(_ error: any Error, at place: String) { session.document.refusals[place] = error }
-
     func discard(at place: String) { (session.document.responses[place], session.document.refusals[place]) = (nil, nil) }
 
     // --- [EDITS]
@@ -312,7 +312,6 @@ public struct MaterialEditor: View {
     // --- [PICTURES]
 
     func link(_ url: URL?, at place: String) { session.revision = url.flatMap { url in commit([.picture(place, linking: url)], at: place) }?.reloadImages() ?? session.revision }
-
     func reload() { session.revision = (try? shown.get())?.reloadImages() ?? session.revision }
 
     // --- [VARIANTS]
@@ -333,6 +332,8 @@ public struct MaterialEditor: View {
     }
 
     func approve(_ name: String, at date: Date?) { commit([.approve(variant: name, at: date)], at: Self.variant, isShared: true) }
+
+    private func projection(of root: MaterialDesign) throws(RenderingError) -> MaterialDesign { try document.variant.map { name throws(RenderingError) in try root.showing(variant: name) } ?? root }
 
     // --- [DOCUMENT]
 
@@ -362,8 +363,28 @@ public struct MaterialEditor: View {
     }
 }
 
+struct MaterialFailure: View {
+    @Environment(\.theme) private var theme
+
+    let error: any Error
+    var title = LocalizedStringResource("Material preview unavailable", bundle: .module)
+    var isBrief = false
+
+    var body: some View {
+        let description = Text(verbatim: (error as? RenderingError)?.refusal?.description ?? error.localizedDescription)
+        isBrief
+            ? Label {
+                description.textSelection(.enabled)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }.padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control)) : nil
+        isBrief ? nil : ContentUnavailableView(title, systemImage: "exclamationmark.triangle", description: description)
+    }
+}
+
 private struct MaterialVariants: View {
     @State private var name = ""
+
     let editing: MaterialEditing
 
     var body: some View {
@@ -391,10 +412,12 @@ private struct MaterialVariants: View {
 private struct MaterialFinder: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
+
     @State private var opened: Result<MaterialSearch, RenderingError>?
     @State private var chosen: MaterialSearch.Match?
     @State private var attempt = 0
     @State private var isOpened = false
+
     let library: MaterialLibrary
     let search: MaterialSearch?
     let studio: Studio?
@@ -434,7 +457,9 @@ private struct MaterialLayer: View {
     }
 
     @Environment(\.theme) private var theme
+
     @State private var tile: Result<MaterialTile, RenderingError>?
+
     let subject: MaterialSubject
     let meters: Float?
 
@@ -465,6 +490,7 @@ private struct MaterialLayer: View {
 
 private struct MaterialReceipt: View {
     @Environment(\.theme) private var theme
+
     let receipt: MaterialExporter.Operation.Receipt
 
     var body: some View {
@@ -481,23 +507,5 @@ private struct MaterialReceipt: View {
             }
             cause.map { error in MaterialFailure(error: error, isBrief: true) }
         }
-    }
-}
-
-struct MaterialFailure: View {
-    @Environment(\.theme) private var theme
-    let error: any Error
-    var title = LocalizedStringResource("Material preview unavailable", bundle: .module)
-    var isBrief = false
-
-    var body: some View {
-        let description = Text(verbatim: (error as? RenderingError)?.refusal?.description ?? error.localizedDescription)
-        isBrief
-            ? Label {
-                description.textSelection(.enabled)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle")
-            }.padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control)) : nil
-        isBrief ? nil : ContentUnavailableView(title, systemImage: "exclamationmark.triangle", description: description)
     }
 }

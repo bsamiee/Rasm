@@ -92,6 +92,7 @@ public final class VirtualKeyboard: Sendable {
 
     public let standardType: KeyboardReport.StandardType
     public let usages: Set<HIDUsage>
+
     private let layout: VirtualKeyboardLayout
     private let host: Mutex<(live: Host?, isAccepting: Bool, closing: Task<Result<Void, DeviceError>, Never>?)>
     private let turns = AsyncLock<Never>()

@@ -20,13 +20,6 @@ public struct SearchPicker<Item: Identifiable, Content: View>: View where Item.I
     private let selection: OptionSelection<Item.ID>
     private let catalog: OptionCatalog<Item, Content>
 
-    private init(
-        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]?, selection: OptionSelection<Item.ID>, prompt: LocalizedStringResource?, option: (Item) -> PickerOption<Content>
-    ) {
-        (self.title, self.prompt, self.selection) = (title, prompt ?? .select, selection)
-        catalog = OptionCatalog(items, children: children, option: option)
-    }
-
     public init(
         _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: Binding<Item.ID>, prompt: LocalizedStringResource? = nil,
         option: (Item) -> PickerOption<Content>
@@ -41,6 +34,13 @@ public struct SearchPicker<Item: Identifiable, Content: View>: View where Item.I
         _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: Binding<Set<Item.ID>>, limit: Int? = nil, prompt: LocalizedStringResource? = nil,
         option: (Item) -> PickerOption<Content>
     ) { self.init(title, items, children: children, selection: OptionSelection(selection, limit: limit), prompt: prompt, option: option) }
+
+    private init(
+        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]?, selection: OptionSelection<Item.ID>, prompt: LocalizedStringResource?, option: (Item) -> PickerOption<Content>
+    ) {
+        (self.title, self.prompt, self.selection) = (title, prompt ?? .select, selection)
+        catalog = OptionCatalog(items, children: children, option: option)
+    }
 
     public var body: some View { SearchLocaleReader { locale in OptionListing(title: title, prompt: prompt, selection: selection, catalog: catalog, locale: locale) } }
 }
@@ -63,13 +63,9 @@ private struct OptionCatalog<Item: Identifiable, Content: View> where Item.ID: S
     subscript(id: Item.ID) -> PickerOption<Content>? { options[id] }
 
     func title(of id: Item.ID?) -> String? { id.flatMap { options[$0]?.text.title } }
-
     func isShut(_ id: Item.ID) -> Bool { shut.contains(id) }
-
     func isOffered(_ id: Item.ID) -> Bool { options[id]?.isOffered == true && !isShut(id) }
-
     func isLocked(_ id: Item.ID) -> Bool { options[id]?.isLocked == true && !isShut(id) }
-
     func chosen(_ ids: Set<Item.ID>) -> [Item.ID] { (ids.count > 1 ? Array(outline.ids.lazy.filter(ids.contains)) : Array(ids)).filter { outline[$0]?.isBranch == false } }
 }
 
@@ -83,11 +79,13 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.searchPickerStyle) private var style
+
     @State private var search = OptionSearch<Item.ID>()
     @State private var query: String?
     @State private var expanded: Set<Item.ID> = []
     @State private var highlighted: Item.ID?
     @State private var isOpen = false
+
     @FocusState private var isFocused: Bool
     @FocusState private var isSearching: Bool
 
@@ -98,7 +96,6 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
     }
 
     private var isUnsearched: Bool { query?.isEmpty != false }
-
     private var chosen: [Item.ID] { catalog.chosen(selection.ids) }
 
     var body: some View {
@@ -158,6 +155,25 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
         }
     }
 
+    private var searchField: some View {
+        stepping(SearchField(text: Binding(get: { query ?? "" }, set: find)).environment(\.fieldChrome, .inset).focused($isSearching), among: list.selectable).onAppear { isSearching = isOpen }
+            .onSubmit { take() }.onFieldKey([.backspace]) { _ in isUnsearched && removeLast() }
+    }
+
+    private var badges: some View {
+        let removable = selection.allowsSeveral ? chosen : []
+        return removable.isEmpty
+            ? nil
+            : FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
+                ForEach(removable, id: \.self) { id in
+                    let remove: @MainActor () -> Void = { selection.toggle(id) }
+                    Badge(Text(verbatim: catalog.title(of: id) ?? ""), tone: .accent, isSelected: true, onRemove: isEnabled && catalog.isOffered(id) ? remove : nil) {
+                        catalog[id]?.icon.map { Glyph($0) }
+                    }
+                }
+            }
+    }
+
     private func dropdown(isSearchable: Bool) -> some View {
         options(isSearchable: isSearchable).frame(minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth).padding(theme.spacing.xs)
     }
@@ -187,11 +203,6 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
         }.onFieldKey([.escape]) { _ in escape() }
     }
 
-    private var searchField: some View {
-        stepping(SearchField(text: Binding(get: { query ?? "" }, set: find)).environment(\.fieldChrome, .inset).focused($isSearching), among: list.selectable).onAppear { isSearching = isOpen }
-            .onSubmit { take() }.onFieldKey([.backspace]) { _ in isUnsearched && removeLast() }
-    }
-
     private func stepping(_ field: some View, among ids: OrderedSet<Item.ID>) -> some View {
         field.onListStep(in: ids, from: highlighted, highlighting: $highlighted, locale: locale) { id in "\(catalog.title(of: id) ?? "")" }
     }
@@ -213,20 +224,6 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
             option.view.frame(maxWidth: .infinity, alignment: .leading)
         }.font(theme.typography.body).foregroundStyle(.theme(isEnabled && option.isOffered ? .primary : .disabled)).lineLimit(1).rowSurface(isSelected: isSelected, isHighlighted: isHighlighted)
             .accessibilityValue(Text(.unavailable), isEnabled: option.isLocked)
-    }
-
-    private var badges: some View {
-        let removable = selection.allowsSeveral ? chosen : []
-        return removable.isEmpty
-            ? nil
-            : FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
-                ForEach(removable, id: \.self) { id in
-                    let remove: @MainActor () -> Void = { selection.toggle(id) }
-                    Badge(Text(verbatim: catalog.title(of: id) ?? ""), tone: .accent, isSelected: true, onRemove: isEnabled && catalog.isOffered(id) ? remove : nil) {
-                        catalog[id]?.icon.map { Glyph($0) }
-                    }
-                }
-            }
     }
 
     // --- [OPENING]

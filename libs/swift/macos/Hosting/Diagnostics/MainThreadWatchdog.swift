@@ -93,8 +93,6 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
         state = Mutex(State(start: clock.now))
     }
 
-    // --- [RUN_LOOP]
-
     func enter(_ activity: CFRunLoopActivity) {
         let now = clock.now
         let changed = state.withLock { held -> Deferred<Measure.Instant, Never>? in
@@ -109,8 +107,6 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
         }
         changed?.resolve(now)
     }
-
-    // --- [STALLS]
 
     func stalls(
         over threshold: Duration, on executor: any TaskExecutor, buffering capacity: Int = MainThreadWatchdog.Configuration().bufferedStalls, sampling sample: @escaping @Sendable () -> [StackFrame],

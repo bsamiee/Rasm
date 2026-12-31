@@ -76,6 +76,11 @@ extension WindowController {
             }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowController {
 
     // --- [COMMANDS]
 
@@ -114,7 +119,15 @@ extension WindowController {
             })
     }
 
-    // --- [SELECTION]
+    // --- [TARGETS]
+
+    public func hit(at point: CGPoint) async throws(WindowControlError) -> Hit? {
+        try await withCommandTarget { () async throws(WindowControlError) in
+            let hit = try await operations().hit(point, state)
+            try WindowControlError.checkCancellation()
+            return hit
+        }
+    }
 
     private func selection(for target: WindowTarget, isRequired: Bool) async throws(WindowControlError) -> WindowSnapshot? {
         let selected: WindowSnapshot?
@@ -137,14 +150,6 @@ extension WindowController {
             let live = try await liveSession()
             let record = try WindowControlError.catching { try live.connection.window(at: point, reading: []) }
             return record.flatMap { record in record.acceptsPointerInput ? state.windows[.init(rawValue: record.id)].flatMap { window in window.matches(record) ? window : nil } : nil }
-        }
-    }
-
-    public func hit(at point: CGPoint) async throws(WindowControlError) -> Hit? {
-        try await withCommandTarget { () async throws(WindowControlError) in
-            let hit = try await operations().hit(point, state)
-            try WindowControlError.checkCancellation()
-            return hit
         }
     }
 
@@ -209,20 +214,6 @@ extension WindowController {
         }
     }
 
-    private func deliver(
-        _ command: WindowCommand, target: WindowTarget, window: WindowSnapshot?, modifiers: Set<Modifier>, preview: Preview? = nil
-    ) async throws(WindowControlError) -> CommandExecutionSummary {
-        let shiftHeld = modifiers.contains(.shift)
-        try WindowControlError.checkCancellation()
-        try refusal(of: command, for: window, shiftHeld: shiftHeld)?.raise()
-        let revision = state.workspacePlacementRevision
-        let result = try await apply(.execute(command: command, target: target, window: window, shiftHeld: shiftHeld, preview: preview))
-        let placement = revision == state.workspacePlacementRevision ? nil : state.pendingWorkspacePlacement?.progress
-        return CommandExecutionSummary(
-            command: command, target: target, modifiers: modifiers, resolvedWindow: window, submitted: result.submitted, minimizationChanged: result.minimizationChanged, placement: placement,
-            frames: result.frames, spaceSwitch: result.spaceSwitch, movedToSpace: result.movedToSpace, focusedWindowID: state.focusedWindowID)
-    }
-
     public func applyWorkspaceLayout(_ id: WorkspaceLayoutSnapshot.ID, onProgress: @Sendable (WorkspacePlacementProgress) -> Void = { _ in }) async throws(WindowControlError) {
         let updates = placements.stream()
         let started = try await execute(.workspace(.apply(id: id))).placement
@@ -241,6 +232,20 @@ extension WindowController {
             try WindowControlError.checkCancellation()
             throw .windowServer(.notOpen)
         }
+    }
+
+    private func deliver(
+        _ command: WindowCommand, target: WindowTarget, window: WindowSnapshot?, modifiers: Set<Modifier>, preview: Preview? = nil
+    ) async throws(WindowControlError) -> CommandExecutionSummary {
+        let shiftHeld = modifiers.contains(.shift)
+        try WindowControlError.checkCancellation()
+        try refusal(of: command, for: window, shiftHeld: shiftHeld)?.raise()
+        let revision = state.workspacePlacementRevision
+        let result = try await apply(.execute(command: command, target: target, window: window, shiftHeld: shiftHeld, preview: preview))
+        let placement = revision == state.workspacePlacementRevision ? nil : state.pendingWorkspacePlacement?.progress
+        return CommandExecutionSummary(
+            command: command, target: target, modifiers: modifiers, resolvedWindow: window, submitted: result.submitted, minimizationChanged: result.minimizationChanged, placement: placement,
+            frames: result.frames, spaceSwitch: result.spaceSwitch, movedToSpace: result.movedToSpace, focusedWindowID: state.focusedWindowID)
     }
 
     private func refusal(of command: WindowCommand, for window: WindowSnapshot?, shiftHeld: Bool) -> WindowControlError? {

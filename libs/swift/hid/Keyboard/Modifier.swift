@@ -24,6 +24,14 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
         return Dictionary(uniqueKeysWithValues: sided + [(HIDUsage(page: 0xFF, usage: 3), function.key.flag)])
     }()
 
+    public var flag: CGEventFlags { row.flag }
+    public var symbol: String { row.symbol }
+    public var key: (code: CGKeyCode, flag: CGEventFlags) { sided(row.left.code, row.left.device) }
+    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { row.right.map { right in sided(right.code, right.device) } }
+
+    package var sides: CGEventFlags { key.flag.union(rightKey?.flag ?? []).subtracting(flag) }
+    fileprivate var carbon: (written: Int, read: Int) { (row.left.carbon, row.left.carbon | (row.right?.carbon ?? 0)) }
+
     private var row: (flag: CGEventFlags, symbol: String, left: (code: Int, device: Int32, carbon: Int), right: (code: Int, device: Int32, carbon: Int)?) {
         switch self {
         case .command: (.maskCommand, "⌘", (kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey), (kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey))
@@ -33,18 +41,6 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
         case .function: (.maskSecondaryFn, "fn", (kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask), nil)
         }
     }
-
-    public var flag: CGEventFlags { row.flag }
-
-    public var symbol: String { row.symbol }
-
-    public var key: (code: CGKeyCode, flag: CGEventFlags) { sided(row.left.code, row.left.device) }
-
-    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { row.right.map { right in sided(right.code, right.device) } }
-
-    fileprivate var carbon: (written: Int, read: Int) { (row.left.carbon, row.left.carbon | (row.right?.carbon ?? 0)) }
-
-    package var sides: CGEventFlags { key.flag.union(rightKey?.flag ?? []).subtracting(flag) }
 
     public static func flags(for usage: HIDUsage) -> CGEventFlags? { byUsage[usage.canonical] }
 
@@ -61,7 +57,6 @@ extension CGEventFlags {
     private static let families = Modifier.allCases.map { modifier in (modifier.flag, modifier.sides) } + [(.maskAlphaShift, [])]
 
     public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.flag)) }
-
     public init(_ flags: NSEvent.ModifierFlags) { self.init(rawValue: UInt64(flags.rawValue)) }
 
     init(carbon: Int) { self = Self(Set(Modifier.allCases.filter { modifier in carbon & modifier.carbon.read != 0 })).union(carbon & alphaLock == 0 ? [] : .maskAlphaShift) }
@@ -71,13 +66,11 @@ extension CGEventFlags {
         return Set(Modifier.allCases.filter { modifier in held.contains(modifier.flag) })
     }
 
-    public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
-
     var carbon: UInt32 { UInt32(Modifier.allCases.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
-
     var layoutState: UInt32 { carbon >> 8 & 0xFF }
-
     var normalizedModifiers: Self { Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.1) ? flags : flags.union(family.0) } }
+
+    public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
 
     public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
         let parts = Self.families.map { family, sides in

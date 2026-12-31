@@ -9,17 +9,14 @@ internal import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LayerBody {
-    public static func styles(_ styles: LayerStyle..., outline: LayerOutline = .content) -> Self { Self(outline: outline, surface: nil, styles: styles) }
-
     public static var glowing: Self { .styles(.glow(radius: 6, opacity: 0.65), .innerGlow(radius: 6, opacity: 0.25)) }
+    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .add)) }
 
     public static var meltingShapes: Self {
         let disc = LayerDrops(count: 1, radius: .share(0.09), orbit: 0, center: .pointer(resting: UnitPoint(x: 0.72, y: 0.5)), turnsPerSecond: .zero, spreadsPerSecond: 0)
         let rim = LayerStyle.stroke(RegionLine(thickness: 1.5)).with { rim in rim.ink = .regions([.theme(.accent), .theme(.selected)]) }
         return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
     }
-
-    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .add)) }
 
     public static var backlitIconTile: Self {
         Self(
@@ -89,6 +86,13 @@ extension SurfaceEffect where Self == LayerBody {
             styles: [.shadow(.black, radius: 6, offset: .zero, opacity: 0.22)])
     }
 
+    public static var glitter: Self {
+        let sheet = LayerSurface(tilt: LayerTilt(toward: .pointer(), reach: 0.35), material: .opaque(.white), backing: LayerBacking(thickness: 0, opacity: 0))
+        return Self(outline: .content, surface: sheet, flakes: LayerFlakes())
+    }
+
+    public static func styles(_ styles: LayerStyle..., outline: LayerOutline = .content) -> Self { Self(outline: outline, surface: nil, styles: styles) }
+
     public static func metallicCoat(_ metal: LayerMaterial = .brushedAluminum, opacity: Float = 0.45) -> Self {
         let profile = LayerProfile(dome: .share(0.07), center: .pointer())
         return Self(outline: .content, surface: LayerSurface(profile: profile, front: LayerFace(brushing: .satin), material: metal, backing: LayerBacking(thickness: 0, opacity: opacity)))
@@ -100,14 +104,7 @@ extension SurfaceEffect where Self == LayerBody {
             outline: .content, surface: LayerSurface(profile: profile, tilt: LayerTilt(rocking: 0.15), material: .opaque(.white), backing: LayerBacking(thickness: 0, opacity: 0)),
             foil: LayerFoil(foil: .embossed.with { foil in foil.relief = relief }), flakes: stars.map { stars in LayerFlakes(scatter: stars, flake: .printedStar) })
     }
-
-    public static var glitter: Self {
-        let sheet = LayerSurface(tilt: LayerTilt(toward: .pointer(), reach: 0.35), material: .opaque(.white), backing: LayerBacking(thickness: 0, opacity: 0))
-        return Self(outline: .content, surface: sheet, flakes: LayerFlakes())
-    }
 }
-
-// --- [FILMS]
 
 extension SurfaceEffect where Self == DrivenEffect<LayerBody> {
     public static func soapFilm(_ micrometers: Following = .drainingFilm()) -> Self {

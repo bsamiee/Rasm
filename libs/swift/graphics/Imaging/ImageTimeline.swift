@@ -25,6 +25,8 @@ public struct ImageTimeline: Equatable, Sendable {
     private let interval: Interval
     private let marks: [Duration]?
 
+    public var framesPerSecond: Double { count > 0 ? Double(count) / (mark(count) / .seconds(1)) : 0 }
+
     public static func range(_ range: Range<Duration>, framesPerSecond: Double = 30) -> Self {
         let interval = Interval(framesPerSecond: framesPerSecond)
         let count = count(of: interval, in: range.upperBound - range.lowerBound)
@@ -46,17 +48,26 @@ public struct ImageTimeline: Equatable, Sendable {
         return Self(start: start, span: end - start, count: marks.adjacentPairs().allSatisfy(<) ? times.count : 0, loops: false, interval: Interval(parts: 0), marks: marks)
     }
 
-    public var framesPerSecond: Double { count > 0 ? Double(count) / (mark(count) / .seconds(1)) : 0 }
+    private static func count(of interval: Interval, in span: Duration) -> Int {
+        let step = interval.offset(1)
+        return step > .zero && span > .zero && ticks(span) != nil ? Int(exactly: max(1, (span / step).rounded())) ?? 0 : 0
+    }
+
+    private static func ticks(_ offset: Duration) -> Int64? {
+        let second = Duration.seconds(1).attoseconds
+        let (seconds, rest) = offset.attoseconds.quotientAndRemainder(dividingBy: second)
+        return Int64(exactly: seconds * Int128(ticksPerSecond) + (rest * Int128(ticksPerSecond) + second / 2) / second)
+    }
 
     // --- [FRAMES]
+
+    var times: [Duration] { (0..<count).map(time(of:)) }
 
     public func time(of index: Int) -> Duration {
         let (share, rest) = span.attoseconds.quotientAndRemainder(dividingBy: Int128(max(count, 1)))
         let even = Duration(attoseconds: share * Int128(index) + rest * Int128(index) / Int128(max(count, 1)))
         return start + (loops ? even : mark(index))
     }
-
-    var times: [Duration] { (0..<count).map(time(of:)) }
 
     func index(at time: Duration, strictly: Bool = false) -> Int {
         let after = (0..<count).partitioningIndex { index in self.time(of: index) > time }
@@ -68,19 +79,13 @@ public struct ImageTimeline: Equatable, Sendable {
 
     // --- [FILES]
 
-    private static func ticks(_ offset: Duration) -> Int64? {
-        let second = Duration.seconds(1).attoseconds
-        let (seconds, rest) = offset.attoseconds.quotientAndRemainder(dividingBy: second)
-        return Int64(exactly: seconds * Int128(ticksPerSecond) + (rest * Int128(ticksPerSecond) + second / 2) / second)
-    }
-
-    func shown(_ index: Int) -> CMTime { Self.ticks(mark(index)).map { ticks in CMTime(value: ticks, timescale: Self.ticksPerSecond) } ?? .invalid }
-
     var drawn: Range<Duration> {
         let period = span.attoseconds
         let first = loops && period > 0 ? Duration(attoseconds: (start.attoseconds % period + period) % period) : start
         return first..<first + span
     }
+
+    func shown(_ index: Int) -> CMTime { Self.ticks(mark(index)).map { ticks in CMTime(value: ticks, timescale: Self.ticksPerSecond) } ?? .invalid }
 
     func requireFrames() throws(RenderingError) {
         try RenderingError.require(
@@ -91,11 +96,6 @@ public struct ImageTimeline: Equatable, Sendable {
         try requireFrames()
         let rises = marks.map { marks in marks.map { mark in Self.ticks(mark) ?? 0 }.adjacentPairs().allSatisfy(<) } ?? ((Self.ticks(mark(count)) ?? 0) >= Int64(count))
         try RenderingError.require(rises, .invalid, at: "timeline", stating: "A file marks time in steps of 1/\(Self.ticksPerSecond) of a second, and 2 of these frames share one")
-    }
-
-    private static func count(of interval: Interval, in span: Duration) -> Int {
-        let step = interval.offset(1)
-        return step > .zero && span > .zero && ticks(span) != nil ? Int(exactly: max(1, (span / step).rounded())) ?? 0 : 0
     }
 }
 

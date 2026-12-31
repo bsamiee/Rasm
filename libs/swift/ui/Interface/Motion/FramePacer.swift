@@ -13,48 +13,6 @@ public import QuartzCore
     public let targetHz: Int
 }
 
-struct FramePacerState: Equatable, Sendable {
-    var activity = RenderActivity.active { didSet { previousTarget = isResting ? nil : previousTarget } }
-    var preferredFrameRateRange: CAFrameRateRange?
-    var isPaused = false { didSet { previousTarget = isResting ? nil : previousTarget } }
-    private var elapsed: TimeInterval = 0
-    private var previousTarget: TimeInterval?
-
-    init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false) {
-        (self.activity, self.preferredFrameRateRange, self.isPaused) = (activity, preferredFrameRateRange, isPaused)
-    }
-
-    var isResting: Bool { activity.isPaused || isPaused }
-
-    var frameRateRange: CAFrameRateRange? {
-        switch activity.effectiveHz {
-        case nil: preferredFrameRateRange
-        case 0: nil
-        case let hz?: (preferredFrameRateRange ?? .default).limited(to: Float(hz))
-        }
-    }
-
-    mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
-        let duration = targetTimestamp - (previousTarget ?? timestamp)
-        let advanced = elapsed + duration
-        let isDue = !isResting && timestamp.isFinite && targetTimestamp > timestamp && advanced > elapsed && advanced.isFinite
-        (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
-        let requested = frameRateRange.flatMap { range in range.preferred?.positiveFinite ?? range.maximum.positiveFinite }
-        let cadence = requested.map(Double.init) ?? 1 / (targetTimestamp - timestamp)
-        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: max(1, Int(exactly: cadence.rounded()) ?? .max)) : nil
-    }
-
-    mutating func reset() { (elapsed, previousTarget) = (0, nil) }
-}
-
-extension CAFrameRateRange {
-    package func limited(to ceiling: Float) -> Self {
-        let upper = min(maximum.positiveFinite ?? ceiling, ceiling)
-        let lower = min(minimum, upper)
-        return Self(minimum: lower, maximum: upper, preferred: preferred.map { min(max($0, lower), upper) } ?? upper)
-    }
-}
-
 @MainActor public final class FramePacer {
     private var state: FramePacerState
     private var displayLink: CADisplayLink?
@@ -94,8 +52,14 @@ extension CAFrameRateRange {
     }
 
     public func attach(to view: NSView) { install { proxy, selector in view.displayLink(target: proxy, selector: selector) } }
-
     public func attach(to screen: NSScreen) { install { proxy, selector in screen.displayLink(target: proxy, selector: selector) } }
+
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
+
+    public func stop() {
+        displayLink.take()?.invalidate()
+        state.reset()
+    }
 
     private func install(_ makeLink: (DisplayLinkTarget, Selector) -> CADisplayLink) {
         stop()
@@ -111,21 +75,58 @@ extension CAFrameRateRange {
         link.add(to: .main, forMode: .common)
     }
 
-    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
-
     private func settle() {
         displayLink?.isPaused = state.isResting
         displayLink?.preferredFrameRateRange = state.frameRateRange ?? .default
     }
+}
 
-    public func stop() {
-        displayLink.take()?.invalidate()
-        state.reset()
+struct FramePacerState: Equatable, Sendable {
+    var activity = RenderActivity.active { didSet { previousTarget = isResting ? nil : previousTarget } }
+    var preferredFrameRateRange: CAFrameRateRange?
+    var isPaused = false { didSet { previousTarget = isResting ? nil : previousTarget } }
+    private var elapsed: TimeInterval = 0
+    private var previousTarget: TimeInterval?
+
+    init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false) {
+        (self.activity, self.preferredFrameRateRange, self.isPaused) = (activity, preferredFrameRateRange, isPaused)
     }
+
+    var isResting: Bool { activity.isPaused || isPaused }
+
+    var frameRateRange: CAFrameRateRange? {
+        switch activity.effectiveHz {
+        case nil: preferredFrameRateRange
+        case 0: nil
+        case let hz?: (preferredFrameRateRange ?? .default).limited(to: Float(hz))
+        }
+    }
+
+    mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
+        let duration = targetTimestamp - (previousTarget ?? timestamp)
+        let advanced = elapsed + duration
+        let isDue = !isResting && timestamp.isFinite && targetTimestamp > timestamp && advanced > elapsed && advanced.isFinite
+        (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
+        let requested = frameRateRange.flatMap { range in range.preferred?.positiveFinite ?? range.maximum.positiveFinite }
+        let cadence = requested.map(Double.init) ?? 1 / (targetTimestamp - timestamp)
+        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: max(1, Int(exactly: cadence.rounded()) ?? .max)) : nil
+    }
+
+    mutating func reset() { (elapsed, previousTarget) = (0, nil) }
 }
 
 @MemberwiseInit @MainActor private final class DisplayLinkTarget: NSObject {
     @Init(.internal) private let handler: @MainActor (CADisplayLink) -> Void
 
     @objc func handle(_ link: CADisplayLink) { handler(link) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CAFrameRateRange {
+    package func limited(to ceiling: Float) -> Self {
+        let upper = min(maximum.positiveFinite ?? ceiling, ceiling)
+        let lower = min(minimum, upper)
+        return Self(minimum: lower, maximum: upper, preferred: preferred.map { min(max($0, lower), upper) } ?? upper)
+    }
 }

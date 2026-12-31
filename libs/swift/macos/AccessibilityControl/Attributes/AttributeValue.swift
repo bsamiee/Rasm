@@ -139,6 +139,13 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
 
     public static func integer(value: Int) -> Self { .integer(value: AttributeInteger(value)) }
 
+    public static func characterRange(_ range: Range<Int>) -> Self {
+        switch (range.lowerBound, range.upperBound) {
+        case (0..., ..<NSNotFound): .range(location: range.lowerBound, length: range.count)
+        default: .malformed
+        }
+    }
+
     // --- [PROJECTIONS]
 
     public var integer: Int? { self[case: \.integer]?.value }
@@ -176,18 +183,8 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
         }
     }
 
-    public static func characterRange(_ range: Range<Int>) -> Self {
-        switch (range.lowerBound, range.upperBound) {
-        case (0..., ..<NSNotFound): .range(location: range.lowerBound, length: range.count)
-        default: .malformed
-        }
-    }
-
     public var documentURL: URL? { self[case: \.url] ?? self[case: \.text].flatMap { $0.hasPrefix("/") ? URL(filePath: $0) : URL(string: $0) } }
-
     public var string: String? { self[case: \.text] ?? self[case: \.attributedText]?.text }
-
-    package var geometry: (point: CGPoint?, size: CGSize?) { (self[case: \.point], self[case: \.size]) }
 
     public var scalar: AttributeScalar? {
         switch self {
@@ -204,19 +201,11 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
         }
     }
 
+    package var geometry: (point: CGPoint?, size: CGSize?) { (self[case: \.point], self[case: \.size]) }
+
     // --- [REFERENCES]
 
     public var elements: [Element] { self[case: \.element].map { [$0] } ?? self[case: \.list]?.compactMap(\.element) ?? [] }
-
-    var reference: Result<Element, AccessibilityError> {
-        switch self {
-        case .element(let element): .success(element)
-        case .refused(.known(let status)): .failure(AccessibilityError(status))
-        case .null: .failure(.null)
-        case .unresolved, .truncated: .failure(.incomplete(.unavailable))
-        default: .failure(.malformed)
-        }
-    }
 
     public var references: [Element] {
         switch self {
@@ -225,6 +214,16 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
         case .record(let fields): Self.references(in: fields)
         case .attributedText(let text): text.runs.flatMap { Self.references(in: $0.attributes) }
         default: []
+        }
+    }
+
+    var reference: Result<Element, AccessibilityError> {
+        switch self {
+        case .element(let element): .success(element)
+        case .refused(.known(let status)): .failure(AccessibilityError(status))
+        case .null: .failure(.null)
+        case .unresolved, .truncated: .failure(.incomplete(.unavailable))
+        default: .failure(.malformed)
         }
     }
 
@@ -348,8 +347,6 @@ extension AttributeValue<AXElementHandle> {
 
     // --- [DECODING]
 
-    static func observe(_ value: CFTypeRef) -> AttributeObservation<AXElementHandle> { .init(answer: .success, raw: value) }
-
     package static func decode(_ value: CFTypeRef) -> Self? { decode(value, decoding: .init()) }
 
     static func decode(_ value: CFTypeRef, decoding: AttributeDecoding) -> Self? {
@@ -378,6 +375,8 @@ extension AttributeValue<AXElementHandle> {
         default: nil
         }
     }
+
+    static func observe(_ value: CFTypeRef) -> AttributeObservation<AXElementHandle> { .init(answer: .success, raw: value) }
 
     private static func container(_ value: CFTypeRef, decoding: AttributeDecoding) -> Self? {
         let nested = { (member: CFTypeRef) in decode(member, decoding: decoding) ?? .malformed }
@@ -453,9 +452,7 @@ extension AttributedText<AXElementHandle> {
 
 extension Dictionary where Key == NSAccessibility.Attribute, Value: AttributeProjecting {
     package var role: NSAccessibility.Role? { text(.role).map(NSAccessibility.Role.init(rawValue:)) }
-
     package var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
-
     package var frame: CGRect? { self[.position]?.geometry.point.flatMap { origin in self[.size]?.geometry.size.map { size in CGRect(origin: origin, size: size) } } }
 
     package func text(_ attribute: NSAccessibility.Attribute) -> String? { self[attribute]?.string.flatMap { $0.isEmpty ? nil : $0 } }

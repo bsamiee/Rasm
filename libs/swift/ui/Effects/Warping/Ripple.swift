@@ -34,14 +34,6 @@ public import Rendering
 
     public var drivers: EffectDriver { waves.isEmpty ? [] : .clock }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: frame.bounds.size) } }
-
-    private func records(in frame: EffectFrame) -> [imaging_warp_ripple] {
-        waves.lazy.filter { wave in wave.lifetime(in: frame.bounds.size)?.contains(frame.context.time) == true }.suffix(Int(imaging_warp_most_rows)).map { wave in
-            wave.record(at: frame.context.time, over: frame.bounds.size.extent)
-        }
-    }
-
     public func maps(in frame: EffectFrame) -> [WarpMap] {
         let records = records(in: frame)
         return records.isEmpty ? [] : [WarpMap(records)]
@@ -55,15 +47,19 @@ public import Rendering
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
-
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
+
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: frame.bounds.size) } }
+
+    private func records(in frame: EffectFrame) -> [imaging_warp_ripple] {
+        waves.lazy.filter { wave in wave.lifetime(in: frame.bounds.size)?.contains(frame.context.time) == true }.suffix(Int(imaging_warp_most_rows)).map { wave in
+            wave.record(at: frame.context.time, over: frame.bounds.size.extent)
+        }
+    }
 }
 
 extension Ripple.Wave {
-    private func decay(over side: Double) -> Double { imaging_warp_ripple.held(style.trail > 0 ? side / Double(style.trail) : .greatestFiniteMagnitude, at: \.decay) }
-
     func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
         let levels = log(Double(abs(style.amplitude))) - log(max(Double(Float.ulpOfOne), Double(style.threshold)))
@@ -84,4 +80,6 @@ extension Ripple.Wave {
             center: SIMD2(Float(origin.x), Float(origin.y)) / extent, age: Float(elapsed), amplitude: -Float(style.amplitude) * attenuation / side, frequency: Float(turn) * side,
             speed: Float(style.speed) / side, decay: Float(decay(over: Double(side))), light: crest)
     }
+
+    private func decay(over side: Double) -> Double { imaging_warp_ripple.held(style.trail > 0 ? side / Double(style.trail) : .greatestFiniteMagnitude, at: \.decay) }
 }

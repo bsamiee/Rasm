@@ -55,6 +55,13 @@ public import SwiftUI
     public var covers: Bool = true
     public var seed: UInt32 = 0
 
+    private var points: [SIMD4<Float>] {
+        switch pairing {
+        case .points(let pairs): pairs.map { pair in SIMD4(lowHalf: pair.from?.vector ?? SIMD2(repeating: -1), highHalf: pair.to?.vector ?? SIMD2(repeating: -1)) }
+        case .place, .covered, .sorted: []
+        }
+    }
+
     // --- [DRAWING]
 
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
@@ -169,13 +176,6 @@ public import SwiftUI
             pairing: kind, progress: 0, radius: Float(frame.points(radius) / pixel), shrink: Float(shrink), softness: Float(softness), excursion: Float(frame.points(turbulence) / pixel),
             swirls: Float(swirls), least_alpha: Float(above), covers: covers ? 1 : 0, seed: seed
         ).held
-    }
-
-    private var points: [SIMD4<Float>] {
-        switch pairing {
-        case .points(let pairs): pairs.map { pair in SIMD4(lowHalf: pair.from?.vector ?? SIMD2(repeating: -1), highHalf: pair.to?.vector ?? SIMD2(repeating: -1)) }
-        case .place, .covered, .sorted: []
-        }
     }
 }
 

@@ -9,15 +9,18 @@ internal import OrderedCollections
 
 private let metadataRelationships: Set<NSAccessibility.Attribute> = [.children, .childrenInNavigationOrderAttribute, .selectedChildren, .rows, .columns, .tabs, .windows]
 private let metadataFlags: Set<NSAccessibility.Attribute> = [.enabled, .focused, .selected, .expanded, .containsProtectedContent]
+
 private let metadataActions: Set<NSAccessibility.Action> = [
     .press, .increment, .decrement, .confirm, .cancel, .delete, .showMenu, .pick, .raise, .scrollToVisibleAction, .showAlternateUI, .showDefaultUI
 ]
+
 private let metadataRoles: Set<NSAccessibility.Role> = [
     .unknown, .button, .radioButton, .checkBox, .slider, .tabGroup, .textField, .staticText, .textArea, .scrollArea, .popUpButton, .menuButton, .table, .application, .group, .radioGroup, .list,
     .scrollBar, .valueIndicator, .image, .menuBar, .menuBarItem, .menu, .menuItem, .column, .row, .toolbar, .busyIndicator, .progressIndicator, .window, .drawer, .systemWide, .outline, .incrementor,
     .browser, .comboBox, .splitGroup, .splitter, .colorWell, .growArea, .sheet, .helpTag, .matte, .ruler, .rulerMarker, .link, .disclosureTriangle, .grid, .relevanceIndicator, .dateTimeAreaRole,
     .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle, .dateField, .timeField
 ]
+
 private let metadataSubroles: Set<NSAccessibility.Subrole> = [
     .unknown, .closeButton, .zoomButton, .minimizeButton, .toolbarButton, .tableRow, .outlineRow, .secureTextField, .standardWindow, .dialog, .systemDialog, .floatingWindow, .systemFloatingWindow,
     .incrementArrow, .decrementArrow, .incrementPage, .decrementPage, .searchField, .textAttachment, .textLink, .timeline, .sortButton, .ratingIndicator, .contentList, .definitionList,
@@ -53,25 +56,6 @@ extension Hierarchy {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Hierarchy {
-
-    // --- [REACHABILITY]
-
-    private func projections(_ content: XMLContent, including: @escaping (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> [Projection] {
-        let start = OrderedDictionary(uniqueKeysWithValues: [(root, 0)])
-        return Array(
-            sequence(state: (frontier: start, index: 0)) { state -> Projection? in
-                let next = state.frontier.elements.dropFirst(state.index).first
-                return next.flatMap { id, depth in self[id].map { Projection($0, depth: depth, content: content, includingField: includingField) } }.map { projection in
-                    let children = projection.edges.flatMap(\.elements).filter(including).compactMap { self[$0].map { ($0.id, projection.depth + 1) } }
-                    state.frontier.merge(children) { first, _ in first }
-                    state.index += 1
-                    return projection
-                }
-            })
-    }
-
-    // --- [ENCODING]
-
     public func writeXML(
         to output: inout some TextOutputStream, content: XMLContent = .unprotected, prettyPrinted: Bool = true, including: @escaping (Reference) -> Bool = { _ in true },
         includingField: ((Reference, Int) -> Bool)? = nil, file: StaticString = #fileID, line: UInt = #line
@@ -96,6 +80,20 @@ extension Hierarchy {
             }
             output.write(separator + "</hierarchy>")
         } catch { throw error.located(file: file, line: line) }
+    }
+
+    private func projections(_ content: XMLContent, including: @escaping (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> [Projection] {
+        let start = OrderedDictionary(uniqueKeysWithValues: [(root, 0)])
+        return Array(
+            sequence(state: (frontier: start, index: 0)) { state -> Projection? in
+                let next = state.frontier.elements.dropFirst(state.index).first
+                return next.flatMap { id, depth in self[id].map { Projection($0, depth: depth, content: content, includingField: includingField) } }.map { projection in
+                    let children = projection.edges.flatMap(\.elements).filter(including).compactMap { self[$0].map { ($0.id, projection.depth + 1) } }
+                    state.frontier.merge(children) { first, _ in first }
+                    state.index += 1
+                    return projection
+                }
+            })
     }
 
     private static func xml(_ projection: Projection, at index: Int, among count: Int, identifiers: OrderedSet<Reference>, encoder: JSONEncoder) throws(AccessibilityError) -> XMLElement {
@@ -247,5 +245,6 @@ extension String {
 extension CharacterSet {
     fileprivate static let xmlAttribute = CharacterSet(charactersIn: "\u{20}"..."\u{d7ff}").union(CharacterSet(charactersIn: "\u{e000}"..."\u{fffd}")).union(
         CharacterSet(charactersIn: "\u{10000}"..."\u{10ffff}"))
+
     fileprivate static let xmlText = xmlAttribute.union(CharacterSet(charactersIn: "\u{9}\u{a}"))
 }

@@ -24,20 +24,6 @@ public import Rendering
     public var fit: imaging_match_fit = .standard
     public var kept: FieldPicture? = nil
 
-    // --- [LIMITS]
-
-    package func requireRegions() throws(RenderingError) {
-        let references = regions.flatMap(\.references).count
-        let anchors = regions.map { region in region.anchors.count }.max() ?? 0
-        let (most, mostReferences, mostAnchors) = (Int(imaging_match_regions), Int(imaging_match_references), Int(imaging_color_moves_limit.rows.rawValue))
-        try RenderingError.require((1...most).contains(regions.count), .capacity(regions.count, limit: most))
-        try RenderingError.require(references <= mostReferences, .capacity(references, limit: mostReferences))
-        try RenderingError.require(anchors <= mostAnchors, .capacity(anchors, limit: mostAnchors))
-        try RenderingError.require(regions.allSatisfy { region in region.table != nil || !region.references.isEmpty }, .requiredInput)
-    }
-
-    // --- [PASSES]
-
     public func plan(of scene: any MTLTexture, version: UInt64? = nil, returningTables: Bool = false, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         try requireRegions()
         let references = regions.flatMap(\.references)
@@ -58,6 +44,16 @@ public import Rendering
     }
 
     public static func table(of region: Int, in results: Pass.Plan.Results) -> (any MTLTexture)? { table(region).flatMap { role in results[role] }?.texture }
+
+    package func requireRegions() throws(RenderingError) {
+        let references = regions.flatMap(\.references).count
+        let anchors = regions.map { region in region.anchors.count }.max() ?? 0
+        let (most, mostReferences, mostAnchors) = (Int(imaging_match_regions), Int(imaging_match_references), Int(imaging_color_moves_limit.rows.rawValue))
+        try RenderingError.require((1...most).contains(regions.count), .capacity(regions.count, limit: most))
+        try RenderingError.require(references <= mostReferences, .capacity(references, limit: mostReferences))
+        try RenderingError.require(anchors <= mostAnchors, .capacity(anchors, limit: mostAnchors))
+        try RenderingError.require(regions.allSatisfy { region in region.table != nil || !region.references.isEmpty }, .requiredInput)
+    }
 
     private static func table(_ region: Int) -> imaging_match_role? {
         (0..<Int(imaging_match_regions)).contains(region) ? imaging_match_role(rawValue: imaging_match_role.changes.rawValue + UInt32(region)) : nil

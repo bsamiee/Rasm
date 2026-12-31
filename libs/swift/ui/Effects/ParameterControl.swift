@@ -8,13 +8,12 @@ public import SwiftUI
 public struct ParameterControl: View {
     private let parameter: RecordParameter
     private let title: String
+
     @Edited private var value: Double
 
     public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value, onEditingChanged: onEditingChanged))
     }
-
-    private var step: Double? { parameter.isWhole ? abs(parameter.shown(parameter.usual.lowerBound + 1) - parameter.shown(parameter.usual.lowerBound)) : nil }
 
     public var body: some View {
         let title = LocalizedStringResource(String.LocalizationValue(title))
@@ -33,6 +32,8 @@ public struct ParameterControl: View {
             }
         }.help(Text(verbatim: parameter.meaning)).accessibilityHint(Text(verbatim: parameter.meaning))
     }
+
+    private var step: Double? { parameter.isWhole ? abs(parameter.shown(parameter.usual.lowerBound + 1) - parameter.shown(parameter.usual.lowerBound)) : nil }
 }
 
 extension ParameterControl {

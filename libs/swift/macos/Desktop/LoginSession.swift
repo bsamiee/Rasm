@@ -30,6 +30,10 @@ public struct LoginSession: Codable, Equatable, Sendable {
         case secureInput
     }
 
+    private static let screenSaverStates: [Notification.Name: Bool] = [
+        .init("com.apple.screensaver.didstart"): true, .init("com.apple.screensaver.didstop"): false, .init("com.apple.screenIsUnlocked"): false
+    ]
+
     public let onConsole: Bool
     public let lockIndication: Bool?
     public let asleep: Bool
@@ -59,16 +63,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
         return (session?[kCGSessionOnConsoleKey] as? Bool, session?["CGSSessionScreenIsLocked"] as? Bool)
     }
 
-    private static func reading(asleep: Bool, secureInput: SecureInput? = nil) -> Self {
-        let console = console
-        return Self(onConsole: console.isOnConsole == true, locked: console.lockIndication, asleep: asleep, secureInput: secureInput)
-    }
-
-    private static func everyDisplaySleeps() throws(DesktopError) -> Bool {
-        let displays = try Display.ids(.online)
-        return !displays.isEmpty && displays.allSatisfy(\.isAsleep)
-    }
-
     public static func currentAvailability() throws(DesktopError) -> Availability {
         switch reading(asleep: false).availability {
         case .available: try everyDisplaySleeps() ? .displayAsleep : .available
@@ -80,6 +74,16 @@ public struct LoginSession: Codable, Equatable, Sendable {
         let asleep = try everyDisplaySleeps()
         let isSecured = await CGEventSource.isSecureInputEnabled
         return reading(asleep: asleep, secureInput: isSecured ? .current() : nil)
+    }
+
+    private static func reading(asleep: Bool, secureInput: SecureInput? = nil) -> Self {
+        let console = console
+        return Self(onConsole: console.isOnConsole == true, locked: console.lockIndication, asleep: asleep, secureInput: secureInput)
+    }
+
+    private static func everyDisplaySleeps() throws(DesktopError) -> Bool {
+        let displays = try Display.ids(.online)
+        return !displays.isEmpty && displays.allSatisfy(\.isAsleep)
     }
 
     // --- [OBSERVATION]
@@ -102,10 +106,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
     ) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable {
         triggers.compactReadings({ await Result(catching: read) }, removingDuplicates: { previous, next in previous == next && previous[case: \.failure] == nil })
     }
-
-    private static let screenSaverStates: [Notification.Name: Bool] = [
-        .init("com.apple.screensaver.didstart"): true, .init("com.apple.screensaver.didstop"): false, .init("com.apple.screenIsUnlocked"): false
-    ]
 
     public static func screenSaverChanges() -> some AsyncSequence<Bool, Never> & Sendable {
         screenSaverChanges(on: DistributedNotificationCenter.notifications(named: Set(screenSaverStates.keys), bufferingPolicy: .unbounded, \.name))
@@ -151,8 +151,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LoginSession.SecureInput {
     package init(consoleUsers: [[String: Any]], userID: uid_t) {

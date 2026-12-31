@@ -12,21 +12,12 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum Dock: Sendable {
-    static let bundleIdentifier = "com.apple.dock"
-
-    public static var process: ProcessInstance? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).lazy.filter { !$0.isTerminated }.firstNonNil { try? ProcessInstance(of: $0.processIdentifier) }
-    }
-
-    public static func changes() -> some AsyncSequence<ProcessInstance?, Never> & Sendable {
-        let notifications = NSWorkspace.shared.notificationCenter
-        return merge(notifications.signals(of: NSWorkspace.self, for: .didLaunchApplication), notifications.signals(of: NSWorkspace.self, for: .didTerminateApplication)).map { process }
-            .removeDuplicates()
-    }
-}
-
 public struct DisplayTopology: Equatable, Sendable {
+    private struct Reading: Sendable {
+        let topology: DisplayTopology?
+        let isNative: Bool
+    }
+
     public let displays: [Display]
     public let spacesByDisplay: [UUID: SpaceRecord.ID]
     public let activeDisplayID: Display.ID?
@@ -34,29 +25,6 @@ public struct DisplayTopology: Equatable, Sendable {
     public internal(set) var fullScreenDisplays: Set<UUID> = []
     public internal(set) var dock: ProcessInstance? = nil
     package internal(set) var observation: Display.Observation? = nil
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.displays == rhs.displays && lhs.spacesByDisplay == rhs.spacesByDisplay && lhs.activeDisplayID == rhs.activeDisplayID && lhs.managedSpaces == rhs.managedSpaces
-            && lhs.fullScreenDisplays == rhs.fullScreenDisplays && lhs.dock == rhs.dock
-    }
-
-    // --- [READINGS]
-
-    @concurrent public static func current(on connection: ServerConnection) async -> Self {
-        let (displays, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
-        return Self(displays, focus: focus, layout: layout, on: connection)
-    }
-
-    @concurrent private static func observed(on connection: ServerConnection, reusing accepted: @Sendable () -> [Display]) async -> Self? {
-        let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, focus: NSScreen.main?.displayID, layout: connection.spaceLayout) } }
-        switch sampled {
-        case (let screens, let focus, let layout)?:
-            var topology = Self(screens.displays, focus: focus, layout: layout, reusing: accepted(), on: connection)
-            topology.observation = screens.observation
-            return topology
-        case nil: return nil
-        }
-    }
 
     private init(_ screens: [Display], focus: Display.ID?, layout: SpaceLayout, reusing accepted: [Display] = [], on connection: ServerConnection) {
         let strips = screens.contains { $0.stageManagerEdge != nil } ? connection.stageManagerWindows : []
@@ -85,7 +53,26 @@ public struct DisplayTopology: Equatable, Sendable {
         (self.displays, self.spacesByDisplay, self.activeDisplayID) = (displays, spacesByDisplay, activeDisplayID)
     }
 
-    // --- [CHANGES]
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.displays == rhs.displays && lhs.spacesByDisplay == rhs.spacesByDisplay && lhs.activeDisplayID == rhs.activeDisplayID && lhs.managedSpaces == rhs.managedSpaces
+            && lhs.fullScreenDisplays == rhs.fullScreenDisplays && lhs.dock == rhs.dock
+    }
+
+    @concurrent public static func current(on connection: ServerConnection) async -> Self {
+        let (displays, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
+        return Self(displays, focus: focus, layout: layout, on: connection)
+    }
+
+    @concurrent private static func observed(on connection: ServerConnection, reusing accepted: @Sendable () -> [Display]) async -> Self? {
+        let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, focus: NSScreen.main?.displayID, layout: connection.spaceLayout) } }
+        switch sampled {
+        case (let screens, let focus, let layout)?:
+            var topology = Self(screens.displays, focus: focus, layout: layout, reusing: accepted(), on: connection)
+            topology.observation = screens.observation
+            return topology
+        case nil: return nil
+        }
+    }
 
     public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
         try changes(on: connection, including: AsyncStream<Void> { $0.finish() })
@@ -126,10 +113,21 @@ public struct DisplayTopology: Equatable, Sendable {
         return settled.compactMap(\.topology)
     }
 
-    private struct Reading: Sendable {
-        let topology: DisplayTopology?
-        let isNative: Bool
+    private func isCurrent(_ isCurrent: (Display.Configuration) -> Bool) -> Bool { observation?.isCurrent != false && displays.allSatisfy { isCurrent($0.configuration) } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public enum Dock: Sendable {
+    static let bundleIdentifier = "com.apple.dock"
+
+    public static var process: ProcessInstance? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).lazy.filter { !$0.isTerminated }.firstNonNil { try? ProcessInstance(of: $0.processIdentifier) }
     }
 
-    private func isCurrent(_ isCurrent: (Display.Configuration) -> Bool) -> Bool { observation?.isCurrent != false && displays.allSatisfy { isCurrent($0.configuration) } }
+    public static func changes() -> some AsyncSequence<ProcessInstance?, Never> & Sendable {
+        let notifications = NSWorkspace.shared.notificationCenter
+        return merge(notifications.signals(of: NSWorkspace.self, for: .didLaunchApplication), notifications.signals(of: NSWorkspace.self, for: .didTerminateApplication)).map { process }
+            .removeDuplicates()
+    }
 }

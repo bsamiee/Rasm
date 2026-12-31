@@ -37,7 +37,6 @@ public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Identifiable
     public fileprivate(set) var activeMemberIndex: Int
 
     public var members: [WindowID] { heights.keys.elements }
-
     public var activeMember: WindowID? { heights.keys.element(at: activeMemberIndex) }
 
     fileprivate func retaining(_ includes: (WindowID) -> Bool) -> Self? {
@@ -70,19 +69,6 @@ extension StripColumn {
     }
 }
 
-private struct StripExtent: Hashable, Sendable {
-    let size: CGSize
-    let policy: StripLayoutPolicy
-
-    init(size: CGSize, policy: StripLayoutPolicy) { (self.size, self.policy) = (size.isPositiveFinite ? size : .zero, policy) }
-
-    var axis: LayoutAxis { policy.axis ?? LayoutAxis(splitting: CGRect(origin: .zero, size: size)) }
-    var gap: Double { max(0, policy.gap ?? 0) }
-    var columnGap: Double { max(0, policy.columnGap ?? gap) }
-    var length: Double { size[keyPath: axis.length] }
-    var breadth: Double { size[keyPath: axis.opposite.length] }
-}
-
 public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public enum Alignment: Sendable {
         case leading
@@ -109,13 +95,13 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
         public static func == (lhs: Self, rhs: Self) -> Bool { lhs.solves(rhs.columns, in: rhs.extent) }
 
-        fileprivate func solves(_ columns: IdentifiedArrayOf<StripColumn<WindowID>>, in extent: StripExtent) -> Bool {
-            self.extent == extent && self.columns.elementsEqual(columns) { solved, column in solved.width == column.width && solved.style == column.style && solved.heights == column.heights }
-        }
-
         public func frames(from origin: CGPoint = .zero, at offset: Double) -> [WindowID: CGRect] {
             let (dx, dy) = extent.axis == .horizontal ? (origin.x - offset, origin.y) : (origin.x, origin.y - offset)
             return frames.mapValues { frame in frame.offsetBy(dx: dx, dy: dy) }
+        }
+
+        fileprivate func solves(_ columns: IdentifiedArrayOf<StripColumn<WindowID>>, in extent: StripExtent) -> Bool {
+            self.extent == extent && self.columns.elementsEqual(columns) { solved, column in solved.width == column.width && solved.style == column.style && solved.heights == column.heights }
         }
     }
 
@@ -134,11 +120,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public var axis: LayoutAxis { extent.axis }
-
     public var viewportLength: Double { extent.length }
-
     public var activeColumn: StripColumn<WindowID>? { columns.element(at: viewport.activeColumnIndex) }
-
     public var activeMember: WindowID? { activeColumn?.activeMember }
 
     public var backgroundTabs: [WindowID: WindowID] {
@@ -173,7 +156,6 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func geometry(reusing solved: Geometry? = nil) -> Geometry { solved.flatMap { solved in solved.solves(columns, in: extent) ? solved : nil } ?? Geometry(self) }
-
     public func frames(from origin: CGPoint = .zero) -> [WindowID: CGRect] { geometry().frames(from: origin, at: viewport.offset) }
 
     // --- [VIEWPORT]
@@ -184,7 +166,6 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func following(_ projection: Self) -> Self? { projection.activeColumn.flatMap { column in columns.index(id: column.id) }.map { index in aligning(index, with: projection) } }
-
     public func scrolling(to viewport: StripViewport) -> Self { Self(columns: columns, viewport: viewport, extent: extent) }
 
     public func focusingColumn(_ index: Int? = nil, alignment: Alignment = .onOverflow) -> Self {
@@ -340,6 +321,19 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         case (_, _): self
         }
     }
+}
+
+private struct StripExtent: Hashable, Sendable {
+    let size: CGSize
+    let policy: StripLayoutPolicy
+
+    init(size: CGSize, policy: StripLayoutPolicy) { (self.size, self.policy) = (size.isPositiveFinite ? size : .zero, policy) }
+
+    var axis: LayoutAxis { policy.axis ?? LayoutAxis(splitting: CGRect(origin: .zero, size: size)) }
+    var gap: Double { max(0, policy.gap ?? 0) }
+    var columnGap: Double { max(0, policy.columnGap ?? gap) }
+    var length: Double { size[keyPath: axis.length] }
+    var breadth: Double { size[keyPath: axis.opposite.length] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

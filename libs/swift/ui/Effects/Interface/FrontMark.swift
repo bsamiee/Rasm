@@ -47,6 +47,7 @@ internal import simd
             }
         return [outline.drivers, center, picture?.drivers ?? []]
     }
+
     public var authoredColors: [EffectColor] { [fill, crest, tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {

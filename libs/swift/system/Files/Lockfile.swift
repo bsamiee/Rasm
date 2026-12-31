@@ -69,6 +69,19 @@ public struct Lockfile: Sendable {
         }
     }
 
+    fileprivate static func run<Value: Sendable, C: Clock>(
+        until wake: C.Instant, clock: C, at path: FilePath, _ work: @escaping @Sendable () async throws(FileError) -> Value
+    ) async throws(FileError) -> Value? {
+        try await Task.race(
+            { () async throws(FileError) -> Value? in try await work() },
+            against: {
+                do {
+                    try await clock.sleep(until: wake, tolerance: nil)
+                    return .success(nil)
+                } catch is CancellationError where Task.isCancelled { return nil } catch { return .failure(FileError(classifying: error, at: path)) }
+            })
+    }
+
     // --- [ACQUISITION]
 
     private static func acquire<C: Clock<Duration>>(
@@ -110,19 +123,6 @@ public struct Lockfile: Sendable {
                 await events.changes.first { change in !change.isEmpty || Result { () throws(Errno) in try path.status(followingLinks: false)?.revision } != .success(held) }
             }
         }
-    }
-
-    fileprivate static func run<Value: Sendable, C: Clock>(
-        until wake: C.Instant, clock: C, at path: FilePath, _ work: @escaping @Sendable () async throws(FileError) -> Value
-    ) async throws(FileError) -> Value? {
-        try await Task.race(
-            { () async throws(FileError) -> Value? in try await work() },
-            against: {
-                do {
-                    try await clock.sleep(until: wake, tolerance: nil)
-                    return .success(nil)
-                } catch is CancellationError where Task.isCancelled { return nil } catch { return .failure(FileError(classifying: error, at: path)) }
-            })
     }
 
     // --- [OWNERSHIP]

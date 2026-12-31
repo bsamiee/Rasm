@@ -43,9 +43,7 @@ public import SwiftUI
     }
 
     public var visibility: WindowVisibility { WindowVisibility(self) }
-
     public var chromeHeight: CGFloat { max(0, frame.height - contentLayoutRect.height) }
-
     public var availableScreenHeight: CGFloat { max(0, screenVisibleFrame.height - chromeHeight) }
 
     var isParked: Bool { !isVisible && !isMiniaturized }

@@ -6,21 +6,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-extension NSError {
-    static func driver(_ code: Int) -> NSError { NSError(domain: "IOGPUCommandQueueErrorDomain", code: code) }
-
-    static func metal(_ code: Int, _ causes: NSError...) -> NSError {
-        NSError(domain: "MTL4CommandQueueErrorDomain", code: code, userInfo: causes.count == 1 ? [NSUnderlyingErrorKey: causes[0]] : [NSMultipleUnderlyingErrorsKey: causes])
-    }
-
-    static func gpu(_ code: Int) -> NSError { .metal(1, .metal(1, .driver(code))) }
-}
-
 final class Time: Sendable {
     private let state = Mutex<(now: Duration, actions: [(at: Duration, run: @Sendable () -> Void)])>((.zero, []))
 
     var scheduler: Scheduler { Scheduler(elapsed: { self.state.withLock(\.now) }, after: { delay, action in self.state.withLock { held in held.actions.append((held.now + delay, action)) } }) }
-
     var pendingCount: Int { state.withLock { $0.actions.count } }
 
     func elapse(_ duration: Duration) { state.withLock { $0.now += duration } }
@@ -98,4 +87,14 @@ final class Frames: Sendable {
         try await schedule.settled()
         _ = try schedule.clearFault()
     }
+}
+
+extension NSError {
+    static func driver(_ code: Int) -> NSError { NSError(domain: "IOGPUCommandQueueErrorDomain", code: code) }
+
+    static func metal(_ code: Int, _ causes: NSError...) -> NSError {
+        NSError(domain: "MTL4CommandQueueErrorDomain", code: code, userInfo: causes.count == 1 ? [NSUnderlyingErrorKey: causes[0]] : [NSMultipleUnderlyingErrorsKey: causes])
+    }
+
+    static func gpu(_ code: Int) -> NSError { .metal(1, .metal(1, .driver(code))) }
 }

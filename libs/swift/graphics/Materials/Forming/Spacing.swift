@@ -35,8 +35,6 @@ public struct MaterialSpacing: Identifiable, Sendable {
         self.library = library
     }
 
-    // --- [TILES]
-
     public func fit(on tile: material_tile) -> material_spacing_fit { withExtendedLifetime(library) { library.runtime.spacing_fit_read(steps, tile) } }
 
     public func closing(_ control: Control, on tile: material_tile) -> (edit: MaterialDesign.Edit, value: Double, change: Float) {

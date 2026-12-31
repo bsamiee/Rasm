@@ -83,18 +83,6 @@ extension ApplicationSession {
             }
         }
 
-        func finish() -> [InstanceEvent.Change] {
-            stopping.finish()
-            [updates, windowUpdates].forEach { $0.continuation.finish() }
-            ([demanded, windowAppeared] + notified.values).forEach { $0.finish() }
-            eventReceipts.finish()
-            dragNotices.finish()
-            absorbing.finish()
-            return pending.withLock { $0.take() }?.announcements ?? []
-        }
-
-        // --- [NOTIFICATIONS]
-
         func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream() ?? .finished }
 
         func receive(_ notification: ElementNotification<AXElementHandle>, at instant: ContinuousClock.Instant) {
@@ -130,7 +118,16 @@ extension ApplicationSession {
         }
 
         func pendingMark(on element: AXUIElement) -> NotificationSummary? { pending.withLock { buffer in buffer?.marks[AXElementHandle(element)] } }
-
         func hasPendingMark(where matches: (NotificationSummary) -> Bool = { _ in true }) -> Bool { pending.withLock { buffer -> Bool in buffer?.marks.values.contains(where: matches) ?? false } }
+
+        func finish() -> [InstanceEvent.Change] {
+            stopping.finish()
+            [updates, windowUpdates].forEach { $0.continuation.finish() }
+            ([demanded, windowAppeared] + notified.values).forEach { $0.finish() }
+            eventReceipts.finish()
+            dragNotices.finish()
+            absorbing.finish()
+            return pending.withLock { $0.take() }?.announcements ?? []
+        }
     }
 }

@@ -14,6 +14,14 @@ package struct EndingIterator<Base: AsyncIteratorProtocol>: AsyncIteratorProtoco
     }
 }
 
+package final class SingleReader<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
+    private let unclaimed: Mutex<Base?>
+
+    fileprivate init(_ base: Base) { unclaimed = Mutex(base) }
+
+    package func makeAsyncIterator() -> EndingIterator<Base.AsyncIterator> { EndingIterator(base: unclaimed.withLock { base in base.take() }?.makeAsyncIterator()) }
+}
+
 private struct Results<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
     struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
         var base: EndingIterator<Base.AsyncIterator>
@@ -26,14 +34,6 @@ private struct Results<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable 
     let base: Base
 
     func makeAsyncIterator() -> AsyncIterator { AsyncIterator(base: EndingIterator(base: base.makeAsyncIterator())) }
-}
-
-package final class SingleReader<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
-    private let unclaimed: Mutex<Base?>
-
-    fileprivate init(_ base: Base) { unclaimed = Mutex(base) }
-
-    package func makeAsyncIterator() -> EndingIterator<Base.AsyncIterator> { EndingIterator(base: unclaimed.withLock { base in base.take() }?.makeAsyncIterator()) }
 }
 
 private struct Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendable>: AsyncSequence, Sendable where Base.Element: Sendable {
@@ -97,8 +97,6 @@ extension AsyncSequence where Self: Sendable, Element == Void, Failure == Never 
     }
 }
 
-extension AsyncSequence where Self: Sendable { package func singleReader() -> SingleReader<Self> { SingleReader(self) } }
-
 extension AsyncSequence where Self: Sendable, Element: Sendable {
     public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) }
 
@@ -106,3 +104,5 @@ extension AsyncSequence where Self: Sendable, Element: Sendable {
         Coalesced(source: self, key: key, limit: limit)
     }
 }
+
+extension AsyncSequence where Self: Sendable { package func singleReader() -> SingleReader<Self> { SingleReader(self) } }

@@ -67,6 +67,7 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     }
 
     @ObservationIgnored private(set) weak var stack: (any NavigationStackModel)?
+
     private let isWindow: Bool
     private var windowClaim: WindowClaim??
     private var children: [Child] = []
@@ -83,12 +84,34 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     // --- [PLACE]
 
+    var trail: [NavigationPage] {
+        sequence(first: self) { $0.stack?.parent }.flatMap { page in
+            let pages = page.stack?.pages ?? []
+            let position = pages.firstIndex { $0 === page } ?? pages.startIndex
+            return chain(CollectionOfOne(page), pages[..<position].reversed())
+        }
+    }
+
+    var isActive: Bool { isPlaced(under: \.isActive) { pages in pages.contains { $0 === self } } }
+    var isCurrent: Bool { isPlaced(under: \.isCurrent) { pages in pages.last === self } }
+    var isHeld: Bool { !locks.isEmpty || children.contains { child in child.stack?.pages.contains { $0.isHeld } == true } }
+
     private var place: Place {
         switch windowClaim {
         case _ where !isWindow: .stack
         case nil: .standalone
         case .some(let claim?) where claim.attachment?.id == claim.attachmentID: .window(claim.id)
         case .some: .retired
+        }
+    }
+
+    private var windowPages: some Sequence<(page: NavigationPage, depth: Int)> {
+        let roots = isActive ? stack?.pages ?? [self] : []
+        return sequence(state: roots.enumerated().map { offset, page in (page: page, depth: offset + 1) }.reversed() as [(page: NavigationPage, depth: Int)]) { pending in
+            pending.popLast().map { next in
+                pending += next.page.children.reversed().flatMap { child in (child.stack?.pages ?? []).enumerated().map { offset, page in (page: page, depth: next.depth + offset + 1) }.reversed() }
+                return next
+            }
         }
     }
 
@@ -107,17 +130,12 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         }
     }
 
-    var trail: [NavigationPage] {
-        sequence(first: self) { $0.stack?.parent }.flatMap { page in
-            let pages = page.stack?.pages ?? []
-            let position = pages.firstIndex { $0 === page } ?? pages.startIndex
-            return chain(CollectionOfOne(page), pages[..<position].reversed())
-        }
+    func add(_ stack: any NavigationStackModel) {
+        remove(stack)
+        children.append(Child(stack: stack))
     }
 
-    var isActive: Bool { isPlaced(under: \.isActive) { pages in pages.contains { $0 === self } } }
-
-    var isCurrent: Bool { isPlaced(under: \.isCurrent) { pages in pages.last === self } }
+    func remove(_ stack: any NavigationStackModel) { children.removeAll { child in child.stack == nil || child.stack === stack } }
 
     private func isPlaced(under parent: KeyPath<NavigationPage, Bool>, where isAdmitted: ([NavigationPage]) -> Bool) -> Bool {
         switch place {
@@ -126,25 +144,6 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         case .retired: false
         }
     }
-
-    var isHeld: Bool { !locks.isEmpty || children.contains { child in child.stack?.pages.contains { $0.isHeld } == true } }
-
-    private var windowPages: some Sequence<(page: NavigationPage, depth: Int)> {
-        let roots = isActive ? stack?.pages ?? [self] : []
-        return sequence(state: roots.enumerated().map { offset, page in (page: page, depth: offset + 1) }.reversed() as [(page: NavigationPage, depth: Int)]) { pending in
-            pending.popLast().map { next in
-                pending += next.page.children.reversed().flatMap { child in (child.stack?.pages ?? []).enumerated().map { offset, page in (page: page, depth: next.depth + offset + 1) }.reversed() }
-                return next
-            }
-        }
-    }
-
-    func add(_ stack: any NavigationStackModel) {
-        remove(stack)
-        children.append(Child(stack: stack))
-    }
-
-    func remove(_ stack: any NavigationStackModel) { children.removeAll { child in child.stack == nil || child.stack === stack } }
 
     // --- [CLAIMS]
 
@@ -277,7 +276,27 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     }
 }
 
-// --- [CONTENT]
+public struct RouteLink<Route: Hashable & Sendable, Label: View>: View {
+    private let route: Route
+    private let onFailure: (@MainActor (any Error) -> Void)?
+    private let label: Label
+
+    @Environment(\.navigationPage) private var page
+
+    public init(to route: Route, onFailure: (@MainActor (any Error) -> Void)? = nil, @ContentBuilder label: () -> Label) {
+        self.route = route
+        self.onFailure = onFailure
+        self.label = label()
+    }
+
+    public var body: some View {
+        AsyncActionButton(onFailure: onFailure) { () async throws(any Error) in
+            try await page?.open(route)
+        } label: {
+            label
+        }.disabled(page == nil).accessibilityAddTraits(.isLink).accessibilityRemoveTraits(.isButton)
+    }
+}
 
 @MainActor private final class NavigationClaim<Handler> {
     let token = UUID()
@@ -301,6 +320,7 @@ private struct NavigationClaimModifier<Revision: Equatable, Handler>: ViewModifi
     let register: @MainActor (NavigationPage, NavigationClaim<Handler>) -> Void
 
     @Environment(\.navigationPage) private var page
+
     @State private var claim = NavigationClaim<Handler>()
 
     func body(content: Content) -> some View {
@@ -313,28 +333,6 @@ private struct NavigationClaimModifier<Revision: Equatable, Handler>: ViewModifi
         case let page?: register(page, claim)
         case nil: ()
         }
-    }
-}
-
-public struct RouteLink<Route: Hashable & Sendable, Label: View>: View {
-    private let route: Route
-    private let onFailure: (@MainActor (any Error) -> Void)?
-    private let label: Label
-
-    @Environment(\.navigationPage) private var page
-
-    public init(to route: Route, onFailure: (@MainActor (any Error) -> Void)? = nil, @ContentBuilder label: () -> Label) {
-        self.route = route
-        self.onFailure = onFailure
-        self.label = label()
-    }
-
-    public var body: some View {
-        AsyncActionButton(onFailure: onFailure) { () async throws(any Error) in
-            try await page?.open(route)
-        } label: {
-            label
-        }.disabled(page == nil).accessibilityAddTraits(.isLink).accessibilityRemoveTraits(.isButton)
     }
 }
 

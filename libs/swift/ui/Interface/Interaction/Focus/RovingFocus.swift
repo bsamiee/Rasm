@@ -106,44 +106,6 @@ public enum RovingFocus: Sendable {
 
     // --- [TWO_DIMENSIONAL]
 
-    private static func destination(
-        from origin: (row: Int, column: Int)?, delta: RovingDelta, boundary: RovingBoundary, layoutDirection: LayoutDirection, rows: Int, width: (Int) -> Int
-    ) -> (row: Int, column: Int) {
-        let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
-        let offset: (row: Int, column: Int)
-        switch delta {
-        case .home: return (0, 0)
-        case .end: return (rows - 1, width(rows - 1) - 1)
-        case .left: offset = (0, -horizontalSign)
-        case .right: offset = (0, horizontalSign)
-        case .up: offset = (-1, 0)
-        case .down: offset = (1, 0)
-        case .pageUp(let count): offset = (-max(1, count), 0)
-        case .pageDown(let count): offset = (max(1, count), 0)
-        }
-        return origin.map { origin in
-            let row = index(advancing: origin.row, count: rows, by: offset.row, boundary: boundary)
-            let count = width(row)
-            return (row, index(advancing: min(origin.column, count - 1), count: count, by: offset.column, boundary: boundary))
-        } ?? (0, 0)
-    }
-
-    static func step2D(in indices: Range<Int>, columns: Int, current: Int?, delta: RovingDelta) -> Int? {
-        let width = columns > 0 && !indices.isEmpty ? columns : nil
-        return width.map { columns in
-            let origin = current.flatMap { index -> (row: Int, column: Int)? in
-                let offset = indices.contains(index) ? index - indices.lowerBound : nil
-                return offset.map { position in
-                    let (row, column) = position.quotientAndRemainder(dividingBy: columns)
-                    return (row, column)
-                }
-            }
-            let rows = 1 + (indices.count - 1) / columns
-            let result = destination(from: origin, delta: delta, boundary: .clamp, layoutDirection: .leftToRight, rows: rows) { row in min(columns, indices.count - row * columns) }
-            return indices.lowerBound + result.row * columns + result.column
-        }
-    }
-
     public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
         let occupied = rows.filter { !$0.isEmpty }
         return occupied.first.map { _ in
@@ -171,6 +133,44 @@ public enum RovingFocus: Sendable {
                 return primary > max(0, minimumDistance) && score.isFinite ? (item.id, score) : nil
             }.min { first, second in first.score < second.score }?.id
         }
+    }
+
+    static func step2D(in indices: Range<Int>, columns: Int, current: Int?, delta: RovingDelta) -> Int? {
+        let width = columns > 0 && !indices.isEmpty ? columns : nil
+        return width.map { columns in
+            let origin = current.flatMap { index -> (row: Int, column: Int)? in
+                let offset = indices.contains(index) ? index - indices.lowerBound : nil
+                return offset.map { position in
+                    let (row, column) = position.quotientAndRemainder(dividingBy: columns)
+                    return (row, column)
+                }
+            }
+            let rows = 1 + (indices.count - 1) / columns
+            let result = destination(from: origin, delta: delta, boundary: .clamp, layoutDirection: .leftToRight, rows: rows) { row in min(columns, indices.count - row * columns) }
+            return indices.lowerBound + result.row * columns + result.column
+        }
+    }
+
+    private static func destination(
+        from origin: (row: Int, column: Int)?, delta: RovingDelta, boundary: RovingBoundary, layoutDirection: LayoutDirection, rows: Int, width: (Int) -> Int
+    ) -> (row: Int, column: Int) {
+        let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
+        let offset: (row: Int, column: Int)
+        switch delta {
+        case .home: return (0, 0)
+        case .end: return (rows - 1, width(rows - 1) - 1)
+        case .left: offset = (0, -horizontalSign)
+        case .right: offset = (0, horizontalSign)
+        case .up: offset = (-1, 0)
+        case .down: offset = (1, 0)
+        case .pageUp(let count): offset = (-max(1, count), 0)
+        case .pageDown(let count): offset = (max(1, count), 0)
+        }
+        return origin.map { origin in
+            let row = index(advancing: origin.row, count: rows, by: offset.row, boundary: boundary)
+            let count = width(row)
+            return (row, index(advancing: min(origin.column, count - 1), count: count, by: offset.column, boundary: boundary))
+        } ?? (0, 0)
     }
 }
 

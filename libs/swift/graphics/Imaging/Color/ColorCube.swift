@@ -27,8 +27,6 @@ public struct ColorCube: Equatable, Sendable {
         table = ColorTable(width: size * size, texels: samples.map { sample in SIMD4(sample, 1) })
     }
 
-    // --- [FILES]
-
     public init(contentsOf url: URL, interpolation: imaging_lut_interpolation = .tetrahedral) throws(RenderingError) {
         let contents = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a color table") }, { try String(contentsOf: url, encoding: .utf8) })
         let rows = contents.split(whereSeparator: \.isNewline).map { line in line.prefix { letter in letter != "#" }.split(whereSeparator: \.isWhitespace) }.filter { row in !row.isEmpty }

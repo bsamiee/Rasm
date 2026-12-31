@@ -66,6 +66,53 @@ private final class Windows: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FrameWriterTests {
+    struct WriteCase: Sendable {
+        var policy = FrameWritePolicy(mode: .positionThenSize)
+        var initial: CGRect?
+        var enhanced = Result<Bool, WindowServerError>.success(true)
+        var assistive = false
+        var failures: [Bool: WindowServerError] = [:]
+        var read: Result<CGRect, WindowServerError>?
+        var written: [WindowAccess.Action] = [.position(target.origin), .size(target.size)]
+        var toggles: [Bool] = []
+        var outcome = FrameWriteOutcome.applied(target)
+    }
+
+    private static let writeCases: [WriteCase] = [
+        .init(policy: .init(), initial: CGRect(origin: start.origin, size: target.size), written: [.position(target.origin)], toggles: [false, true]),
+        .init(policy: .init(), initial: held, written: [.size(target.size)], toggles: [false, true]),
+        .init(policy: .init(mode: .tripleSet), written: [.size(target.size), .position(target.origin), .size(target.size)], toggles: [false, true]), .init(enhanced: .success(false)),
+        .init(enhanced: .failure(.absent)), .init(policy: .init(mode: .sizeThenPosition), assistive: true, written: [.size(target.size), .position(target.origin)]),
+        .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .kept)), .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .disabled), toggles: [false]),
+        .init(failures: [false: .unansweredMayHaveRun], toggles: [false, true]), .init(failures: [true: .unansweredMayHaveRun], toggles: [false, true]),
+        .init(read: .success(adjusted), toggles: [false, true], outcome: .applied(adjusted)), .init(read: .failure(.unanswered), toggles: [false, true], outcome: .failure(.unanswered)),
+        .init(failures: [false: .refused], written: [], toggles: [false], outcome: .failure(.refused))
+    ]
+
+    private static let delays: [Duration] = [.milliseconds(5), .milliseconds(12)]
+    private static let refused = CGRect(origin: target.origin, size: CGSize(width: 292, height: 100))
+
+    private static let lateSizes: [(delays: [Duration], shown: CGRect, until: Duration, elapsed: Duration, writes: Int, outcome: FrameWriteOutcome)] = [
+        (delays, held, .milliseconds(5), .milliseconds(5), 1, .applied(target)), (delays, held, .milliseconds(17), .milliseconds(17), 2, .applied(target)),
+        (delays, held, .seconds(1), .milliseconds(17), 2, .failure(.readBack(.rect(held)))), ([], held, .seconds(1), .zero, 1, .failure(.readBack(.rect(held)))),
+        (delays, refused, .seconds(1), .zero, 1, .failure(.readBack(.rect(refused))))
+    ]
+
+    private static let arrivals: [(waits: [Int], widths: [Double], resizes: Int, final: CGRect, elapsed: Int)] = [
+        ([5, 12], [100, 200, 300], 1, target, 17), ([5, 12], [100, 100, 292], 2, CGRect(x: 208, y: 40, width: 292, height: 100), 17),
+        ([5, 12], [100, 100, 100], 2, CGRect(x: 400, y: 40, width: 100, height: 100), 17), ([5, 12, 8], [100, 200, 100, 292], 1, CGRect(x: 208, y: 40, width: 292, height: 100), 25)
+    ]
+
+    private static let dockStart = CGRect(x: 690, y: 24, width: 750, height: 876)
+    private static let dockTarget = CGRect(x: 690, y: 24, width: 690, height: 876)
+
+    private static let recoveries: [(shown: Result<Bool, WindowServerError>, outcome: FrameWriteOutcome, toggles: [Bool], isPending: Bool)] = [
+        (.success(false), .applied(target), [false, true, true], false), (.success(true), .applied(target), [false, true, false, true], false),
+        (.failure(.unanswered), .failure(.unanswered), [false, true], true)
+    ]
+
+    private static let overlaps: [(id: CGWindowID, ticks: Int, outcome: FrameWriteOutcome, order: [CGWindowID])] = [(1, 0, .superseded, [1, 1]), (2, 1, .applied(target), [1, 1, 2, 2, 1, 1])]
+
     private let windows = Windows()
 
     // --- [REQUESTS]
@@ -89,29 +136,6 @@ struct FrameWriterTests {
     }
 
     // --- [WRITES]
-
-    struct WriteCase: Sendable {
-        var policy = FrameWritePolicy(mode: .positionThenSize)
-        var initial: CGRect?
-        var enhanced = Result<Bool, WindowServerError>.success(true)
-        var assistive = false
-        var failures: [Bool: WindowServerError] = [:]
-        var read: Result<CGRect, WindowServerError>?
-        var written: [WindowAccess.Action] = [.position(target.origin), .size(target.size)]
-        var toggles: [Bool] = []
-        var outcome = FrameWriteOutcome.applied(target)
-    }
-
-    private static let writeCases: [WriteCase] = [
-        .init(policy: .init(), initial: CGRect(origin: start.origin, size: target.size), written: [.position(target.origin)], toggles: [false, true]),
-        .init(policy: .init(), initial: held, written: [.size(target.size)], toggles: [false, true]),
-        .init(policy: .init(mode: .tripleSet), written: [.size(target.size), .position(target.origin), .size(target.size)], toggles: [false, true]), .init(enhanced: .success(false)),
-        .init(enhanced: .failure(.absent)), .init(policy: .init(mode: .sizeThenPosition), assistive: true, written: [.size(target.size), .position(target.origin)]),
-        .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .kept)), .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .disabled), toggles: [false]),
-        .init(failures: [false: .unansweredMayHaveRun], toggles: [false, true]), .init(failures: [true: .unansweredMayHaveRun], toggles: [false, true]),
-        .init(read: .success(adjusted), toggles: [false, true], outcome: .applied(adjusted)), .init(read: .failure(.unanswered), toggles: [false, true], outcome: .failure(.unanswered)),
-        .init(failures: [false: .refused], written: [], toggles: [false], outcome: .failure(.refused))
-    ]
 
     @Test(arguments: Self.writeCases) func writesSuspendAndRestoreTheEnhancedInterfaceAroundTheirAttributes(row: WriteCase) async {
         windows.state.withLock { $0.frames[1] = row.initial }
@@ -156,14 +180,6 @@ struct FrameWriterTests {
 
     // --- [LATE_SIZES]
 
-    private static let delays: [Duration] = [.milliseconds(5), .milliseconds(12)]
-    private static let refused = CGRect(origin: target.origin, size: CGSize(width: 292, height: 100))
-    private static let lateSizes: [(delays: [Duration], shown: CGRect, until: Duration, elapsed: Duration, writes: Int, outcome: FrameWriteOutcome)] = [
-        (delays, held, .milliseconds(5), .milliseconds(5), 1, .applied(target)), (delays, held, .milliseconds(17), .milliseconds(17), 2, .applied(target)),
-        (delays, held, .seconds(1), .milliseconds(17), 2, .failure(.readBack(.rect(held)))), ([], held, .seconds(1), .zero, 1, .failure(.readBack(.rect(held)))),
-        (delays, refused, .seconds(1), .zero, 1, .failure(.readBack(.rect(refused))))
-    ]
-
     @Test(arguments: Self.lateSizes) func aSizeIsRetriedOnlyWhileTheWindowStillShowsItsStartingSize(
         delays: [Duration], shown: CGRect, until: Duration, elapsed: Duration, writes: Int, outcome: FrameWriteOutcome
     ) async {
@@ -182,11 +198,6 @@ struct FrameWriterTests {
         expectNoDifference(began.duration(to: clock.now), elapsed)
     }
 
-    private static let arrivals: [(waits: [Int], widths: [Double], resizes: Int, final: CGRect, elapsed: Int)] = [
-        ([5, 12], [100, 200, 300], 1, target, 17), ([5, 12], [100, 100, 292], 2, CGRect(x: 208, y: 40, width: 292, height: 100), 17),
-        ([5, 12], [100, 100, 100], 2, CGRect(x: 400, y: 40, width: 100, height: 100), 17), ([5, 12, 8], [100, 200, 100, 292], 1, CGRect(x: 208, y: 40, width: 292, height: 100), 25)
-    ]
-
     @Test(arguments: Self.arrivals) func aWindowAlignedToTheRightIsMovedOnceForTheWidthItSettlesAt(waits: [Int], widths: [Double], resizes: Int, final: CGRect, elapsed: Int) async {
         let clock = HeldClock()
         let began = clock.now
@@ -204,9 +215,6 @@ struct FrameWriterTests {
         expectNoDifference(actions, [.position(target.origin)] + Array(repeating: .size(target.size), count: resizes) + corrections)
         expectNoDifference(began.duration(to: clock.now), .milliseconds(elapsed))
     }
-
-    private static let dockStart = CGRect(x: 690, y: 24, width: 750, height: 876)
-    private static let dockTarget = CGRect(x: 690, y: 24, width: 690, height: 876)
 
     @Test(arguments: [(CGFloat(4), FrameWriteOutcome.applied(Self.dockTarget)), (0, .failure(.readBack(.rect(Self.dockStart))))]) func aWindowKeptTooWideBesideADockTakesItsWidthFromAPlaceAside(
         offset: CGFloat, outcome: FrameWriteOutcome
@@ -239,11 +247,6 @@ struct FrameWriterTests {
         expectNoDifference(toggles.map(\.after), [0, 2])
     }
 
-    private static let recoveries: [(shown: Result<Bool, WindowServerError>, outcome: FrameWriteOutcome, toggles: [Bool], isPending: Bool)] = [
-        (.success(false), .applied(target), [false, true, true], false), (.success(true), .applied(target), [false, true, false, true], false),
-        (.failure(.unanswered), .failure(.unanswered), [false, true], true)
-    ]
-
     @Test(arguments: Self.recoveries) func anInterfaceNotGivenBackIsOwedUntilALaterWriteConfirmsIt(
         shown: Result<Bool, WindowServerError>, outcome: FrameWriteOutcome, toggles: [Bool], isPending: Bool
     ) async {
@@ -273,8 +276,6 @@ struct FrameWriterTests {
     }
 
     // --- [OVERLAPS]
-
-    private static let overlaps: [(id: CGWindowID, ticks: Int, outcome: FrameWriteOutcome, order: [CGWindowID])] = [(1, 0, .superseded, [1, 1]), (2, 1, .applied(target), [1, 1, 2, 2, 1, 1])]
 
     @Test(.timeLimit(.minutes(1)), arguments: Self.overlaps) func aLaterWriteInterruptsOnlyItsOwnWindowAndSharesTheSuspensionUntilTheAnimationEnds(
         id: CGWindowID, ticks: Int, outcome: FrameWriteOutcome, order: [CGWindowID]

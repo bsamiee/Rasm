@@ -12,6 +12,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+// --- [DIRECTORY]
+
 private let reconnection: [Exchange] = ["11 FF 00 1t 00 00 nn > 11 FF 00 1t 02 01 nn", feature("1D 4B", at: "0C"), feature("22 01", at: "0E", version: "02")]
 
 // --- [SENSORS]
@@ -28,11 +30,13 @@ private func interval(_ active: String) -> [Exchange] { ["11 FF 12 0t > 11 FF 12
 // --- [IDENTITY]
 
 private let unit = HIDPP.Identity.Unit(vendorID: 0x046D, modelIDs: [0x1234, 0x5678, 0x9ABC], id: wire("12 34 56 78"))
+
 private let identities: [(version: String, flags: String, serialRead: [Exchange], unit: HIDPP.Identity.Unit?, mask: UInt16?, extensionByte: UInt8?, serial: Result<Data, DeviceError>?)] = [
     ("00", "01", [], nil, nil, nil, nil), ("01", "01", [], unit, 0x0D, nil, nil), ("03", "01", [], unit, 0x0D, 7, nil), ("04", "00", [], unit, 0x0D, 7, nil),
     ("04", "01", ["11 FF 02 2t > 11 FF 02 2t 41 42 43 31 32 33 58 59 5A 34 35 36"], unit, 0x0D, 7, .success(Data("ABC123XYZ456".utf8))),
     ("04", "01", ["11 FF 02 2t > 11 FF FF 02 2t 02"], unit, 0x0D, 7, .failure(.refused(report("11 FF FF 02 21 02 @20"))))
 ]
+
 private let batteries: [(version: String, flags: String, status: String, percentage: UInt8?, power: UInt8?, fast: UInt8?, removable: UInt8?)] = [
     ("03", "01", "10 FF 08 1t 00 01 01", nil, nil, nil, nil), ("05", "03", "10 FF 08 1t 00 01 01", 0, nil, nil, nil), ("03", "03", "11 FF 08 1t 63 01 01 01 02 03", 99, 1, nil, nil),
     ("04", "03", "11 FF 08 1t 64 01 01 01 02 03", 100, 1, 2, nil), ("05", "03", "11 FF 08 1t 65 01 01 01 02 03", nil, 1, 2, 3), ("05", "01", "11 FF 08 1t 32 01 01", nil, 0, 0, 0)
@@ -43,10 +47,12 @@ private let batteries: [(version: String, flags: String, status: String, percent
 private let marketing: [Exchange] = [
     "11 FF 03 0t > 11 FF 03 0t 12", "11 FF 03 1t 00 > 11 FF 03 1t 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50", "11 FF 03 1t 10 > 11 FF 03 1t 51 52", "11 FF 03 2t > 11 FF 03 2t 03"
 ]
+
 private let splitCharacter: [Exchange] = ["11 FF 07 0t > 11 FF 07 0t 10 1E 02", "11 FF 07 1t 00 > 11 FF 07 1t 00 41 41 41 41 41 41 41 41 41 41 41 41 41 41 C3"]
 private let defaultName: Exchange = "11 FF 07 2t 00 > 11 FF 07 2t 00 4D 58"
 private let names: [Exchange] = marketing + splitCharacter + ["11 FF 07 1t 0F > 11 FF 07 1t 0F A9", defaultName]
 private let namedMouse: [Exchange] = directMouse + [feature("00 05", at: "03")] + marketing + [feature("00 07", at: "07")] + splitCharacter
+
 private let secondChunks: [(chunk: Exchange, friendly: Result<String, DeviceError>)] = [
     ("11 FF 07 1t 0F > 11 FF 07 1t 0F A9", .success("AAAAAAAAAAAAAAé")), ("11 FF 07 1t 0F > 11 FF 07 1t 00 B1 | 11 FF 07 1t 0F A9", .success("AAAAAAAAAAAAAAé")),
     (Exchange("11 FF 07 1t 0F > 11 FF 07 1t 00 A9").failing(with: .coreHID(.timeout)), .failure(.coreHID(.timeout)))
@@ -78,19 +84,25 @@ private func hosts(information: Exchange = hostInformation, lastPage: String = "
 
 private let wheelLayouts: [(layout: HIDPP.Wheel.Layout, horizontal: [Int16?])] = [(.vertical, [nil, nil]), (.twoAxis, [-2, 3])]
 private let thumbwheelTimings: [(flags: String, unit: String, elapsed: Duration?)] = [("0F", "03 E8", .milliseconds(5)), ("0E", "03 E8", nil), ("0F", "00 00", nil)]
+
+private func wheel(_ mode: String) -> [Exchange] { ["11 FF 0F 0t > 11 FF 0F 0t 0F 1C 18 18", "11 FF 0F 1t > 11 FF 0F 1t \(mode)", "11 FF 0F 3t > 11 FF 0F 3t 01"] }
+
+// --- [SMARTSHIFT]
+
 private let shifts: [(change: HIDPP.SmartShift.Change, request: String, state: String, fields: [HIDPP.Field], active: HIDPP.SmartShift.Threshold, stored: HIDPP.SmartShift.Threshold)] = [
     (.init(stored: .quarterTurnsPerSecond(10)), "00 00 0A", "02 0A 0A", [.threshold, .storedThreshold], .quarterTurnsPerSecond(10), .quarterTurnsPerSecond(10)),
     (.init(active: .quarterTurnsPerSecond(51)), "00 33 00", "02 33 0C", [.threshold], .quarterTurnsPerSecond(51), .quarterTurnsPerSecond(12)),
     (.init(active: .never), "00 FF 00", "02 FF 0C", [.threshold], .never, .quarterTurnsPerSecond(12))
 ]
 
-private func wheel(_ mode: String) -> [Exchange] { ["11 FF 0F 0t > 11 FF 0F 0t 0F 1C 18 18", "11 FF 0F 1t > 11 FF 0F 1t \(mode)", "11 FF 0F 3t > 11 FF 0F 3t 01"] }
-
 private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 FF 1B 0t > 11 FF 1B 0t \(flags) 0C 32 64", "11 FF 1B 1t > 11 FF 1B 1t 02 0A \(value)"] }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct FeatureTests {
+
+    // --- [DIRECTORY]
+
     @Test(arguments: [("11 00 00 1t 02 01 nn", "00"), ("11 FF 00 1t 02 01 nn", "FF"), ("11 00 00 1t 02 09 00 | 11 FF 00 1t 02 01 nn", "FF")]) func bluetoothUsesTheAddressThatEchoedTheNonce(
         replies: String, address: String
     ) async throws {

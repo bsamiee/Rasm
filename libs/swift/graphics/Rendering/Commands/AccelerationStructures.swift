@@ -4,8 +4,6 @@ internal import Encoding
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [GRAPH]
-
 extension PassGraph {
     public mutating func build(
         _ descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], label: String = "Acceleration structure build"
@@ -77,8 +75,6 @@ extension PassGraph {
     }
 }
 
-// --- [RENDERER]
-
 extension Renderer {
     public func buildAccelerationStructure(
         _ descriptor: sending MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = []
@@ -113,8 +109,6 @@ extension Renderer {
             .completion()
     }
 }
-
-// --- [DEVICE]
 
 extension MTLDevice {
     fileprivate func sizes(of descriptor: MTL4AccelerationStructureDescriptor) throws(RenderingError) -> MTLAccelerationStructureSizes {

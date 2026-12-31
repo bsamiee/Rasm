@@ -11,6 +11,7 @@ internal import Testing
 private let stored: [(text: String, pattern: Int?)] = [
     (#"{"actuationID":6,"duration":0.25,"flags":3,"intensity":0.5,"pattern":99}"#, 99), (#"{"actuationID":1,"duration":0.25,"flags":0,"intensity":1}"#, nil)
 ]
+
 private let pulses: [(open: Int32, actuate: Int32, close: Int32, error: TrackpadError?, calls: [String])] = [
     (0, 0, 0, nil, ["open", "actuate", "close"]), (-2, 0, 0, .actuatorOpenFailed(-2), ["open"]), (0, 0, -4, .actuatorCloseFailed(-4), ["open", "actuate", "close"]),
     (0, -3, -4, .aggregate([.actuationFailed(-3), .actuatorCloseFailed(-4)]), ["open", "actuate", "close"])

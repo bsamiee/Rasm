@@ -92,7 +92,6 @@ private final class Demand: Sendable {
     deinit { read.cancel() }
 
     var result: Result<ClipEdit.Shot, RenderingError>? { outcome.result ?? source.made.map(Result.success) }
-
     var shot: ClipEdit.Shot? { try? result?.get() }
 }
 

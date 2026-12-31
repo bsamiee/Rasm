@@ -15,6 +15,8 @@ struct SplitTreeTests {
     private static let window = CGRect(x: 0, y: 0, width: 100, height: 100)
     private static let column = SplitTree(pane: "A").inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.25).inserting("C", relativeTo: "B", placement: .bottom, ratio: 0.2)
 
+    // --- [SPLITS]
+
     @Test func equalizingManyPanesPreservesEachPanesShare() {
         let count = 12
         let tree = (1..<count).reduce(SplitTree(pane: 0)) { tree, pane in tree.inserting(pane, relativeTo: pane - 1, placement: .trailing) }
@@ -95,6 +97,15 @@ struct SplitTreeTests {
         expectNoDifference(offsetTree.neighbor(of: "origin", direction: .right), "overlapping")
     }
 
+    @Test func evensTheSplitThatWasAskedForAndLeavesTheOthers() throws {
+        let tree = SplitTree(pane: "list").inserting("editor", relativeTo: "list", placement: .trailing, ratio: 0.2).inserting("log", relativeTo: "editor", placement: .bottom, ratio: 0.8)
+        let inner = try #require(tree.root.split?.second.split?.id)
+        let frames = tree.equalized(inner).normalizedFrames(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        expectNoDifference(frames, ["list": CGRect(x: 0, y: 0, width: 20, height: 100), "editor": CGRect(x: 20, y: 0, width: 80, height: 50), "log": CGRect(x: 20, y: 50, width: 80, height: 50)])
+    }
+
+    // --- [TABS]
+
     @Test func openingATabOfAHiddenGroupShowsThatGroupAndStepsBackToTheTabBefore() throws {
         let (notes, preview) = (WorkbenchTab("Notes"), WorkbenchTab("Preview", kind: .preview))
         let tree = SplitTree(pane: 1).inserting(2, relativeTo: 1, placement: .bottom)
@@ -140,12 +151,5 @@ struct SplitTreeTests {
     {
         let centers: [String: CGFloat] = direction == .leftToRight ? ["Plan": 50, "Notes": 100, "Log": 150] : ["Plan": 150, "Notes": 100, "Log": 50]
         expectNoDifference(["Plan", "Unmeasured", "Notes", "Log"].first(centeredPast: x, in: direction) { centers[$0] }, next)
-    }
-
-    @Test func evensTheSplitThatWasAskedForAndLeavesTheOthers() throws {
-        let tree = SplitTree(pane: "list").inserting("editor", relativeTo: "list", placement: .trailing, ratio: 0.2).inserting("log", relativeTo: "editor", placement: .bottom, ratio: 0.8)
-        let inner = try #require(tree.root.split?.second.split?.id)
-        let frames = tree.equalized(inner).normalizedFrames(in: CGRect(x: 0, y: 0, width: 100, height: 100))
-        expectNoDifference(frames, ["list": CGRect(x: 0, y: 0, width: 20, height: 100), "editor": CGRect(x: 20, y: 0, width: 80, height: 50), "log": CGRect(x: 20, y: 50, width: 80, height: 50)])
     }
 }

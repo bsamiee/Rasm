@@ -14,10 +14,6 @@ struct BarrierTracker: Sendable {
             add(usages)
         }
 
-        private mutating func add(_ usages: [PassResourceUsage]) {
-            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
-        }
-
         mutating func include(_ incoming: Self) -> Self {
             var uncovered = Self()
             incoming.regions.forEach { region, access in
@@ -27,6 +23,10 @@ struct BarrierTracker: Sendable {
                 regions[region, default: ResourceAccess()].formUnion(access)
             }
             return uncovered
+        }
+
+        private mutating func add(_ usages: [PassResourceUsage]) {
+            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
         }
     }
 
@@ -91,6 +91,8 @@ struct BarrierTracker: Sendable {
     private var mappings: [ObjectIdentifier: (texture: any MTLTexture, pages: VolumePages)] = [:]
     private var sweepsPast = 256
 
+    var followsFramework: Bool { history.values.contains { marks in marks.contains { mark in mark.isFramework && isPending(mark) } } }
+
     // --- [SUBMISSIONS]
 
     mutating func beginSubmission(completedThrough: UInt64) {
@@ -129,7 +131,6 @@ struct BarrierTracker: Sendable {
     }
 
     mutating func record(_ accesses: Accesses) { record(accesses, isFramework: false) }
-
     mutating func recordFramework(_ usages: [PassResourceUsage]) { record(Accesses(usages), isFramework: true) }
 
     mutating func settleFramework() {
@@ -138,7 +139,15 @@ struct BarrierTracker: Sendable {
         }
     }
 
-    var followsFramework: Bool { history.values.contains { marks in marks.contains { mark in mark.isFramework && isPending(mark) } } }
+    private mutating func record(_ accesses: Accesses, isFramework: Bool) {
+        Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in
+            let marks = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
+            let written = used.filter { _, access in !access.writes.isEmpty }.map(\.key)
+            let earlier = (history[storage] ?? []).filter { mark in isPending(mark) && !marks.contains(mark) }
+            history[storage] = earlier.flatMap { mark in mark.remaining(after: written) } + marks
+        }
+        recorded += accesses.regions.count
+    }
 
     // --- [MAPPINGS]
 
@@ -153,14 +162,4 @@ struct BarrierTracker: Sendable {
     }
 
     mutating func updateMappings(on queue: any MTL4CommandQueue) { exchange(&mappings, with: [:]).values.forEach { texture, pages in pages.map(texture, on: queue) } }
-
-    private mutating func record(_ accesses: Accesses, isFramework: Bool) {
-        Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in
-            let marks = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
-            let written = used.filter { _, access in !access.writes.isEmpty }.map(\.key)
-            let earlier = (history[storage] ?? []).filter { mark in isPending(mark) && !marks.contains(mark) }
-            history[storage] = earlier.flatMap { mark in mark.remaining(after: written) } + marks
-        }
-        recorded += accesses.regions.count
-    }
 }

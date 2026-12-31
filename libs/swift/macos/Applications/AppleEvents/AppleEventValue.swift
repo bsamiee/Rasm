@@ -138,11 +138,6 @@ extension AppleEventValue: Codable {
             }
     }
 
-    private static func code(in fields: KeyedDecodingContainer<Key>) throws(any Error) -> DescType {
-        let text = try fields.decode(String.self, forKey: .type)
-        return try DecodingError.require(DescType(codeString: text), or: .dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)"))
-    }
-
     public func encode(to encoder: any Encoder) throws(any Error) {
         switch self {
         case .null: try Never?.none.encode(to: encoder)
@@ -159,6 +154,11 @@ extension AppleEventValue: Codable {
         case .specifier(let desiredClass, let form, let key, let container): try Self.tagged(.specifier, [.class: desiredClass, .form: form, .key: key, .container: container], to: encoder)
         case .opaque(let type, let data, let value): try Self.tagged(.opaque, [.type: type.codeString, .data: data, .value: value], to: encoder)
         }
+    }
+
+    private static func code(in fields: KeyedDecodingContainer<Key>) throws(any Error) -> DescType {
+        let text = try fields.decode(String.self, forKey: .type)
+        return try DecodingError.require(DescType(codeString: text), or: .dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)"))
     }
 
     private static func tagged(_ tag: Tag, _ fields: KeyValuePairs<Key, (any Encodable)?>, to encoder: any Encoder) throws(any Error) {

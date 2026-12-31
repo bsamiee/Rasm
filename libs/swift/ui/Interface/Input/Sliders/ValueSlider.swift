@@ -55,7 +55,9 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     private enum Part { case title, track, fields }
 
     private let title: Text
+
     @Edited private var values: SIMD2<Double>
+
     private let scale: NumericScale
     private let limits: ClosedRange<Double>?
     private let leastSpan: Double?
@@ -71,6 +73,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
+
     @State private var isHovered = false
     @State private var isTitleHeld = false
     @State private var entry: (part: Int, revision: UUID?, id: UUID)?
@@ -104,18 +107,6 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         (self.axis, self.isReversed, self.format, self.unit, self.minimumLabel, self.maximumLabel) = (axis, isReversed, format, unit, minimumLabel, maximumLabel)
     }
 
-    public func recommendation(_ value: Double, named name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
-        var slider = self
-        slider.suggested = value.isFinite ? (value, name, perform) : nil
-        return slider
-    }
-
-    public func reset(_ name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
-        var slider = self
-        slider.restoring = (name, perform)
-        return slider
-    }
-
     private var parts: [AdjustableAxis] {
         switch leastSpan {
         case nil: [AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis)]
@@ -136,6 +127,18 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         laid.accessibilityElement(children: .contain).accessibilityLabel(title).contextMenu { actions }.onChange(of: isEditable ? $values.revision : nil) { _, revision in
             entry = entry.flatMap { $0.revision == revision ? $0 : nil }
         }.onChange(of: scale) { entry = nil }.onDisappear { (entry, isTitleHeld) = (nil, false) }
+    }
+
+    public func recommendation(_ value: Double, named name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
+        var slider = self
+        slider.suggested = value.isFinite ? (value, name, perform) : nil
+        return slider
+    }
+
+    public func reset(_ name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
+        var slider = self
+        slider.restoring = (name, perform)
+        return slider
     }
 
     @ContentBuilder private func layout(_ parts: [AdjustableAxis]) -> some View {
@@ -178,16 +181,15 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
 
     // --- [ENTRY]
 
+    private var choices: [(title: Text, action: @MainActor () -> Void)] { [restoring.map { action($0.name, $0.perform) }, suggested.map { action($0.name, $0.perform) }].compactMap(\.self) }
+    private var actions: some View { ForEach(choices.enumerated(), id: \.offset) { _, choice in Button(action: choice.action) { choice.title }.disabled(!isEditable) } }
+
     private func edit(_ part: Int) { entry = isEditable ? (part, $values.revision, UUID()) : nil }
 
     private func action(_ name: LocalizedStringResource, _ perform: @escaping @MainActor () -> Void) -> (title: Text, action: @MainActor () -> Void) {
         let revision = $values.revision
         return (Text(name), { (isEditable && revision == $values.revision ? perform : nil)?() })
     }
-
-    private var choices: [(title: Text, action: @MainActor () -> Void)] { [restoring.map { action($0.name, $0.perform) }, suggested.map { action($0.name, $0.perform) }].compactMap(\.self) }
-
-    private var actions: some View { ForEach(choices.enumerated(), id: \.offset) { _, choice in Button(action: choice.action) { choice.title }.disabled(!isEditable) } }
 
     private func name(_ parts: [AdjustableAxis]) -> some View {
         title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).modifier(
@@ -268,61 +270,6 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     }
 }
 
-private struct NativeSlider: View {
-    let session: EditSession<SIMD2<Double>>
-    let part: AdjustableAxis
-
-    @Environment(\.theme) private var theme
-    @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.locale) private var locale
-    @State private var isTracking = false
-    @State private var hold: EditSession<SIMD2<Double>>?
-    @State private var thumb: Double?
-    @State private var width: CGFloat = 0
-
-    var body: some View {
-        let scale = part.scale
-        let position = Binding<Double>(get: { @MainActor in thumb ?? scale.clamp(session.value.x) }, set: { @MainActor value, transaction in move(to: value, transaction: transaction) })
-        let slider = Slider(value: position, in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
-            part.title
-        } currentValueLabel: {
-            part.describe(session.value.x, locale)
-        } minimumValueLabel: {
-            part.describe(scale.range.lowerBound, locale)
-        } maximumValueLabel: {
-            part.describe(scale.range.upperBound, locale)
-        } ticks: {
-            SliderTickContentForEach(scale.ticks(along: width, every: theme.slider.tickSpacing ?? theme.spacing.lg), id: \.self) { SliderTick($0) }
-        } onEditingChanged: { isBeginning in
-            end(reverting: false)
-            (isTracking, hold) = (isBeginning, isBeginning && isEnabled ? session.claim() : nil)
-        }
-        let adjusting = Adjusting(session: session, parts: [part], pointer: .position(), feedback: theme.slider.feedback, receivesPointer: false)
-        let escape: (() -> Void)? = hold == nil ? nil : { end(reverting: true) }
-        let isKept = hold?.isCurrent(for: session) != false
-        let controlled = slider.labelsHidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.modifier(adjusting).modifier(
-            AdjustingByKey(session: session, parts: [part], pointer: .position())
-        ).accessibilityRepresentation { AdjustableElement(axis: part, session: session.part(\.x)) }
-        return controlled.onExitCommand(perform: escape).onChange(of: [isEnabled, isKept]) { end(reverting: true) }.onChange(of: part.admitted) { end(reverting: true) }.onDisappear {
-            end(reverting: true)
-        }
-    }
-
-    private func move(to value: Double, transaction: Transaction) {
-        let target = isTracking ? hold : session
-        let isShown = target.map { part.scale.clamp($0.value.x) == value } == true
-        thumb = hold != nil && theme.slider.thumb == .continuous ? part.scale.clamp(value) : nil
-        (isShown ? nil : target)?.binding.transaction(transaction).wrappedValue = SIMD2(part.admitted.resting(at: value), 0)
-    }
-
-    private func end(reverting: Bool) {
-        let held = hold.take()
-        withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
-        held?.end(reverting: reverting)
-    }
-}
-
 struct SliderTrack<Track: View>: View {
     let session: EditSession<SIMD2<Double>>
     let parts: [AdjustableAxis]
@@ -339,7 +286,9 @@ struct SliderTrack<Track: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.layoutDirection) private var layoutDirection
+
     @FocusState private var focused: Int?
+
     @State private var cursor: (index: Int, value: Double)?
 
     private var axis: Axis { parts[0].axis }
@@ -429,6 +378,62 @@ struct SliderTrack<Track: View>: View {
         case .horizontal: Placement(size: CGSize(width: length, height: breadth), center: CGPoint(x: position, y: size.height / 2))
         case .vertical: Placement(size: CGSize(width: breadth, height: length), center: CGPoint(x: size.width / 2, y: position))
         }
+    }
+}
+
+private struct NativeSlider: View {
+    let session: EditSession<SIMD2<Double>>
+    let part: AdjustableAxis
+
+    @Environment(\.theme) private var theme
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.locale) private var locale
+
+    @State private var isTracking = false
+    @State private var hold: EditSession<SIMD2<Double>>?
+    @State private var thumb: Double?
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let scale = part.scale
+        let position = Binding<Double>(get: { @MainActor in thumb ?? scale.clamp(session.value.x) }, set: { @MainActor value, transaction in move(to: value, transaction: transaction) })
+        let slider = Slider(value: position, in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
+            part.title
+        } currentValueLabel: {
+            part.describe(session.value.x, locale)
+        } minimumValueLabel: {
+            part.describe(scale.range.lowerBound, locale)
+        } maximumValueLabel: {
+            part.describe(scale.range.upperBound, locale)
+        } ticks: {
+            SliderTickContentForEach(scale.ticks(along: width, every: theme.slider.tickSpacing ?? theme.spacing.lg), id: \.self) { SliderTick($0) }
+        } onEditingChanged: { isBeginning in
+            end(reverting: false)
+            (isTracking, hold) = (isBeginning, isBeginning && isEnabled ? session.claim() : nil)
+        }
+        let adjusting = Adjusting(session: session, parts: [part], pointer: .position(), feedback: theme.slider.feedback, receivesPointer: false)
+        let escape: (() -> Void)? = hold == nil ? nil : { end(reverting: true) }
+        let isKept = hold?.isCurrent(for: session) != false
+        let controlled = slider.labelsHidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.modifier(adjusting).modifier(
+            AdjustingByKey(session: session, parts: [part], pointer: .position())
+        ).accessibilityRepresentation { AdjustableElement(axis: part, session: session.part(\.x)) }
+        return controlled.onExitCommand(perform: escape).onChange(of: [isEnabled, isKept]) { end(reverting: true) }.onChange(of: part.admitted) { end(reverting: true) }.onDisappear {
+            end(reverting: true)
+        }
+    }
+
+    private func move(to value: Double, transaction: Transaction) {
+        let target = isTracking ? hold : session
+        let isShown = target.map { part.scale.clamp($0.value.x) == value } == true
+        thumb = hold != nil && theme.slider.thumb == .continuous ? part.scale.clamp(value) : nil
+        (isShown ? nil : target)?.binding.transaction(transaction).wrappedValue = SIMD2(part.admitted.resting(at: value), 0)
+    }
+
+    private func end(reverting: Bool) {
+        let held = hold.take()
+        withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
+        held?.end(reverting: reverting)
     }
 }
 

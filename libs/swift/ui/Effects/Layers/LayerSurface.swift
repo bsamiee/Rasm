@@ -82,9 +82,7 @@ public import SwiftUI
     public var lighting: LayerLighting? = nil
 
     var drivers: EffectDriver { [profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []] }
-
     var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
-
     var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
 
     func solid(showing content: effect_layer_content) -> Self {

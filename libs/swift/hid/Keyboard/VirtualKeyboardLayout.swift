@@ -7,12 +7,14 @@ internal import HIDDevices
 
 struct VirtualKeyboardLayout: Sendable {
     private static let leds = HIDUsage.LEDUsage.numLock.rawValue...HIDUsage.LEDUsage.kana.rawValue
+
     static let ledMask: UInt8 = (1 << leds.count) - 1
     static let capsLock: UInt8 = 1 << (HIDUsage.LEDUsage.capsLock.rawValue - leds.lowerBound)
 
     let descriptor: Data
     let ledID: HIDReportID
     let neutral: [HIDReport]
+
     private let controls: [HIDUsage: (id: HIDReportID, bit: Int)]
 
     init(_ usages: Set<HIDUsage>) throws(DeviceError) {
@@ -27,6 +29,23 @@ struct VirtualKeyboardLayout: Sendable {
         descriptor = Data(collections.joined())
         neutral = zip(ids, pages).map { id, page in HIDReport(type: .input, id: id, payload: Data(count: (page.value.count + 7) / 8)) }
         controls = Dictionary(uniqueKeysWithValues: located.joined())
+    }
+
+    func reports(applying changes: [KeyboardReport.Change], after committed: [HIDReport]) throws(DeviceError) -> [HIDReport] {
+        var payloads = Dictionary(uniqueKeysWithValues: committed.map { report in (report.id, Data(report.payload)) })
+        return try changes.map { change throws(DeviceError) in
+            let (usage, isDown) =
+                switch change {
+                case .pressed(let usage): (usage.canonical, true)
+                case .released(let usage): (usage.canonical, false)
+                }
+            let (id, bit) = try DeviceError.require(controls[usage], or: .unsupportedReport)
+            let mask: UInt8 = 1 << (bit % 8)
+            var payload = payloads[id, default: Data()]
+            payload[bit / 8] = isDown ? payload[bit / 8] | mask : payload[bit / 8] & ~mask
+            payloads[id] = payload
+            return HIDReport(type: .input, id: id, payload: payload)
+        }
     }
 
     private static func collection(of usages: [UInt16], on page: UInt16, id: HIDReportID) -> [UInt8] {
@@ -45,22 +64,5 @@ struct VirtualKeyboardLayout: Sendable {
             usages.flatMap { usage in item(0x08, usage) }, [main, 2], padding == 0 ? [] : [0x95, padding, main, 3], [0xC0]
         ]
         return items.flatMap(\.self)
-    }
-
-    func reports(applying changes: [KeyboardReport.Change], after committed: [HIDReport]) throws(DeviceError) -> [HIDReport] {
-        var payloads = Dictionary(uniqueKeysWithValues: committed.map { report in (report.id, Data(report.payload)) })
-        return try changes.map { change throws(DeviceError) in
-            let (usage, isDown) =
-                switch change {
-                case .pressed(let usage): (usage.canonical, true)
-                case .released(let usage): (usage.canonical, false)
-                }
-            let (id, bit) = try DeviceError.require(controls[usage], or: .unsupportedReport)
-            let mask: UInt8 = 1 << (bit % 8)
-            var payload = payloads[id, default: Data()]
-            payload[bit / 8] = isDown ? payload[bit / 8] | mask : payload[bit / 8] & ~mask
-            payloads[id] = payload
-            return HIDReport(type: .input, id: id, payload: payload)
-        }
     }
 }

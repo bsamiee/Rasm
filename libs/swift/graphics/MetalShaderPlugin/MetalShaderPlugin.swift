@@ -5,19 +5,16 @@ internal import PackagePlugin
 
 extension URL {
     fileprivate var filePath: String { path(percentEncoded: false) }
+    fileprivate var shaderFiles: [URL] { files(["h", "hxx", "metal"]) }
 
     fileprivate func files(_ extensions: Set<String>) -> [URL] {
         (FileManager.default.subpaths(atPath: filePath) ?? []).sorted().map { path in appending(path: path) }.filter { file in extensions.contains(file.pathExtension) }
     }
-
-    fileprivate var shaderFiles: [URL] { files(["h", "hxx", "metal"]) }
 }
 
 extension Target {
     fileprivate var shaderFolder: URL { directoryURL.appending(path: "Metal", directoryHint: .isDirectory) }
-
     fileprivate var shaderFolders: [URL] { [shaderFolder].filter { folder in !folder.shaderFiles.isEmpty } }
-
     fileprivate var publicHeaders: URL { (self as? ClangSourceModuleTarget)?.publicHeadersDirectoryURL ?? directoryURL }
 
     fileprivate var nativeDependencies: [any Target] {
@@ -68,6 +65,7 @@ extension [any Target] { fileprivate var uniqued: Self { indices.filter { index 
         let interfaces = Set(native.map(\.directoryURL)).flatMap { folder in folder.files(["h"]) }.map(\.filePath).sorted()
         let shared = client.filePath.commonPrefix(with: checkout.filePath)
         let base = shared.prefix(through: shared.lastIndex(of: "/") ?? shared.startIndex)
+
         let digest =
             ["-Dinterface_root:PATH=\(base)", "-Dinterface_include:STRING=\((published + [root]).map(\.filePath).joined(separator: ";"))"]
             + (interfaces.isEmpty ? [] : ["-Dinterface_headers:STRING=\(interfaces.joined(separator: ";"))"])
@@ -92,6 +90,7 @@ extension [any Target] { fileprivate var uniqued: Self { indices.filter { index 
         let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
         let library = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
         let local = (target.shaderFolders + folders).flatMap(\.shaderFiles) + generated + responses + textures.files(["h", "modulemap"])
+
         let commands: [Command] = [
             .buildCommand(
                 displayName: "Generate \(target.name) shader interface", executable: URL(filePath: "/usr/bin/env"),
@@ -102,6 +101,7 @@ extension [any Target] { fileprivate var uniqued: Self { indices.filter { index 
                 arguments: [library.filePath, client.filePath, target.name, script.filePath, "--"] + digest + ["--"] + flags + ["--"] + units, inputFiles: headers + local + [policy, script, compiler],
                 outputFiles: [library])
         ]
+
         return units.isEmpty ? [] : commands
     }
 }

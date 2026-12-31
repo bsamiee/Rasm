@@ -21,55 +21,7 @@ public import VectorLayout
     public var direction: chart_direction = .vector
 }
 
-@MemberwiseInit(.public) public struct StreakLayer: ChartLayer {
-    @Init(label: "_") public var field: FlowField
-    public var colors: ColorScale
-    public var length: Double = 24
-    public var grain: Double = 2
-    public var steps: Int = 16
-    public var contrast: Float = 1
-    public var tones: ClosedRange<Float> = 0.5...1.5
-    public var ripple: Float = 0.3
-    public var phase: Float = 0
-    public var seed: UInt32 = 0
-}
-
-@MemberwiseInit(.public) public struct ArrowLayer: ChartLayer {
-    @Init(label: "_") public var field: FlowField
-    public var spacing: Double = 24
-    public var shape: chart_shape = chart_shape(corners: 3, inset: 0, roundness: 0, arm: 0, aspect: 2, turn: 0, tile: .zero, ink: 0)
-    public var atlas: MarkAtlas? = nil
-    public var lengths: ClosedRange<Float>
-    public var radius: Float = 5
-    public var colors: ColorScale
-}
-
-@MemberwiseInit(.public) public struct TrailLayer: ChartLayer {
-    @Init(label: "_") public var field: FlowField
-    public var time: Double
-    public var speed: Double = 1
-    public var spacing: Double = 24
-    public var life: ClosedRange<Double> = 2...4
-    public var tail: Double = 1
-    public var stations: Int = 24
-    public var density: Varying = 1
-    public var thickness: Varying = 1
-    public var strength: Varying = 1
-    public var fading: Float = 0
-    public var stroke: VectorStroke = VectorStroke(width: 1.5)
-    public var medium: vector_medium? = nil
-    public var paper: SeriesLayer.Paper = SeriesLayer.Paper()
-    public var colors: ColorScale
-    public var seed: UInt32 = 0
-}
-
 extension FlowField {
-    private func axes(on frame: ChartFrame, over size: CGSize) -> SIMD2<Double> {
-        let right = Double(size.width) / (frame.across.highest - frame.across.lowest)
-        let down = Double(size.height) / (frame.up.lowest - frame.up.highest)
-        return SIMD2(right, second == .up ? down : -down) / max(abs(right), abs(down))
-    }
-
     fileprivate func record(_ stated: chart_flow, on frame: ChartFrame, over size: CGSize) throws(RenderingError) -> chart_flow {
         let extent = SIMD2(vectors.across.upperBound - vectors.across.lowerBound, vectors.up.upperBound - vectors.up.lowerBound)
         let isStraight =
@@ -119,19 +71,29 @@ extension FlowField {
         try graph.encode(traced(Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })), by: drawing, reading: given, over: size))
         return made
     }
+
+    private func axes(on frame: ChartFrame, over size: CGSize) -> SIMD2<Double> {
+        let right = Double(size.width) / (frame.across.highest - frame.across.lowest)
+        let down = Double(size.height) / (frame.up.lowest - frame.up.highest)
+        return SIMD2(right, second == .up ? down : -down) / max(abs(right), abs(down))
+    }
 }
 
-extension chart_flow_drawing { fileprivate func places(over size: SIMD2<Int>) -> Int { self.size(width: Float(size.x), height: Float(size.y), of: .arrows) / MemoryLayout<chart_arrow>.stride } }
+@MemberwiseInit(.public) public struct StreakLayer: ChartLayer {
+    @Init(label: "_") public var field: FlowField
+    public var colors: ColorScale
+    public var length: Double = 24
+    public var grain: Double = 2
+    public var steps: Int = 16
+    public var contrast: Float = 1
+    public var tones: ClosedRange<Float> = 0.5...1.5
+    public var ripple: Float = 0.3
+    public var phase: Float = 0
+    public var seed: UInt32 = 0
+}
 
 extension StreakLayer {
     public var authoredColors: [EffectColor] { colors.authoredColors }
-
-    private func stated(pixel: Double) -> chart_flow {
-        chart_flow().with { flow in
-            (flow.length, flow.grain, flow.spacing, flow.steps) = (Float(length / pixel), Float(grain / pixel), 1, UInt32(clamping: steps))
-            (flow.contrast, flow.ripple, flow.phase, flow.seed, flow.reference) = (contrast, ripple, phase, seed, colors.scale.strongest)
-        }
-    }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(pixel: Double(frame.pixelSize.width)).refusals + colors.refusals }
 
@@ -143,6 +105,23 @@ extension StreakLayer {
         let traced = field.traced([.streaks: .texture(streaks)], by: field.drawing(flow), over: SIMD2(streaks.width, streaks.height))
         return [.plan(traced)] + (try page.scaled(streaks, colors: colors, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), graph: &graph))
     }
+
+    private func stated(pixel: Double) -> chart_flow {
+        chart_flow().with { flow in
+            (flow.length, flow.grain, flow.spacing, flow.steps) = (Float(length / pixel), Float(grain / pixel), 1, UInt32(clamping: steps))
+            (flow.contrast, flow.ripple, flow.phase, flow.seed, flow.reference) = (contrast, ripple, phase, seed, colors.scale.strongest)
+        }
+    }
+}
+
+@MemberwiseInit(.public) public struct ArrowLayer: ChartLayer {
+    @Init(label: "_") public var field: FlowField
+    public var spacing: Double = 24
+    public var shape: chart_shape = chart_shape(corners: 3, inset: 0, roundness: 0, arm: 0, aspect: 2, turn: 0, tile: .zero, ink: 0)
+    public var atlas: MarkAtlas? = nil
+    public var lengths: ClosedRange<Float>
+    public var radius: Float = 5
+    public var colors: ColorScale
 }
 
 extension ArrowLayer {
@@ -171,6 +150,25 @@ extension ArrowLayer {
         let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
         return try MarkLayer(rows, shapes: [shape], atlas: atlas).passes(on: page.holding(sheet), graph: &graph)
     }
+}
+
+@MemberwiseInit(.public) public struct TrailLayer: ChartLayer {
+    @Init(label: "_") public var field: FlowField
+    public var time: Double
+    public var speed: Double = 1
+    public var spacing: Double = 24
+    public var life: ClosedRange<Double> = 2...4
+    public var tail: Double = 1
+    public var stations: Int = 24
+    public var density: Varying = 1
+    public var thickness: Varying = 1
+    public var strength: Varying = 1
+    public var fading: Float = 0
+    public var stroke: VectorStroke = VectorStroke(width: 1.5)
+    public var medium: vector_medium? = nil
+    public var paper: SeriesLayer.Paper = SeriesLayer.Paper()
+    public var colors: ColorScale
+    public var seed: UInt32 = 0
 }
 
 extension TrailLayer {
@@ -219,4 +217,5 @@ extension TrailLayer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension chart_flow_drawing { fileprivate func places(over size: SIMD2<Int>) -> Int { self.size(width: Float(size.x), height: Float(size.y), of: .arrows) / MemoryLayout<chart_arrow>.stride } }
 extension shading_value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }

@@ -13,9 +13,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct AttributeTests {
-
-    // --- [VALUES]
-
     @Test func nativeValuesPreserveNumericKindsAndRejectNonfiniteComponents() throws {
         let numbers = [NSNumber(value: false), NSNumber(value: 0), NSNumber(value: 0.5), NSNumber(value: Int.max), NSNumber(value: UInt.max)]
         expectNoDifference(numbers.map(AttributeValue.decode), [.bool(value: false), .integer(value: 0), .real(value: 0.5), .integer(value: Int.max), .unsigned(value: .init(UInt.max))])
@@ -37,8 +34,6 @@ struct AttributeTests {
         #expect(parameter.accessibility == nil)
         #expect(throws: AccessibilityError.malformed) { try Element.Names().selectedTextRanges.value(parameter, in: AccessibilityClient()) }
     }
-
-    // --- [BATCH_READS]
 
     @Test func aBatchKeepsTheOutcomeOfEverySlot() throws {
         let names: [NSAccessibility.Attribute] = [.title, .value, .subrole, .role, .title, .size, .position]
@@ -63,16 +58,12 @@ struct AttributeTests {
         #expect(throws: AccessibilityError.missing) { try AXUIElement.Attributes(answer: .success, names: [.title], entries: nil).answered() }
     }
 
-    // --- [REFERENCES]
-
     @Test func aReferenceThatCannotBeBoundIsNamedByItsPlace() {
         let fields: [String: AttributeValue<Int>] = ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .element(id: 7), "e": .element(id: 8)]
         let bound = AttributeObservation<Int>.value(.record(fields: fields)).binding { reference -> Result<String, AccessibilityError>? in reference == 7 ? .failure(.notOpen) : .success("bound") }
         expectNoDifference(bound.observation, .value(.record(fields: ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .unresolved, "e": .element(id: "bound")])))
         expectNoDifference(bound.failures, [3: .notOpen])
     }
-
-    // --- [TEXT]
 
     @Test func aTypedSelectionKeepsInsertionPointsAndRejectsOtherBoxedTypes() throws {
         let client = AccessibilityClient()
@@ -102,8 +93,6 @@ struct AttributeTests {
         expectNoDifference(Result(catching: read.isProtected), expected)
     }
 
-    // --- [NOTIFICATIONS]
-
     @Test func aNotificationBindsItsSenderTargetAndNestedReferencesToOneClient() async throws {
         let process = ProcessInstance(pid: 501, started: 100)
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(process))
@@ -127,8 +116,6 @@ struct AttributeTests {
         let handles = [application: 11]
         expectNoDifference(value.compactMap { handles[$0] }, .list(values: [.element(id: 11), .record(fields: ["SectionObject": .malformed])]))
     }
-
-    // --- [ACTIONS]
 
     @Test(
         arguments: [

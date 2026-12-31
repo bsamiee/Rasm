@@ -8,31 +8,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Refusal: Decodable {
-    struct Failure: Decodable {
-        let reason: String
-        let values: [String]
-    }
-
-    private enum CodingKeys: String, CodingKey { case failure = "$error" }
-
-    let failure: Failure
-}
-
-private func recognitionResponse<Response: Decodable>(
-    to options: String, for image: CGImage, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus
-) throws -> Response {
-    let bytes = Array(options.utf8) + [0xFF]
-    let (status, reply) = unsafe withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
-        let result = unsafe slot.baseAddress.unsafelyUnwrapped
-        let status = unsafe recognize(image, bytes.span.extracting(droppingLast: 1), result)
-        return unsafe (status, result.move() as String?)
-    }
-    #expect(status == RecognitionStatus.ready)
-    let json = try #require(reply)
-    return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
-}
-
 private struct DocumentResult: Decodable {
     struct Container: Decodable {
         struct Text: Decodable {
@@ -56,7 +31,32 @@ private struct DocumentResult: Decodable {
     let documents: [Container]
 }
 
+private struct Refusal: Decodable {
+    struct Failure: Decodable {
+        let reason: String
+        let values: [String]
+    }
+
+    private enum CodingKeys: String, CodingKey { case failure = "$error" }
+
+    let failure: Failure
+}
+
 private struct Transcript: Decodable { let text: String }
+
+private func recognitionResponse<Response: Decodable>(
+    to options: String, for image: CGImage, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus
+) throws -> Response {
+    let bytes = Array(options.utf8) + [0xFF]
+    let (status, reply) = unsafe withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
+        let result = unsafe slot.baseAddress.unsafelyUnwrapped
+        let status = unsafe recognize(image, bytes.span.extracting(droppingLast: 1), result)
+        return unsafe (status, result.move() as String?)
+    }
+    #expect(status == RecognitionStatus.ready)
+    let json = try #require(reply)
+    return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
+}
 
 private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImage {
     let width = 640

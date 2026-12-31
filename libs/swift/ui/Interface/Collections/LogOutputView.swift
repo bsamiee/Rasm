@@ -23,6 +23,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
+
     @State private var position = Self.bottom
     @State private var place = Place.bottom
     @State private var isSearching = false
@@ -31,8 +32,10 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var dragged: Int?
     @State private var copying: TranscriptCopy<ID>?
     @State private var rows = LogRows()
+
     @FocusState private var isQueryFocused: Bool
     @FocusState private var isFocused: Bool
+
     @Namespace private var column
 
     public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find, followWithin screens: CGFloat = 0.01) {
@@ -41,6 +44,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         self.pasteboard = pasteboard
         followDistance = screens
     }
+
+    // --- [RENDERING]
 
     public var body: some View {
         let shape = theme.surfaceShape(.control)
@@ -75,7 +80,42 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
             }.task(id: copying?.id) { await deliver(copying) }
     }
 
+    private func controls(_ time: Date.FormatStyle) -> some View {
+        HStack(spacing: theme.spacing.sm) {
+            isSearching
+                ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch).onFieldKey([.return]) { _ in
+                    pasteboard?.share(output.query)
+                    return true
+                } : nil
+            Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
+                Text("\(output.matchCount) lines", bundle: .module))
+            Spacer(minLength: 0)
+            let copied: LocalizedStringResource = output.transcript.selection == nil ? .copyAll : .copy
+            let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
+            Group {
+                Button(title, systemImage: symbol, action: toggle).help(Text(title))
+                place == .bottom ? nil : Button(.followOutput, systemImage: "arrow.down.to.line") { place = .bottom }.help(Text(.followOutput))
+                Button(copied, systemImage: "doc.on.doc") { copy(output.transcript.selection == nil ? output.transcript.blocks.map(\.lines) : output.selectedRows, time) }.disabled(output.isEmpty)
+                    .help(Text(copied))
+            }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        }
+    }
+
     // --- [LINES]
+
+    private var click: some Gesture {
+        let tap = SpatialTapGesture(coordinateSpace: .named(column))
+        return tap.modifiers(.shift).exclusively(before: tap).onEnded { tap in
+            switch tap {
+            case .first(let extending):
+                let line = line(at: extending.location.y)
+                select(from: pressed.flatMap { isShown($0) ? $0 : nil } ?? line, to: line)
+            case .second(let single):
+                pressed = line(at: single.location.y)
+                output.deselectAll()
+            }
+        }
+    }
 
     private func lines(_ time: Date.FormatStyle) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -95,20 +135,6 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     private func isShown(_ number: Int) -> Bool { output.transcript.row(from: number)?.number == number }
 
     private func jump(to row: Int, anchor: UnitPoint? = nil) { (place, position) = (.held, ScrollPosition(id: row, anchor: anchor)) }
-
-    private var click: some Gesture {
-        let tap = SpatialTapGesture(coordinateSpace: .named(column))
-        return tap.modifiers(.shift).exclusively(before: tap).onEnded { tap in
-            switch tap {
-            case .first(let extending):
-                let line = line(at: extending.location.y)
-                select(from: pressed.flatMap { isShown($0) ? $0 : nil } ?? line, to: line)
-            case .second(let single):
-                pressed = line(at: single.location.y)
-                output.deselectAll()
-            }
-        }
-    }
 
     private func drag(_ transition: Drag.Transition) {
         let lines = transition.sample.flatMap { sample in
@@ -155,29 +181,6 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         let row = resumed?.place == .bottom ? nil : resumed?.row.flatMap(output.transcript.row(from:))
         place = resumed.map { resumed in row == nil ? .bottom : resumed.place } ?? place
         position = row.map { row in ScrollPosition(id: row.id, anchor: .top) } ?? position
-    }
-
-    // --- [CONTROLS]
-
-    private func controls(_ time: Date.FormatStyle) -> some View {
-        HStack(spacing: theme.spacing.sm) {
-            isSearching
-                ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch).onFieldKey([.return]) { _ in
-                    pasteboard?.share(output.query)
-                    return true
-                } : nil
-            Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
-                Text("\(output.matchCount) lines", bundle: .module))
-            Spacer(minLength: 0)
-            let copied: LocalizedStringResource = output.transcript.selection == nil ? .copyAll : .copy
-            let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
-            Group {
-                Button(title, systemImage: symbol, action: toggle).help(Text(title))
-                place == .bottom ? nil : Button(.followOutput, systemImage: "arrow.down.to.line") { place = .bottom }.help(Text(.followOutput))
-                Button(copied, systemImage: "doc.on.doc") { copy(output.transcript.selection == nil ? output.transcript.blocks.map(\.lines) : output.selectedRows, time) }.disabled(output.isEmpty)
-                    .help(Text(copied))
-            }.labelStyle(.iconOnly).buttonStyle(.borderless)
-        }
     }
 
     // --- [COPYING]
@@ -235,8 +238,6 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
 
     @Environment(\.theme) private var theme
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.block.revision == rhs.block.revision && lhs.selected == rhs.selected && lhs.time == rhs.time && lhs.wrapsLines == rhs.wrapsLines }
-
     var body: some View {
         ForEach(block.matches) { row in
             let line = row.line
@@ -254,6 +255,8 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
                 }.onDisappear { rows.frames[row.number] = nil }
         }
     }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.block.revision == rhs.block.revision && lhs.selected == rhs.selected && lhs.time == rhs.time && lhs.wrapsLines == rhs.wrapsLines }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

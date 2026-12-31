@@ -17,12 +17,6 @@ internal import SwiftUI
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { [regions, form].compactMap(\.self).drivers }
 
-    private func placed(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
-        var placed = brush
-        (placed.radius, placed.uniformity) = (Float(share) * (frame.share(of: radius) ?? brush.radius), frame.share(of: uniformity) ?? brush.uniformity)
-        return placed
-    }
-
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let placed = placed(in: frame)
         let brush = placed.held
@@ -40,5 +34,11 @@ internal import SwiftUI
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
         try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(try brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
         }
+    }
+
+    private func placed(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
+        var placed = brush
+        (placed.radius, placed.uniformity) = (Float(share) * (frame.share(of: radius) ?? brush.radius), frame.share(of: uniformity) ?? brush.uniformity)
+        return placed
     }
 }

@@ -4,13 +4,11 @@ public import ImagingLayout
 public import Rendering
 public import ShadingLayout
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_canvas { public static let pixels = Self(extent: .zero, time: 0, shutter: 0) }
 
 extension FieldTypes { package static let keys = unsafe Self(count: 1) { unsafe imaging_key_type() } }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_key: FieldRecord {}
 
@@ -48,6 +46,20 @@ extension Field {
 
 // --- [PLANS]
 
+extension imaging_canvas {
+    public func plan(
+        selecting field: Field, of picture: (any MTLTexture)? = nil, into matte: any MTLTexture,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> Pass.Plan {
+        let (record, pictures) = try field.chain(on: self, over: matte, made: made)
+        try RenderingError.require(!record.readsContent || picture != nil, .requiredInput)
+        let reading = try imaging_selection_role.followed.resources(following: pictures, beside: [.picture: picture])
+        return unsafe Pass.Plan(imaging_selection_plan, reading: reading, writing: [.matte: .texture(matte)], library: .imaging) { arena in
+            unsafe imaging_selection(canvas: self, fields: arena.chain(record.chain))
+        }
+    }
+}
+
 extension Field {
     func chain(
         on canvas: imaging_canvas, over target: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
@@ -68,19 +80,5 @@ extension AuthoredRecord {
             return try picture.texture(on: target.device, made: made)
         }
         return (lowered, pictures)
-    }
-}
-
-extension imaging_canvas {
-    public func plan(
-        selecting field: Field, of picture: (any MTLTexture)? = nil, into matte: any MTLTexture,
-        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-    ) throws(RenderingError) -> Pass.Plan {
-        let (record, pictures) = try field.chain(on: self, over: matte, made: made)
-        try RenderingError.require(!record.readsContent || picture != nil, .requiredInput)
-        let reading = try imaging_selection_role.followed.resources(following: pictures, beside: [.picture: picture])
-        return unsafe Pass.Plan(imaging_selection_plan, reading: reading, writing: [.matte: .texture(matte)], library: .imaging) { arena in
-            unsafe imaging_selection(canvas: self, fields: arena.chain(record.chain))
-        }
     }
 }

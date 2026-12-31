@@ -20,6 +20,23 @@ internal import simd
 }
 
 extension LayerMaterial {
+    public static let chrome = metal(shading_conductor.chromium, roughness: 0.08)
+    public static let brushedAluminum = metal(shading_conductor.aluminium, roughness: 0.28).brushed(0.65)
+    public static let titanium = metal(shading_conductor.titanium_evaporated, roughness: 0.34).brushed(0.45)
+    public static let gold = metal(shading_conductor.gold, roughness: 0.2).brushed(0.2)
+    public static let copper = metal(shading_conductor.copper, roughness: 0.26).brushed(0.35)
+    public static let bronze = metal(shading_conductor.brass_90_10, roughness: 0.36).brushed(0.4)
+    public static let satinSteel = metal(shading_conductor.austenitic_steel, roughness: 0.32).brushed(0.5)
+    public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
+    public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
+    public static let anodizedBlue = metal(shading_conductor.aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
+    public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
+    public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
+
+    var cells: Result<Data, RenderingError> {
+        tile.isEmpty || tile.grid != nil ? .success(tile) : .failure(.refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")))
+    }
+
     public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
@@ -52,19 +69,6 @@ extension LayerMaterial {
         return Self(surface: surface)
     }
 
-    public static let chrome = metal(shading_conductor.chromium, roughness: 0.08)
-    public static let brushedAluminum = metal(shading_conductor.aluminium, roughness: 0.28).brushed(0.65)
-    public static let titanium = metal(shading_conductor.titanium_evaporated, roughness: 0.34).brushed(0.45)
-    public static let gold = metal(shading_conductor.gold, roughness: 0.2).brushed(0.2)
-    public static let copper = metal(shading_conductor.copper, roughness: 0.26).brushed(0.35)
-    public static let bronze = metal(shading_conductor.brass_90_10, roughness: 0.36).brushed(0.4)
-    public static let satinSteel = metal(shading_conductor.austenitic_steel, roughness: 0.32).brushed(0.5)
-    public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
-    public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
-    public static let anodizedBlue = metal(shading_conductor.aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
-    public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
-    public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
-
     public func colored(_ color: EffectColor?, share: Float = 1) -> Self {
         var colored = self
         (colored.color, colored.colorShare) = (color, share)
@@ -86,10 +90,6 @@ extension LayerMaterial {
         stated.surface[keyPath: member] = value
         stated.tile = MemoryLayout<shading_surface_properties>.place(of: member).map { first in tile.leaving(first..<(first + MemoryLayout<Value>.size)) } ?? tile
         return stated
-    }
-
-    var cells: Result<Data, RenderingError> {
-        tile.isEmpty || tile.grid != nil ? .success(tile) : .failure(.refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")))
     }
 }
 

@@ -53,6 +53,7 @@ public final class VectorScene: Sendable {
     public let drawing: VectorDrawing
     public let views: [VectorView]
     public let memory: UInt64?
+
     private let ready = Mutex(BoundedCache<ObjectIdentifier, Prepared>())
     private let preparations = SharedTasks<ObjectIdentifier, Prepared, RenderingError>()
 
@@ -78,8 +79,6 @@ public final class VectorScene: Sendable {
     }
 }
 
-// --- [PREPARATION]
-
 extension VectorScene {
     public struct Prepared: Sendable {
         private static let roles = (vector_picture_role.levels.rawValue...vector_picture_role.ramps.rawValue).compactMap { role in vector_picture_role(rawValue: role) }
@@ -99,6 +98,11 @@ extension VectorScene {
             views = scene.views.map { view in view.record(in: drawing) }
             kept = [.drawing: .buffer(try drawing.buffer(on: library.device), accesses: images)]
             counts = drawing.counts.withLock { counts in counts }
+        }
+
+        private var background: MTLClearColor {
+            let color = SIMD4<Double>(views[0].background)
+            return MTLClearColorMake(color.x * color.w, color.y * color.w, color.z * color.w, color.w)
         }
 
         fileprivate mutating func count(on ring: FrameRing) async throws(RenderingError) -> Bool {
@@ -142,11 +146,6 @@ extension VectorScene {
             case (false, let target?) where target.allows(.renderTarget) && fills(target): [.render(into: target, clear: background, label: "VectorBackground"), pass(blending: true)]
             default: throw .unmet(.textureUsage(blending ? .renderTarget : .shaderWrite))
             }
-        }
-
-        private var background: MTLClearColor {
-            let color = SIMD4<Double>(views[0].background)
-            return MTLClearColorMake(color.x * color.w, color.y * color.w, color.z * color.w, color.w)
         }
 
         private func fills(_ target: any MTLTexture) -> Bool {

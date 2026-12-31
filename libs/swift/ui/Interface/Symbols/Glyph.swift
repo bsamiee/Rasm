@@ -41,6 +41,7 @@ private struct LoadedArtwork<Drawing: View>: View {
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.fileIconRules) private var rules
+
     @State private var loaded: (request: Request, artwork: Artwork)?
 
     let source: SymbolSource

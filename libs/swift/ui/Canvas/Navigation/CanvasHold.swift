@@ -4,17 +4,6 @@ internal import Interface
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct CanvasGrip: Equatable, Sendable {
-    private let offset: CGSize
-
-    init(of origin: CGPoint, at start: CGPoint, in viewport: CanvasViewport) {
-        let anchor = origin.applying(viewport.worldToViewport)
-        offset = CGSize(width: start.x - anchor.x, height: start.y - anchor.y)
-    }
-
-    func anchor(for pointer: CGPoint) -> CGPoint { CGPoint(x: pointer.x - offset.width, y: pointer.y - offset.height) }
-}
-
 @CasePathable @dynamicMemberLookup enum CanvasHold<Value> {
     case idle
     case holding(Value)
@@ -33,4 +22,15 @@ struct CanvasGrip: Equatable, Sendable {
         case (_, .idle, _), (_, .pending, _), (_, .ended, _), (_, .cancelled, _): (.idle, nil)
         }
     }
+}
+
+struct CanvasGrip: Equatable, Sendable {
+    private let offset: CGSize
+
+    init(of origin: CGPoint, at start: CGPoint, in viewport: CanvasViewport) {
+        let anchor = origin.applying(viewport.worldToViewport)
+        offset = CGSize(width: start.x - anchor.x, height: start.y - anchor.y)
+    }
+
+    func anchor(for pointer: CGPoint) -> CGPoint { CGPoint(x: pointer.x - offset.width, y: pointer.y - offset.height) }
 }

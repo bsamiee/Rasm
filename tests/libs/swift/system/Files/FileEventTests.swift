@@ -15,13 +15,6 @@ internal import Testing
 
 private let archive = FileEvent.History(id: 40, scope: .host(["/a": UUID(), "/b": UUID()]), exclusions: ["/a/skip"], selfEvents: .ignore)
 
-private func fields(_ path: String) -> FileEvent.Fields { FileEvent.Fields([kFSEventStreamEventExtendedDataPathKey: path]) }
-
-private func retarget(_ link: FilePath, to target: FilePath) throws {
-    _ = try FileError.ifPresent { try link.unlink() }
-    try FileManager.default.createSymbolicLink(at: link.url, withDestinationURL: target.url)
-}
-
 private struct Deliveries: Sendable {
     let watcher: FileEvent.Watcher
     let retired = Deferred<Void, Never>()
@@ -36,9 +29,7 @@ private struct Deliveries: Sendable {
     }
 
     func send(_ ordinal: UInt64, _ batch: FileEvent.Batch) { continuation.yield(.init(ordinal: ordinal, batch: batch, roots: roots)) }
-
     func open() { send(0, .init(events: [], needsRescan: true, history: nil)) }
-
     func change(_ ordinal: UInt64, at path: FilePath) { send(ordinal, .init(events: [.init(path: path, flags: .itemModified, id: ordinal)], needsRescan: false, history: nil)) }
 }
 
@@ -60,13 +51,22 @@ private final class Attachment: Sendable {
     }
 
     func publish(_ id: FSEventStreamEventId) async { await publish(.init(events: [.init(path: "/a/file", flags: .itemCreated, id: id)], needsRescan: false, history: nil)) }
-
     func publish(_ batch: FileEvent.Batch, departed: Bool = false) async { await attached.wait().get().publish(batch, departed: departed) }
+}
+
+private func fields(_ path: String) -> FileEvent.Fields { FileEvent.Fields([kFSEventStreamEventExtendedDataPathKey: path]) }
+
+private func retarget(_ link: FilePath, to target: FilePath) throws {
+    _ = try FileError.ifPresent { try link.unlink() }
+    try FileManager.default.createSymbolicLink(at: link.url, withDestinationURL: target.url)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct FileEventTests {
+
+    // --- [OBSERVATION]
+
     @Test func readsAnEventOfEachPathAndNoneWithoutOne() {
         let fields: [NSDictionary?] = [
             [kFSEventStreamEventExtendedDataPathKey: "/tmp/alpha.log", kFSEventStreamEventExtendedFileIDKey: UInt64(42), kFSEventStreamEventExtendedDocIDKey: 7],
@@ -77,16 +77,6 @@ private final class Attachment: Sendable {
             events,
             [FileEvent(path: "/tmp/alpha.log", flags: .itemModified, id: 101, inode: Inode(42), documentIdentifier: 7), nil, FileEvent(path: "/tmp/folder", flags: .mustScanSubDirs, id: 101), nil])
         expectNoDifference(events.map { event in event?.mustScanSubDirs }, [false, nil, true, nil])
-    }
-
-    @Test func diffsModificationSnapshotsByChangedEntryAlone() {
-        let first = URL(filePath: "/tmp/first")
-        let second = URL(filePath: "/tmp/second")
-        let third = URL(filePath: "/tmp/third")
-        let before: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch], [third: nil]]
-        let after: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch.addingTimeInterval(5)], [third: .testEpoch]]
-        let changed = FileEvent.diffModifications(before: before, after: after, files: [first, second, third])
-        expectNoDifference(changed, [second, third])
     }
 
     @Test(.temporaryFolder) func aDescriptorStatesItsWatchThenEveryChangeOfABusyReader() async throws {
@@ -105,17 +95,6 @@ private final class Attachment: Sendable {
         #expect(seen.isSuperset(of: [.written, .renamed, .deleted]))
     }
 
-    @Test(.temporaryFolder) func valuesOfAFileComeAtOnceAndAfterEachChangeOfWhatItHolds() async throws {
-        let file = try TemporaryFolder.current.url.appending(component: "settings")
-        var values = FileEvent.values(of: [file]) { () throws(FileError) in try file.contents() }.makeAsyncIterator()
-        #expect(try await values.next(isolation: #isolation)?.get() == .some(nil))
-        try Data("first".utf8).write(to: file)
-        #expect(try await values.next(isolation: #isolation)?.get() == Data("first".utf8))
-        try Data("first".utf8).write(to: file)
-        try Data("second".utf8).write(to: file)
-        #expect(try await values.next(isolation: #isolation)?.get() == Data("second".utf8))
-    }
-
     @Test(.temporaryFolder, arguments: [FileEvent.SelfEvents.include, .ignore]) func eventsOfItsOwnProcessArriveUnlessIgnored(policy: FileEvent.SelfEvents) async throws {
         let folder = try TemporaryFolder.current.url
         let watcher = FileEvent.events(of: [folder], selfEvents: policy)
@@ -132,6 +111,16 @@ private final class Attachment: Sendable {
     }
 
     // --- [MODIFICATIONS]
+
+    @Test func diffsModificationSnapshotsByChangedEntryAlone() {
+        let first = URL(filePath: "/tmp/first")
+        let second = URL(filePath: "/tmp/second")
+        let third = URL(filePath: "/tmp/third")
+        let before: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch], [third: nil]]
+        let after: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch.addingTimeInterval(5)], [third: .testEpoch]]
+        let changed = FileEvent.diffModifications(before: before, after: after, files: [first, second, third])
+        expectNoDifference(changed, [second, third])
+    }
 
     @Test(.temporaryFolder) func reportsTheFilesItsWorkWroteOrCreatedAlone() async throws {
         let folder = try TemporaryFolder.current.url
@@ -299,6 +288,17 @@ private final class Attachment: Sendable {
     }
 
     // --- [VALUES]
+
+    @Test(.temporaryFolder) func valuesOfAFileComeAtOnceAndAfterEachChangeOfWhatItHolds() async throws {
+        let file = try TemporaryFolder.current.url.appending(component: "settings")
+        var values = FileEvent.values(of: [file]) { () throws(FileError) in try file.contents() }.makeAsyncIterator()
+        #expect(try await values.next(isolation: #isolation)?.get() == .some(nil))
+        try Data("first".utf8).write(to: file)
+        #expect(try await values.next(isolation: #isolation)?.get() == Data("first".utf8))
+        try Data("first".utf8).write(to: file)
+        try Data("second".utf8).write(to: file)
+        #expect(try await values.next(isolation: #isolation)?.get() == Data("second".utf8))
+    }
 
     @Test func equalValuesAreLeftOutUnlessAFailureStoodBetweenThem() async {
         let file: FilePath = "/a/settings"

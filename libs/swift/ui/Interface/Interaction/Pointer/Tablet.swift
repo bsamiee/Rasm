@@ -24,6 +24,7 @@ internal import Observation
     private static var live = SharedInstance<Tablet>()
 
     public private(set) var tools: [Int: Tool] = [:]
+
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var resignation: NotificationCenter.ObservationToken?
 
@@ -37,6 +38,11 @@ internal import Observation
         }
     }
 
+    func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
+        let current = tools[device]
+        tools[device] = isEntering ? tool : current?.matches(tool) == true ? nil : current
+    }
+
     private func listen() {
         monitor = EventMonitor.local(matching: .tabletProximity) { [weak self] event in
             self?.receive(
@@ -46,11 +52,6 @@ internal import Observation
             return event
         }
         resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in self?.tools.removeAll() }
-    }
-
-    func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
-        let current = tools[device]
-        tools[device] = isEntering ? tool : current?.matches(tool) == true ? nil : current
     }
 }
 

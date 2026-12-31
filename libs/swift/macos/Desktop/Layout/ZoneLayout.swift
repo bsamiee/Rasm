@@ -27,14 +27,6 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
 }
 
 @TaggedCodable public enum ZoneLayoutKind: Hashable, Sendable {
-    case blank
-    case focus(count: Int, offset: Double, metrics: FocusMetrics = .standard)
-    case columns(count: Int)
-    case rows(count: Int)
-    case grid(GridZoneModel)
-    case priorityGrid(count: Int)
-    case canvas(CanvasZoneModel)
-
     public struct FocusMetrics: Hashable, Codable, Sendable {
         public static let standard = Self()
 
@@ -51,6 +43,14 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
             try self.init(sizeRatio: fields.decode(forKey: .sizeRatio, default: Self.standard.sizeRatio), maximumInset: fields.decode(forKey: .maximumInset, default: Self.standard.maximumInset))
         }
     }
+
+    case blank
+    case focus(count: Int, offset: Double, metrics: FocusMetrics = .standard)
+    case columns(count: Int)
+    case rows(count: Int)
+    case grid(GridZoneModel)
+    case priorityGrid(count: Int)
+    case canvas(CanvasZoneModel)
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
         switch self {
@@ -136,8 +136,6 @@ extension ZoneLayout {
             rects = bounds.isFiniteNonEmpty ? layout.kind.resolved(in: bounds, gap: layout.spacing) : []
         }
 
-        private func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
-
         public func zones(at point: CGPoint, sensitivityRadius radius: Double? = nil) -> [Int] {
             let reach = max(0, radius ?? layout.sensitivityRadius)
             return rects.indices.filter { index in point.isFinite && rect(at: index)?.insetBy(dx: -reach, dy: -reach).contains(point) == true }
@@ -170,6 +168,8 @@ extension ZoneLayout {
         public static func combinedZonesRect(across selections: [(zones: Self, indices: [Int])]) -> CGRect? {
             selections.lazy.compactMap { selection in selection.zones.combinedZonesRect(selection.indices) }.union
         }
+
+        private func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
     }
 }
 

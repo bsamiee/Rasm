@@ -28,11 +28,6 @@ enum DesktopFixtures {
     static let displays = [primaryDisplay, secondaryDisplay]
     static let surface = ZoneSurfaceKey(displayUUID: primaryUUID, spaceID: 10)
 
-    private static func instanceID(for id: WindowSnapshot.ID) -> UUID {
-        let value = id.rawValue
-        return UUID(uuid: (0x57, 0x49, 0x4E, 0x44, 0, 0, 0x40, 0, 0x80, 0, 0, 0, UInt8((value >> 24) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)))
-    }
-
     static func makeWindow(
         id: WindowSnapshot.ID, pid: pid_t = 100, bundleID: String = "com.example.Editor", appName: String = "Editor", title: String = "Document",
         frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600), displayID: Display.ID = 1, spaceID: Tagged<Space, UInt64> = 10, isSticky: Bool = false, opacity: Float = 1, mruRank: Int = 1,
@@ -41,6 +36,23 @@ enum DesktopFixtures {
         WindowSnapshot(
             id: id, instance: instanceID(for: id), pid: pid, bundleID: bundleID, appName: appName, title: title, frame: frame, displayID: displayID, spaceID: spaceID, cornerRadii: .uniform(16),
             isSticky: isSticky, opacity: opacity, mruRank: mruRank, process: ProcessInstance(pid: pid, started: 100), ownerConnection: ownerConnection)
+    }
+
+    private static func instanceID(for id: WindowSnapshot.ID) -> UUID {
+        let value = id.rawValue
+        return UUID(uuid: (0x57, 0x49, 0x4E, 0x44, 0, 0, 0x40, 0, 0x80, 0, 0, 0, UInt8((value >> 24) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)))
+    }
+
+    static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
+        DesktopState(
+            displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
+            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
+    }
+
+    static func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2, policy: DesktopPolicy = .standard) -> DesktopState {
+        var state = makeState(windows: windows, policy: policy)
+        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: surface)))
+        return state
     }
 
     static func swipe(
@@ -52,18 +64,6 @@ enum DesktopFixtures {
         return .input(
             .trackpadGesture(
                 TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, centroid: CGPoint(x: x, y: 0.5), timestamp: time)))
-    }
-
-    static func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2, policy: DesktopPolicy = .standard) -> DesktopState {
-        var state = makeState(windows: windows, policy: policy)
-        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: surface)))
-        return state
-    }
-
-    static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
-        DesktopState(
-            displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
-            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
     }
 }
 

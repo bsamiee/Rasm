@@ -6,9 +6,6 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PictureWindows: Equatable, Sendable {
-    public static let side = 4_096
-    public static let atOnce = 4 * side * side
-
     public struct Reach: Equatable, Sendable {
         public static let zero = Self(margin: .zero)
         public static let whole = Self(margin: nil)
@@ -50,21 +47,13 @@ public struct PictureWindows: Equatable, Sendable {
         }
     }
 
+    public static let side = 4_096
+    public static let atOnce = 4 * side * side
+
     public let size: SIMD2<Int>
     private let margin: SIMD2<Int>
     private let step: SIMD2<Int>
     private let cell: SIMD2<Int>
-
-    public var whole: shading_kernel_origin { shading_kernel_origin(size) }
-
-    private init(over size: SIMD2<Int>, beside margin: SIMD2<Int>, step: Int, side: Int) {
-        func length(_ padding: Int) -> Int {
-            let room = Int128(side) - 2 * (Int128(padding) + Int128(step) - 1)
-            return Int(max(0, room) / Int128(step)) * step
-        }
-        (self.size, self.margin, self.step) = (size, margin, SIMD2(repeating: step))
-        cell = SIMD2(length(margin.x), length(margin.y))
-    }
 
     public init(over size: SIMD2<Int>, reading reach: Reach, side: Int = Self.side) throws(RenderingError) {
         let margin = try RenderingError.require(reach.margin, or: .refused(.init(.unsupported, stating: "A pass reads the whole picture, so no part of it can be drawn alone")))
@@ -84,11 +73,17 @@ public struct PictureWindows: Equatable, Sendable {
         }
     }
 
+    private init(over size: SIMD2<Int>, beside margin: SIMD2<Int>, step: Int, side: Int) {
+        func length(_ padding: Int) -> Int {
+            let room = Int128(side) - 2 * (Int128(padding) + Int128(step) - 1)
+            return Int(max(0, room) / Int128(step)) * step
+        }
+        (self.size, self.margin, self.step) = (size, margin, SIMD2(repeating: step))
+        cell = SIMD2(length(margin.x), length(margin.y))
+    }
+
+    public var whole: shading_kernel_origin { shading_kernel_origin(size) }
     public var isWhole: Bool { all(cell .>= size) }
-
-    package static func halvings(of size: SIMD2<Int>, fitting side: Int = Self.side / 2) -> Int { max(1, Int.bitWidth - ((max(1, size.max()) - 1) / max(side, 1)).leadingZeroBitCount) }
-
-    // --- [PLACES]
 
     public func windows(covering area: MTLRegion? = nil) -> [Window] {
         let bounds = pointwiseMax(size, .zero)
@@ -111,6 +106,8 @@ public struct PictureWindows: Equatable, Sendable {
         return count <= Int128(Int.max / MemoryLayout<Window>.stride)
             ? product(rows, columns).map { row, column in window(at: SIMD2(column, row)) }.sorted { near, far in distance(near) < distance(far) } : []
     }
+
+    package static func halvings(of size: SIMD2<Int>, fitting side: Int = Self.side / 2) -> Int { max(1, Int.bitWidth - ((max(1, size.max()) - 1) / max(side, 1)).leadingZeroBitCount) }
 
     private func window(at place: SIMD2<Int>) -> Window {
         let shown = place &* cell

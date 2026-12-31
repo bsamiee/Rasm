@@ -13,6 +13,8 @@ private let (capsLock, escape) = (HIDUsage.keyboardOrKeypad(.keyboardCapsLock), 
 private let (f18, f19, rightControl) = (HIDUsage.keyboardOrKeypad(.keyboardF18), HIDUsage.keyboardOrKeypad(.keyboardF19), HIDUsage.keyboardOrKeypad(.keyboardRightControl))
 private let keyboardPage = HIDUsage(page: HIDUsage.KeyboardOrKeypadUsage.page, usage: nil)
 
+// --- [ROWS]
+
 private struct Row: Sendable {
     let source: UInt64
     let destination: UInt64?
@@ -31,6 +33,10 @@ private let stray = Row(source: 0x7_0000_006D, destination: 0x7_0000_0029)
 
 // --- [EDITS]
 
+private let (before, after) = ([original, kept, kept], [kept, kept, installed])
+private let unchanged = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [escape]), f19: .init(expected: [], replacement: [])]
+private let unmapped = [capsLock: UserKeyMappings.Change(expected: [], replacement: [f18])]
+
 private struct Edit: Sendable {
     var changes = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [f18])]
     var allowsUnset = false
@@ -40,9 +46,6 @@ private struct Edit: Sendable {
     var written: [[Row]] = []
 }
 
-private let (before, after) = ([original, kept, kept], [kept, kept, installed])
-private let unmapped = [capsLock: UserKeyMappings.Change(expected: [], replacement: [f18])]
-private let unchanged = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [escape]), f19: .init(expected: [], replacement: [])]
 private let edits = [
     Edit(reads: [before, before, after], outcome: .success([capsLock: [escape]]), written: [after]),
     Edit(changes: [capsLock: .init(replacement: [f18])], reads: [before, before, after], outcome: .success([capsLock: [escape]]), written: [after]),

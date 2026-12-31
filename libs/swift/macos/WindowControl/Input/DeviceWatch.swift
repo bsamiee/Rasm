@@ -16,9 +16,8 @@ final class DeviceWatch: Sendable {
 
     init(_ devices: HIDDiscovery) { self.devices = devices }
 
-    private var current: UInt64? { progress.withLock { progress in progress.applied.flatMap { applied in devices.revision == applied ? applied : nil } } }
-
     var isCurrent: Bool { current != nil }
+    private var current: UInt64? { progress.withLock { progress in progress.applied.flatMap { applied in devices.revision == applied ? applied : nil } } }
 
     func evidence() -> @Sendable () -> Bool {
         let opening = current
@@ -32,8 +31,6 @@ final class DeviceWatch: Sendable {
         case nil: return
         }
     }
-
-    // --- [CHANGES]
 
     func follow(clock: some Clock<Duration>, applying change: @Sendable (HIDDiscovery.Change) async -> Void, refreshing refresh: @escaping @Sendable () async -> Bool) async throws(any Error) {
         let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))

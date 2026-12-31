@@ -208,6 +208,8 @@ public import Pointer
         }
     }
 
+    // --- [TRACKING]
+
     public func motion(of identity: MultitouchContact.Identity) -> (first: MultitouchContact, observedAt: Duration, maximumDrift: Double)? {
         fingers[identity].flatMap { finger in finger.isSelected ? (finger.first, finger.observedAt, finger.maximumDrift) : nil }
     }
@@ -242,6 +244,8 @@ public import Pointer
         (fingers, contacts, phase) = isAmbiguous ? ([:], [], next) : (readings, selected, next)
         return event
     }
+
+    // --- [CONTROL]
 
     public mutating func configure(_ configuration: Configuration) -> Event? {
         let terminal = configuration == self.configuration ? nil : cancel(.policyChanged)

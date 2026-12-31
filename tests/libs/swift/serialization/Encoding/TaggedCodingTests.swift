@@ -6,6 +6,12 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+// --- [PAYLOADS]
+
+private struct Numbered: Codable, Equatable { let number: Int }
+private struct ReadOnlyValue: Decodable, Equatable { let value: Int }
+private struct WriteOnlyValue: Encodable, Equatable { let value: Int }
+
 private struct EmptyReservedThenThrow: Encodable {
     func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: StringCodingKey.self)
@@ -13,25 +19,6 @@ private struct EmptyReservedThenThrow: Encodable {
         throw Refusal()
     }
 }
-
-@TaggedEncodable private enum ReservedNestedFailure {
-    case ok
-    case broken(EmptyReservedThenThrow)
-}
-
-@TaggedCodable private enum OptionalDatePayload: Equatable { case maybeAt(Date?) }
-
-@TaggedEncodable private enum AnonymousDefaultWritten { case retry(Int = 3) }
-
-private struct WriteOnlyValue: Encodable, Equatable { let value: Int }
-
-private struct ReadOnlyValue: Decodable, Equatable { let value: Int }
-
-@TaggedCodable private enum Packet<T: Encodable>: Encodable, Equatable where T: Equatable { case value(T) }
-
-@TaggedCodable private enum ClearingDefault: Equatable { case cleared(note: String? = .none) }
-
-private struct Numbered: Codable, Equatable { let number: Int }
 
 private struct Nested: Encodable {
     let list: StringCodingKey
@@ -46,7 +33,16 @@ private struct Nested: Encodable {
     }
 }
 
-@TaggedEncodable private enum Branch { case grown(Nested, number: Int) }
+private struct RequiredTag: Decodable {
+    enum CodingKeys: String, CodingKey { case tag = "_tag" }
+
+    let tag: String
+}
+
+private struct WideOptional: Codable, Equatable {
+    let signed: Int128?
+    let unsigned: UInt128?
+}
 
 private class Plant: Encodable {}
 
@@ -57,24 +53,30 @@ private final class Tree: Plant {
     }
 }
 
-@TaggedEncodable private enum Wood { case grown(Tree, super: Int) }
-
 private enum Direction: String, Codable { case left }
+private enum NotCodable {}
+
+// --- [TAGGED_ENUMS]
+
+@TaggedEncodable private enum AnonymousDefaultWritten { case retry(Int = 3) }
+@TaggedEncodable private enum Branch { case grown(Nested, number: Int) }
+@TaggedCodable private enum ClearingDefault: Equatable { case cleared(note: String? = .none) }
+@TaggedCodable private enum Entry<Value: Equatable, Phantom>: Equatable { case entry(value: Value) }
+@available(macOS 99, *) @TaggedCodable private enum Later { case open(Numbered) }
+@TaggedEncodable private enum Nothing {}
+@TaggedCodable private enum OptionalDatePayload: Equatable { case maybeAt(Date?) }
+@TaggedCodable private enum Packet<T: Encodable>: Encodable, Equatable where T: Equatable { case value(T) }
+@TaggedDecodable private enum Read: Equatable { case value(id: Int) }
+@TaggedCodable private enum Sizing: Equatable { case sized(ratio: Double = 0.5, note: String? = "a") }
+@TaggedDecodable private enum Tagless { case held(RequiredTag) }
+@TaggedEncodable private enum Wood { case grown(Tree, super: Int) }
+@TaggedEncodable private enum Written { case value(id: Int) }
 
 @TaggedCodable private enum Dated: Equatable {
     case at(Date)
     case blob(Data)
     case link(URL)
     case paid(Decimal)
-}
-
-@TaggedCodable private enum Sizing: Equatable { case sized(ratio: Double = 0.5, note: String? = "a") }
-
-@available(macOS 99, *) @TaggedCodable private enum Later { case open(Numbered) }
-
-private struct WideOptional: Codable, Equatable {
-    let signed: Int128?
-    let unsigned: UInt128?
 }
 
 @TaggedCodable private enum Event: Equatable {
@@ -101,33 +103,20 @@ private struct WideOptional: Codable, Equatable {
     #endif
 }
 
-@TaggedCodable(tag: "type", cases: .capitalized) private enum Shape: Equatable {
-    case circle(radius: Double)
-    case empty
+@TaggedEncodable private enum ReservedNestedFailure {
+    case ok
+    case broken(EmptyReservedThenThrow)
 }
-
-@TaggedCodable private enum Entry<Value: Equatable, Phantom>: Equatable { case entry(value: Value) }
-
-private enum NotCodable {}
-
-@TaggedEncodable private enum Written { case value(id: Int) }
-
-@TaggedDecodable private enum Read: Equatable { case value(id: Int) }
-
-@TaggedEncodable private enum Nothing {}
-
-private struct RequiredTag: Decodable {
-    enum CodingKeys: String, CodingKey { case tag = "_tag" }
-
-    let tag: String
-}
-
-@TaggedDecodable private enum Tagless { case held(RequiredTag) }
 
 @TaggedCodable private enum ReservedPosition {
     case scalar(Int, _0: Int)
     case list([Int], _0: [Int])
     case date(Date, _0: Date)
+}
+
+@TaggedCodable(tag: "type", cases: .capitalized) private enum Shape: Equatable {
+    case circle(radius: Double)
+    case empty
 }
 
 private let events: [(Event, String)] = [
@@ -144,6 +133,9 @@ private let events: [(Event, String)] = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TaggedCodingTests {
+
+    // --- [CODING]
+
     @Test(arguments: events) private func writesACaseBesideItsFieldsAndReadsItBack(event: Event, text: String) throws {
         expectNoDifference(try json(event), text)
         expectNoDifference(try decoded(Event.self, text), event)
@@ -205,6 +197,14 @@ struct TaggedCodingTests {
         expectNoDifference(try decoded(Read.self, #"{"_tag":"value","id":1}"#), .value(id: 1))
     }
 
+    @Test func writesANestedPayloadContainer() throws {
+        expectNoDifference(
+            try json(Branch.grown(Nested(list: "leaves", object: "parts"), number: 1), using: JSONEncoder(outputFormatting: .sortedKeys)),
+            #"{"_tag":"grown","leaves":[7],"number":1,"parts":{"size":8}}"#)
+    }
+
+    // --- [REFUSALS]
+
     @Test(arguments: [[:], ["a": "b"], ["_tag": "mapped"]] as [[String: String]]) func refusesAPayloadKeyItsCaseWrites(payload: [String: String]) throws {
         switch payload["_tag"] {
         case nil: expectNoDifference(try decoded(Event.self, json(Event.mapped(payload))), .mapped(payload))
@@ -222,12 +222,6 @@ struct TaggedCodingTests {
     ) { #expect(throws: EncodingError.self) { try JSONEncoder().encode(Branch.grown(Nested(list: list, object: object), number: 1)) } }
 
     @Test func refusesTheFieldsOfASuperclassUnderAKeyItsCaseWrites() { #expect(throws: EncodingError.self) { try JSONEncoder().encode(Wood.grown(Tree(), super: 1)) } }
-
-    @Test func writesANestedPayloadContainer() throws {
-        expectNoDifference(
-            try json(Branch.grown(Nested(list: "leaves", object: "parts"), number: 1), using: JSONEncoder(outputFormatting: .sortedKeys)),
-            #"{"_tag":"grown","leaves":[7],"number":1,"parts":{"size":8}}"#)
-    }
 
     @Test func hidesTheTagFromAPayload() {
         let failure = #expect(throws: DecodingError.self) { try decoded(Tagless.self, #"{"_tag":"held"}"#) }
@@ -294,6 +288,7 @@ struct DecodingTests {
         struct SiblingMismatch: Decodable {
             init(from _: any Decoder) throws { throw DecodingError.typeMismatch(Int.self, .init(codingPath: [StringCodingKey("sibling")], debugDescription: "Mismatch at sibling key")) }
         }
+
         struct EqualDepthProbe: Decodable {
             let value: SiblingMismatch?
 

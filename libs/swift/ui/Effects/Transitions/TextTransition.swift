@@ -32,11 +32,8 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         public var change: Change = .fade
 
         public static func rise(distance: Float) -> Self { Self(rise: distance) }
-
         public static func blur(radius: Float) -> Self { Self(blur: radius) }
-
         public static func ink(grain: Float, softness: Float = 0.16) -> Self { Self(change: .ink(grain: grain, softness: softness)) }
-
         public static func picture(_ transition: PictureTransition<FlatGeometry>) -> Self { Self(change: .picture(transition)) }
     }
 
@@ -75,6 +72,8 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let arguments: [Shader.Argument]
     }
 
+    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil, nil, image: EffectDraw.blank, layout: .float2(CGSize.zero))
+
     public let lines: [Line]
     public private(set) var elapsed: Float
     public let stagger: Float
@@ -97,11 +96,14 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
 
     public var drivers: EffectDriver { profile.change.picture?.drivers ?? [] }
     public var authoredColors: [EffectColor] { profile.change.picture?.authoredColors ?? [] }
+
     public var displayPadding: EdgeInsets {
         let held = record(of: profile).held
         let (before, after, aside) = (CGFloat(max(-held.rise, 0) + held.blur), CGFloat(max(held.rise, 0) + held.blur), CGFloat(abs(held.rise) + held.blur))
         return axis == .vertical ? EdgeInsets(top: 0, leading: aside, bottom: 0, trailing: aside) : EdgeInsets(top: before, leading: 0, bottom: after, trailing: 0)
     }
+
+    private var across: SIMD2<Float> { axis == .vertical ? SIMD2(1, 0) : SIMD2(0, 1) }
 
     public func appearance(at rank: Int) -> GlyphField.Appearance {
         let held = record(of: profile).held
@@ -122,8 +124,6 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
             elapsed: elapsed, stagger: stagger, duration: duration, rise: look.rise, blur: look.blur, grain: grain, softness: softness, vertical: axis == .vertical ? 1 : 0, leaving: leaves ? 1 : 0,
             lines: 0)
     }
-
-    private var across: SIMD2<Float> { axis == .vertical ? SIMD2(1, 0) : SIMD2(0, 1) }
 
     // --- [DRAWING]
 
@@ -170,6 +170,17 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         }
     }
 
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
+        let within = 0..<Float(axis == .vertical ? frame.bounds.width : frame.bounds.height)
+        let seen = lines.map { line in Line(line, spanning: line.span.clamped(to: within)) }.filter { line in !line.span.isEmpty }
+        do throws(RenderingError) {
+            let played = try (seen.isEmpty ? nil : look.change.picture).map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
+            let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.pixelSize.width))
+            return seen.isEmpty ? .disabled : .layer(shader, maxSampleOffset: reach)
+        } catch { return .unsupported(error) }
+    }
+
     private func characters(of slice: Text.Layout.RunSlice, in run: Text.Layout.Run, along line: [Text.Layout.CharacterIndex]) -> [Text.Layout.CharacterIndex] {
         switch unit {
         case .letter: slice.characterIndices
@@ -190,17 +201,6 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         case nil: break
         }
         group.drawLayer { layer in letter.slices.forEach { slice in layer.draw(slice, options: moved == .zero ? [] : .disablesSubpixelQuantization) } }
-    }
-
-    public func inlinePass(in frame: EffectFrame) -> InlinePass {
-        let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
-        let within = 0..<Float(axis == .vertical ? frame.bounds.width : frame.bounds.height)
-        let seen = lines.map { line in Line(line, spanning: line.span.clamped(to: within)) }.filter { line in !line.span.isEmpty }
-        do throws(RenderingError) {
-            let played = try (seen.isEmpty ? nil : look.change.picture).map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
-            let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.pixelSize.width))
-            return seen.isEmpty ? .disabled : .layer(shader, maxSampleOffset: reach)
-        } catch { return .unsupported(error) }
     }
 
     // --- [SHADERS]
@@ -225,8 +225,6 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: posed.field ?? EffectDraw.blank, layout: .float2(posed.field == nil ? .zero : size))
         return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: [.data(RecordRows([record.scene]).bytes)] + fields)
     }
-
-    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil, nil, image: EffectDraw.blank, layout: .float2(CGSize.zero))
 
     private func shader(of lines: [Line], alone: Bool, look: Profile, played: Played?, from origin: Shader.Argument, pixel: Float) -> (shader: Shader, reach: CGSize) {
         var record = record(of: look, pixel: pixel).held

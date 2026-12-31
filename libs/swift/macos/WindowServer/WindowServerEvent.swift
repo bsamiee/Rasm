@@ -6,30 +6,6 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
-    case applicationUnresponsive = 750
-    case applicationResponsive = 751
-    case secureInputEnabled = 752
-    case secureInputDisabled = 753
-    case windowDestroyed = 804
-    case windowMoved = 806
-    case windowResized = 807
-    case windowReordered = 808
-    case windowCreated = 811
-    case windowShown = 815
-    case windowHidden = 816
-    case windowTitleChanged = 1322
-    case windowAddedToSpace = 1325
-    case windowRemovedFromSpace = 1326
-    case missionControlStateChanged = 1327
-    case activeSpaceChanged = 1401
-    case frontmostApplicationChanged = 1508
-
-    public static let windows: Set<Self> = [
-        .windowDestroyed, .windowMoved, .windowResized, .windowReordered, .windowCreated, .windowShown, .windowHidden, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace
-    ]
-}
-
 public enum WindowServerEvent: Hashable, Sendable {
     public enum Change: Hashable, Sendable {
         case created
@@ -79,7 +55,29 @@ public enum WindowServerEvent: Hashable, Sendable {
     }
 }
 
-// --- [REGISTRATION]
+public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
+    case applicationUnresponsive = 750
+    case applicationResponsive = 751
+    case secureInputEnabled = 752
+    case secureInputDisabled = 753
+    case windowDestroyed = 804
+    case windowMoved = 806
+    case windowResized = 807
+    case windowReordered = 808
+    case windowCreated = 811
+    case windowShown = 815
+    case windowHidden = 816
+    case windowTitleChanged = 1322
+    case windowAddedToSpace = 1325
+    case windowRemovedFromSpace = 1326
+    case missionControlStateChanged = 1327
+    case activeSpaceChanged = 1401
+    case frontmostApplicationChanged = 1508
+
+    public static let windows: Set<Self> = [
+        .windowDestroyed, .windowMoved, .windowResized, .windowReordered, .windowCreated, .windowShown, .windowHidden, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace
+    ]
+}
 
 extension WindowServerNotification {
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
@@ -95,6 +93,17 @@ extension WindowServerNotification {
         }
     }
 
+    static func subscribe(
+        _ kinds: Set<Self>, on connection: Int32, missionControl: @escaping @Sendable () -> Void, event: @escaping @Sendable (WindowServerEvent) -> Void
+    ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
+        let register = try unsafe WindowServerError.require(SLSRegisterConnectionNotifyProc, or: .absent)
+        let remove = try unsafe WindowServerError.require(SLSRemoveConnectionNotifyProc, or: .absent)
+        let registration = handlers.register((missionControl, event))
+        return try install(
+            kinds, register: { kind in unsafe register(connection, notify, kind.rawValue, registration.context) },
+            remove: { kind in unsafe remove(connection, notify, kind.rawValue, registration.context) }, cancel: { registration.cancel() })
+    }
+
     static func install(
         _ kinds: Set<Self>, register: @escaping (Self) -> CGError, remove: @escaping @Sendable (Self) -> CGError, cancel: @escaping @Sendable () -> Void
     ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
@@ -106,16 +115,5 @@ extension WindowServerNotification {
         }
         try refusal.map { WindowServerError($0.status).adding([stop()]) }?.raise()
         return stop
-    }
-
-    static func subscribe(
-        _ kinds: Set<Self>, on connection: Int32, missionControl: @escaping @Sendable () -> Void, event: @escaping @Sendable (WindowServerEvent) -> Void
-    ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
-        let register = try unsafe WindowServerError.require(SLSRegisterConnectionNotifyProc, or: .absent)
-        let remove = try unsafe WindowServerError.require(SLSRemoveConnectionNotifyProc, or: .absent)
-        let registration = handlers.register((missionControl, event))
-        return try install(
-            kinds, register: { kind in unsafe register(connection, notify, kind.rawValue, registration.context) },
-            remove: { kind in unsafe remove(connection, notify, kind.rawValue, registration.context) }, cancel: { registration.cancel() })
     }
 }

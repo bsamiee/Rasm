@@ -60,11 +60,23 @@ public enum Key: Codable, Hashable, Sendable {
         case volumeDown
         case mute
 
-        package static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
         public static let byCode: [CGKeyCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { special in (special.codes.key, special) })
+        package static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
+
         fileprivate static let separators: [Character: Self] = ["\r\n": .return, "\n": .return, "\r": .return, "\t": .tab]
+
         fileprivate static let characters = separators.merging(
             allCases.compactMap { special in special.mapping.function.map { event in (Character(event.unicodeScalar), special) } }, uniquingKeysWith: { separator, _ in separator })
+
+        public var codes: (key: CGKeyCode, glyph: Int?) {
+            let (key, glyph, _) = mapping
+            return (CGKeyCode(key), glyph)
+        }
+
+        public var synthesizesFunctionModifier: Bool { mapping.function != nil || [.missionControl, .spotlight, .dictation, .doNotDisturb].contains(self) }
+
+        package var isFunctionKey: Bool { mapping.function.map { (NSEvent.SpecialKey.f1.rawValue...NSEvent.SpecialKey.f35.rawValue).contains($0.rawValue) } ?? false }
+        var stroke: Stroke { Stroke(code: codes.key) }
 
         private var mapping: (key: Int, glyph: Int?, function: NSEvent.SpecialKey?) {
             switch self {
@@ -120,17 +132,6 @@ public enum Key: Codable, Hashable, Sendable {
             case .mute: (kVK_Mute, nil, nil)
             }
         }
-
-        public var codes: (key: CGKeyCode, glyph: Int?) {
-            let (key, glyph, _) = mapping
-            return (CGKeyCode(key), glyph)
-        }
-
-        var stroke: Stroke { Stroke(code: codes.key) }
-
-        package var isFunctionKey: Bool { mapping.function.map { (NSEvent.SpecialKey.f1.rawValue...NSEvent.SpecialKey.f35.rawValue).contains($0.rawValue) } ?? false }
-
-        public var synthesizesFunctionModifier: Bool { mapping.function != nil || [.missionControl, .spotlight, .dictation, .doNotDisturb].contains(self) }
     }
 
     case special(Special)
@@ -138,18 +139,12 @@ public enum Key: Codable, Hashable, Sendable {
     case code(CGKeyCode)
 
     public static let unmappedCode = CGKeyCode.max
+
     public static let keypad: Set<CGKeyCode> = Set(
         [
             kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
             kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus, kVK_JIS_KeypadComma
         ].map { code in CGKeyCode(code) })
-
-    public var followsLayout: Bool {
-        switch self {
-        case .character(let character): Special.characters[character] == nil
-        case .special, .code: false
-        }
-    }
 
     public init(_ character: Character) { self = Special.characters[character].map(Self.special) ?? .character(character) }
 
@@ -163,6 +158,13 @@ public enum Key: Codable, Hashable, Sendable {
             case (_, _, let text?) where text.count == 1: .character(Character(text))
             default: throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
             }
+    }
+
+    public var followsLayout: Bool {
+        switch self {
+        case .character(let character): Special.characters[character] == nil
+        case .special, .code: false
+        }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -244,14 +246,14 @@ public enum Key: Codable, Hashable, Sendable {
         return (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [named]).joined(separator: "+")
     }
 
+    public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] {
+        try strokes { character, held in KeyboardLayout.strokes(for: character, holding: held, on: (layout, layout.map { [$0] } ?? [])) }
+    }
+
     package func strokes(on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(KeyboardError) -> [Stroke] {
         let typed = key.resolved({ stroke in [stroke] }, typing: { character in layout(character, modifiers) ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil) })
         let held = CGEventFlags(modifiers.map(\.key.flag))
         return try KeyboardError.require(typed, or: .unmapped(self)).map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
-    }
-
-    public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] {
-        try strokes { character, held in KeyboardLayout.strokes(for: character, holding: held, on: (layout, layout.map { [$0] } ?? [])) }
     }
 
     public func shortcut(on layouts: [KeyboardLayout] = []) throws(KeyboardError) -> SystemShortcut { try shortcut(typedBy: layouts.lazy.map { layout in layout.stroke(forShortcut:holding:) }) }

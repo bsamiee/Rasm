@@ -67,9 +67,10 @@ internal import simd
         let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains(where: \.isMoving)
         return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
     }
-    private var ramp: [EffectColor] { colors.isEmpty ? [.clear, .stated(.primary)] : colors }
 
     public var authoredColors: [EffectColor] { ramp + glow }
+
+    private var ramp: [EffectColor] { colors.isEmpty ? [.clear, .stated(.primary)] : colors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let palette = ramp.map { color in color.sRGB(in: frame.context) }

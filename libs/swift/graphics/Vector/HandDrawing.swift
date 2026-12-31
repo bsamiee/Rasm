@@ -27,19 +27,6 @@ internal import simd
     public var light: SIMD3<Float> = SIMD3(shading_color_gamut.rec709.to_xyz.c0.y, shading_color_gamut.rec709.to_xyz.c1.y, shading_color_gamut.rec709.to_xyz.c2.y)
 }
 
-private struct Shade: Sendable {
-    let texels: [SIMD4<Float>]
-    let extent: SIMD2<Int>
-    let scale: SIMD2<Float>
-    let light: SIMD3<Float>
-
-    func darkness(at place: SIMD2<Float>) -> Float {
-        let cell = (place / scale).clamped(lowerBound: .zero, upperBound: SIMD2<Float>(extent &- 1))
-        let texel = texels[Int(cell.y) * extent.x + Int(cell.x)]
-        return min(max(1 - simd_dot(light, SIMD3(texel.x, texel.y, texel.z)), 0), 1)
-    }
-}
-
 extension HandDrawing {
     public var page: vector_page {
         var page = vector_page()
@@ -82,5 +69,18 @@ extension HandDrawing {
             let drawn = try await VectorPenLine.drawn(contours.traced(in: rows.stripes, along: rows.waves, on: ring).map(\.path), by: hand)
             return drawn.map { line in VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, photographed.darkness(at: place)) } }
         }.flatMap(\.self)
+    }
+}
+
+private struct Shade: Sendable {
+    let texels: [SIMD4<Float>]
+    let extent: SIMD2<Int>
+    let scale: SIMD2<Float>
+    let light: SIMD3<Float>
+
+    func darkness(at place: SIMD2<Float>) -> Float {
+        let cell = (place / scale).clamped(lowerBound: .zero, upperBound: SIMD2<Float>(extent &- 1))
+        let texel = texels[Int(cell.y) * extent.x + Int(cell.x)]
+        return min(max(1 - simd_dot(light, SIMD3(texel.x, texel.y, texel.z)), 0), 1)
     }
 }

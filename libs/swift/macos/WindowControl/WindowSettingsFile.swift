@@ -7,40 +7,6 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct WindowSettingsFile: Sendable {
-    private struct Field: Hashable {
-        let value: JSONValue
-
-        static func == (lhs: Self, rhs: Self) -> Bool { equal(lhs.value, rhs.value) }
-
-        static func equal(_ lhs: JSONValue, _ rhs: JSONValue) -> Bool { compare(lhs, rhs, allowingReorder: false) }
-
-        static func compare(_ lhs: JSONValue, _ rhs: JSONValue, allowingReorder: Bool) -> Bool {
-            switch (lhs, rhs) {
-            case (.string(let a), .string(let b)): UTF8Key(a) == UTF8Key(b)
-            case (.array(let a), .array(let b)):
-                a.count == b.count && (a.elementsEqual(b) { first, second in compare(first, second, allowingReorder: allowingReorder) } || allowingReorder && a != b && counts(a) == counts(b))
-            case (.object(let a), .object(let b)):
-                a.count == b.count
-                    && a.allSatisfy { key, field in
-                        b.index(forKey: key).map { index in UTF8Key(key) == UTF8Key(b[index].key) && compare(field, b[index].value, allowingReorder: allowingReorder) } == true
-                    }
-            default: lhs == rhs
-            }
-        }
-
-        static func counts(_ values: [JSONValue]) -> [Self: Int] { Dictionary(grouping: values, by: Self.init).mapValues(\.count) }
-
-        static func changesCase(from previous: [String: JSONValue], to edits: [String: JSONValue], over base: JSONValue?) -> Bool {
-            let fields = base?.object ?? [:]
-            return switch (edits["_tag"] ?? fields["_tag"], fields.first) {
-            case (let tag?, _): tag != (previous["_tag"] ?? fields["_tag"]) || (previous["action"] ?? fields["action"]) != (edits["action"] ?? fields["action"])
-            case (nil, let (key, value)?) where fields.count == 1 && value.object != nil && (previous[key] == .null || edits[key] == .null):
-                !edits.contains { name, value in value.object != nil && previous[name]?.object != nil }
-            default: false
-            }
-        }
-    }
-
     struct Revision: Sendable {
         fileprivate let file: WindowSettingsFile
         fileprivate let base: JSONValue
@@ -75,6 +41,40 @@ struct WindowSettingsFile: Sendable {
                 }
             }
             return restored(current, over: previous, replacing: written, base: base) ?? .object([:])
+        }
+    }
+
+    private struct Field: Hashable {
+        let value: JSONValue
+
+        static func == (lhs: Self, rhs: Self) -> Bool { equal(lhs.value, rhs.value) }
+
+        static func equal(_ lhs: JSONValue, _ rhs: JSONValue) -> Bool { compare(lhs, rhs, allowingReorder: false) }
+
+        static func compare(_ lhs: JSONValue, _ rhs: JSONValue, allowingReorder: Bool) -> Bool {
+            switch (lhs, rhs) {
+            case (.string(let a), .string(let b)): UTF8Key(a) == UTF8Key(b)
+            case (.array(let a), .array(let b)):
+                a.count == b.count && (a.elementsEqual(b) { first, second in compare(first, second, allowingReorder: allowingReorder) } || allowingReorder && a != b && counts(a) == counts(b))
+            case (.object(let a), .object(let b)):
+                a.count == b.count
+                    && a.allSatisfy { key, field in
+                        b.index(forKey: key).map { index in UTF8Key(key) == UTF8Key(b[index].key) && compare(field, b[index].value, allowingReorder: allowingReorder) } == true
+                    }
+            default: lhs == rhs
+            }
+        }
+
+        static func counts(_ values: [JSONValue]) -> [Self: Int] { Dictionary(grouping: values, by: Self.init).mapValues(\.count) }
+
+        static func changesCase(from previous: [String: JSONValue], to edits: [String: JSONValue], over base: JSONValue?) -> Bool {
+            let fields = base?.object ?? [:]
+            return switch (edits["_tag"] ?? fields["_tag"], fields.first) {
+            case (let tag?, _): tag != (previous["_tag"] ?? fields["_tag"]) || (previous["action"] ?? fields["action"]) != (edits["action"] ?? fields["action"])
+            case (nil, let (key, value)?) where fields.count == 1 && value.object != nil && (previous[key] == .null || edits[key] == .null):
+                !edits.contains { name, value in value.object != nil && previous[name]?.object != nil }
+            default: false
+            }
         }
     }
 
@@ -129,8 +129,8 @@ struct WindowSettingsFile: Sendable {
     // --- [PATCHES]
 
     private func document(_ settings: WindowSettings) throws(CodingError) -> JSONValue { try JSONValue.object([:]).applying(JSONValue(encoding: settings)) }
-
     private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings { try clamped(value.decoded()) }
+    private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.isEmpty ? nil : .object(fields) }
 
     private func clamped(_ stated: WindowSettings) -> WindowSettings {
         var settings = stated
@@ -197,8 +197,6 @@ struct WindowSettingsFile: Sendable {
         case nil: (try settings(from: accepted.map(base.applying) ?? base), refused)
         }
     }
-
-    private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.isEmpty ? nil : .object(fields) }
 
     private func recognized(_ patch: JSONValue, over base: JSONValue?, as value: JSONValue?, withinPayload: Bool = false) -> (accepted: JSONValue?, refused: JSONValue?) {
         switch (value, patch) {

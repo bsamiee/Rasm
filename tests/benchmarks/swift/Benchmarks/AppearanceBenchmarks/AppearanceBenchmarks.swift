@@ -3,7 +3,7 @@ internal import Color
 internal import Foundation
 internal import simd
 
-// --- [INPUTS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let brand = SolvedColorScheme.Seeds(
     light: PerceptualColor(oklch: .init(lightness: 0.88, chroma: 0.02, hue: 235)), dark: PerceptualColor(oklch: .init(lightness: 0.22, chroma: 0.02, hue: 235)),
@@ -25,7 +25,7 @@ private func isOnBoundary(of gamut: Gamut, _ color: PerceptualColor, _ mapped: P
     return moved < 0.02 && nearest > -1e-9 && nearest < 1e-3
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     let palettes: [(regime: String, gamut: Gamut, chroma: Double)] = [("inside", .sRGB, 0.02), ("outside", .sRGB, 0.32), ("outside-p3", .displayP3, 0.32)]
@@ -42,6 +42,7 @@ let benchmarks: @Sendable () -> Void = {
             }, run: .synchronous { colors in colors.map { color in color.gamutMapped(to: gamut) } }
         ) { colors, mapped in colors.elementsEqual(mapped) { color, mapped in isInside(color) ? color == mapped : isOnBoundary(of: gamut, color, mapped) } }.register()
     }
+
     Contrast.Preference.allCases.forEach { preference in
         BenchmarkCase(
             "solve-scheme", preference.rawValue, 1, "scheme", moves: [.instructions, .timed], input: { _ in SolvedColorScheme.Configuration(seeds: brand, contrast: preference) },

@@ -36,19 +36,11 @@ internal import Encoding
     }
 
     var failure: AccessibilityError? { AccessibilityError.failure { () throws(AccessibilityError) in _ = try requiredValue() } }
-
     var isOmitted: Bool { [.null, .missing, .refused(.noValue)].contains(self) }
 
     package func value() throws(AccessibilityError) -> AttributeValue<Reference>? {
         switch self {
         case .null, .refused(.noValue), .refused(.attributeUnsupported): nil
-        default: try requiredValue()
-        }
-    }
-
-    func offeredValue() throws(AccessibilityError) -> AttributeValue<Reference>? {
-        switch self {
-        case .refused(let status) where status.isAbsent: nil
         default: try requiredValue()
         }
     }
@@ -64,6 +56,13 @@ internal import Encoding
         }
     }
 
+    func offeredValue() throws(AccessibilityError) -> AttributeValue<Reference>? {
+        switch self {
+        case .refused(let status) where status.isAbsent: nil
+        default: try requiredValue()
+        }
+    }
+
     // --- [REFERENCES]
 
     public func map<Other: Hashable & Sendable, Failure: Error>(_ transform: (Reference) throws(Failure) -> Other) throws(Failure) -> AttributeObservation<Other> {
@@ -71,7 +70,6 @@ internal import Encoding
     }
 
     public func compactMap<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> AttributeObservation<Other> { remapping { value in value.compactMap(transform) } }
-
     public func resolving<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> AttributeObservation<Other> { remapping { value in value.resolving(transform) } }
 
     func binding<Other: Hashable & Sendable>(_ bind: (Reference) -> Result<Other, AccessibilityError>?) -> (observation: AttributeObservation<Other>, failures: [Int: AccessibilityError]) {

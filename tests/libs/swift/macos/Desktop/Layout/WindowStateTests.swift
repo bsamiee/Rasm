@@ -11,6 +11,13 @@ internal import Testing
 struct WindowStateTests {
     private static let bounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
 
+    private static let edgeGapCases: [(Direction, CGRect, CGRect, CGRect)] = [
+        (.left, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
+        (.right, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
+        (.up, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100)),
+        (.down, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100))
+    ]
+
     private func stash(_ windows: StashedWindow<Int>..., policy: StashPolicy = StashPolicy()) -> IdentifiedArrayOf<StashedWindow<Int>> {
         windows.reduce(into: []) { stash, window in stash.stash(window, in: Self.bounds, policy: policy) }
     }
@@ -64,13 +71,6 @@ struct WindowStateTests {
     }
 
     // --- [STASHING]
-
-    private static let edgeGapCases: [(Direction, CGRect, CGRect, CGRect)] = [
-        (.left, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
-        (.right, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
-        (.up, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100)),
-        (.down, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100))
-    ]
 
     @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: Direction, existing: CGRect, tooClose: CGRect, enough: CGRect) {
         let first = StashedWindow(id: 1, edge: edge, restoredFrame: existing, displayID: 1)

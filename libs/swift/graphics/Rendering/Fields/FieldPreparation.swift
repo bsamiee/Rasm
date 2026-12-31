@@ -20,7 +20,6 @@ internal import simd
     public var period: SIMD2<Float> = .zero
 
     public init(_ size: SIMD3<Float>, at corner: SIMD3<Float> = .zero) { self.init(corner: corner, across: SIMD3(size.x, 0, 0), down: SIMD3(0, size.y, 0), inward: SIMD3(0, 0, size.z)) }
-
     public init(_ size: SIMD2<Float>, at corner: SIMD2<Float> = .zero) { self.init(SIMD3(size, 0), at: SIMD3(corner, 0)) }
 
     public var extent: SIMD2<Float> { SIMD2(simd_length(across), simd_length(down)) }
@@ -54,7 +53,6 @@ public struct FieldTarget: Sendable {
     public init(_ field: Field, into texture: any MTLTexture, momentsOf lane: field_lane? = nil) { (self.field, self.texture, moments) = (field, texture, lane) }
 
     fileprivate var cells: SIMD3<Int> { SIMD3(texture.width, texture.height, texture.depth) }
-
     fileprivate var output: field_output { field_output(texture: texture.gpuResourceID.handle, holds: moments == nil ? .lanes : .moments, lane: moments ?? .x) }
 
     fileprivate func shape(on device: any MTLDevice, counting turns: inout [Field: [Shape: Int]]) throws(RenderingError) -> Shape {
@@ -82,6 +80,7 @@ final class FieldDistributions: Sendable {
     }
 
     @TaskLocal private static var measuring: Set<FieldShare> = []
+
     private let distributions = PipelineCache<Input, Data>(limit: 256)
     private let earlier = Mutex(BoundedCache<Input, Display>(capacity: 256))
 
@@ -125,13 +124,13 @@ final class FieldDistributions: Sendable {
 extension FieldShare {
     private static let side: Float = 1_024
 
+    var blank: FieldMeasurement { FieldMeasurement(field, measure, distribution: Data(count: MemoryLayout<field_distribution>.size)) }
+
     fileprivate var anywhere: Self {
         var share = self
         share.extent = .zero
         return share
     }
-
-    var blank: FieldMeasurement { FieldMeasurement(field, measure, distribution: Data(count: MemoryLayout<field_distribution>.size)) }
 
     func measurement() throws(RenderingError) -> FieldMeasurement? {
         let pictures = try extent.isFinite && extent.min() > 0 ? field.sources(over: extent) : nil

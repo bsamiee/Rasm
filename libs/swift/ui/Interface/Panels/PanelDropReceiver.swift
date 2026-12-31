@@ -41,8 +41,6 @@ final class PanelDropReceiver: NSView {
 
     override func hitTest(_: NSPoint) -> NSView? { nil }
 
-    // --- [DRAG]
-
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         finishDrag()
         claim = handling.map { handling in Claim(sequence: sender.draggingSequenceNumber, handling: handling) }
@@ -50,9 +48,7 @@ final class PanelDropReceiver: NSView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { admit(sender) { handling in handling.updates ?? handling.accepts } }
-
     override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber) }
-
     override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -62,6 +58,8 @@ final class PanelDropReceiver: NSView {
         end(released, isAccepted: isAccepted)
         return isAccepted
     }
+
+    func finishDrag(sequence: Int? = nil) { end(retire(sequence: sequence), isAccepted: false) }
 
     private func admit(_ sender: any NSDraggingInfo, by decision: (Handling) -> @MainActor (any NSDraggingInfo) -> NSDragOperation) -> NSDragOperation {
         let current = claim.flatMap { claim in claim.sequence == sender.draggingSequenceNumber ? claim : nil }
@@ -91,8 +89,6 @@ final class PanelDropReceiver: NSView {
         case nil: ()
         }
     }
-
-    func finishDrag(sequence: Int? = nil) { end(retire(sequence: sequence), isAccepted: false) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

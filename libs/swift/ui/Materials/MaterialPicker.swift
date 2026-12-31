@@ -33,20 +33,25 @@ public struct MaterialPicker: View {
     }
 
     @Environment(\.theme) private var theme
+
     @Binding private var selection: MaterialSearch.Match?
+
     @State private var text = ""
     @State private var candidate: Photograph?
     @State private var likeness: (photograph: Photograph, appearance: MaterialAppearance)?
     @State private var isUpright = false
     @State private var isChoosing = false
     @State private var attempt = 0
+
     @State private var found: (query: Query, outcome: Result<MaterialSearch.Matches, RenderingError>)?
     @State private var chosen: Int?
     @State private var pointed: Int?
     @State private var opening: Proof?
+
     @State private var reads = SharedTasks<Proof, MaterialDesign?, RenderingError>()
     @State private var prepared: [Proof: Result<MaterialDesign?, RenderingError>] = [:]
     @State private var failure: (any Error)?
+
     private let title: LocalizedStringResource
     private let search: MaterialSearch
     private let studio: Studio?
@@ -59,9 +64,6 @@ public struct MaterialPicker: View {
     init(_ title: LocalizedStringResource, selection: Binding<MaterialSearch.Match?>, in search: MaterialSearch, by studio: Studio?, opening open: (@MainActor (MaterialDesign) -> Bool)?) {
         (_selection, self.title, self.search, self.studio, self.open) = (selection, title, search, studio, open)
     }
-
-    private var query: Query { Query(search: ObjectIdentifier(search), text: text, photograph: likeness?.photograph.id, isUpright: isUpright, attempt: attempt) }
-    private var outcome: Result<MaterialSearch.Matches, RenderingError>? { found.flatMap { found in found.query == query && candidate == nil ? found.outcome : nil } }
 
     public var body: some View {
         let matches = try? outcome?.get()
@@ -98,6 +100,9 @@ public struct MaterialPicker: View {
             }
         }
     }
+
+    private var query: Query { Query(search: ObjectIdentifier(search), text: text, photograph: likeness?.photograph.id, isUpright: isUpright, attempt: attempt) }
+    private var outcome: Result<MaterialSearch.Matches, RenderingError>? { found.flatMap { found in found.query == query && candidate == nil ? found.outcome : nil } }
 
     // --- [ROWS]
 
@@ -169,7 +174,7 @@ public struct MaterialPicker: View {
         (opening, failure) = proof != nil && opening == proof ? (nil, isOpen == false ? refusal : nil) : (opening, failure)
     }
 
-    // --- [PHOTOGRAPHS]
+    // --- [LIKENESS]
 
     @ContentBuilder private var photographs: some View {
         Button {
@@ -214,6 +219,7 @@ public struct MaterialPicker: View {
 
 private struct MaterialRow: View {
     @Environment(\.theme) private var theme
+
     let match: MaterialSearch.Match
 
     var body: some View {
@@ -232,8 +238,11 @@ private struct MaterialRow: View {
 
 private struct MaterialSwatch: View {
     @Environment(\.displayScale) private var displayScale
+
     @ScaledMetric private var side = 28
+
     @State private var family: ImageSourceFamily?
+
     let picture: URL
 
     var body: some View {
@@ -264,6 +273,7 @@ private struct MaterialSwatch: View {
 private struct MaterialProof: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
+
     let match: MaterialSearch.Match
     let design: Result<MaterialDesign?, RenderingError>?
     let studio: Studio?

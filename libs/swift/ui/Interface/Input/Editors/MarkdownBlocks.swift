@@ -15,6 +15,69 @@ struct MarkdownBlock: Hashable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(text) }
 }
 
+extension MarkdownBlock {
+    private nonisolated(unsafe) static let definition = /[ ]{0,3}\[([^\[\]]+)\]:[ \t]*(?:<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*/
+
+    static func occurrences(in source: String) -> [(offset: Int, block: Self)] {
+        let bytes = Array(source.utf8)
+        let scan = bytes.lines.reduce(into: (starts: [0], container: MarkdownContainer.root, afterBlank: false)) { scan, units in
+            let line = MarkdownLine(units)
+            let (next, startsBlock) = scan.container.reading(line, afterBlank: scan.afterBlank)
+            scan.starts += startsBlock ? [units.startIndex] : []
+            (scan.container, scan.afterBlank) = (next, line.body.isEmpty)
+        }
+        let texts = (scan.starts + [bytes.count]).adjacentPairs().map { start, end in String(decoding: bytes[start..<end], as: UTF8.self) }
+        let definitions = Dictionary(texts.flatMap(Self.definitions), uniquingKeysWith: { first, _ in first })
+        let blocks = texts.enumerated().map { index, text in
+            let isOpen = scan.container.isVerbatim && index == texts.count - 1
+            let used = definitions.isEmpty || isOpen ? [] : labels(in: text).uniqued().compactMap { label in definitions[label] }
+            return Self(text: text, definitions: used.joined(separator: "\n"), utf16Length: text.utf16.count)
+        }
+        return zip(blocks.reductions(0) { offset, block in offset + block.utf16Length }, blocks).map { offset, block in (offset, block) }
+    }
+
+    @concurrent static func rendered<Output: Sendable>(
+        _ source: String, reusing known: [Self: Output], _ render: @escaping @Sendable (Self) async -> Output
+    ) async -> (pieces: [(offset: Int, output: Output)], blocks: [Self: Output]) {
+        let occurrences = occurrences(in: source)
+        let blocks = Set(occurrences.map(\.block))
+        let fresh = await blocks.subtracting(known.keys).concurrentMap { block in (block, await render(block)) }
+        let outputs = known.filter { block, _ in blocks.contains(block) }.merging(fresh) { first, _ in first }
+        return (occurrences.compactMap { offset, block in outputs[block].map { output in (offset, output) } }, outputs)
+    }
+
+    private static func definitions(in text: String) -> [(String, String)] {
+        let isCandidate = text.utf8.first { byte in byte != 32 && !byte.isLineBreak } == 91
+        let lines = isCandidate ? text.split(whereSeparator: \.isNewline).filter { line in !line.allSatisfy(\.isWhitespace) } : []
+        let found = lines.compactMap { line in unsafe line.wholeMatch(of: definition).map { match in (normalized(match.output.1), String(line)) } }
+        return found.count == lines.count ? found : []
+    }
+
+    private static func labels(in text: String) -> [String] { text.utf8.split(separator: 91).compactMap { part in part.firstIndex(of: 93).flatMap { end in Substring(part[..<end]) }.map(normalized) } }
+
+    private static func normalized(_ label: Substring) -> String { label.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+}
+
+struct MarkdownLineOpening {
+    private nonisolated(unsafe) static let pattern = /(?<indent>[ \t]*)(?:(?<quote>>(?:[ \t]?>)*)[ \t]?|(?:(?<bullet>[-*+])|(?<number>\d{1,9})(?<mark>[.)]))[ \t]+(?<box>\[[ xX]\][ \t]+)?)/
+
+    let length: Int
+    let isEmpty: Bool
+    let next: String
+
+    init?(_ line: Substring) {
+        switch unsafe line.prefixMatch(of: Self.pattern) {
+        case let match?:
+            let output = match.output
+            let number = output.number.flatMap { digits in Int(digits) }.map { number in "\(number + 1)\(output.mark ?? ".")" }
+            length = output.0.utf16.count
+            isEmpty = line[match.range.upperBound...].allSatisfy(\.isWhitespace)
+            next = "\(output.indent)\(number ?? String(output.quote ?? output.bullet ?? "")) \(output.box == nil ? "" : "[ ] ")"
+        case nil: return nil
+        }
+    }
+}
+
 private struct MarkdownLine {
     private static let elements = ["<pre", "<script", "<style", "<textarea"]
     private static let elementEnds = ["</pre>", "</script>", "</style>", "</textarea>"]
@@ -103,31 +166,11 @@ private enum MarkdownContainer {
     }
 }
 
-struct MarkdownLineOpening {
-    private nonisolated(unsafe) static let pattern = /(?<indent>[ \t]*)(?:(?<quote>>(?:[ \t]?>)*)[ \t]?|(?:(?<bullet>[-*+])|(?<number>\d{1,9})(?<mark>[.)]))[ \t]+(?<box>\[[ xX]\][ \t]+)?)/
-
-    let length: Int
-    let isEmpty: Bool
-    let next: String
-
-    init?(_ line: Substring) {
-        switch unsafe line.prefixMatch(of: Self.pattern) {
-        case let match?:
-            let output = match.output
-            let number = output.number.flatMap { digits in Int(digits) }.map { number in "\(number + 1)\(output.mark ?? ".")" }
-            length = output.0.utf16.count
-            isEmpty = line[match.range.upperBound...].allSatisfy(\.isWhitespace)
-            next = "\(output.indent)\(number ?? String(output.quote ?? output.bullet ?? "")) \(output.box == nil ? "" : "[ ] ")"
-        case nil: return nil
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension UInt8 {
-    fileprivate var isBlank: Bool { self == 32 || self == 9 }
     var isLineBreak: Bool { self == 10 || self == 13 }
+    fileprivate var isBlank: Bool { self == 32 || self == 9 }
 }
 
 extension ArraySlice<UInt8> {
@@ -138,46 +181,3 @@ extension ArraySlice<UInt8> {
 }
 
 extension [UInt8] { var lines: [ArraySlice<UInt8>] { chunked { byte, next in byte != 10 && (byte != 13 || next == 10) } } }
-
-extension MarkdownBlock {
-    private nonisolated(unsafe) static let definition = /[ ]{0,3}\[([^\[\]]+)\]:[ \t]*(?:<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*/
-
-    static func occurrences(in source: String) -> [(offset: Int, block: Self)] {
-        let bytes = Array(source.utf8)
-        let scan = bytes.lines.reduce(into: (starts: [0], container: MarkdownContainer.root, afterBlank: false)) { scan, units in
-            let line = MarkdownLine(units)
-            let (next, startsBlock) = scan.container.reading(line, afterBlank: scan.afterBlank)
-            scan.starts += startsBlock ? [units.startIndex] : []
-            (scan.container, scan.afterBlank) = (next, line.body.isEmpty)
-        }
-        let texts = (scan.starts + [bytes.count]).adjacentPairs().map { start, end in String(decoding: bytes[start..<end], as: UTF8.self) }
-        let definitions = Dictionary(texts.flatMap(Self.definitions), uniquingKeysWith: { first, _ in first })
-        let blocks = texts.enumerated().map { index, text in
-            let isOpen = scan.container.isVerbatim && index == texts.count - 1
-            let used = definitions.isEmpty || isOpen ? [] : labels(in: text).uniqued().compactMap { label in definitions[label] }
-            return Self(text: text, definitions: used.joined(separator: "\n"), utf16Length: text.utf16.count)
-        }
-        return zip(blocks.reductions(0) { offset, block in offset + block.utf16Length }, blocks).map { offset, block in (offset, block) }
-    }
-
-    @concurrent static func rendered<Output: Sendable>(
-        _ source: String, reusing known: [Self: Output], _ render: @escaping @Sendable (Self) async -> Output
-    ) async -> (pieces: [(offset: Int, output: Output)], blocks: [Self: Output]) {
-        let occurrences = occurrences(in: source)
-        let blocks = Set(occurrences.map(\.block))
-        let fresh = await blocks.subtracting(known.keys).concurrentMap { block in (block, await render(block)) }
-        let outputs = known.filter { block, _ in blocks.contains(block) }.merging(fresh) { first, _ in first }
-        return (occurrences.compactMap { offset, block in outputs[block].map { output in (offset, output) } }, outputs)
-    }
-
-    private static func definitions(in text: String) -> [(String, String)] {
-        let isCandidate = text.utf8.first { byte in byte != 32 && !byte.isLineBreak } == 91
-        let lines = isCandidate ? text.split(whereSeparator: \.isNewline).filter { line in !line.allSatisfy(\.isWhitespace) } : []
-        let found = lines.compactMap { line in unsafe line.wholeMatch(of: definition).map { match in (normalized(match.output.1), String(line)) } }
-        return found.count == lines.count ? found : []
-    }
-
-    private static func labels(in text: String) -> [String] { text.utf8.split(separator: 91).compactMap { part in part.firstIndex(of: 93).flatMap { end in Substring(part[..<end]) }.map(normalized) } }
-
-    private static func normalized(_ label: Substring) -> String { label.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-}

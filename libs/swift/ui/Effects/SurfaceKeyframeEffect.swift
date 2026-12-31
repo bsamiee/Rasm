@@ -42,13 +42,13 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffec
         return isSolid ? steady.withoutTransparency : steady
     }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? shown(at: frame.context.time).windows(in: frame).map { windows in windows + [start..<start + length] } : nil }
-
     public func passes(in frame: EffectFrame) -> [EffectPass] { shown(at: frame.context.time).passes(in: frame) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.recipe, lhs.isSteady, lhs.isSolid) == (rhs.recipe, rhs.isSteady, rhs.isSolid) }
+
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? shown(at: frame.context.time).windows(in: frame).map { windows in windows + [start..<start + length] } : nil }
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
@@ -56,9 +56,9 @@ extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try shown(at: frame.context.time).reach(in: frame) }
 
-    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try shown(at: frame.context.time).sweeps(in: frame) }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try graph.encode(shown(at: frame.context.time), textures, in: frame) }
+
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try shown(at: frame.context.time).sweeps(in: frame) }
 }
 
 extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {

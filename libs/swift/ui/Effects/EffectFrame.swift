@@ -29,15 +29,15 @@ public import ShadingLayout
 extension EffectFrame {
     public init(size: CGSize, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(bounds: CGRect(origin: .zero, size: size), context: context, budget: budget) }
 
-    init(bounds: CGRect, context: EffectContext, budget: EffectBudget = .full, raster: SIMD2<Int>?) {
-        self.init(bounds: bounds, context: context, budget: budget)
-        self.raster = raster
-    }
-
     public init(covering texture: any MTLTexture, showing size: CGSize? = nil, layer: CGRect? = nil, context: EffectContext = .idle, budget: EffectBudget = .full) {
         let whole = CGRect(origin: .zero, size: size ?? context.size(of: texture))
         self.init(bounds: layer ?? whole, context: context, budget: budget, canvas: whole)
         raster = SIMD2(texture.width, texture.height)
+    }
+
+    init(bounds: CGRect, context: EffectContext, budget: EffectBudget = .full, raster: SIMD2<Int>?) {
+        self.init(bounds: bounds, context: context, budget: budget)
+        self.raster = raster
     }
 
     public var pixelSize: CGSize {
@@ -46,45 +46,24 @@ extension EffectFrame {
         return raster.map { pixels in CGSize(width: pitch(size.width, pixels.x), height: pitch(size.height, pixels.y)) } ?? CGSize(width: display, height: display)
     }
 
-    public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
+    public var pixels: SIMD2<Int> { placement?.size ?? .zero }
 
-    func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }
+    public var part: (origin: shading_kernel_origin, whole: shading_kernel_origin)? {
+        placement.flatMap { first, whole, shown in
+            shown != whole && first.max() <= 0 && all(shown .<= whole &+ first) ? (shading_kernel_origin(SIMD2(-first.x, -first.y)), shading_kernel_origin(whole)) : nil
+        }
+    }
 
     var shortSide: Double { Double(max(pixelSize.width, min(bounds.width, bounds.height))) }
-
     var readable: CGSize? { window.flatMap { _ in canvas?.size } }
-
-    func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
-
-    public func reads(passes: Int = 1) -> Int {
-        let count =
-            placement.map { first, size, drawn in
-                let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
-                return seen.x * seen.y
-            } ?? 0
-        let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
-        let range = budget.readsPerPixel
-        return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
-    }
-
     var texel: packed_float2 { packed_float2(pixelSize) }
+    var isMeasured: Bool { placement != nil }
+    var layer: MTLRegion? { placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil } }
 
-    func texels(covering size: CGSize) -> SIMD2<Int> {
-        let pitch = pixelSize
-        let count = SIMD2(Double(size.width / pitch.width), Double(size.height / pitch.height)) - 1e-6
-        return pointwiseMax(SIMD2<Int>(count.rounded(.up)), .one)
+    var margin: SIMD4<Float> {
+        let whole = canvas ?? bounds
+        return SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
     }
-
-    func placing(_ part: CGRect) -> Self { with { frame in frame.bounds = part.offsetBy(dx: bounds.minX, dy: bounds.minY) } }
-
-    @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError?
-    {
-        var refusal = unsafe scheduling_refusal()
-        let fits = isMeasured && withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
-        return unsafe fits || !isMeasured ? nil : RenderingError(refusal)
-    }
-
-    // --- [PARTS]
 
     private var placement: (origin: SIMD2<Int>, size: SIMD2<Int>, drawn: SIMD2<Int>)? {
         let (whole, pitch) = (canvas ?? bounds, pixelSize)
@@ -100,17 +79,39 @@ extension EffectFrame {
         return x.flatMap { x in y.map { y in (SIMD2(x.start, y.start), SIMD2(x.size, y.size), SIMD2(x.count, y.count)) } }
     }
 
-    var isMeasured: Bool { placement != nil }
+    public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
+    public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
-    public var pixels: SIMD2<Int> { placement?.size ?? .zero }
-
-    public var part: (origin: shading_kernel_origin, whole: shading_kernel_origin)? {
-        placement.flatMap { first, whole, shown in
-            shown != whole && first.max() <= 0 && all(shown .<= whole &+ first) ? (shading_kernel_origin(SIMD2(-first.x, -first.y)), shading_kernel_origin(whole)) : nil
-        }
+    public func reads(passes: Int = 1) -> Int {
+        let count =
+            placement.map { first, size, drawn in
+                let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
+                return seen.x * seen.y
+            } ?? 0
+        let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
+        let range = budget.readsPerPixel
+        return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
-    var layer: MTLRegion? { placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil } }
+    func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }
+    func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
+    func placing(_ part: CGRect) -> Self { with { frame in frame.bounds = part.offsetBy(dx: bounds.minX, dy: bounds.minY) } }
+    func over(_ canvas: CGRect) -> Self { with { frame in frame.canvas = canvas } }
+    func sharing(_ mix: Varying, taken: Bool) -> Self { with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() } }
+    func sharing(_ taken: EffectShare) -> Self { with { frame in frame.share = Share(value: taken.value, isSpatial: taken.picture != nil) } }
+
+    func texels(covering size: CGSize) -> SIMD2<Int> {
+        let pitch = pixelSize
+        let count = SIMD2(Double(size.width / pitch.width), Double(size.height / pitch.height)) - 1e-6
+        return pointwiseMax(SIMD2<Int>(count.rounded(.up)), .one)
+    }
+
+    @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError?
+    {
+        var refusal = unsafe scheduling_refusal()
+        let fits = isMeasured && withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
+        return unsafe fits || !isMeasured ? nil : RenderingError(refusal)
+    }
 
     func part(_ window: PictureWindows.Window) -> Self {
         let pixel = pixelSize
@@ -126,25 +127,12 @@ extension EffectFrame {
         return part == nil ? CGSize(width: CGFloat(picture.width) * pitch.width, height: CGFloat(picture.height) * pitch.height) : bounds.size
     }
 
-    var margin: SIMD4<Float> {
-        let whole = canvas ?? bounds
-        return SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
-    }
-
     func viewed(in view: CGRect, showing layer: CGRect?, over canvas: CGRect? = nil, reading grids: FieldGrids? = nil) -> Self {
         with { frame in
             (frame.bounds, frame.canvas) = (layer.map { layer in layer.offsetBy(dx: view.minX, dy: view.minY) } ?? view, canvas ?? view)
             (frame.window, frame.grids) = (layer == nil ? nil : view.origin, grids)
         }
     }
-
-    func over(_ canvas: CGRect) -> Self { with { frame in frame.canvas = canvas } }
-
-    func sharing(_ mix: Varying, taken: Bool) -> Self { with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() } }
-
-    func sharing(_ taken: EffectShare) -> Self { with { frame in frame.share = Share(value: taken.value, isSpatial: taken.picture != nil) } }
-
-    public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     func laid(_ texture: any MTLTexture) -> Field {
         let margin = margin

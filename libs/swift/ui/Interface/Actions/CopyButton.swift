@@ -12,6 +12,7 @@ public struct CopyButton: View {
     private let copy: @MainActor () -> Bool
 
     @Environment(\.continuousClock) private var clock
+
     @State private var copied: UUID?
 
     public init(_ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2), copy: @escaping @MainActor () -> Bool) {

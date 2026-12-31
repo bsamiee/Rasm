@@ -28,15 +28,7 @@ struct EditorsTests {
         withExtendedLifetime(host) { body(controller, session) }
     }
 
-    @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() throws {
-        try withEditor("one") { controller, session in
-            let view = controller.scrollView.textView
-            controller.textViewWritingToolsWillBegin(view)
-            view.insertText("two ", replacementRange: NSRange(0..<0))
-            expectNoDifference(session.document.text, "two one")
-            #expect(!session.document.hasActiveInput)
-        }
-    }
+    // --- [MARKDOWN]
 
     @Test(arguments: [
         "one **two**\n\n# three\n\n- a\n\n  *b*\n- c\n\nafter `d`\n", "```swift\nlet a = 1\n\n**b**\n```\n\n*c*\n", "~~~\n**open**\n\n*d*", "<!-- **a**\n\n*b* -->\n\n**c**\n",
@@ -89,6 +81,26 @@ struct EditorsTests {
         expectNoDifference(pieces.flatMap(\.children).map(\.kind), complete.flatMap(\.children).map(\.kind))
     }
 
+    @Test func aTaskNamesTheCharacterBetweenItsBrackets() async {
+        let source = "🚀\n\n- [ ] open\n- [x] done\n"
+        let (sections, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
+        let boxes = sections.flatMap { section in section.nodes.flatMap(\.children).compactMap { item in item.task?.box.map { box in NSRange(location: section.offset + box, length: 1) } } }
+        expectNoDifference(boxes.map { box in (source as NSString).substring(with: box) }, [" ", "x"])
+    }
+
+    @Test func emphasisOnAWrappedLineIsStyledWhereItStands() {
+        let source = "> one\nlazy **bold**"
+        let runs = MarkdownEditingConfiguration.standard.parse(source).sourceRuns(in: source)
+        let bold = runs.filter { entry in entry.run.inlinePresentationIntent == .stronglyEmphasized }.map { entry in (source as NSString).substring(with: entry.range) }
+        expectNoDifference(bold, ["bold"])
+    }
+
+    @Test(arguments: [("- a", "- "), ("9. nine", "10. "), ("  - [x] done", "  - [ ] "), ("> > q", "> > "), ("---", nil), ("-dash", nil)]) func returnContinuesAListOrQuote(
+        _ line: String, _ expected: String?
+    ) { expectNoDifference(MarkdownLineOpening(line[...])?.next, expected) }
+
+    // --- [HIGHLIGHTING]
+
     @MainActor @Test(.timeLimit(.minutes(1))) func aHighlightAskedForBeforeAnEditorWasParkedNeverShowsAfterItReturns() async {
         let calls = Mutex(0)
         let (begun, begin) = AsyncStream<Void>.makeStream()
@@ -119,38 +131,80 @@ struct EditorsTests {
         expectNoDifference(shown, [[NSRange(0..<2)]])
     }
 
-    @Test func aTaskNamesTheCharacterBetweenItsBrackets() async {
-        let source = "🚀\n\n- [ ] open\n- [x] done\n"
-        let (sections, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
-        let boxes = sections.flatMap { section in section.nodes.flatMap(\.children).compactMap { item in item.task?.box.map { box in NSRange(location: section.offset + box, length: 1) } } }
-        expectNoDifference(boxes.map { box in (source as NSString).substring(with: box) }, [" ", "x"])
-    }
-
-    @Test func emphasisOnAWrappedLineIsStyledWhereItStands() {
-        let source = "> one\nlazy **bold**"
-        let runs = MarkdownEditingConfiguration.standard.parse(source).sourceRuns(in: source)
-        let bold = runs.filter { entry in entry.run.inlinePresentationIntent == .stronglyEmphasized }.map { entry in (source as NSString).substring(with: entry.range) }
-        expectNoDifference(bold, ["bold"])
-    }
-
     @Test(arguments: [(4, "x", NSRange(2..<8)), (7, "x", NSRange(2..<8)), (0, "x", NSRange(3..<8)), (9, "x", NSRange(2..<7)), (4, "\n", nil), (0, "\n", NSRange(3..<8))])
     func aStyleFollowsTheTextTypedIntoIt(_ location: Int, _ text: String, _ expected: NSRange?) {
         let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: 0), text: text)])
         expectNoDifference(edit.following(NSRange(2..<7), documentLength: 11), expected)
     }
 
-    @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() throws {
-        @Binding(storing: FindQuery(pattern: "a")) var query: FindQuery
-        query.search("a b a")
-        query.step(by: 1)
-        let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
-        next.tag = NSTextFinder.Action.nextMatch.rawValue
-        try withEditor("a b a", find: $query) { controller, _ in
+    @Test(
+        arguments: [
+            ([(0..<12, .comment), (4..<5, .variable)], [(0..<4, .comment), (4..<5, .variable), (5..<12, .comment)]), ([(0..<3, .keyword), (0..<3, .type)], [(0..<3, .type)]),
+            ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)]),
+            ([(0..<8, .comment), (1..<5, .string), (2..<3, .number), (4..<6, .type)], [(0..<1, .comment), (1..<2, .string), (2..<3, .number), (3..<4, .string), (4..<6, .type), (6..<8, .comment)])
+        ] as [([(Range<Int>, SyntaxRole)], [(Range<Int>, SyntaxRole)])]) func textTakesTheRoleOfTheLastSpanToStartOnIt(_ spans: [(Range<Int>, SyntaxRole)], _ expected: [(Range<Int>, SyntaxRole)])
+    {
+        let (given, drawn) = (spans.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) }, expected.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) })
+        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: given).renderingSpans, drawn)
+    }
+
+    @Test(arguments: [(9..<11, true), (9..<10, false), (-1..<1, false), (11..<13, false), (5..<5, false)]) func aSpanThatSplitsACharacterOrLeavesTheTextIsDropped(_ range: Range<Int>, _ isDrawn: Bool)
+    {
+        let span = CodeSyntaxSpan(range: NSRange(range), role: .string)
+        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: [span]).renderingSpans, isDrawn ? [span] : [])
+    }
+
+    // --- [LINE_INDEX]
+
+    @Test func anEditedLineIndexEqualsAFreshOne() async {
+        let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
+        await propertyCheck(
+            input: Gen.int(in: pieces.indices).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: pieces.indices).array(of: 0...6),
+            perform: { start, places, typed in
+                let text = start.map { piece in pieces[piece] }.joined()
+                let insertion = typed.map { piece in pieces[piece] }.joined()
+                _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
+                    let length = state.text.utf16.count
+                    let location = place % (length + 1)
+                    let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: min(place / 1_000 % 4, length - location)), text: insertion)])
+                    let next = edit.applying(to: state.text)
+                    let index = state.index.applying(edit, to: next as NSString)
+                    #expect(index == CodeLineIndex(text: next))
+                    return (next, index)
+                }
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func everyOffsetStandsInTheLineTheLastBreakBeforeItBegins() async {
+        await propertyCheck(
+            input: Gen.element(of: ["a", "\n", "\r", "\r\n", "🚀"]).array(of: 0...200).map { pieces in pieces.compactMap(\.self).joined() },
+            perform: { text in
+                let starts = [0] + text.indices.filter { text[$0].isNewline }.map { text.index(after: $0).utf16Offset(in: text) }
+                let offsets = Array(0...text.utf16.count)
+                let positions = offsets.map { offset in
+                    let line = starts.count { start in start <= offset } - 1
+                    return CodeLinePosition(line: line, column: offset - starts[line])
+                }
+                let index = CodeLineIndex(text: text)
+                expectNoDifference(offsets.map(index.position(atUTF16Offset:)), positions)
+                expectNoDifference(positions.map(index.utf16Offset(at:)), offsets)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: [("a\nb", -5, 0, 0), ("a\nb", 99, 1, 1), ("a\n", 99, 1, 0), ("", 99, 0, 0)]) func anOffsetOutsideTheTextIsTheNearestOneInside(
+        _ text: String, _ offset: Int, _ line: Int, _ column: Int
+    ) { expectNoDifference(CodeLineIndex(text: text).position(atUTF16Offset: offset), CodeLinePosition(line: line, column: column)) }
+
+    // --- [EDITING]
+
+    @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() throws {
+        try withEditor("one") { controller, session in
             let view = controller.scrollView.textView
-            view.performTextFinderAction(next)
-            #expect(view.validateUserInterfaceItem(next))
+            controller.textViewWritingToolsWillBegin(view)
+            view.insertText("two ", replacementRange: NSRange(0..<0))
+            expectNoDifference(session.document.text, "two one")
+            #expect(!session.document.hasActiveInput)
         }
-        expectNoDifference(query.activeIndex, 1)
     }
 
     @MainActor @Test func undoTakesBackARunOfTypingAndThenTheLineBeforeIt() {
@@ -188,29 +242,6 @@ struct EditorsTests {
             (.automatic, "   a [", "\n      "), (.spaces(2), "  {}", "\n  ")
         ] as [(Indentation, String, String)]) func aNewLineKeepsIndentationAndDeepensAfterAnOpenBracket(_ indentation: Indentation, _ line: String, _ expected: String)
     { expectNoDifference(indentation.newline(after: line, in: line), expected) }
-
-    @Test(arguments: [("- a", "- "), ("9. nine", "10. "), ("  - [x] done", "  - [ ] "), ("> > q", "> > "), ("---", nil), ("-dash", nil)]) func returnContinuesAListOrQuote(
-        _ line: String, _ expected: String?
-    ) { expectNoDifference(MarkdownLineOpening(line[...])?.next, expected) }
-
-    @Test func anEditedLineIndexEqualsAFreshOne() async {
-        let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
-        await propertyCheck(
-            input: Gen.int(in: pieces.indices).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: pieces.indices).array(of: 0...6),
-            perform: { start, places, typed in
-                let text = start.map { piece in pieces[piece] }.joined()
-                let insertion = typed.map { piece in pieces[piece] }.joined()
-                _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
-                    let length = state.text.utf16.count
-                    let location = place % (length + 1)
-                    let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: min(place / 1_000 % 4, length - location)), text: insertion)])
-                    let next = edit.applying(to: state.text)
-                    let index = state.index.applying(edit, to: next as NSString)
-                    #expect(index == CodeLineIndex(text: next))
-                    return (next, index)
-                }
-            }, sourceLocation: #Testing::sourceLocation)
-    }
 
     @MainActor @Test func aProblemMovesWithTheTextBeforeItAndTheNextOneIsSelected() {
         let document = EditorDocument("let a\nlet b")
@@ -304,6 +335,22 @@ struct EditorsTests {
         expectNoDifference(composing.selectedRanges, [NSRange(6..<12)])
     }
 
+    // --- [SEARCH]
+
+    @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() throws {
+        @Binding(storing: FindQuery(pattern: "a")) var query: FindQuery
+        query.search("a b a")
+        query.step(by: 1)
+        let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
+        next.tag = NSTextFinder.Action.nextMatch.rawValue
+        try withEditor("a b a", find: $query) { controller, _ in
+            let view = controller.scrollView.textView
+            view.performTextFinderAction(next)
+            #expect(view.validateUserInterfaceItem(next))
+        }
+        expectNoDifference(query.activeIndex, 1)
+    }
+
     @Test(
         arguments: [
             ("foo", [], "Foo foo foobar foo", [0, 4, 8, 15]), ("foo", [.caseSensitive], "Foo foo foobar foo", [4, 8, 15]), ("foo", [.wholeWord], "Foo foo foobar foo", [0, 4, 15]),
@@ -373,42 +420,5 @@ struct EditorsTests {
         let stale = query.replace(in: &text, scope: .all)
         expectNoDifference(stale.count, 0)
         expectNoDifference(text, "extra foo foo Foo")
-    }
-
-    @Test func everyOffsetStandsInTheLineTheLastBreakBeforeItBegins() async {
-        await propertyCheck(
-            input: Gen.element(of: ["a", "\n", "\r", "\r\n", "🚀"]).array(of: 0...200).map { pieces in pieces.compactMap(\.self).joined() },
-            perform: { text in
-                let starts = [0] + text.indices.filter { text[$0].isNewline }.map { text.index(after: $0).utf16Offset(in: text) }
-                let offsets = Array(0...text.utf16.count)
-                let positions = offsets.map { offset in
-                    let line = starts.count { start in start <= offset } - 1
-                    return CodeLinePosition(line: line, column: offset - starts[line])
-                }
-                let index = CodeLineIndex(text: text)
-                expectNoDifference(offsets.map(index.position(atUTF16Offset:)), positions)
-                expectNoDifference(positions.map(index.utf16Offset(at:)), offsets)
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: [("a\nb", -5, 0, 0), ("a\nb", 99, 1, 1), ("a\n", 99, 1, 0), ("", 99, 0, 0)]) func anOffsetOutsideTheTextIsTheNearestOneInside(
-        _ text: String, _ offset: Int, _ line: Int, _ column: Int
-    ) { expectNoDifference(CodeLineIndex(text: text).position(atUTF16Offset: offset), CodeLinePosition(line: line, column: column)) }
-
-    @Test(
-        arguments: [
-            ([(0..<12, .comment), (4..<5, .variable)], [(0..<4, .comment), (4..<5, .variable), (5..<12, .comment)]), ([(0..<3, .keyword), (0..<3, .type)], [(0..<3, .type)]),
-            ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)]),
-            ([(0..<8, .comment), (1..<5, .string), (2..<3, .number), (4..<6, .type)], [(0..<1, .comment), (1..<2, .string), (2..<3, .number), (3..<4, .string), (4..<6, .type), (6..<8, .comment)])
-        ] as [([(Range<Int>, SyntaxRole)], [(Range<Int>, SyntaxRole)])]) func textTakesTheRoleOfTheLastSpanToStartOnIt(_ spans: [(Range<Int>, SyntaxRole)], _ expected: [(Range<Int>, SyntaxRole)])
-    {
-        let (given, drawn) = (spans.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) }, expected.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) })
-        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: given).renderingSpans, drawn)
-    }
-
-    @Test(arguments: [(9..<11, true), (9..<10, false), (-1..<1, false), (11..<13, false), (5..<5, false)]) func aSpanThatSplitsACharacterOrLeavesTheTextIsDropped(_ range: Range<Int>, _ isDrawn: Bool)
-    {
-        let span = CodeSyntaxSpan(range: NSRange(range), role: .string)
-        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: [span]).renderingSpans, isDrawn ? [span] : [])
     }
 }

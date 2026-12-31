@@ -67,7 +67,6 @@ struct DesktopObserver {
     }
 
     func reread() { windows?.retry.yield() }
-
     func reread(for unconfirmed: some Sequence) { unconfirmed.forEach { _ in reread() } }
 
     func focus(of application: RunningApplication?) -> Focus? { focus.flatMap { held in held.application.process == application?.process ? held : nil } }
@@ -100,12 +99,12 @@ extension WindowController {
         try WindowControlError.require(current(watch: watch) && (watch == nil || observer.displays?.isCurrent == true), .cancelled)
     }
 
+    func followWindows() { do throws(WindowControlError) { try watchWindows() } catch { retry(after: error, watch: observer.windows?.id) } }
+
     private func watchWindows() throws(WindowControlError) {
         let subscription = publication.isNested ? nil : observer.windows
         try WindowControlError.catching { try subscription?.watch(managedWindowIDs) }
     }
-
-    func followWindows() { do throws(WindowControlError) { try watchWindows() } catch { retry(after: error, watch: observer.windows?.id) } }
 
     private func retry(after error: WindowControlError, watch: UUID?) {
         switch error {
@@ -274,24 +273,6 @@ extension WindowController {
 
     // --- [WINDOWS]
 
-    private func retire(_ windows: [CGWindowID], in session: WindowServerSession) async {
-        windows.forEach(session.connection.forget(windowID:))
-        await apply(observations: windows.map { id in .windowServer(.window(id, .destroyed)) })
-    }
-
-    private func registered(
-        _ ids: [CGWindowID]? = nil, in session: WindowServerSession, reading fields: WindowRecord.Fields = .standard, pending: WorkspacePlacementPlan? = nil
-    ) async throws(WindowControlError) -> IdentifiedArrayOf<WindowRecord> {
-        let watch = observer.windows
-        let reading = try WindowControlError.catching { try session.watched(ids, in: state, reading: fields, pending: pending, events: watch?.events) }
-        publication.nest(1)
-        defer { publication.nest(-1) }
-        await retire(reading.gone, in: session)
-        try WindowControlError.require(current(watch: watch?.id), .cancelled)
-        observer.reread(for: reading.missing)
-        return reading.records
-    }
-
     func windowObservations(in session: WindowServerSession, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
         let watch = observer.windows?.id
         do throws(WindowControlError) { return try await session.observations(registered(in: session, pending: pending), in: state, pending: pending) } catch {
@@ -313,6 +294,24 @@ extension WindowController {
         try refreshDragTargets()
         try watchWindows()
         ready?.resolve()
+    }
+
+    private func registered(
+        _ ids: [CGWindowID]? = nil, in session: WindowServerSession, reading fields: WindowRecord.Fields = .standard, pending: WorkspacePlacementPlan? = nil
+    ) async throws(WindowControlError) -> IdentifiedArrayOf<WindowRecord> {
+        let watch = observer.windows
+        let reading = try WindowControlError.catching { try session.watched(ids, in: state, reading: fields, pending: pending, events: watch?.events) }
+        publication.nest(1)
+        defer { publication.nest(-1) }
+        await retire(reading.gone, in: session)
+        try WindowControlError.require(current(watch: watch?.id), .cancelled)
+        observer.reread(for: reading.missing)
+        return reading.records
+    }
+
+    private func retire(_ windows: [CGWindowID], in session: WindowServerSession) async {
+        windows.forEach(session.connection.forget(windowID:))
+        await apply(observations: windows.map { id in .windowServer(.window(id, .destroyed)) })
     }
 
     // --- [DISPLAYS]
@@ -363,6 +362,28 @@ extension WindowController {
     }
 
     // --- [FOCUS]
+
+    func reconcileFocus(_ unconfirmed: [CGWindowID], restoring restored: OrderedSet<LogicalWorkspaceKey>, in session: WindowServerSession) async throws(WindowControlError) {
+        let front = await RunningApplication.observedFrontmost()
+        let application = front.success.flatMap(\.self).flatMap { application in application.process.pid == ownPID ? nil : application }
+        let reading: Result<CGWindowID?, WindowControlError> =
+            switch (application, front.failure) {
+            case (let application?, _): await session.readFocus(of: application)
+            case (nil, let error?): .failure(.application(error))
+            case (nil, nil): .success(nil)
+            }
+        let observed = try await windowObservations(Array((unconfirmed + [reading.success.flatMap(\.self)].compactMap(\.self)).uniqued()), in: session, reading: .standard)
+        await apply(observations: [.frontmostChanged(front)] + observed)
+        let focused = reading.flatMap { number in
+            Result { () throws(WindowControlError) in
+                try number.map { number throws(WindowControlError) in
+                    let selected = state.windows[.init(rawValue: number)].flatMap { window in window.process == state.frontmost?.process ? window : nil }
+                    return try WindowControlError.catching { try session.current(WindowServerError.require(selected, or: .noSuchProcess)) }
+                }.map { record in WindowSnapshot.ID(rawValue: record.id) }
+            }
+        }
+        _ = try await apply(.focusObserved(focused), reconciling: restored)
+    }
 
     private func observeFrontmost(_ change: Result<RunningApplication?, ApplicationError>, in session: WindowServerSession) async {
         let watch = observer.windows?.id
@@ -428,28 +449,6 @@ extension WindowController {
             }
             await apply(observations: [.focusObserved(result)])
         }
-    }
-
-    func reconcileFocus(_ unconfirmed: [CGWindowID], restoring restored: OrderedSet<LogicalWorkspaceKey>, in session: WindowServerSession) async throws(WindowControlError) {
-        let front = await RunningApplication.observedFrontmost()
-        let application = front.success.flatMap(\.self).flatMap { application in application.process.pid == ownPID ? nil : application }
-        let reading: Result<CGWindowID?, WindowControlError> =
-            switch (application, front.failure) {
-            case (let application?, _): await session.readFocus(of: application)
-            case (nil, let error?): .failure(.application(error))
-            case (nil, nil): .success(nil)
-            }
-        let observed = try await windowObservations(Array((unconfirmed + [reading.success.flatMap(\.self)].compactMap(\.self)).uniqued()), in: session, reading: .standard)
-        await apply(observations: [.frontmostChanged(front)] + observed)
-        let focused = reading.flatMap { number in
-            Result { () throws(WindowControlError) in
-                try number.map { number throws(WindowControlError) in
-                    let selected = state.windows[.init(rawValue: number)].flatMap { window in window.process == state.frontmost?.process ? window : nil }
-                    return try WindowControlError.catching { try session.current(WindowServerError.require(selected, or: .noSuchProcess)) }
-                }.map { record in WindowSnapshot.ID(rawValue: record.id) }
-            }
-        }
-        _ = try await apply(.focusObserved(focused), reconciling: restored)
     }
 }
 

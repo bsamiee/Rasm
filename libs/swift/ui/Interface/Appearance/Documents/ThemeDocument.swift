@@ -31,6 +31,15 @@ internal import UniformTypeIdentifiers
                 }
         }
 
+        public var layers: [Self] {
+            switch self {
+            case .all: [.all]
+            case .light, .dark: [.all, self]
+            case .lightIncreasedContrast: [.all, .light, self]
+            case .darkIncreasedContrast: [.all, .dark, self]
+            }
+        }
+
         var traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)? {
             switch self {
             case .all: nil
@@ -47,15 +56,6 @@ internal import UniformTypeIdentifiers
             case .dark: "(prefers-color-scheme: dark)"
             case .lightIncreasedContrast: "(prefers-color-scheme: light) and (prefers-contrast: more)"
             case .darkIncreasedContrast: "(prefers-color-scheme: dark) and (prefers-contrast: more)"
-            }
-        }
-
-        public var layers: [Self] {
-            switch self {
-            case .all: [.all]
-            case .light, .dark: [.all, self]
-            case .lightIncreasedContrast: [.all, .light, self]
-            case .darkIncreasedContrast: [.all, .dark, self]
             }
         }
     }

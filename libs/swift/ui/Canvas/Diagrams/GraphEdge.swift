@@ -5,14 +5,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct GraphRouteResolver<Content: View>: View {
-    private var search = GraphRouteSearch<Int>()
-    let request: GraphRouteRequest
-    let content: (Result<GraphEdgeRoute, GraphRouteFailure>) -> Content
-
-    var body: some View { content(search.outcome(for: 0, request: request) ?? request.preview()).task(id: request) { await search.settle(GraphRouteRequests([0: request])) } }
-}
-
 public struct GraphEdge<Label: View>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
@@ -21,6 +13,7 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
     @Environment(\.canvasScale) private var canvasScale
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var isHovered = false
 
     private let request: GraphRouteRequest
@@ -50,18 +43,18 @@ public struct GraphEdge<Label: View>: View {
         self.label = label()
     }
 
-    func named(_ name: Text?) -> Self {
-        var named = self
-        named.name = name ?? self.name
-        return named
-    }
-
     public var body: some View {
         let request = request.styled(by: graphStyle.edge.routing)
         switch (request.style, outcome) {
         case (.obstacleAware, nil): GraphRouteResolver(request: request) { outcome in drawing(outcome, of: request) }
         case (_, let outcome): drawing(outcome ?? request.preview(), of: request)
         }
+    }
+
+    func named(_ name: Text?) -> Self {
+        var named = self
+        named.name = name ?? self.name
+        return named
     }
 
     private func drawing(_ outcome: Result<GraphEdgeRoute, GraphRouteFailure>, of request: GraphRouteRequest) -> some View {
@@ -98,4 +91,12 @@ public struct GraphEdge<Label: View>: View {
             drawn.anchor.map { label.environment(\.layoutDirection, layoutDirection).position($0.applying(transform)) }
         }.environment(\.layoutDirection, .leftToRight)
     }
+}
+
+private struct GraphRouteResolver<Content: View>: View {
+    private var search = GraphRouteSearch<Int>()
+    let request: GraphRouteRequest
+    let content: (Result<GraphEdgeRoute, GraphRouteFailure>) -> Content
+
+    var body: some View { content(search.outcome(for: 0, request: request) ?? request.preview()).task(id: request) { await search.settle(GraphRouteRequests([0: request])) } }
 }

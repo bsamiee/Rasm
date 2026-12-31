@@ -98,18 +98,7 @@ public import SwiftUI
 
     public var drivers: EffectDriver { [depth, behind, moved?.identifiers].compactMap(\.self).drivers }
 
-    private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
-        imaging_motion_blur(
-            through: shutter, following: shading_motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
-            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: shading_random_seed(seed: 0, draw: draw, stream: "camera-motion-blur"))
-    }
-
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
-
-    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: reconstruction_frame_motion, poses: [packed_float4x4]) {
-        try RenderingError.require(Float(interval).isNormal && interval > 0, .parameters)
-        return try reconstruction_frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
-    }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let (view, poses) = try traveled(over: frame.pixels)
@@ -135,14 +124,27 @@ public import SwiftUI
             ]
         }
     }
+
+    private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
+        imaging_motion_blur(
+            through: shutter, following: shading_motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
+            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: shading_random_seed(seed: 0, draw: draw, stream: "camera-motion-blur"))
+    }
+
+    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: reconstruction_frame_motion, poses: [packed_float4x4]) {
+        try RenderingError.require(Float(interval).isNormal && interval > 0, .parameters)
+        return try reconstruction_frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == MotionBlur {
     public static func dragBlur(exposure: Double = 0.5, taper: Float = 0.25) -> Self { Self(dragged: exposure, opening: taper, closing: taper) }
+
     public static func chromaticFringe(_ separation: EffectLength = 4, around center: UnitPoint = .center, order: Float = 2) -> Self {
         Self(zoom: separation, center: center, order: order, roundness: 0, dispersion: 1)
     }
+
     public static func spectralRainbow(_ travel: EffectLength = 10, angle: Angle = .zero) -> Self { Self(travel: travel, angle: angle, dispersion: 1) }
 }

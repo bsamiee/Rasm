@@ -7,6 +7,45 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public protocol ChartReadings {
+    associatedtype Positions: BidirectionalCollection where Positions.Element: Hashable
+
+    var axes: Axis.Set { get }
+    var positions: Positions { get }
+
+    func position(at point: CGPoint, in proxy: ChartProxy) -> Positions.Element?
+    func coordinate(of position: Positions.Element, in proxy: ChartProxy) -> CGFloat?
+    func reading(of position: Positions.Element, in locale: Locale) -> ChartReading?
+    func adjacent(to position: Positions.Element, direction: AccessibilityAdjustmentDirection) -> Positions.Element?
+    func neighbor(of position: Positions.Element, toward direction: MoveCommandDirection) -> Positions.Element?
+    func marks(of position: Positions.Element, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)]
+}
+
+extension ChartReadings {
+    public var axes: Axis.Set { .horizontal }
+
+    public func adjacent(to position: Positions.Element, direction: AccessibilityAdjustmentDirection) -> Positions.Element? {
+        let positions = positions
+        return positions.firstIndex(of: position).flatMap { index in
+            switch direction {
+            case .increment: positions[index...].dropFirst().first
+            case .decrement: positions[..<index].last
+            @unknown default: nil
+            }
+        }
+    }
+
+    public func neighbor(of position: Positions.Element, toward direction: MoveCommandDirection) -> Positions.Element? {
+        switch direction {
+        case .left, .up: adjacent(to: position, direction: .decrement)
+        case .right, .down: adjacent(to: position, direction: .increment)
+        @unknown default: nil
+        }
+    }
+
+    public func marks(of _: Positions.Element, in _: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] { [] }
+}
+
 public struct ChartDimension<Value: Sendable>: Sendable {
     public let title: LocalizedStringResource
     let text: (@Sendable (Value, Locale) -> String)?
@@ -41,44 +80,6 @@ public struct ChartDimension<Value: Sendable>: Sendable {
 
 extension ChartReading.Entry { func line(in locale: Locale) -> String { name.map { name in LocalizedStringResource("\(name): \(text)", bundle: .module).resolved(in: locale) } ?? text } }
 
-public protocol ChartReadings {
-    associatedtype Positions: BidirectionalCollection where Positions.Element: Hashable
-
-    var axes: Axis.Set { get }
-    var positions: Positions { get }
-    func position(at point: CGPoint, in proxy: ChartProxy) -> Positions.Element?
-    func coordinate(of position: Positions.Element, in proxy: ChartProxy) -> CGFloat?
-    func reading(of position: Positions.Element, in locale: Locale) -> ChartReading?
-    func adjacent(to position: Positions.Element, direction: AccessibilityAdjustmentDirection) -> Positions.Element?
-    func neighbor(of position: Positions.Element, toward direction: MoveCommandDirection) -> Positions.Element?
-    func marks(of position: Positions.Element, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)]
-}
-
-extension ChartReadings {
-    public var axes: Axis.Set { .horizontal }
-
-    public func adjacent(to position: Positions.Element, direction: AccessibilityAdjustmentDirection) -> Positions.Element? {
-        let positions = positions
-        return positions.firstIndex(of: position).flatMap { index in
-            switch direction {
-            case .increment: positions[index...].dropFirst().first
-            case .decrement: positions[..<index].last
-            @unknown default: nil
-            }
-        }
-    }
-
-    public func neighbor(of position: Positions.Element, toward direction: MoveCommandDirection) -> Positions.Element? {
-        switch direction {
-        case .left, .up: adjacent(to: position, direction: .decrement)
-        case .right, .down: adjacent(to: position, direction: .increment)
-        @unknown default: nil
-        }
-    }
-
-    public func marks(of _: Positions.Element, in _: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] { [] }
-}
-
 struct ChartPlotFrames: Equatable, Sendable {
     let plot: CGRect
     let container: CGRect
@@ -91,11 +92,10 @@ struct ChartPlotFrames: Equatable, Sendable {
         }
     }
 
-    func plotPoint(at location: CGPoint) -> CGPoint { CGPoint(x: location.x - plot.minX, y: location.y - plot.minY) }
-
-    func location(of point: CGPoint) -> CGPoint { CGPoint(x: plot.minX + point.x, y: plot.minY + point.y) }
-
     var visible: CGRect { CGRect(origin: plotPoint(at: container.origin), size: container.size) }
+
+    func plotPoint(at location: CGPoint) -> CGPoint { CGPoint(x: location.x - plot.minX, y: location.y - plot.minY) }
+    func location(of point: CGPoint) -> CGPoint { CGPoint(x: plot.minX + point.x, y: plot.minY + point.y) }
 
     func interval(on axis: Axis) -> ClosedRange<CGFloat> {
         let rect = visible
@@ -115,6 +115,7 @@ struct ChartPlotFrames: Equatable, Sendable {
 
 @MainActor @Observable private final class ChartPointer<Position> {
     var location: CGPoint?
+
     @ObservationIgnored var position: Position?
     @ObservationIgnored var reversed: Axis.Set = []
 }
@@ -127,7 +128,9 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+
     @FocusState private var focus: Focus?
+
     @State private var pointer = ChartPointer<Readings.Positions.Element>()
     @State private var pinned: Readings.Positions.Element?
 
@@ -223,14 +226,6 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
     let regions: @MainActor (CGRect, CGRect) -> [CGRect]
     let overlay: @MainActor (Readings.Positions.Element?, Readings.Positions.Element?, ChartProxy, ChartPlotFrames?) -> Overlay
 
-    private var isHorizontal: Bool { readings.axes.contains(.horizontal) }
-
-    private var reversed: Axis.Set {
-        let ends = [readings.positions.first, readings.positions.last].compactMap { $0.flatMap { readings.coordinate(of: $0, in: proxy) } }
-        let isReversed = ends.count == 2 && ends[0] != ends[1] ? ends[0] > ends[1] : layoutDirection == .rightToLeft && isHorizontal
-        return isReversed ? (isHorizontal ? .horizontal : .vertical) : []
-    }
-
     var body: some View {
         let hovered = frames.flatMap { frames in
             pointer.location.flatMap { point in
@@ -243,6 +238,14 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
             overlay(hovered, selected, proxy, frames)
             showsCallout && isEnabled ? frames.flatMap { frames in (selected ?? hovered).map { position in callout(for: position, in: frames) } } : nil
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var isHorizontal: Bool { readings.axes.contains(.horizontal) }
+
+    private var reversed: Axis.Set {
+        let ends = [readings.positions.first, readings.positions.last].compactMap { $0.flatMap { readings.coordinate(of: $0, in: proxy) } }
+        let isReversed = ends.count == 2 && ends[0] != ends[1] ? ends[0] > ends[1] : layoutDirection == .rightToLeft && isHorizontal
+        return isReversed ? (isHorizontal ? .horizontal : .vertical) : []
     }
 
     @ContentBuilder private func callout(for position: Readings.Positions.Element, in frames: ChartPlotFrames) -> some View {
@@ -283,9 +286,7 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
 
 extension ChartProxy {
     func coordinate<Value: Plottable>(of value: Value, on axis: Axis) -> CGFloat? { axis == .horizontal ? position(forX: value) : position(forY: value) }
-
     func interval<Value: Plottable>(of value: Value, on axis: Axis) -> ClosedRange<CGFloat>? { axis == .horizontal ? positionRange(forX: value) : positionRange(forY: value) }
-
     func value<Value: Plottable>(at coordinate: CGFloat, on axis: Axis, as type: Value.Type) -> Value? { axis == .horizontal ? value(atX: coordinate, as: type) : value(atY: coordinate, as: type) }
 }
 

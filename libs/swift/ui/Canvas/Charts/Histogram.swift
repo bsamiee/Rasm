@@ -72,7 +72,6 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     public var positions: Range<Int> { data.bins.indices }
 
     public func position(at point: CGPoint, in proxy: ChartProxy) -> Int? { proxy.value(atX: point.x, as: Double.self).flatMap(data.index(containing:)) }
-
     public func coordinate(of position: Int, in proxy: ChartProxy) -> CGFloat? { positions.contains(position) ? proxy.position(forX: data.bins[position].midpoint) : nil }
 
     public func reading(of position: Int, in locale: Locale) -> ChartReading? {
@@ -88,9 +87,9 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
         return edge.map { edge in LocalizedStringResource("\(interval); \(edge)", bundle: .module).resolved(in: locale) } ?? interval
     }
 
-    private func text(of value: Double, in locale: Locale) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
-
     func text(of count: Int, in locale: Locale) -> String { counts.text?(count, locale) ?? count.formatted(.number.locale(locale)) }
+
+    private func text(of value: Double, in locale: Locale) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
 }
 
 @MemberwiseInit(.public) public struct Histogram: View {
@@ -98,6 +97,7 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
     @Init(.ignore) @Environment(\.locale) private var locale
     @Init(.ignore) @Environment(\.theme) private var theme
+
     @Init(.ignore) @State private var pinned: Range<Double>? = nil
 
     @Init(.public, label: "_") private let data: HistogramData
@@ -105,24 +105,23 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     @Init(.public, default: nil, label: "counts") private let counted: ChartDimension<Int>?
     @Init(.public, default: nil) private let selection: Binding<Range<Double>?>?
 
+    public var body: some View {
+        switch data.bins {
+        case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.bar")
+        default: chart.chartInspection(readings, selection: selected).accessibilityChartDescriptor(speech).chartExport(title, table: table) { chart }
+        }
+    }
+
     private var values: ChartDimension<Double> { stated ?? ChartDimension(LocalizedStringResource("Value", bundle: .module)) }
     private var counts: ChartDimension<Int> { counted ?? ChartDimension(LocalizedStringResource("Count", bundle: .module)) }
     private var readings: HistogramReadings { HistogramReadings(data, values: values, counts: counts) }
+    private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Histogram", bundle: .module) }
 
     private var selected: Binding<Int?> {
         let stored = selection ?? $pinned
         return Binding(
             get: { [data] in stored.wrappedValue.flatMap { range in data.bins.firstIndex { bin in bin.range == range } } },
             set: { [data] index in stored.wrappedValue = index.map { index in data.bins[index].range } })
-    }
-
-    private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Histogram", bundle: .module) }
-
-    public var body: some View {
-        switch data.bins {
-        case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.bar")
-        default: chart.chartInspection(readings, selection: selected).accessibilityChartDescriptor(speech).chartExport(title, table: table) { chart }
-        }
     }
 
     private var chart: some View {

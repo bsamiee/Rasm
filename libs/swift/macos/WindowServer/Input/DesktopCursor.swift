@@ -11,6 +11,30 @@ internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct DesktopCursor: Hashable, Sendable {
+    @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
+        case system(name: String)
+        case custom(digest: String, hotSpot: CGPoint, size: CGSize)
+    }
+
+    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
+
+    public let location: CGPoint
+    public internal(set) var scale: Double = 1
+    public internal(set) var seed: Int32 = 0
+    public internal(set) var shape: Shape?
+    public internal(set) var draggingFrame: CGRect?
+
+    public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
+        windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
+    }
+
+    public static func warp(to point: CGPoint) throws(WindowServerError) {
+        try WindowServerError.check(CGWarpMouseCursorPosition(point))
+        try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
+    }
+}
+
 private enum CursorImage {
     case global
     case core(Int32)
@@ -42,30 +66,6 @@ private enum CursorImage {
             }
         default: nil
         }
-    }
-}
-
-public struct DesktopCursor: Hashable, Sendable {
-    @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
-        case system(name: String)
-        case custom(digest: String, hotSpot: CGPoint, size: CGSize)
-    }
-
-    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
-
-    public let location: CGPoint
-    public internal(set) var scale: Double = 1
-    public internal(set) var seed: Int32 = 0
-    public internal(set) var shape: Shape?
-    public internal(set) var draggingFrame: CGRect?
-
-    public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
-        windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
-    }
-
-    public static func warp(to point: CGPoint) throws(WindowServerError) {
-        try WindowServerError.check(CGWarpMouseCursorPosition(point))
-        try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
     }
 }
 

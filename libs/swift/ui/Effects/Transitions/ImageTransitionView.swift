@@ -48,9 +48,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
     }
 
     public var isTransitioning: Bool { active != nil }
-
     public var latestKey: Key { active?.toKey ?? presentedKey }
-
     public var latestSource: Source { active?.toSource ?? presentedSource }
 
     public mutating func resize(to size: CGSize) { viewportSize = size.width.isFinite && size.height.isFinite && size.width >= 0 && size.height >= 0 ? size : viewportSize }
@@ -83,12 +81,6 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
         }
     }
 
-    fileprivate func settled(at timestamp: TimeInterval) -> Self {
-        var state = self
-        state.settle(at: timestamp)
-        return state
-    }
-
     @discardableResult public mutating func settle(at timestamp: TimeInterval) -> Bool {
         switch active {
         case let flight? where flight.share(at: timestamp) >= 1:
@@ -98,6 +90,12 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
             return true
         default: return false
         }
+    }
+
+    fileprivate func settled(at timestamp: TimeInterval) -> Self {
+        var state = self
+        state.settle(at: timestamp)
+        return state
     }
 }
 
@@ -112,6 +110,7 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
     }
 
     private var policy = EffectPolicy()
+
     @State private var state: ImageTransitionState<Key, Source>
     @State private var clock = EffectClock()
 
@@ -159,9 +158,18 @@ extension ImageTransitionView where Source == Image, Content == Image {
     }
 }
 
+public struct ImageReplacement: Transition {
+    fileprivate let transition: any PairedTransition
+
+    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value)) }
+}
+
 private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: View>: View {
     @Environment(\.self) private var environment
     @Environment(\.effectFailures) private var failures
+
     var policy = EffectPolicy()
     let state: ImageTransitionState<Key, Source>
     let clock: EffectClock
@@ -212,7 +220,9 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
 private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     @Environment(\.self) private var environment
     @Environment(\.effectFailures) private var failures
+
     @State private var size = CGSize.zero
+
     var policy = EffectPolicy()
     let transition: any PairedTransition
     var replaces = false
@@ -243,14 +253,6 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
             for: CGSize.self, of: \.size
         ) { measured in size = measured }.onChange(of: pass?.refusal, initial: true) { _, refusal in failures?.found([refusal].compactMap(\.self)) }
     }
-}
-
-public struct ImageReplacement: Transition {
-    fileprivate let transition: any PairedTransition
-
-    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
-
-    public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

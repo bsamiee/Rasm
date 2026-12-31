@@ -50,6 +50,7 @@ extension HIDPP {
         public var diverted: Bool { reading[0] & 1 != 0 }
         public var highResolution: Bool { reading[0] & 2 != 0 }
         public var inverted: Bool { reading[0] & 4 != 0 }
+
         var mode: Data { reading.bytes(0..<3) }
         var eventLengths: Set<Int> { layout == .twoAxis ? [20] : [7, 20] }
 
@@ -104,6 +105,7 @@ extension HIDPP {
         public var inverted: Bool { reading[1] & 1 != 0 }
         public var touch: Bool? { flags & 2 == 0 ? nil : reading[1] & 2 != 0 }
         public var proximity: Bool? { flags & 4 == 0 ? nil : reading[1] & 4 != 0 }
+
         var mode: Data { Data([reading[0], reading[1] & 1, 0]) }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.thumbwheel() }
@@ -119,8 +121,6 @@ extension HIDPP {
             case quarterTurnsPerSecond(UInt8)
             case never
 
-            public var turnsPerSecond: Double? { if case .quarterTurnsPerSecond(let value) = self, (1...254).contains(value) { Double(value) / 4 } else { nil } }
-
             init?(_ value: UInt8) {
                 switch value {
                 case 0: return nil
@@ -128,6 +128,8 @@ extension HIDPP {
                 default: self = .quarterTurnsPerSecond(value)
                 }
             }
+
+            public var turnsPerSecond: Double? { if case .quarterTurnsPerSecond(let value) = self, (1...254).contains(value) { Double(value) / 4 } else { nil } }
 
             var encoded: UInt8? {
                 switch self {

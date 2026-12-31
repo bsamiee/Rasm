@@ -10,62 +10,12 @@ internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class GalleryChanges {
-    @MainActor private final class Undo {
-        private var next: ThemeStore.Change?
-
-        init(_ change: ThemeStore.Change) { next = change }
-
-        func step(in store: ThemeStore) async throws(InterfaceError) {
-            switch next.take() {
-            case let change?: next = try await store.apply(change)
-            case nil: ()
-            }
-        }
-    }
-
-    private let worker: Worker<@MainActor () async -> Void>
-
-    init() { worker = Worker { work in await work() } }
-
-    func submit(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void, report: @escaping @MainActor (InterfaceError?) -> Void) {
-        worker.yield {
-            do throws(InterfaceError) {
-                try await work()
-                report(nil)
-            } catch { report(error) }
-            extendLifetime(self)
-        }
-    }
-
-    func apply(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
-        submit(
-            { () async throws(InterfaceError) in
-                let inverse = try await store.apply(change)
-                self.register(Undo(inverse), named: action, in: store, with: manager, report: report)
-            }, report: report)
-    }
-
-    private func register(_ undo: Undo, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
-        manager?.registerUndo(withTarget: undo) { [weak manager] _ in
-            self.submit(
-                { () async throws(InterfaceError) in
-                    do throws(InterfaceError) { try await undo.step(in: store) } catch {
-                        manager?.removeAllActions(withTarget: undo)
-                        throw error
-                    }
-                }, report: report)
-            self.register(undo, named: action, in: store, with: manager, report: report)
-        }
-        manager?.setActionName(action)
-    }
-}
-
 public struct ThemeGallery<Preview: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.undoManager) private var undoManager
 
     @Binding private var selection: UUID?
+
     @State private var changes = GalleryChanges()
     @State private var loaded: (store: ThemeStore, catalog: ThemeStore.Catalog)?
     @State private var versions: [UUID: (store: ObjectIdentifier, entry: ThemeStore.Entry, earlier: [(date: Date?, document: ThemeDocument)])] = [:]
@@ -74,6 +24,7 @@ public struct ThemeGallery<Preview: View>: View {
     @State private var exported: ThemeDocument.Resolved?
     @State private var isExporting = false
     @State private var isImporting = false
+
     @FocusState private var isNameFocused: Bool
 
     private let themes: [ThemeDocument.Resolved]
@@ -95,7 +46,6 @@ public struct ThemeGallery<Preview: View>: View {
     }
 
     private var identity: ObjectIdentifier? { store.map(ObjectIdentifier.init) }
-
     private var library: (store: ThemeStore, catalog: ThemeStore.Catalog)? { loaded.flatMap { $0.store === store ? $0 : nil } }
 
     public var body: some View {
@@ -212,7 +162,6 @@ public struct ThemeGallery<Preview: View>: View {
     // --- [CHANGES]
 
     private func perform(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void) { changes.submit(work) { [identity] error in refusals[identity] = error } }
-
     private func add(_ files: [URL]) { perform { () async throws(InterfaceError) in _ = try await store?.add(contentsOf: files) } }
 
     private func rename() {
@@ -228,5 +177,56 @@ public struct ThemeGallery<Preview: View>: View {
 
     private func perform(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore) {
         changes.apply(change, named: action, in: store, with: undoManager) { error in refusals[ObjectIdentifier(store)] = error }
+    }
+}
+
+@MainActor private final class GalleryChanges {
+    @MainActor private final class Undo {
+        private var next: ThemeStore.Change?
+
+        init(_ change: ThemeStore.Change) { next = change }
+
+        func step(in store: ThemeStore) async throws(InterfaceError) {
+            switch next.take() {
+            case let change?: next = try await store.apply(change)
+            case nil: ()
+            }
+        }
+    }
+
+    private let worker: Worker<@MainActor () async -> Void>
+
+    init() { worker = Worker { work in await work() } }
+
+    func submit(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void, report: @escaping @MainActor (InterfaceError?) -> Void) {
+        worker.yield {
+            do throws(InterfaceError) {
+                try await work()
+                report(nil)
+            } catch { report(error) }
+            extendLifetime(self)
+        }
+    }
+
+    func apply(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
+        submit(
+            { () async throws(InterfaceError) in
+                let inverse = try await store.apply(change)
+                self.register(Undo(inverse), named: action, in: store, with: manager, report: report)
+            }, report: report)
+    }
+
+    private func register(_ undo: Undo, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
+        manager?.registerUndo(withTarget: undo) { [weak manager] _ in
+            self.submit(
+                { () async throws(InterfaceError) in
+                    do throws(InterfaceError) { try await undo.step(in: store) } catch {
+                        manager?.removeAllActions(withTarget: undo)
+                        throw error
+                    }
+                }, report: report)
+            self.register(undo, named: action, in: store, with: manager, report: report)
+        }
+        manager?.setActionName(action)
     }
 }

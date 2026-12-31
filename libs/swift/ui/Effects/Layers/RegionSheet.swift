@@ -26,6 +26,17 @@ internal import ShadingLayout
 
     public init(_ region: effect_layer_region, layer: LayerBody, picture: RegionPicture? = nil, opacity: Double = 1) { self.init([region], layer: layer, picture: picture, opacity: opacity) }
 
+    var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
+    fileprivate var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
+    fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
+
+    fileprivate var unplaced: [RenderingError.Refusal] {
+        let finishes = [layer.foil == nil ? nil : "foil", layer.flakes == nil ? nil : "flakes"]
+        return finishes.compactMap(\.self).map { finish in
+            .init(.unsupported, at: finish, stating: "A sheet draws the body and the styles of its layers. Lay the \(finish) over the finished sheet, as a layer whose outline is its content")
+        }
+    }
+
     public func holding(_ groups: [Self]) -> Self {
         with { holder in holder.picture = .sheet(groups.map { group in group.with { group in group.frame = group.frame.offsetBy(dx: -frame.minX, dy: -frame.minY) } }) }
     }
@@ -38,19 +49,6 @@ internal import ShadingLayout
         let arena = RecordArena()
         let layer = unsafe layer.lowered(in: EffectFrame(bounds: frame, context: context), by: arena).layer
         return withExtendedLifetime(arena) { unsafe layer.reach(in: frame.size) }
-    }
-
-    var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
-
-    fileprivate var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
-
-    fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
-
-    fileprivate var unplaced: [RenderingError.Refusal] {
-        let finishes = [layer.foil == nil ? nil : "foil", layer.flakes == nil ? nil : "flakes"]
-        return finishes.compactMap(\.self).map { finish in
-            .init(.unsupported, at: finish, stating: "A sheet draws the body and the styles of its layers. Lay the \(finish) over the finished sheet, as a layer whose outline is its content")
-        }
     }
 
     fileprivate func covers(_ other: Self) -> Bool { frame == other.frame && layer.outline == other.layer.outline && layer.styles.contains(where: \.fillsRegion) }
@@ -77,6 +75,31 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         self = try stated.decodeIfPresent(FieldPicture.self, forKey: .picture).map(Self.picture) ?? .sheet(stated.decode([RegionGroup].self, forKey: .sheet))
     }
 
+    fileprivate var effects: [any Effect] {
+        switch self {
+        case .picture(let picture): [FieldPreview(.picture(picture))]
+        case .sheet(let groups): groups.flatMap(\.effects)
+        case .change(let transition, let leaving, let arriving, let progress, _): [transition.effect(at: progress)] + leaving.effects + (arriving?.effects ?? [])
+        }
+    }
+
+    fileprivate var readsContent: Bool {
+        switch self {
+        case .picture(let picture): picture.source == .content
+        case .sheet(let groups): groups.contains(where: \.readsContent)
+        case .change(_, let leaving, let arriving, _, _): leaving.readsContent || arriving?.readsContent == true
+        }
+    }
+
+    fileprivate var withoutTransparency: Self {
+        switch self {
+        case .picture: self
+        case .sheet(let groups): .sheet(RegionSheet(groups: groups).withoutTransparency.groups)
+        case .change(let transition, let leaving, let arriving, let progress, let place):
+            .change(transition, from: leaving.withoutTransparency, to: arriving?.withoutTransparency, progress: progress, within: place)
+        }
+    }
+
     public func encode(to encoder: any Encoder) throws(any Error) {
         var stated = encoder.container(keyedBy: CodingKeys.self)
         switch self {
@@ -96,14 +119,6 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         }
     }
 
-    fileprivate var effects: [any Effect] {
-        switch self {
-        case .picture(let picture): [FieldPreview(.picture(picture))]
-        case .sheet(let groups): groups.flatMap(\.effects)
-        case .change(let transition, let leaving, let arriving, let progress, _): [transition.effect(at: progress)] + leaving.effects + (arriving?.effects ?? [])
-        }
-    }
-
     fileprivate func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         switch self {
         case .picture: return effects.flatMap { effect in effect.refusals(in: frame) }
@@ -111,23 +126,6 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         case .change(let transition, let leaving, let arriving, let progress, let place):
             let own: [RenderingError.Refusal] = transition.effect(at: progress).refusals(in: place.map(frame.placing) ?? frame)
             return own + leaving.refusals(in: frame) + (arriving?.refusals(in: frame) ?? [])
-        }
-    }
-
-    fileprivate var readsContent: Bool {
-        switch self {
-        case .picture(let picture): picture.source == .content
-        case .sheet(let groups): groups.contains(where: \.readsContent)
-        case .change(_, let leaving, let arriving, _, _): leaving.readsContent || arriving?.readsContent == true
-        }
-    }
-
-    fileprivate var withoutTransparency: Self {
-        switch self {
-        case .picture: self
-        case .sheet(let groups): .sheet(RegionSheet(groups: groups).withoutTransparency.groups)
-        case .change(let transition, let leaving, let arriving, let progress, let place):
-            .change(transition, from: leaving.withoutTransparency, to: arriving?.withoutTransparency, progress: progress, within: place)
         }
     }
 
@@ -249,7 +247,6 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
 extension LayerStyle {
     fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side.over }
-
     fileprivate var solid: Self { with { style in style.line?.line.opacity = line.map { line in line.line.opacity.replacing(with: 1, where: line.line.opacity .> 0) } ?? .zero } }
 }
 

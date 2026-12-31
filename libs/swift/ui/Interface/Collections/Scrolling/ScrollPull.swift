@@ -7,6 +7,7 @@ public import SwiftUI
 
 private struct ScrollPullSource: ViewModifier {
     @Environment(\.layoutDirection) private var direction
+
     @State private var pull = ScrollPull()
 
     func body(content: Content) -> some View {
@@ -37,10 +38,10 @@ private struct ScrollPullStretch: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry fileprivate var scrollPull: ScrollPull? }
-
 extension View {
     public func tracksScrollPull() -> some View { modifier(ScrollPullSource()) }
 
     public func stretchesOnPull(past edge: Edge = .top) -> some View { modifier(ScrollPullStretch(edge: edge)) }
 }
+
+extension EnvironmentValues { @Entry fileprivate var scrollPull: ScrollPull? }

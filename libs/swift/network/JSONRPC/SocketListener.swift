@@ -11,34 +11,6 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SocketClaim: ~Copyable, Sendable {
-    private let path: FilePath
-    private let lock: OwnedFileDescriptor
-
-    init(_ path: String) throws(Errno) {
-        self.path = FilePath(path)
-        lock = try Errno.require(OwnedFileDescriptor.tryOpenLocked(at: FilePath(path + ".lock")), or: .addressInUse)
-    }
-
-    func restrictToOwner() throws(Errno) -> Stat.Identity {
-        let status = try Stat(path, flags: .symlinkNoFollow)
-        try Errno.require(status.type == .socket, .notSocket)
-        _ = try fileCall { unsafe path.withPlatformString { path in unsafe Darwin.fchmodat(AT_FDCWD, path, FilePermissions.ownerReadWrite.rawValue, AT_SYMLINK_NOFOLLOW) } }
-        return status.identity
-    }
-
-    func removeSocket(_ bound: Stat.Identity? = nil) throws(Errno) {
-        do throws(Errno) {
-            let status = try Stat(path, flags: .symlinkNoFollow)
-            switch (status.type, bound ?? status.identity) {
-            case (.socket, status.identity): try path.unlink()
-            case _ where bound == nil: throw .notSocket
-            default: return
-            }
-        } catch .noSuchFileOrDirectory {}
-    }
-}
-
 final class SocketListener: Sendable {
     private let url: URL
     private let configuration: Server.Configuration
@@ -81,8 +53,6 @@ final class SocketListener: Sendable {
         }
     }
 
-    // --- [CLIENTS]
-
     private func bind(_ path: String) async throws(JSONRPCError) -> NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never> {
         do {
             return try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup).serverChannelOption(.backlog, value: configuration.backlog).childChannelOption(
@@ -117,5 +87,33 @@ final class SocketListener: Sendable {
         await withDiscardingTaskGroup { group in
             unserved.values.forEach { client in group.addTask { [onDrop] in do { try await client.executeThenClose { _, _ in } } catch { onDrop(JSONRPCError(error)) } } }
         }
+    }
+}
+
+struct SocketClaim: ~Copyable, Sendable {
+    private let path: FilePath
+    private let lock: OwnedFileDescriptor
+
+    init(_ path: String) throws(Errno) {
+        self.path = FilePath(path)
+        lock = try Errno.require(OwnedFileDescriptor.tryOpenLocked(at: FilePath(path + ".lock")), or: .addressInUse)
+    }
+
+    func restrictToOwner() throws(Errno) -> Stat.Identity {
+        let status = try Stat(path, flags: .symlinkNoFollow)
+        try Errno.require(status.type == .socket, .notSocket)
+        _ = try fileCall { unsafe path.withPlatformString { path in unsafe Darwin.fchmodat(AT_FDCWD, path, FilePermissions.ownerReadWrite.rawValue, AT_SYMLINK_NOFOLLOW) } }
+        return status.identity
+    }
+
+    func removeSocket(_ bound: Stat.Identity? = nil) throws(Errno) {
+        do throws(Errno) {
+            let status = try Stat(path, flags: .symlinkNoFollow)
+            switch (status.type, bound ?? status.identity) {
+            case (.socket, status.identity): try path.unlink()
+            case _ where bound == nil: throw .notSocket
+            default: return
+            }
+        } catch .noSuchFileOrDirectory {}
     }
 }

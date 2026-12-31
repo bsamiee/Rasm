@@ -22,7 +22,6 @@ public struct HeldKeys<Press: Hashable & Sendable>: Sendable {
     }
 
     public mutating func replace(_ usages: [HIDUsage], for press: Press) -> [KeyboardReport.Change] { replace([(press, usages)]) }
-
     public mutating func release(_ press: Press) -> [KeyboardReport.Change] { replace([], for: press) }
 
     public mutating func releaseAll() -> [KeyboardReport.Change] {

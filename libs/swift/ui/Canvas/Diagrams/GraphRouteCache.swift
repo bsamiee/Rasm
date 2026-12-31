@@ -4,37 +4,6 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct GraphRouteRequests<EdgeID: Hashable & Sendable>: Equatable, Sendable {
-    private final class Settled: Sendable {
-        let requests: [EdgeID: GraphRouteRequest]
-        let reach: SpatialIndex<EdgeID>
-
-        init(_ requests: [EdgeID: GraphRouteRequest]) {
-            self.requests = requests
-            reach = SpatialIndex(requests.map { id, request in (id: id, bounds: request.reach) })
-        }
-    }
-
-    private let settled: Settled
-    var moved: [EdgeID: GraphRouteRequest] = [:]
-
-    init(_ requests: [EdgeID: GraphRouteRequest]) { settled = Settled(requests) }
-
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.settled === rhs.settled && lhs.moved == rhs.moved }
-
-    subscript(id: EdgeID) -> GraphRouteRequest? { moved[id] ?? settled.requests[id] }
-
-    var atRest: Self {
-        var settled = self
-        settled.moved = [:]
-        return settled
-    }
-
-    var pending: [EdgeID: GraphRouteRequest] { moved.isEmpty ? settled.requests : moved }
-
-    func edges(near rect: CGRect) -> Set<EdgeID> { rect.isNull ? [] : Set(settled.reach.entries(intersecting: rect).lazy.map(\.id)).union(moved.keys) }
-}
-
 public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
     private struct Entry: Equatable, Sendable {
         let request: GraphRouteRequest
@@ -59,6 +28,13 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
         return answer
     }
 
+    public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { id in entries[id] = nil } }
+
+    public mutating func prune(keeping activeIDs: some Sequence<EdgeID>) {
+        let active = Set(activeIDs)
+        entries = entries.filter { active.contains($0.key) }
+    }
+
     @concurrent func resolving(_ requests: GraphRouteRequests<EdgeID>) async -> Self {
         let unanswered = requests.pending.lazy.prefix { _ in !Task.isCancelled }.filter { entry in outcome(for: entry.key, request: entry.value) == nil }
         let completed = unanswered.compactMap { id, request in request.route(previous: route(for: id)) { Task.isCancelled }.map { outcome in (id, Entry(request: request, outcome: outcome)) } }
@@ -77,13 +53,37 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
         let current = found.entries.lazy.compactMap { id, entry in requests[id] == entry.request ? (id, entry) : nil }
         entries.merge(current) { held, resolved in held.request == resolved.request ? held : resolved }
     }
+}
 
-    public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { id in entries[id] = nil } }
+struct GraphRouteRequests<EdgeID: Hashable & Sendable>: Equatable, Sendable {
+    private final class Settled: Sendable {
+        let requests: [EdgeID: GraphRouteRequest]
+        let reach: SpatialIndex<EdgeID>
 
-    public mutating func prune(keeping activeIDs: some Sequence<EdgeID>) {
-        let active = Set(activeIDs)
-        entries = entries.filter { active.contains($0.key) }
+        init(_ requests: [EdgeID: GraphRouteRequest]) {
+            self.requests = requests
+            reach = SpatialIndex(requests.map { id, request in (id: id, bounds: request.reach) })
+        }
     }
+
+    private let settled: Settled
+    var moved: [EdgeID: GraphRouteRequest] = [:]
+
+    init(_ requests: [EdgeID: GraphRouteRequest]) { settled = Settled(requests) }
+
+    var atRest: Self {
+        var settled = self
+        settled.moved = [:]
+        return settled
+    }
+
+    var pending: [EdgeID: GraphRouteRequest] { moved.isEmpty ? settled.requests : moved }
+
+    subscript(id: EdgeID) -> GraphRouteRequest? { moved[id] ?? settled.requests[id] }
+
+    func edges(near rect: CGRect) -> Set<EdgeID> { rect.isNull ? [] : Set(settled.reach.entries(intersecting: rect).lazy.map(\.id)).union(moved.keys) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.settled === rhs.settled && lhs.moved == rhs.moved }
 }
 
 @MainActor struct GraphRouteSearch<EdgeID: Hashable & Sendable>: DynamicProperty {

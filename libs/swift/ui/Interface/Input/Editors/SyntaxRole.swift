@@ -22,8 +22,6 @@ public enum SyntaxRole: String, CaseIterable, Codable, CodingKeyRepresentable, H
     case lineNumber
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension SyntaxRole {
     public var token: ColorToken {
         let source: ColorToken.Source =
@@ -43,13 +41,17 @@ extension SyntaxRole {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension ColorToken {
     public static let codeCanvas = Self(name: "code.canvas", source: .role(.canvas), requirement: nil)
     public static let codeGutter = Self(name: "code.gutter", source: .tint(.role(.primary), opacity: 0.03), ground: .token(.codeCanvas), requirement: nil)
     public static let currentLine = Self(name: "code.currentLine", source: .tint(.role(.accent), opacity: 0.08, increasedContrast: 0.14), ground: .token(.codeCanvas), requirement: nil)
     public static let insertionPoint = Self(name: "code.insertionPoint", source: .role(.accent), ground: .token(.codeCanvas), requirement: nil)
+
     public static let selection = Self(
         name: "code.selection", source: .native(SwiftUI.Color(nsColor: .selectedTextBackgroundColor), otherwise: .role(.selected)), ground: .token(.codeCanvas), requirement: nil)
+
     public static let findMatch = Self(name: "code.findMatch", source: .tint(found, opacity: 0.22, increasedContrast: 0.32), ground: .token(.codeCanvas), requirement: nil)
     public static let activeFindMatch = Self(name: "code.activeFindMatch", source: .tint(found, opacity: 0.36, increasedContrast: 0.46), ground: .token(.codeCanvas), requirement: nil)
     public static let addition = Self(name: "code.addition", source: .tint(.role(.success), opacity: 0.14, increasedContrast: 0.24), ground: .token(.codeCanvas), requirement: nil)
@@ -58,14 +60,14 @@ extension ColorToken {
     public static let diagnosticError = Self(name: "code.diagnosticError", source: .role(.destructive), ground: .token(.codeCanvas), requirement: nil)
     public static let diagnosticWarning = Self(name: "code.diagnosticWarning", source: .role(.warning), ground: .token(.codeCanvas), requirement: nil)
 
-    private static let found: Source = .native(SwiftUI.Color(nsColor: .findHighlightColor), otherwise: .role(.warning))
-
     public static let code: [Self] = {
         let marks: [Self] = [
             .codeCanvas, .codeGutter, .currentLine, .insertionPoint, .selection, .findMatch, .activeFindMatch, .addition, .removal, .modification, .diagnosticError, .diagnosticWarning
         ]
         return Array(chain(SyntaxRole.allCases.map(\.token), marks))
     }()
+
+    private static let found: Source = .native(SwiftUI.Color(nsColor: .findHighlightColor), otherwise: .role(.warning))
 }
 
 extension Palette {

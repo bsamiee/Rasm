@@ -9,6 +9,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RULES]
+
 public struct MaterialDelivery: Sendable {
     public enum Fidelity: String, Decodable, Sendable {
         case kept
@@ -84,10 +86,7 @@ struct MaterialFindings: Sendable {
     var mattering: [MaterialLibrary.Channel] { stored.filter(matters) }
     var independent: [MaterialLibrary.Channel] { stored.filter { channel in !stored.contains { other in other.components != channel.components && other.components.contains(channel.components) } } }
 
-    // --- [RANGES]
-
     func range(at component: Int) -> ClosedRange<Float> { measure.least[component]...measure.most[component] }
-
     func range(_ property: material_property, lane: Int = 0) -> ClosedRange<Float> { range(at: Int(property.rawValue) + lane) }
 
     func constant(at component: Int) -> Float? {
@@ -116,17 +115,6 @@ struct MaterialFindings: Sendable {
 
     private func components(of property: material_property, _ lanes: Int = 3) -> Range<Int> { library.properties[property]?.components.prefix(lanes) ?? 0..<0 }
 
-    // --- [CONDITIONS]
-
-    private func matters(_ channel: MaterialLibrary.Channel) -> Bool {
-        let isStated = channel.components.enumerated().contains { lane, component in constant(at: component) != channel.unformed[lane] }
-        return switch channel.property {
-        case .coat_height: seen.contains(.covered)
-        case .coverage: isCut || isStated
-        case let property: reaches(property) && (isStated || library.weights[property]?.isAlways == true)
-        }
-    }
-
     func meets(_ condition: MaterialDelivery.Condition, _ property: material_property) -> Bool {
         switch condition {
         case .varies: varies(property)
@@ -137,6 +125,15 @@ struct MaterialFindings: Sendable {
         case .tinted: components(of: property).contains { component in range(at: component) != 1...1 }
         case .thin: range(.geometry_thin_walled).upperBound > 0
         case .deep: range(property).upperBound == 0 && range(.geometry_thin_walled).lowerBound < 1
+        }
+    }
+
+    private func matters(_ channel: MaterialLibrary.Channel) -> Bool {
+        let isStated = channel.components.enumerated().contains { lane, component in constant(at: component) != channel.unformed[lane] }
+        return switch channel.property {
+        case .coat_height: seen.contains(.covered)
+        case .coverage: isCut || isStated
+        case let property: reaches(property) && (isStated || library.weights[property]?.isAlways == true)
         }
     }
 }
@@ -256,22 +253,26 @@ extension MaterialDelivery {
     }
 }
 
+extension MaterialLibrary {
+    struct Weight: Equatable, Sendable {
+        let lane: TextureProfile.Lane
+        let isAlways: Bool
+    }
+
+    static func weights(in listed: OrderedDictionary<String, Interchange.Weighed>, naming channels: OrderedDictionary<String, Channel>) throws(RenderingError) -> [material_property: Weight] {
+        let rows = try listed.elements.map { address, row throws(RenderingError) -> [(key: String, value: Weight)] in
+            let lane = try TextureProfile.Lane(address, naming: channels)
+            return [(row.always, true), (row.changed, false)].flatMap { names, isAlways in (names ?? []).map { name in (key: name, value: Weight(lane: lane, isAlways: isAlways)) } }
+        }
+        return try channels.settled(rows.flatMap(\.self), in: "weights")
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [Listing] {
     func merged<Row: Equatable>(_ section: String, _ rows: (Interchange) -> [String: Row]?) throws(RenderingError) -> OrderedDictionary<String, Row> {
         try merged(section, ordered: { listed in (rows(listed) ?? [:]).sorted { one, other in one.key < other.key } })
-    }
-
-    private func merged<Row: Equatable>(_ section: String, ordered rows: (Interchange) -> [(key: String, value: Row)]) throws(RenderingError) -> OrderedDictionary<String, Row> {
-        let stated = flatMap { listing in rows(listing.interchange).map { name, row in (name: name, row: row, url: listing.url) } }
-        let merged = OrderedDictionary(stated.map { row in (row.name, row) }) { first, _ in first }
-        try stated.forEach { row throws(RenderingError) in
-            let first = merged[row.name] ?? row
-            let files = [first.url, row.url].map { url in url.path(percentEncoded: false) }
-            try RenderingError.require(first.row == row.row, .repeated, at: "\(section).\(row.name)", stating: "\(files[0]) and \(files[1]) state different values")
-        }
-        return merged.mapValues(\.row)
     }
 
     func inputs() throws(RenderingError) -> OrderedDictionary<String, Interchange.Input> {
@@ -295,6 +296,17 @@ extension [Listing] {
         let channels = try named.elements.map { name, channel throws(RenderingError) in (name, try MaterialLibrary.Channel(channel, rows: rows(of: name, within: []))) }
         return OrderedDictionary(uniqueKeysWithValues: channels)
     }
+
+    private func merged<Row: Equatable>(_ section: String, ordered rows: (Interchange) -> [(key: String, value: Row)]) throws(RenderingError) -> OrderedDictionary<String, Row> {
+        let stated = flatMap { listing in rows(listing.interchange).map { name, row in (name: name, row: row, url: listing.url) } }
+        let merged = OrderedDictionary(stated.map { row in (row.name, row) }) { first, _ in first }
+        try stated.forEach { row throws(RenderingError) in
+            let first = merged[row.name] ?? row
+            let files = [first.url, row.url].map { url in url.path(percentEncoded: false) }
+            try RenderingError.require(first.row == row.row, .repeated, at: "\(section).\(row.name)", stating: "\(files[0]) and \(files[1]) state different values")
+        }
+        return merged.mapValues(\.row)
+    }
 }
 
 extension OrderedDictionary<String, MaterialLibrary.Channel> {
@@ -310,21 +322,6 @@ extension OrderedDictionary<String, MaterialLibrary.Channel> {
             try RenderingError.require(settled[row.property] == row.stated, .repeated, at: "\(section).\(row.name)", stating: "\(section) states different values for \(row.name)")
         }
         return settled
-    }
-}
-
-extension MaterialLibrary {
-    struct Weight: Equatable, Sendable {
-        let lane: TextureProfile.Lane
-        let isAlways: Bool
-    }
-
-    static func weights(in listed: OrderedDictionary<String, Interchange.Weighed>, naming channels: OrderedDictionary<String, Channel>) throws(RenderingError) -> [material_property: Weight] {
-        let rows = try listed.elements.map { address, row throws(RenderingError) -> [(key: String, value: Weight)] in
-            let lane = try TextureProfile.Lane(address, naming: channels)
-            return [(row.always, true), (row.changed, false)].flatMap { names, isAlways in (names ?? []).map { name in (key: name, value: Weight(lane: lane, isAlways: isAlways)) } }
-        }
-        return try channels.settled(rows.flatMap(\.self), in: "weights")
     }
 }
 

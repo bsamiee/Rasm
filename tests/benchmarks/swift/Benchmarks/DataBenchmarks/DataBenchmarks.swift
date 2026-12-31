@@ -9,17 +9,6 @@ internal import Synchronization
 
 private let newline = UInt8(ascii: "\n")
 
-private func session() -> [Data] {
-    do {
-        let recording =
-            switch Bundle.module.url(forResource: "session", withExtension: "jsonl") {
-            case let file?: try Data(contentsOf: file)
-            case nil: throw CocoaError(.fileNoSuchFile)
-            }
-        return recording.split(separator: newline, omittingEmptySubsequences: false).dropLast(recording.last == newline ? 1 : 0).map { line in recording[line.startIndex...].prefix(line.count + 1) }
-    } catch { preconditionFailure("Cannot read the benchmark recording: \(error)") }
-}
-
 private struct RecordedValue: DecodableWithConfiguration {
     let matches: Bool
 
@@ -40,23 +29,6 @@ private struct RecordedValue: DecodableWithConfiguration {
             matches =
                 try fields.allKeys.count == values.count && values.allSatisfy { key, value in try fields.decode(Self.self, forKey: StringCodingKey(stringValue: key), configuration: value).matches }
         }
-    }
-}
-
-private func matches(_ lines: [Data], _ frames: [JSONValue]) throws(any Error) -> Bool {
-    let decoder = JSONDecoder()
-    return try lines.elementsEqual(frames) { line, frame in
-        try line.last == newline && !line.dropLast().contains(newline) && decoder.decode(RecordedValue.self, from: line, configuration: frame).matches
-    }
-}
-
-private func catalog(_ count: Int) -> [SearchableCandidate] {
-    let prefixes = ["Window", "Shader", "Contrast", "Overlay", "Layout", "Pipeline", "Motion", "Workspace"]
-    let nouns = ["Controller", "Solver", "Reducer", "Catalog", "Renderer", "Ledger", "Planner", "Arbitrator"]
-    return (0..<count).map { index in
-        let (prefix, noun) = (prefixes[index % prefixes.count], nouns[index / prefixes.count % nouns.count])
-        let keywords = [prefix.lowercased(), noun.lowercased()]
-        return SearchableCandidate(title: "\(prefix) \(noun) \(index)", keywords: keywords, subtitle: keywords.joined(separator: "."))
     }
 }
 
@@ -90,7 +62,35 @@ private final class FullCache: Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+private func session() -> [Data] {
+    do {
+        let recording =
+            switch Bundle.module.url(forResource: "session", withExtension: "jsonl") {
+            case let file?: try Data(contentsOf: file)
+            case nil: throw CocoaError(.fileNoSuchFile)
+            }
+        return recording.split(separator: newline, omittingEmptySubsequences: false).dropLast(recording.last == newline ? 1 : 0).map { line in recording[line.startIndex...].prefix(line.count + 1) }
+    } catch { preconditionFailure("Cannot read the benchmark recording: \(error)") }
+}
+
+private func matches(_ lines: [Data], _ frames: [JSONValue]) throws(any Error) -> Bool {
+    let decoder = JSONDecoder()
+    return try lines.elementsEqual(frames) { line, frame in
+        try line.last == newline && !line.dropLast().contains(newline) && decoder.decode(RecordedValue.self, from: line, configuration: frame).matches
+    }
+}
+
+private func catalog(_ count: Int) -> [SearchableCandidate] {
+    let prefixes = ["Window", "Shader", "Contrast", "Overlay", "Layout", "Pipeline", "Motion", "Workspace"]
+    let nouns = ["Controller", "Solver", "Reducer", "Catalog", "Renderer", "Ledger", "Planner", "Arbitrator"]
+    return (0..<count).map { index in
+        let (prefix, noun) = (prefixes[index % prefixes.count], nouns[index / prefixes.count % nouns.count])
+        let keywords = [prefix.lowercased(), noun.lowercased()]
+        return SearchableCandidate(title: "\(prefix) \(noun) \(index)", keywords: keywords, subtitle: keywords.joined(separator: "."))
+    }
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     BenchmarkSupport.Measurement.current.map { measurement in
@@ -107,6 +107,7 @@ let benchmarks: @Sendable () -> Void = {
             "decode-lines", "session", recording.count, "frames", moves: [.instructions, .counted, .timed], input: { _ in (decoder: JSONDecoder(), lines: recording) },
             run: .synchronous { input in try input.lines.map { line in try input.decoder.decode(JSONValue.self, from: line) } }
         ) { input, frames in try matches(input.lines, frames) }.register(measuring: measurement)
+
         let index = { @Sendable (entries: [SearchableCandidate]) in SearchIndex(entries, locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some) }
         [(regime: "prefix", query: "window sol", found: "Window Solver"), (regime: "fuzzy", query: "shd cat", found: "Shader Catalog")].forEach { regime, query, found in
             [(suffix: "", limit: 25, count: 1_000), ("", 25, 100_000), ("-first-5", 5, 100_000), ("-first-100", 100, 100_000)].forEach { suffix, limit, count in
@@ -119,6 +120,7 @@ let benchmarks: @Sendable () -> Void = {
         BenchmarkCase("index-commands", "cold", 1_000, "candidates", moves: [.instructions, .timed], input: catalog, run: .synchronous(index)) { entries, index in
             index.ranked("") == entries && index.ranked("window sol", limit: 1) == [entries[8]] && index.ranked("shd cat", limit: 1) == [entries[25]]
         }.register(measuring: measurement)
+
         [64, 16_384].forEach { count in
             BenchmarkCase(
                 "insert-past-capacity", "full", count, "entries", moves: [.instructions, .counted], input: { count in FullCache(capacity: count) }, run: .synchronous { full in full.insert(64) }

@@ -76,86 +76,6 @@ extension ApplicationSession {
 
     // --- [LIFECYCLE]
 
-    func observe(until stop: AsyncStream<Void>, receiving windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
-        await Task.race {
-            await self.follow(windows: windows, started: started)
-        } against: {
-            _ = await stop.first { _ in true }
-            await self.stopObserving()
-            return .success(())
-        }
-        await withTaskCancellationShield { await close() }
-    }
-
-    private func follow(windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
-        await withDiscardingTaskGroup { group in
-            let clock = SuspendingClock()
-            let process = instance.process
-            let exit = Deferred<ProcessExit, Errno>()
-            group.addImmediateTask {
-                switch await Result(catching: process.waitForExit) {
-                case .failure(let error) where !Task.isCancelled && !process.hasExited: self.send(.failure(.system(error)))
-                case let ended: exit.resolve(with: ended)
-                }
-            }
-            let lifetime = InstanceState.lifetime(
-                exits: [exit].async.compactMap { await $0.outcome() }, terminated: [instance].async.map { await $0.wait(for: \.isTerminated, equals: true) },
-                reportLookup: { CrashReport.reports(since: process.startDate, limit: 1) { $0.kind == .crash && $0.isWritten(by: process) }.reports.first }, clock: clock,
-                reportBackoff: policy.timing.crashReportBackoff)
-            let observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in
-                instance.application.observe(property) { [channels] _, _ in channels.wake([.update]) }
-            }
-            do throws(WindowServerError) { windowNotifications = try connection.notifications(for: windows) } catch { send(.failure(AutomationError(error))) }
-            defer {
-                windowNotifications.take()?.cancel()
-                observations.forEach { $0.invalidate() }
-                group.cancelAll()
-            }
-            refresh()
-            await register()
-            channels.wake([.update])
-            let readers: [@Sendable () async -> Void] = [
-                { await self.channels.updates.stream.forEach(resting: self.policy.timing.observationRest, clock: clock, until: { await self.demands() }) { _ in _ = await self.update() } },
-                { [windowNotifications] in
-                    do throws(WindowServerError) { try await windowNotifications?.forEach { notice in await self.note(notice) } } catch { await self.send(.failure(AutomationError(error))) }
-                }, { await self.channels.windowUpdates.stream.forEach { _ in await self.refresh() } }, started
-            ]
-            (closed || Task.isCancelled || exit.isResolved ? [] : readers).forEach { read in group.addTask { await read() } }
-            await lifetime.prefix(while: { _ in !Task.isCancelled }).forEach { next in
-                stopObserving()
-                group.cancelAll()
-                publish(next)
-            }
-        }
-    }
-
-    private func demands() -> AsyncStream<Void> { channels.demanded.stream(initial: steps > 0 || quitSent ? [()] : []) }
-
-    private func stopObserving() {
-        closed = true
-        sampling?.task.cancel()
-        let announcements = channels.finish()
-        let held = [observer.take()?.success].compactMap(\.self)
-        held.forEach { $0.observer.invalidate() }
-        retired += held
-        announcements.forEach(emit)
-    }
-
-    private func close() async {
-        _ = await channels.stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
-        channels.stepped.finish()
-        arrangement = ArrangementState()
-        await Subscriptions.retire(exchange(&retired, with: [])).forEach { failure in send(.failure(failure)) }
-        await sampling?.task.value
-        defer { channels.live.finish() }
-        switch state.exited {
-        case nil where !instance.process.hasExited: await relinquish()
-        default:
-            let table = elementReferences.table.url
-            do throws(AutomationError) { _ = try AutomationError.catching { try table.remove() } } catch { send(.failure(error)) }
-        }
-    }
-
     public func quit(
         _ mode: QuitMode, within limit: Duration? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
@@ -241,7 +161,89 @@ extension ApplicationSession {
         try AutomationError.require(revision.map { $0 == sequence } != false && asked.map(hasCurrentElements(since:)) != false, .unanswered)
     }
 
+    func observe(until stop: AsyncStream<Void>, receiving windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
+        await Task.race {
+            await self.follow(windows: windows, started: started)
+        } against: {
+            _ = await stop.first { _ in true }
+            await self.stopObserving()
+            return .success(())
+        }
+        await withTaskCancellationShield { await close() }
+    }
+
+    private func follow(windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
+        await withDiscardingTaskGroup { group in
+            let clock = SuspendingClock()
+            let process = instance.process
+            let exit = Deferred<ProcessExit, Errno>()
+            group.addImmediateTask {
+                switch await Result(catching: process.waitForExit) {
+                case .failure(let error) where !Task.isCancelled && !process.hasExited: self.send(.failure(.system(error)))
+                case let ended: exit.resolve(with: ended)
+                }
+            }
+            let lifetime = InstanceState.lifetime(
+                exits: [exit].async.compactMap { await $0.outcome() }, terminated: [instance].async.map { await $0.wait(for: \.isTerminated, equals: true) },
+                reportLookup: { CrashReport.reports(since: process.startDate, limit: 1) { $0.kind == .crash && $0.isWritten(by: process) }.reports.first }, clock: clock,
+                reportBackoff: policy.timing.crashReportBackoff)
+            let observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in
+                instance.application.observe(property) { [channels] _, _ in channels.wake([.update]) }
+            }
+            do throws(WindowServerError) { windowNotifications = try connection.notifications(for: windows) } catch { send(.failure(AutomationError(error))) }
+            defer {
+                windowNotifications.take()?.cancel()
+                observations.forEach { $0.invalidate() }
+                group.cancelAll()
+            }
+            refresh()
+            await register()
+            channels.wake([.update])
+            let readers: [@Sendable () async -> Void] = [
+                { await self.channels.updates.stream.forEach(resting: self.policy.timing.observationRest, clock: clock, until: { await self.demands() }) { _ in _ = await self.update() } },
+                { [windowNotifications] in
+                    do throws(WindowServerError) { try await windowNotifications?.forEach { notice in await self.note(notice) } } catch { await self.send(.failure(AutomationError(error))) }
+                }, { await self.channels.windowUpdates.stream.forEach { _ in await self.refresh() } }, started
+            ]
+            (closed || Task.isCancelled || exit.isResolved ? [] : readers).forEach { read in group.addTask { await read() } }
+            await lifetime.prefix(while: { _ in !Task.isCancelled }).forEach { next in
+                stopObserving()
+                group.cancelAll()
+                publish(next)
+            }
+        }
+    }
+
+    private func demands() -> AsyncStream<Void> { channels.demanded.stream(initial: steps > 0 || quitSent ? [()] : []) }
+
+    private func stopObserving() {
+        closed = true
+        sampling?.task.cancel()
+        let announcements = channels.finish()
+        let held = [observer.take()?.success].compactMap(\.self)
+        held.forEach { $0.observer.invalidate() }
+        retired += held
+        announcements.forEach(emit)
+    }
+
+    private func close() async {
+        _ = await channels.stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
+        channels.stepped.finish()
+        arrangement = ArrangementState()
+        await Subscriptions.retire(exchange(&retired, with: [])).forEach { failure in send(.failure(failure)) }
+        await sampling?.task.value
+        defer { channels.live.finish() }
+        switch state.exited {
+        case nil where !instance.process.hasExited: await relinquish()
+        default:
+            let table = elementReferences.table.url
+            do throws(AutomationError) { _ = try AutomationError.catching { try table.remove() } } catch { send(.failure(error)) }
+        }
+    }
+
     // --- [OBSERVATION]
+
+    var tracking: ObservationMode { steps > 0 ? .active : mode }
 
     func watch(_ next: ObservationMode) async {
         mode = closed ? mode : next
@@ -251,8 +253,6 @@ extension ApplicationSession {
         case .active: channels.wake([.update])
         }
     }
-
-    var tracking: ObservationMode { steps > 0 ? .active : mode }
 
     func register() async {
         do throws(AutomationError) {
@@ -591,8 +591,6 @@ extension AutomationError {
         }
     }
 }
-
-// --- [ASSISTANCE]
 
 extension ApplicationSession: AccessibilityAssistance {
     var assistanceClock: ContinuousClock { ContinuousClock() }

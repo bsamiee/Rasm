@@ -60,6 +60,7 @@ struct HoverTracking<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModifi
 
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.suppressesPointerHover) private var isSuppressed
+
     @State private var pointer = HoverPointer()
     @State private var isInside = false
 

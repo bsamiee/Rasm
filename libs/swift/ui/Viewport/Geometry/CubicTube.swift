@@ -49,8 +49,6 @@ internal import simd
     public var color: SIMD4<Float> = .one
 }
 
-// --- [SWEEPING]
-
 extension CubicTube {
     fileprivate var controls: [SIMD4<Double>] { [start, startHandle, endHandle, end].map { control in SIMD4<Double>(control) } }
 

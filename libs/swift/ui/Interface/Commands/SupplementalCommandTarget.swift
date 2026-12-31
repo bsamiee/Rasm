@@ -80,10 +80,12 @@ private final class SupplementalCommandTarget: NSResponder {
 
 private struct SupplementalTargetScope: ViewModifier {
     let resolve: @MainActor (Selector, Any?) -> AnyObject?
+
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.overlayPresentation) private var overlayPresentation
+
     @State private var attachment = SupplementalAttachment()
 
     func body(content: Content) -> some View {

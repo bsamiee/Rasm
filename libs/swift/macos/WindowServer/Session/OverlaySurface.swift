@@ -7,40 +7,6 @@ public import QuartzCore
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum OverlayCapability: CaseIterable, Sendable {
-    case windowMove
-    case layerRim
-    case layerContext
-    case glassVariant
-    case sdfLayer
-    case backdrop
-    case backdropLuminance
-
-    fileprivate var isPresent: Bool {
-        switch self {
-        case .windowMove: unsafe SLSTransactionCreate != nil && SLSTransactionMoveWindowWithGroup != nil && SLSTransactionCommit != nil
-        case .layerRim:
-            hasLayerCornerRadii()
-                && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
-                    CALayer.instancesRespond(to:))
-        case .layerContext:
-            unsafe SLSNewWindow != nil && SLSReleaseWindow != nil && CGSNewRegionWithRect != nil && SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable()
-                && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
-                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
-        case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
-        case .sdfLayer: isSDFLayerAvailable()
-        case .backdrop: isBackdropLayerAvailable() && [#selector(getter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.scale)].allSatisfy(CABackdropLayer.instancesRespond(to:))
-        case .backdropLuminance:
-            isBackdropLayerAvailable()
-                && [
-                    #selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware), #selector(setter: CABackdropLayer.enabled),
-                    #selector(setter: CABackdropLayer.groupName), #selector(setter: CABackdropLayer.allowsFilteredLuma), #selector(setter: CABackdropLayer.tracksLuma),
-                    #selector(setter: CABackdropLayer.lumaUpdateRate), #selector(setter: CABackdropLayer.lumaSubrect)
-                ].allSatisfy(CABackdropLayer.instancesRespond(to:))
-        }
-    }
-}
-
 @MainActor public final class OverlaySurface {
     public nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
 
@@ -80,12 +46,6 @@ public enum OverlayCapability: CaseIterable, Sendable {
 
     isolated deinit { Self.release(context, window: windowID, on: connectionID, using: releaseWindow) }
 
-    private static func release(_ context: CAContext, window: CGWindowID, on connection: Int32, using releaseWindow: (Int32, CGWindowID) -> Void) {
-        context.layer = nil
-        context.invalidate()
-        window == kCGNullWindowID ? nil : releaseWindow(connection, window)
-    }
-
     public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, alongside operations: [WindowTransactionOperation] = [], synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
         switch (frame.size, layer.contentsScale) {
@@ -103,6 +63,46 @@ public enum OverlayCapability: CaseIterable, Sendable {
 
     public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         try operations.isEmpty ? nil : WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
+    }
+
+    private static func release(_ context: CAContext, window: CGWindowID, on connection: Int32, using releaseWindow: (Int32, CGWindowID) -> Void) {
+        context.layer = nil
+        context.invalidate()
+        window == kCGNullWindowID ? nil : releaseWindow(connection, window)
+    }
+}
+
+public enum OverlayCapability: CaseIterable, Sendable {
+    case windowMove
+    case layerRim
+    case layerContext
+    case glassVariant
+    case sdfLayer
+    case backdrop
+    case backdropLuminance
+
+    fileprivate var isPresent: Bool {
+        switch self {
+        case .windowMove: unsafe SLSTransactionCreate != nil && SLSTransactionMoveWindowWithGroup != nil && SLSTransactionCommit != nil
+        case .layerRim:
+            hasLayerCornerRadii()
+                && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
+                    CALayer.instancesRespond(to:))
+        case .layerContext:
+            unsafe SLSNewWindow != nil && SLSReleaseWindow != nil && CGSNewRegionWithRect != nil && SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable()
+                && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
+        case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
+        case .sdfLayer: isSDFLayerAvailable()
+        case .backdrop: isBackdropLayerAvailable() && [#selector(getter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.scale)].allSatisfy(CABackdropLayer.instancesRespond(to:))
+        case .backdropLuminance:
+            isBackdropLayerAvailable()
+                && [
+                    #selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware), #selector(setter: CABackdropLayer.enabled),
+                    #selector(setter: CABackdropLayer.groupName), #selector(setter: CABackdropLayer.allowsFilteredLuma), #selector(setter: CABackdropLayer.tracksLuma),
+                    #selector(setter: CABackdropLayer.lumaUpdateRate), #selector(setter: CABackdropLayer.lumaSubrect)
+                ].allSatisfy(CABackdropLayer.instancesRespond(to:))
+        }
     }
 }
 

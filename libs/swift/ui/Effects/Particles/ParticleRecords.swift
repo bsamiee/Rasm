@@ -76,15 +76,13 @@ private let lives: [UInt32: [Int?]] = [
 // --- [ROWS]
 
 extension SimulationRow where Row == simulation_particle_origin {
-    private func stated<Record: RowRecord & BitwiseCopyable>(as kind: Record.Type) -> Record? where Record.Row == Row { type == kind.number ? record.stated(as: kind) : nil }
-
-    private var shape: simulation_particle_shape_source? { stated(as: simulation_particle_shape_source.self) }
-    private var grid: simulation_particle_grid_source? { stated(as: simulation_particle_grid_source.self) }
-
     var child: simulation_particle_child_source? { stated(as: simulation_particle_child_source.self) }
     var emission: simulation_particle_emission? { shape?.emission }
     var birth: simulation_particle_birth? { shape?.birth ?? grid?.birth ?? child?.birth }
     var followsLife: Bool { record.members.contains { member in lives[type]?.contains(member.offset) == true } }
+
+    private var shape: simulation_particle_shape_source? { stated(as: simulation_particle_shape_source.self) }
+    private var grid: simulation_particle_grid_source? { stated(as: simulation_particle_grid_source.self) }
 
     func fault(among count: Int) -> RenderingError.Refusal? {
         switch (shape, grid, child) {
@@ -109,6 +107,8 @@ extension SimulationRow where Row == simulation_particle_origin {
     func begun(after lead: Double, in context: EffectContext) -> Self {
         emission.map { emission in setting { record in record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) } } ?? self
     }
+
+    private func stated<Record: RowRecord & BitwiseCopyable>(as kind: Record.Type) -> Record? where Record.Row == Row { type == kind.number ? record.stated(as: kind) : nil }
 }
 
 extension SimulationRow where Row == simulation_particle_force {
@@ -126,12 +126,16 @@ extension SimulationRow where Row == simulation_particle_force {
 
 extension simulation_particle_shape_source: ShapedRecord {
     public static let plain = Self()
+
     public static var kind: simulation_particle_origin { .shape }
 }
+
 extension simulation_particle_grid_source: ShapedRecord {
     public static let plain = Self.coarse_sand
+
     public static var kind: simulation_particle_origin { .grid }
 }
+
 extension simulation_particle_child_source: RowRecord { public static var kind: simulation_particle_origin { .child } }
 extension simulation_particle_gravity: RowRecord { public static var kind: simulation_particle_force { .gravity } }
 extension simulation_particle_water: RowRecord { public static var kind: simulation_particle_force { .water } }
@@ -167,10 +171,6 @@ extension simulation_particle_emission {
         (self.on, self.off, self.most) = (on, off, most)
     }
 
-    private var isPulsed: Bool { on > 0 && off > 0 }
-    private var period: Double { Double(on) + Double(off) }
-    private var each: Double { Double(burst) + (rate > 0 ? max(0, (Double(rate) * Double(isPulsed ? on : length) - 0.5).rounded(.up)) : 0) }
-
     var isUnderway: Bool { start == 0 && length == .infinity && burst == 0 && most == 0 }
 
     var end: Double? {
@@ -186,6 +186,10 @@ extension simulation_particle_emission {
         let end = min(opens + Double(length), last)
         return end.isFinite ? end : nil
     }
+
+    private var isPulsed: Bool { on > 0 && off > 0 }
+    private var period: Double { Double(on) + Double(off) }
+    private var each: Double { Double(burst) + (rate > 0 ? max(0, (Double(rate) * Double(isPulsed ? on : length) - 0.5).rounded(.up)) : 0) }
 
     func births(within span: Double) -> Double {
         let pulses = min((span / period).rounded(.up) + 1, (Double(length) / period).rounded(.up))
@@ -231,13 +235,13 @@ extension simulation_particle_birth {
         (self.temperature, self.density) = (temperature, density)
     }
 
+    var longest: Double { Double(life) * exp2(2 * Double(life_spread)) }
+    var expiry: Double { life_spread == 0 ? Double(life) : (Double(life) * exp2(6 * Double(life_spread))).nextUp }
+
     private static func median(of range: ClosedRange<Float>) -> (Float, Float) {
         let least = max(range.lowerBound, range.upperBound / 16)
         return range.upperBound > 0 ? ((least * range.upperBound).squareRoot(), log2(range.upperBound / least) / 4) : (0, 0)
     }
-
-    var longest: Double { Double(life) * exp2(2 * Double(life_spread)) }
-    var expiry: Double { life_spread == 0 ? Double(life) : (Double(life) * exp2(6 * Double(life_spread))).nextUp }
 }
 
 extension simulation_particle_child_source {

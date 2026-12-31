@@ -44,6 +44,39 @@ public struct ReboundTransition: Transition, Sendable {
     public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(Rebound(edge: edge, limit: limit, travel: phase.isIdentity ? 0 : 1)) }
 }
 
+public struct TurnTransition: Transition, Sendable {
+    fileprivate let arrival: Angle
+    fileprivate let departure: Angle
+    fileprivate let axis: Axis
+    fileprivate let anchor: UnitPoint
+    fileprivate let perspective: CGFloat
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        let angle: Angle =
+            switch phase {
+            case .willAppear: arrival
+            case .identity: .zero
+            case .didDisappear: departure
+            }
+        content.modifier(TurnedFace(angle: angle, axis: axis, anchor: anchor, perspective: perspective))
+    }
+}
+
+public struct ExposureTransition: Transition, Sendable {
+    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+
+    fileprivate let brightness: Double
+    fileprivate let saturation: Double
+    fileprivate let contrast: Double
+    fileprivate let blur: CGFloat
+    fileprivate let isOpaque: Bool
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        let (saturation, contrast, brightness, blur) = phase.isIdentity ? (1, 1, 0, 0) : (self.saturation, self.contrast, self.brightness, self.blur)
+        content.saturation(saturation).contrast(contrast).brightness(brightness).blur(radius: blur, opaque: isOpaque)
+    }
+}
+
 nonisolated struct Rebound: GeometryEffect {
     let edge: Edge
     let limit: CGFloat
@@ -65,24 +98,6 @@ nonisolated struct Rebound: GeometryEffect {
     }
 }
 
-public struct TurnTransition: Transition, Sendable {
-    fileprivate let arrival: Angle
-    fileprivate let departure: Angle
-    fileprivate let axis: Axis
-    fileprivate let anchor: UnitPoint
-    fileprivate let perspective: CGFloat
-
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        let angle: Angle =
-            switch phase {
-            case .willAppear: arrival
-            case .identity: .zero
-            case .didDisappear: departure
-            }
-        content.modifier(TurnedFace(angle: angle, axis: axis, anchor: anchor, perspective: perspective))
-    }
-}
-
 @Animatable private struct TurnedFace: ViewModifier {
     var angle: Angle
     let axis: Axis
@@ -92,21 +107,6 @@ public struct TurnTransition: Transition, Sendable {
     func body(content: Content) -> some View {
         let rotation: (x: CGFloat, y: CGFloat, z: CGFloat) = axis == .horizontal ? (1, 0, 0) : (0, 1, 0)
         content.rotation3DEffect(angle, axis: rotation, anchor: anchor, perspective: perspective).opacity(abs(angle.degrees) < 90 ? 1 : 0)
-    }
-}
-
-public struct ExposureTransition: Transition, Sendable {
-    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
-
-    fileprivate let brightness: Double
-    fileprivate let saturation: Double
-    fileprivate let contrast: Double
-    fileprivate let blur: CGFloat
-    fileprivate let isOpaque: Bool
-
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        let (saturation, contrast, brightness, blur) = phase.isIdentity ? (1, 1, 0, 0) : (self.saturation, self.contrast, self.brightness, self.blur)
-        content.saturation(saturation).contrast(contrast).brightness(brightness).blur(radius: blur, opaque: isOpaque)
     }
 }
 

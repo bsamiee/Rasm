@@ -194,23 +194,12 @@ extension Pass {
             fileprivate let state: Mutex<State>
 
             public init() { state = Mutex(State()) }
-
             package init(continuing snapshot: Snapshot) { state = Mutex(State(pairs: snapshot.pairs, revision: snapshot.revision)) }
 
             public var allocations: [any MTLAllocation] { submitted.allocations }
-
             public var submitted: Snapshot { Snapshot(self) }
 
             public func recorded(in graph: borrowing PassGraph) -> Snapshot { graph.plans.snapshot(of: self) }
-
-            public func removeAll() {
-                let retired = state.withLock { state in
-                    let retired = state.pairs
-                    (state.pairs, state.generation) = ([:], state.generation + 1)
-                    return retired
-                }
-                extendLifetime(retired)
-            }
 
             public func allocate(_ plan: Plan, on device: any MTLDevice, reusing allocations: [any MTLAllocation] = []) throws(RenderingError) {
                 let earlier = submitted
@@ -230,6 +219,15 @@ extension Pass {
                     try RenderingError.require(isKept || state.generation == earlier.generation, .cancelled)
                     (state.pairs, state.generation) = isKept ? (state.pairs, state.generation) : (pairs, state.generation + 1)
                 }
+            }
+
+            public func removeAll() {
+                let retired = state.withLock { state in
+                    let retired = state.pairs
+                    (state.pairs, state.generation) = ([:], state.generation + 1)
+                    return retired
+                }
+                extendLifetime(retired)
             }
         }
 
@@ -272,8 +270,6 @@ extension Pass {
                 RecordArena.with { arena in withUnsafePointer(to: record(arena)) { record in unsafe planner(record, request, storage, bytes, refusal) } }
             }
         }
-
-        // --- [QUESTIONS]
 
         public var past: Past {
             get throws(RenderingError) {
@@ -326,8 +322,6 @@ extension Pass {
             }
         }
 
-        // --- [EXECUTION]
-
         package func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results {
             let accepted = Deferred<Results, RenderingError>()
             let ticket = try await ring.submit(label: label) { graph throws(RenderingError) in
@@ -339,8 +333,6 @@ extension Pass {
         }
     }
 }
-
-// --- [ASKING]
 
 struct PlanStorage: ~Copyable, Sendable {
     private var words: [SIMD16<UInt8>] = []
@@ -361,8 +353,6 @@ struct PlanStorage: ~Copyable, Sendable {
             ? unsafe read(request, by: ask, body) : words.withUnsafeBufferPointer { words throws(RenderingError) in try unsafe body(UnsafeRawBufferPointer(words).load(as: scheduling_plan.self)) }
     }
 }
-
-// --- [CHANGES]
 
 final class StreamClaim: Sendable {
     fileprivate let isLive = Atomic(false)
@@ -528,7 +518,6 @@ final class PreparedResources: Sendable {
     }
 
     func removePending() { extendLifetime(pending.withLock { pending in exchange(&pending, with: []) }) }
-
     func removeAll() { extendLifetime(Self.finished.withLock { [device] finished in finished.removeValue(forKey: device) }) }
 }
 

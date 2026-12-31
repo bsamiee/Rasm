@@ -33,7 +33,6 @@ public struct SurfaceInteraction: Equatable, Sendable {
     }
 
     public var isActive: Bool { phase > .idle }
-
     public var isPressed: Bool { phase >= .pressed }
 
     public func location(resting: UnitPoint = .center, whilePressed: Bool = false) -> UnitPoint {
@@ -64,7 +63,9 @@ extension SurfaceInteraction: Animatable {
 
 @MainActor @Observable public final class SurfaceInteractionChannel {
     public private(set) var current: SurfaceInteraction
+
     @ObservationIgnored private var sources: OrderedDictionary<UUID, SurfaceInteraction>
+
     private let ownSource: UUID
 
     public init(initial: SurfaceInteraction = .idle) {

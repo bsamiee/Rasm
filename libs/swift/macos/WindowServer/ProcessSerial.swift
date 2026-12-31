@@ -23,6 +23,10 @@ internal import MemberwiseInit
 
     private var psn: ProcessSerialNumber { ProcessSerialNumber(highLongOfPSN: UInt32(number >> UInt32.bitWidth), lowLongOfPSN: UInt32(truncatingIfNeeded: number)) }
 
+    private func call(_ body: (UnsafePointer<ProcessSerialNumber>) -> CGError?) -> CGError { withUnsafePointer(to: psn) { psn in unsafe body(psn) } ?? .notImplemented }
+
+    // --- [QUERIES]
+
     package static func of(_ process: pid_t) -> Self? {
         var psn = ProcessSerialNumber()
         return unsafe SLPSFindProcessByPID?(process, &psn) == true ? Self(psn) : nil
@@ -35,10 +39,6 @@ internal import MemberwiseInit
         }
     }
 
-    private func call(_ body: (UnsafePointer<ProcessSerialNumber>) -> CGError?) -> CGError { withUnsafePointer(to: psn) { psn in unsafe body(psn) } ?? .notImplemented }
-
-    // --- [QUERIES]
-
     package static func front() throws(WindowServerError) -> Self? { try read { psn in unsafe SLPSGetFrontProcess?(&psn) } }
 
     package static func keyFocus() throws(WindowServerError) -> Self? {
@@ -47,7 +47,6 @@ internal import MemberwiseInit
     }
 
     package static func frontProcess() throws(WindowServerError) -> pid_t? { try front()?.owner()?.process }
-
     package static func keyFocusProcess() throws(WindowServerError) -> pid_t? { try keyFocus()?.owner()?.process }
 
     package static func permittedFront() throws(WindowServerError) -> [Self] {
@@ -67,11 +66,6 @@ internal import MemberwiseInit
         }
     }
 
-    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
-        var psn = ProcessSerialNumber()
-        return try present(query(&psn) ?? .notImplemented, Self(psn))
-    }
-
     package func owner(connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         let resolved = try ServerTransport.connectionID(connectionID)
         var connection: Int32 = 0
@@ -88,6 +82,11 @@ internal import MemberwiseInit
         return isUnresponsive ? .seconds(seconds) : nil
     }
 
+    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
+        var psn = ProcessSerialNumber()
+        return try present(query(&psn) ?? .notImplemented, Self(psn))
+    }
+
     private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
         switch status {
         case .success: value
@@ -99,7 +98,6 @@ internal import MemberwiseInit
     // --- [MUTATIONS]
 
     package func addToPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) }) }
-
     package func removeFromPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }) }
 
     package func setFront(windowID: CGWindowID = kCGNullWindowID, options: FrontOptions = [.allWindows, .causedByUser]) throws(WindowServerError) {
@@ -108,26 +106,27 @@ internal import MemberwiseInit
 
     // --- [EVENTS]
 
-    func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
-        let subtype = isGained ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        try post(.appKitDefined, to: windowID) { record in record[0x8A] = UInt8(subtype.rawValue) }
-    }
-
     package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser, clicking: Bool = true) throws(WindowServerError) {
         try setFront(windowID: windowID, options: options)
         do throws(WindowServerError) { try clicking ? click(windowID) : nil } catch { throw error.afterSubmission }
     }
 
-    private func click(_ windowID: CGWindowID) throws(WindowServerError) {
-        let write: (inout InlineArray<256, UInt8>) -> Void = { record in
-            record.store(CGPoint(x: 300_000, y: 300_000), at: 0x20)
-            record[0x3A] = 0x10
+    package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
+        try WindowServerError.check(postEventRecord(Self.windowActivation(windowID: windowID, receiver: receiver, active: active)))
+    }
+
+    package func postEventRecord(_ event: CGEvent) -> CGError {
+        withExtendedLifetime(event) {
+            switch unsafe SLEventRecordPointer {
+            case nil: .notImplemented
+            case let record?: unsafe record(event).map { pointer in unsafe post(pointer) } ?? .illegalArgument
+            }
         }
-        try WindowServerError.withCleanup { () throws(WindowServerError) in
-            try post(.leftMouseDown, to: windowID, write)
-        } cleanup: { () throws(WindowServerError) in
-            try post(.leftMouseUp, to: windowID, write)
-        }
+    }
+
+    func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
+        let subtype = isGained ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
+        try post(.appKitDefined, to: windowID) { record in record[0x8A] = UInt8(subtype.rawValue) }
     }
 
     static func windowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) -> CGEvent {
@@ -142,16 +141,15 @@ internal import MemberwiseInit
         }
     }
 
-    package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
-        try WindowServerError.check(postEventRecord(Self.windowActivation(windowID: windowID, receiver: receiver, active: active)))
-    }
-
-    package func postEventRecord(_ event: CGEvent) -> CGError {
-        withExtendedLifetime(event) {
-            switch unsafe SLEventRecordPointer {
-            case nil: .notImplemented
-            case let record?: unsafe record(event).map { pointer in unsafe post(pointer) } ?? .illegalArgument
-            }
+    private func click(_ windowID: CGWindowID) throws(WindowServerError) {
+        let write: (inout InlineArray<256, UInt8>) -> Void = { record in
+            record.store(CGPoint(x: 300_000, y: 300_000), at: 0x20)
+            record[0x3A] = 0x10
+        }
+        try WindowServerError.withCleanup { () throws(WindowServerError) in
+            try post(.leftMouseDown, to: windowID, write)
+        } cleanup: { () throws(WindowServerError) in
+            try post(.leftMouseUp, to: windowID, write)
         }
     }
 

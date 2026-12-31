@@ -12,6 +12,28 @@ public enum CanvasPlacement: Equatable, Sendable {
     case point(CGPoint, anchor: UnitPoint = .topLeading)
 }
 
+struct CanvasPlacementLayout: Layout {
+    let viewport: CanvasViewport
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        ProposedViewSize(width: proposal.width.flatMap { width in width.isFinite ? width : nil }, height: proposal.height.flatMap { height in height.isFinite ? height : nil })
+            .replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let transform = viewport.worldToViewport.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
+        subviews.lazy.compactMap { subview -> (subview: LayoutSubview, point: CGPoint, anchor: UnitPoint, proposal: ProposedViewSize)? in
+            let (world, anchor, size): (CGPoint, UnitPoint, CGSize?) =
+                switch subview[CanvasPlacementKey.self] {
+                case .bounds(let rect): (CGPoint(x: rect.midX, y: rect.midY), .center, CGSize(width: rect.width * viewport.scale, height: rect.height * viewport.scale))
+                case .point(let point, let anchor): (point, anchor, nil)
+                }
+            let point = world.applying(transform)
+            return point.isFinite && size?.isFinite != false ? (subview, point, anchor, size.map(ProposedViewSize.init) ?? .unspecified) : nil
+        }.forEach { placed in placed.subview.place(at: placed.point, anchor: placed.anchor, proposal: placed.proposal) }
+    }
+}
+
 private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
 
 private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
@@ -44,6 +66,7 @@ private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
 
 private struct CanvasPlacementModifier: ViewModifier {
     @Environment(\.canvasRotation) private var canvasRotation
+
     let placement: CanvasPlacement
 
     func body(content: Content) -> some View {
@@ -58,6 +81,7 @@ private struct CanvasPlacementModifier: ViewModifier {
 
 private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>: ViewModifier {
     @Binding var position: CGPoint
+
     let anchor: UnitPoint
     let isDragEnabled: Bool
     let keyboardStep: CGFloat?
@@ -65,14 +89,20 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     let handleAccessibilityLabel: LocalizedStringResource
     let snapping: CanvasPointSnapping<ID>?
     let handle: Handle
+
     @Environment(\.canvasProjection) private var projection
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
+
     @FocusState private var handleFocused: Bool
+
     @State private var movement: CanvasHold<CanvasPlacementDrag<ID>> = .idle
 
-    private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
+    private static var nudges: [(edge: SwiftUI.Edge, label: Text)] {
+        [(.leading, Text("Move Left", bundle: .module)), (.trailing, Text("Move Right", bundle: .module)), (.top, Text("Move Up", bundle: .module)), (.bottom, Text("Move Down", bundle: .module))]
+    }
 
+    private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
     private var canMove: Bool { isEnabled && isDragEnabled && projection != nil && position.isFinite }
 
     private var canNudge: Bool {
@@ -83,9 +113,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     }
 
     private var activeDrag: CanvasPlacementDrag<ID>? { movement.holding.flatMap { canMove && $0.origin == position ? $0 : nil } }
-
     private var placementContext: CanvasPlacementDrag<ID>.Context? { projection?.viewport.map { viewport in CanvasPlacementDrag<ID>.Context(viewport: viewport, snapping: snapping) } }
-
     private var displayedPosition: CGPoint { activeDrag?.solution?.point ?? position }
 
     // --- [PRESENTATION]
@@ -147,10 +175,6 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         return wasMoving
     }
 
-    private static var nudges: [(edge: SwiftUI.Edge, label: Text)] {
-        [(.leading, Text("Move Left", bundle: .module)), (.trailing, Text("Move Right", bundle: .module)), (.top, Text("Move Up", bundle: .module)), (.bottom, Text("Move Down", bundle: .module))]
-    }
-
     @discardableResult private func nudge(toward edge: SwiftUI.Edge, multiplier: CGFloat = 1) -> Bool {
         let step = resolvedKeyboardStep * multiplier
         let direction = edge.outwardNormal
@@ -160,28 +184,6 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         let moves = destination.isFinite && destination != position
         $position.commit(moves ? destination : position)
         return moves
-    }
-}
-
-struct CanvasPlacementLayout: Layout {
-    let viewport: CanvasViewport
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
-        ProposedViewSize(width: proposal.width.flatMap { width in width.isFinite ? width : nil }, height: proposal.height.flatMap { height in height.isFinite ? height : nil })
-            .replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let transform = viewport.worldToViewport.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
-        subviews.lazy.compactMap { subview -> (subview: LayoutSubview, point: CGPoint, anchor: UnitPoint, proposal: ProposedViewSize)? in
-            let (world, anchor, size): (CGPoint, UnitPoint, CGSize?) =
-                switch subview[CanvasPlacementKey.self] {
-                case .bounds(let rect): (CGPoint(x: rect.midX, y: rect.midY), .center, CGSize(width: rect.width * viewport.scale, height: rect.height * viewport.scale))
-                case .point(let point, let anchor): (point, anchor, nil)
-                }
-            let point = world.applying(transform)
-            return point.isFinite && size?.isFinite != false ? (subview, point, anchor, size.map(ProposedViewSize.init) ?? .unspecified) : nil
-        }.forEach { placed in placed.subview.place(at: placed.point, anchor: placed.anchor, proposal: placed.proposal) }
     }
 }
 

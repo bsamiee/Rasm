@@ -33,8 +33,6 @@ public import SwiftUI
     public var minimumCaptureScale: Double = 0.125
     public var sampledBlurRadius: Double = 4
 
-    fileprivate var fades: Bool { fade != EdgeInsets() }
-
     var captureScale: Double { sampledBlurRadius > 0 && blurRadius > 2 * sampledBlurRadius ? min(1, max(minimumCaptureScale, sampledBlurRadius / blurRadius)) : 1 }
 
     var stages: [Stage] {
@@ -45,6 +43,8 @@ public import SwiftUI
             Stage(type: ca_filter_color_brightness(), values: [amount: NSNumber(value: brightness)])
         ]
     }
+
+    fileprivate var fades: Bool { fade != EdgeInsets() }
 
     func mask(in size: CGSize, isMirrored: Bool = false) -> CGImage? {
         let valid = size.width > 0 && size.height > 0 && [size.width, size.height, fade.top, fade.bottom, fade.leading, fade.trailing].allSatisfy(\.isFinite)
@@ -109,10 +109,6 @@ public final class BackdropView: NSVisualEffectView {
         private let original: (filters: [Any]?, scale: Double)
         private let installed: (filters: [CAFilter], scale: Double)
 
-        private var ownsFilters: Bool { (layer.filters as? [CAFilter])?.elementsEqual(installed.filters, by: { shown, own in shown === own }) == true }
-
-        private var ownsScale: Bool { layer.scale == installed.scale }
-
         init?(layer: CABackdropLayer, replacing previous: Self?, backdrop: Backdrop, size: CGSize, mirrored: Bool, refitting: Bool) {
             let current = previous.flatMap { $0.layer === layer ? $0 : nil }
             let filters = current?.ownsFilters == true ? current?.original.filters : layer.filters
@@ -123,6 +119,9 @@ public final class BackdropView: NSVisualEffectView {
             case nil: return nil
             }
         }
+
+        private var ownsFilters: Bool { (layer.filters as? [CAFilter])?.elementsEqual(installed.filters, by: { shown, own in shown === own }) == true }
+        private var ownsScale: Bool { layer.scale == installed.scale }
 
         func restore() { CATransaction.withoutActions { (layer.filters, layer.scale) = (ownsFilters ? original.filters : layer.filters, ownsScale ? original.scale : layer.scale) } }
     }
@@ -178,16 +177,6 @@ public final class BackdropView: NSVisualEffectView {
         show(fade: nil)
     }
 
-    private func show(fade: NSImage?) {
-        maskImage = maskImage == nil || maskImage === fadeMask ? fade : maskImage
-        fadeMask = fade.flatMap { fade in maskImage === fade ? fade : nil }
-    }
-
-    private func refit(when changed: Bool) {
-        fittedSize = changed ? nil : fittedSize
-        needsLayout = needsLayout || changed
-    }
-
     private func fit() {
         let workspace = NSWorkspace.shared
         let custom = accessibility != nil && !requiresSystemEffect && !workspace.accessibilityDisplayShouldReduceTransparency && !workspace.accessibilityDisplayShouldIncreaseContrast
@@ -203,6 +192,16 @@ public final class BackdropView: NSVisualEffectView {
         let fades = next == nil && custom && backdrop.fades
         let isFitted = !refitting && fadeMask != nil
         show(fade: fades && !isFitted ? backdrop.mask(in: bounds.size, isMirrored: mirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) } : fades ? fadeMask : nil)
+    }
+
+    private func refit(when changed: Bool) {
+        fittedSize = changed ? nil : fittedSize
+        needsLayout = needsLayout || changed
+    }
+
+    private func show(fade: NSImage?) {
+        maskImage = maskImage == nil || maskImage === fadeMask ? fade : maskImage
+        fadeMask = fade.flatMap { fade in maskImage === fade ? fade : nil }
     }
 }
 

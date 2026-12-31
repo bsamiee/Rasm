@@ -119,12 +119,7 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { [color] }
     public var appliesLimit: Bool { true }
 
-    private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
-        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: side, range: range, margin: margin)
-    }
-
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }
-
     public func frame(distance: FieldPicture, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: distance, range: Float(range)) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -135,5 +130,9 @@ public import SwiftUI
         let shape = imaging_distance_transform.edge(of: FieldPicture.texture(source).covering.rawValue, above: level, over: points)
         try graph.encode(shape.plan(of: source, field: field))
         try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
+    }
+
+    private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
+        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: side, range: range, margin: margin)
     }
 }

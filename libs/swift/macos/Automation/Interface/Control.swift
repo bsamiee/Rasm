@@ -11,6 +11,50 @@ internal import OrderedCollections
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @dynamicMemberLookup public struct Control: Encodable, Equatable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case ref
+        case locator
+        case kind
+        case group
+        case positional
+    }
+
+    public let ref: Int
+    public let locator: Locator
+    public let kind: Kind
+    public let role: NSAccessibility.Role
+    public internal(set) var subrole: NSAccessibility.Subrole?
+    public internal(set) var presentation: Presentation
+    public internal(set) var interaction: Interaction
+    public let menu: Menu
+    public let collection: Collection
+    public internal(set) var text: Text
+    let sources: Sources
+
+    public var positional: Bool { locator.positional }
+    var group: Bool? { role == .group ? true : nil }
+
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value { presentation[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Interaction, Value>) -> Value { interaction[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Menu, Value>) -> Value { menu[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Collection, Value>) -> Value { collection[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Text, Value>) -> Value { text[keyPath: keyPath] }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(ref, forKey: .ref)
+        try fields.encode(locator, forKey: .locator)
+        try fields.encode(kind, forKey: .kind)
+        try fields.encodeIfPresent(group, forKey: .group)
+        try fields.encodeIfPresent(positional ? true : nil, forKey: .positional)
+        try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
+    }
+}
+
+extension Control {
+
+    // --- [CLASSIFICATION]
+
     public enum Kind: String, Codable, Sendable {
         case action
         case toggle
@@ -42,30 +86,6 @@ internal import OrderedCollections
     public enum Evidence: String, Codable, Sendable {
         case attribute
         case marked
-    }
-
-    public struct Label: Encodable, Equatable, Sendable {
-        public enum Source: String, Encodable, Sendable {
-            case value
-            case roleDescription
-            case recognized
-        }
-
-        public let text: String
-        public let source: Source?
-    }
-
-    public struct Option: Encodable, Equatable, Sendable {
-        public let label: String
-        public let ref: Int
-        public let help: String?
-    }
-
-    public struct Range: Encodable, Equatable, Sendable {
-        public let minimum: Double?
-        public let maximum: Double?
-        public let step: Double?
-        public let wraps: Bool?
     }
 
     public enum Popup: String, Encodable, Sendable {
@@ -101,11 +121,39 @@ internal import OrderedCollections
         case vertical
     }
 
+    // --- [DETAILS]
+
+    public struct Label: Encodable, Equatable, Sendable {
+        public enum Source: String, Encodable, Sendable {
+            case value
+            case roleDescription
+            case recognized
+        }
+
+        public let text: String
+        public let source: Source?
+    }
+
+    public struct Option: Encodable, Equatable, Sendable {
+        public let label: String
+        public let ref: Int
+        public let help: String?
+    }
+
+    public struct Range: Encodable, Equatable, Sendable {
+        public let minimum: Double?
+        public let maximum: Double?
+        public let step: Double?
+        public let wraps: Bool?
+    }
+
     public struct Scroll: Encodable, Equatable, Sendable {
         public let contentSize: CGSize?
         public let horizontalScrollBar: Double?
         public let verticalScrollBar: Double?
     }
+
+    // --- [FACETS]
 
     public struct Presentation: Encodable, Equatable, Sendable {
         public internal(set) var label: Label?
@@ -198,51 +246,55 @@ internal import OrderedCollections
         var section: ElementID? = nil
         var attachments: Set<ElementID> = []
     }
+}
 
-    private enum CodingKeys: CodingKey {
-        case ref
-        case locator
-        case kind
-        case group
-        case positional
+extension Control {
+    func replacingContent(with value: AttributeValue<Int>? = nil, characters: Int? = nil) -> Self {
+        var control = self
+        control.interaction.value = value
+        control.interaction.valueDescription = nil
+        control.interaction.composing = nil
+        control.text = Text(placeholder: text.placeholder, selectedTextRanges: nil, numberOfCharacters: characters, insertionPointLineNumber: nil, runs: nil)
+        control.presentation.label = presentation.label.flatMap { held in held.source == .value ? nil : held }
+        return control
     }
 
-    public let ref: Int
-    public let locator: Locator
-    public let kind: Kind
-    public let role: NSAccessibility.Role
-    public internal(set) var subrole: NSAccessibility.Subrole?
-    public internal(set) var presentation: Presentation
-    public internal(set) var interaction: Interaction
-    public let menu: Menu
-    public let collection: Collection
-    public internal(set) var text: Text
-    let sources: Sources
+    func showing(_ content: Self) -> Self {
+        var control = self
+        control.subrole = content.subrole
+        control.presentation.label = content.presentation.label
+        control.text = content.text
+        control.interaction.value = content.interaction.value
+        control.interaction.valueDescription = content.interaction.valueDescription
+        control.interaction.composing = content.interaction.composing
+        return control
+    }
 
-    public var positional: Bool { locator.positional }
-
-    var group: Bool? { role == .group ? true : nil }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value { presentation[keyPath: keyPath] }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Interaction, Value>) -> Value { interaction[keyPath: keyPath] }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Menu, Value>) -> Value { menu[keyPath: keyPath] }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Collection, Value>) -> Value { collection[keyPath: keyPath] }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Text, Value>) -> Value { text[keyPath: keyPath] }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(ref, forKey: .ref)
-        try fields.encode(locator, forKey: .locator)
-        try fields.encode(kind, forKey: .kind)
-        try fields.encodeIfPresent(group, forKey: .group)
-        try fields.encodeIfPresent(positional ? true : nil, forKey: .positional)
-        try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
+    func withholding(_ withheld: Set<ElementID>, located: [Int: ElementID]) -> Self {
+        let isWithheld = { (id: ElementID?) in id.map(withheld.contains) == true }
+        var control = isWithheld(located[ref]) ? replacingContent() : self
+        control.presentation.label = isWithheld(located[ref]) || isWithheld(sources.label) ? sources.direct : presentation.label
+        control.presentation.section = isWithheld(sources.section) ? nil : presentation.section
+        control.interaction.options = interaction.options?.filter { option in !isWithheld(located[option.ref]) }
+        control.text.runs = sources.attachments.isDisjoint(with: withheld) ? control.text.runs : nil
+        return control
     }
 }
+
+extension Control.Kind {
+    fileprivate static let roles: [NSAccessibility.Role: Control.Kind] = [
+        .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice, .comboBox: .choice,
+        .radioGroup: .choice, .tabGroup: .choice, .table: .collection, .outline: .collection, .list: .collection, .browser: .collection, .grid: .collection, .row: .row, .slider: .number,
+        .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number, .splitter: .number,
+        .colorWell: .color, .dateField: .date, .timeField: .date, .dateTimeAreaRole: .date, .menuButton: .action, .link: .action
+    ]
+
+    fileprivate static let subroles: [NSAccessibility.Subrole: Control.Kind] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
+}
+
+extension Control.Sort { fileprivate static let directions: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending] }
+extension Control.Orientation { fileprivate static let stated: [NSAccessibility.OrientationValue: Control.Orientation] = [.horizontal: .horizontal, .vertical: .vertical] }
+extension Control.Label.Source { fileprivate static let named: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription] }
 
 public struct Container: Encodable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
@@ -327,6 +379,32 @@ public struct Container: Encodable, Equatable, Sendable {
     public internal(set) var controls: [Control]
 }
 
+extension Container {
+    func replacing(_ replacements: [Int: Control], withholding withheld: Set<ElementID>) -> Self {
+        let lines = zip(textSources, text).filter { source, _ in !withheld.contains(source) }
+        var container = self
+        (container.textSources, container.text) = (lines.map(\.0), lines.map(\.1))
+        container.controls = controls.compactMap { held in
+            let shown = replacements[held.ref] ?? held
+            let isReaddressed = held.locator.steps.last?.key.label != nil && (shown.label != held.label || shown.section != held.section)
+            return isReaddressed && !withheld.isEmpty ? nil : shown
+        }
+        return container
+    }
+}
+
+extension Container.Kind {
+    fileprivate static let roles: [NSAccessibility.Role: Container.Kind] = [
+        .window: .window, .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel
+    ]
+
+    fileprivate static let subroles: [NSAccessibility.Subrole: Container.Kind] = [
+        .dialog: .dialog, .systemDialog: .dialog, .applicationDialog: .dialog, .applicationAlertDialog: .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel
+    ]
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension TextRun {
     private static var attachmentKey: String { NSAttributedString.Key.accessibilityAttachment.rawValue }
 
@@ -342,83 +420,7 @@ extension TextRun<ElementID> {
     }
 }
 
-extension Control.Kind {
-    fileprivate static let roles: [NSAccessibility.Role: Control.Kind] = [
-        .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice, .comboBox: .choice,
-        .radioGroup: .choice, .tabGroup: .choice, .table: .collection, .outline: .collection, .list: .collection, .browser: .collection, .grid: .collection, .row: .row, .slider: .number,
-        .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number, .splitter: .number,
-        .colorWell: .color, .dateField: .date, .timeField: .date, .dateTimeAreaRole: .date, .menuButton: .action, .link: .action
-    ]
-
-    fileprivate static let subroles: [NSAccessibility.Subrole: Control.Kind] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
-}
-
-extension Container.Kind {
-    fileprivate static let roles: [NSAccessibility.Role: Container.Kind] = [
-        .window: .window, .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel
-    ]
-
-    fileprivate static let subroles: [NSAccessibility.Subrole: Container.Kind] = [
-        .dialog: .dialog, .systemDialog: .dialog, .applicationDialog: .dialog, .applicationAlertDialog: .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel
-    ]
-}
-
-extension Control.Sort { fileprivate static let directions: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending] }
-
-extension Control.Orientation { fileprivate static let stated: [NSAccessibility.OrientationValue: Control.Orientation] = [.horizontal: .horizontal, .vertical: .vertical] }
-
-extension Control.Label.Source { fileprivate static let named: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription] }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension KeyChord { fileprivate static let menuModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)] }
-
-extension Control {
-    func replacingContent(with value: AttributeValue<Int>? = nil, characters: Int? = nil) -> Self {
-        var control = self
-        control.interaction.value = value
-        control.interaction.valueDescription = nil
-        control.interaction.composing = nil
-        control.text = Text(placeholder: text.placeholder, selectedTextRanges: nil, numberOfCharacters: characters, insertionPointLineNumber: nil, runs: nil)
-        control.presentation.label = presentation.label.flatMap { held in held.source == .value ? nil : held }
-        return control
-    }
-
-    func showing(_ content: Self) -> Self {
-        var control = self
-        control.subrole = content.subrole
-        control.presentation.label = content.presentation.label
-        control.text = content.text
-        control.interaction.value = content.interaction.value
-        control.interaction.valueDescription = content.interaction.valueDescription
-        control.interaction.composing = content.interaction.composing
-        return control
-    }
-
-    func withholding(_ withheld: Set<ElementID>, located: [Int: ElementID]) -> Self {
-        let isWithheld = { (id: ElementID?) in id.map(withheld.contains) == true }
-        var control = isWithheld(located[ref]) ? replacingContent() : self
-        control.presentation.label = isWithheld(located[ref]) || isWithheld(sources.label) ? sources.direct : presentation.label
-        control.presentation.section = isWithheld(sources.section) ? nil : presentation.section
-        control.interaction.options = interaction.options?.filter { option in !isWithheld(located[option.ref]) }
-        control.text.runs = sources.attachments.isDisjoint(with: withheld) ? control.text.runs : nil
-        return control
-    }
-}
-
-extension Container {
-    func replacing(_ replacements: [Int: Control], withholding withheld: Set<ElementID>) -> Self {
-        let lines = zip(textSources, text).filter { source, _ in !withheld.contains(source) }
-        var container = self
-        (container.textSources, container.text) = (lines.map(\.0), lines.map(\.1))
-        container.controls = controls.compactMap { held in
-            let shown = replacements[held.ref] ?? held
-            let isReaddressed = held.locator.steps.last?.key.label != nil && (shown.label != held.label || shown.section != held.section)
-            return isReaddressed && !withheld.isEmpty ? nil : shown
-        }
-        return container
-    }
-}
 
 extension ElementSnapshot {
 
@@ -454,7 +456,6 @@ extension ElementSnapshot {
     }
 
     var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
-
     var position: Int? { values[.ariaPosInSet]?.index.flatMap { place in place > 0 ? place - 1 : nil } }
 
     func tabs(in held: [ID: Self]) -> [Self] {
@@ -472,26 +473,10 @@ extension ElementSnapshot {
     }
 
     var worded: Bool { contentValue?.string?.unicodeScalars.contains { !$0.properties.isWhitespace && $0.properties.generalCategory != .privateUse } == true }
-
     var statesSelection: Bool { role == .radioButton || subrole == .segment || subrole == .tabButtonSubrole }
-
     var document: URL? { values[.document]?.documentURL }
-
-    func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute]?.flag }
-
-    func visibleValue(scrollable: Bool) -> AttributeValue<Reference>? {
-        let value = contentValue
-        return switch (role, value?.string, values[.visibleCharacterRange]) {
-        case (.textArea, let text?, let visible?):
-            visible.characterRange.flatMap { range in
-                switch (scrollable, range.lowerBound) {
-                case (false, 0): value
-                default: Range(NSRange(range), in: text).map { .text(value: String(text[$0])) }
-                }
-            }
-        default: value
-        }
-    }
+    var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Control.Sort.directions[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
+    var orientation: Control.Orientation? { text(.orientation).flatMap { stated in Control.Orientation.stated[NSAccessibility.OrientationValue(rawValue: stated)] } }
 
     var valueRange: Control.Range? {
         switch (values[.minValue]?.number, values[.maxValue]?.number, values[.valueIncrement]?.number, flag(.valueWraps)) {
@@ -499,10 +484,6 @@ extension ElementSnapshot {
         case (let minimum, let maximum, let step, let wraps): Control.Range(minimum: minimum, maximum: maximum, step: step, wraps: wraps)
         }
     }
-
-    var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Control.Sort.directions[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
-
-    var orientation: Control.Orientation? { text(.orientation).flatMap { stated in Control.Orientation.stated[NSAccessibility.OrientationValue(rawValue: stated)] } }
 
     var composing: AccessibilityControl.TextRange? {
         let marked = values[.textInputMarkedRangeAttribute]?.characterRange
@@ -524,6 +505,22 @@ extension ElementSnapshot {
             let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
             let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + KeyChord.menuModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
             return KeyChord(key, Set(modifiers))
+        }
+    }
+
+    func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute]?.flag }
+
+    func visibleValue(scrollable: Bool) -> AttributeValue<Reference>? {
+        let value = contentValue
+        return switch (role, value?.string, values[.visibleCharacterRange]) {
+        case (.textArea, let text?, let visible?):
+            visible.characterRange.flatMap { range in
+                switch (scrollable, range.lowerBound) {
+                case (false, 0): value
+                default: Range(NSRange(range), in: text).map { .text(value: String(text[$0])) }
+                }
+            }
+        default: value
         }
     }
 

@@ -52,13 +52,6 @@ extension TerrainLines {
         }
     }
 
-    fileprivate func seen(by camera: ViewportCamera?) throws(RenderingError) -> ViewportCamera {
-        switch camera {
-        case let camera?: camera
-        case nil: try overhead
-        }
-    }
-
     public func terrain(
         from camera: ViewportCamera? = nil, size: SIMD2<Int>, path: [(toward: SIMD3<Float>, light: Float)]? = nil, as exposure: viewport_exposure = .standard,
         reading: [viewport_terrain_role: any MTLTexture] = [:], writing: [viewport_terrain_role: any MTLTexture]
@@ -75,6 +68,13 @@ extension TerrainLines {
         return unsafe Pass.Plan(viewport_terrain_plan, size: size, reading: given, writing: writing.mapValues { texture in .texture(texture) }, library: EffectLibrary.planLibrary) {
             [columns = UInt32(heights.width), rows = UInt32(heights.height), mapped = camera == nil ? 1 : 0] arena in
             unsafe viewport_terrain_view(suns: arena.buffer(suns), terrain: ground, exposure: received, columns: columns, rows: rows, mapped: UInt32(mapped))
+        }
+    }
+
+    fileprivate func seen(by camera: ViewportCamera?) throws(RenderingError) -> ViewportCamera {
+        switch camera {
+        case let camera?: camera
+        case nil: try overhead
         }
     }
 }

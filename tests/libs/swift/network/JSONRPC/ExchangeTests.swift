@@ -11,11 +11,12 @@ internal import Testing
 
 private struct ManualKey: CodingKey {
     let stringValue: String
-    var intValue: Int? { nil }
 
     init(exact name: String) { stringValue = name }
     init?(stringValue _: String) { nil }
     init?(intValue _: Int) { nil }
+
+    var intValue: Int? { nil }
 }
 
 private enum Request: Decodable, Sendable {
@@ -23,6 +24,8 @@ private enum Request: Decodable, Sendable {
     case fail(limit: Int)
     case manual(Int)
     case hold
+
+    private enum CodingKeys: CodingKey { case echo, fail, hold }
 
     init(from decoder: any Decoder) throws {
         let manual = try decoder.container(keyedBy: ManualKey.self)
@@ -36,8 +39,6 @@ private enum Request: Decodable, Sendable {
             case (false, .hold), (false, nil): .hold
             }
     }
-
-    private enum CodingKeys: CodingKey { case echo, fail, hold }
 }
 
 private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ holding: AsyncStream<Void>) async throws -> Value) async throws -> Value {

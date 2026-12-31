@@ -78,9 +78,9 @@ extension AXUIElement {
 
         // --- [NAMES]
 
-        package subscript(_ name: NSAccessibility.Attribute) -> ElementSnapshot<AXElementHandle>.Field? { positions[name].map { fields[$0] } }
-
         package var values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] { positions.compactMapValues { fields[$0].observation.projected } }
+
+        package subscript(_ name: NSAccessibility.Attribute) -> ElementSnapshot<AXElementHandle>.Field? { positions[name].map { fields[$0] } }
 
         package func value(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? {
             let field = try answered()[attribute].required(or: .missing)

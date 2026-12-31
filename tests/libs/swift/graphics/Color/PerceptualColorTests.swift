@@ -9,15 +9,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func isClose(_ lhs: SIMD3<Double>, _ rhs: SIMD3<Double>, within tolerance: Double) -> Bool {
-    let difference = lhs - rhs
-    return (difference * difference).sum().squareRoot() <= tolerance
-}
-
-private func isClose(_ measured: Double?, _ expected: Double, within tolerance: Double) -> Bool { measured.map { value in abs(value - expected) <= tolerance } ?? false }
-
-private func parsed(_ hex: String) throws -> PerceptualColor { try #require(PerceptualColor(hex: hex)) }
-
 private let samples: [SIMD3<Double>] = [.zero, .one, SIMD3(0.85, 0.25, 0.15), SIMD3(0.12, 0.68, 0.44), SIMD3(0.18, 0.36, 0.92)]
 
 private let sharmaPairs: [(reference: SIMD3<Double>, sample: SIMD3<Double>, difference: Double)] = [
@@ -35,6 +26,15 @@ private let sharmaPairs: [(reference: SIMD3<Double>, sample: SIMD3<Double>, diff
     (SIMD3(90.9257, -0.5406, -0.9208), SIMD3(88.6381, -0.8985, -0.7239), 1.5381), (SIMD3(6.7747, -0.2908, -2.4247), SIMD3(5.8714, -0.0985, -2.2286), 0.6377),
     (SIMD3(2.0776, 0.0795, -1.135), SIMD3(0.9033, -0.0636, -0.5514), 0.9082)
 ]
+
+private func isClose(_ lhs: SIMD3<Double>, _ rhs: SIMD3<Double>, within tolerance: Double) -> Bool {
+    let difference = lhs - rhs
+    return (difference * difference).sum().squareRoot() <= tolerance
+}
+
+private func isClose(_ measured: Double?, _ expected: Double, within tolerance: Double) -> Bool { measured.map { value in abs(value - expected) <= tolerance } ?? false }
+
+private func parsed(_ hex: String) throws -> PerceptualColor { try #require(PerceptualColor(hex: hex)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -82,10 +82,6 @@ struct PerceptualColorTests {
         (PerceptualColor(gamut: .rec2020, linear: SIMD3(0, 1, 0)), .rec2020), (PerceptualColor(gamut: .proPhoto, linear: SIMD3(0, 1, 0)), .proPhoto), (PerceptualColor(xyz: SIMD3(0, 1, 0)), nil)
     ]) func colorsNameTheFirstGamutThatHoldsThem(color: PerceptualColor, gamut: Gamut?) { expectNoDifference(color.gamut, gamut) }
 
-    @Test(arguments: [
-        (SIMD3(0.950, 1, 1.089), SIMD3(1, 0, 0)), (SIMD3(1, 0, 0), SIMD3(0.450, 1.236, -0.019)), (SIMD3(0, 1, 0), SIMD3(0.922, -0.671, 0.263)), (SIMD3(0, 0, 1), SIMD3(0.153, -1.415, -0.449))
-    ]) func oklabMatchesItsPublishedVectors(xyz: SIMD3<Double>, expected: SIMD3<Double>) { #expect(isClose(PerceptualColor(xyz: xyz).oklab, expected, within: 2e-3)) }
-
     @Test(arguments: Gamut.allCases, [0.0, 29.2, 60, 109.8, 142.5, 195, 264, 328, 359.9]) func cuspIsTheMostSaturatedColorOfItsHue(gamut: Gamut, hue: Double) {
         let cusp = gamut.cusp(hue: hue)
         var beyond = cusp
@@ -114,6 +110,10 @@ struct PerceptualColorTests {
     }
 
     // --- [CONVERSIONS]
+
+    @Test(arguments: [
+        (SIMD3(0.950, 1, 1.089), SIMD3(1, 0, 0)), (SIMD3(1, 0, 0), SIMD3(0.450, 1.236, -0.019)), (SIMD3(0, 1, 0), SIMD3(0.922, -0.671, 0.263)), (SIMD3(0, 0, 1), SIMD3(0.153, -1.415, -0.449))
+    ]) func oklabMatchesItsPublishedVectors(xyz: SIMD3<Double>, expected: SIMD3<Double>) { #expect(isClose(PerceptualColor(xyz: xyz).oklab, expected, within: 2e-3)) }
 
     @Test(arguments: [("#c0392b", "#c0392b"), (" #33669980 ", "#33669980"), ("fa0", "#ffaa00"), ("#fa08", "#ffaa0088")]) func hexNotationParsesShortAndAlphaForms(text: String, expected: String) {
         expectNoDifference(PerceptualColor(hex: text)?.formatted(.hex), expected)
@@ -287,6 +287,11 @@ struct PerceptualColorTests {
         #expect(isClose(ink.contrast(against: paper, backing: .white), 4.2, within: 1e-6))
     }
 
+    @Test(arguments: [Double.nan, .infinity]) func minimumsNoColorReachesAreNeverMet(minimum: Double) {
+        expectNoDifference(PerceptualColor.white.margin(Contrast(wcag21: 4.5, apca: minimum), against: [.black]), 0)
+        #expect(PerceptualColor.black.meets(Contrast(apca: 0), against: [.black]))
+    }
+
     @Test func solverFindsTheNearestShadeReadableOnEveryBackdrop() throws {
         let ink = PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.26))
         let solution = ink.withContrast(Contrast(wcag21: 4.5), against: [.black, .white])
@@ -318,11 +323,6 @@ struct PerceptualColorTests {
         let red = PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 0, 0), headroom: 2)
         expectNoDifference(red.withContrast(.ui, against: [.black]).color, red)
         #expect(red.withContrast(.ui, against: [.black], in: .sRGB).color.inGamut(.sRGB))
-    }
-
-    @Test(arguments: [Double.nan, .infinity]) func minimumsNoColorReachesAreNeverMet(minimum: Double) {
-        expectNoDifference(PerceptualColor.white.margin(Contrast(wcag21: 4.5, apca: minimum), against: [.black]), 0)
-        #expect(PerceptualColor.black.meets(Contrast(apca: 0), against: [.black]))
     }
 
     @Test func tonesMeetEachMinimumInTheHueOfTheirSeed() throws {
@@ -414,6 +414,22 @@ struct ViewingConditionsTests {
         ViewingConditions(white: PerceptualColor(xyz: SIMD3(0.9505, 1, 1.0888)), adapting: adapting, background: 0.2, surround: surround, adaptation: adaptation)
     }
 
+    @Test func whitesWithoutLightReadAsDaylight() { expectNoDifference(ViewingConditions(white: .black, adapting: 40, background: 0.2, surround: 0.2).white, .white) }
+
+    @Test func storedConditionsReadAsTheyWereWritten() throws {
+        let stored = Data(#"{"white":{"xyz":[0.9505,1,1.0888],"alpha":1},"adapting":318.31,"background":0.2,"surround":0.2,"glare":0,"adaptation":"partial"}"#.utf8)
+        #expect(try JSONDecoder().decode(ViewingConditions.self, from: stored).correlates(of: Self.sample) == Self.daylight.correlates(of: Self.sample))
+    }
+
+    @Test(arguments: [1.0, 0.18, 0]) func aNewSurroundKeepsTheLightOfTheDisplay(before: Double) {
+        func gray(_ luminance: Double) -> PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: luminance)) }
+        let moved = ViewingConditions(luminance: 80, ambient: 16, background: gray(before)).surrounded(by: gray(0.5))
+        #expect(before > 0 ? abs(moved.adapting - 40) < 1e-6 : moved.adapting <= 40)
+        #expect(abs(moved.background - 0.5) < 1e-9)
+    }
+
+    // --- [APPEARANCE]
+
     @Test(arguments: [
         (
             ViewingConditions.Model.cam16, daylight, sample,
@@ -472,6 +488,8 @@ struct ViewingConditionsTests {
         #expect(bright.luminance > 1)
     }
 
+    // --- [GLARE]
+
     @Test func glareTakenOffBelowItsFloorLeavesNothingAndAboveItsCeilingReachesOn() {
         let conditions = ViewingConditions(white: PerceptualColor.white.withAlpha(0.5), adapting: 40, background: 0.2, surround: 0.2, glare: 0.05)
         let (hidden, solid) = (PerceptualColor(xyz: .one, alpha: 0, headroom: 2), PerceptualColor(xyz: SIMD3(0.1, 0.2, 0.3), headroom: 2))
@@ -493,25 +511,13 @@ struct ViewingConditionsTests {
         let veiled = try #require(PerceptualColor.black.contrast(against: .white, view: conditions.corresponding))
         #expect(veiled > 1 && veiled < 10)
     }
-
-    @Test(arguments: [1.0, 0.18, 0]) func aNewSurroundKeepsTheLightOfTheDisplay(before: Double) {
-        func gray(_ luminance: Double) -> PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: luminance)) }
-        let moved = ViewingConditions(luminance: 80, ambient: 16, background: gray(before)).surrounded(by: gray(0.5))
-        #expect(before > 0 ? abs(moved.adapting - 40) < 1e-6 : moved.adapting <= 40)
-        #expect(abs(moved.background - 0.5) < 1e-9)
-    }
-
-    @Test func whitesWithoutLightReadAsDaylight() { expectNoDifference(ViewingConditions(white: .black, adapting: 40, background: 0.2, surround: 0.2).white, .white) }
-
-    @Test func storedConditionsReadAsTheyWereWritten() throws {
-        let stored = Data(#"{"white":{"xyz":[0.9505,1,1.0888],"alpha":1},"adapting":318.31,"background":0.2,"surround":0.2,"glare":0,"adaptation":"partial"}"#.utf8)
-        #expect(try JSONDecoder().decode(ViewingConditions.self, from: stored).correlates(of: Self.sample) == Self.daylight.correlates(of: Self.sample))
-    }
 }
 
 struct ColorGradientTests {
     private static let blue = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.3, 0.9))
     private static let coral = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.95, 0.35, 0.25))
+
+    // --- [STOPS]
 
     @Test(arguments: [(0.75, [0.5, 0.75]), (7, [0.5, 1]), (-2, [0, 0.5]), (.nan, [0, 0.5])] as [(Double, [Double])]) func aMovedStopStaysInOrderAndInsideItsGradient(
         location: Double, expected: [Double]
@@ -522,29 +528,13 @@ struct ColorGradientTests {
         expectNoDifference(gradient.stops.map(\.location), expected)
     }
 
+    // --- [SAMPLING]
+
     @Test func aGradientWithoutStopsHasNoColor() { expectNoDifference([ColorGradient().color(at: 0.5), ColorGradient().average()], [nil, nil]) }
 
     @Test func hardEdgesTakeTheLaterStopAndEndsHoldTheirColor() {
         let gradient = ColorGradient(stops: [.init(color: .black, location: 0.2), .init(color: .black, location: 0.5), .init(color: .white, location: 0.5), .init(color: .white, location: 0.8)])
         expectNoDifference([-1, .nan, 0.4999, 0.5, 2].map { location in gradient.color(at: location) }, [.black, .black, .black, .white, .white])
-    }
-
-    @Test(arguments: [PerceptualColor.Interpolation.oklab, .oklch(.longer), .linear, .encoded(.sRGB)], [PerceptualColor.Interpolation.linear, .encoded(.displayP3)])
-    func approximationsStayWithinTheirTolerance(source: PerceptualColor.Interpolation, target: PerceptualColor.Interpolation) {
-        let gradient = ColorGradient(colors: [Self.blue, Self.coral.withAlpha(0.3), .white], interpolation: source)
-        let approximation = gradient.approximated(in: target, maximumDeltaE: 0.01)
-        #expect(
-            stride(from: 0, through: 1, by: 1.0 / 97).allSatisfy { location in
-                let (exact, sampled) = (gradient.color(at: location) ?? .clear, approximation.color(at: location) ?? .clear)
-                return exact.composited(over: .black).deltaE(to: sampled.composited(over: .black)) < 0.015
-            })
-        expectNoDifference(gradient.approximated(in: source), gradient)
-    }
-
-    @Test func approximationsStopAtTheirBudget() {
-        let gradient = ColorGradient(colors: [Self.blue, Self.coral, .white], interpolation: .oklch(.longer))
-        #expect(gradient.approximated(in: .linear, maximumDeltaE: 1e-6, samplesPerSegment: 4).stops.count == 9)
-        #expect(gradient.approximated(in: .linear, maximumDeltaE: 1e-6, samplesPerSegment: 1).stops.count == 3)
     }
 
     @Test(
@@ -557,14 +547,6 @@ struct ColorGradientTests {
         let average = try #require(gradient.average(ignoringAlpha: ignoresAlpha))
         #expect(abs(average.luminance - luminance) < 0.005)
         #expect(abs(average.alpha - alpha) < 1e-6)
-    }
-
-    @Test(arguments: [(1, [0, 1]), (2, [0, 0.5, 1]), (3, [0, 0.5, 0.75, 1])] as [(Int, [Double])]) func aStraightChordIsSplitWhereAColorFades(budget: Int, locations: [Double]) {
-        let red = PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0))
-        let gradient = ColorGradient(colors: [red, PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1), alpha: 0)], interpolation: .linear)
-        let straight = gradient.approximated(in: .linear, premultiplied: false, samplesPerSegment: budget)
-        expectNoDifference(straight.stops.map(\.location), locations)
-        #expect(straight.stops.dropLast().allSatisfy { stop in isClose(stop.color.linear(.sRGB), red.linear(.sRGB), within: 1e-9) })
     }
 
     @Test func theAverageOfOneColorIsThatColor() {
@@ -609,6 +591,58 @@ struct ColorGradientTests {
         expectNoDifference(gradient.evenlySpaced(-1), [])
     }
 
+    // --- [APPROXIMATION]
+
+    @Test(arguments: [PerceptualColor.Interpolation.oklab, .oklch(.longer), .linear, .encoded(.sRGB)], [PerceptualColor.Interpolation.linear, .encoded(.displayP3)])
+    func approximationsStayWithinTheirTolerance(source: PerceptualColor.Interpolation, target: PerceptualColor.Interpolation) {
+        let gradient = ColorGradient(colors: [Self.blue, Self.coral.withAlpha(0.3), .white], interpolation: source)
+        let approximation = gradient.approximated(in: target, maximumDeltaE: 0.01)
+        #expect(
+            stride(from: 0, through: 1, by: 1.0 / 97).allSatisfy { location in
+                let (exact, sampled) = (gradient.color(at: location) ?? .clear, approximation.color(at: location) ?? .clear)
+                return exact.composited(over: .black).deltaE(to: sampled.composited(over: .black)) < 0.015
+            })
+        expectNoDifference(gradient.approximated(in: source), gradient)
+    }
+
+    @Test func approximationsStopAtTheirBudget() {
+        let gradient = ColorGradient(colors: [Self.blue, Self.coral, .white], interpolation: .oklch(.longer))
+        #expect(gradient.approximated(in: .linear, maximumDeltaE: 1e-6, samplesPerSegment: 4).stops.count == 9)
+        #expect(gradient.approximated(in: .linear, maximumDeltaE: 1e-6, samplesPerSegment: 1).stops.count == 3)
+    }
+
+    @Test(arguments: [(1, [0, 1]), (2, [0, 0.5, 1]), (3, [0, 0.5, 0.75, 1])] as [(Int, [Double])]) func aStraightChordIsSplitWhereAColorFades(budget: Int, locations: [Double]) {
+        let red = PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0))
+        let gradient = ColorGradient(colors: [red, PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1), alpha: 0)], interpolation: .linear)
+        let straight = gradient.approximated(in: .linear, premultiplied: false, samplesPerSegment: budget)
+        expectNoDifference(straight.stops.map(\.location), locations)
+        #expect(straight.stops.dropLast().allSatisfy { stop in isClose(stop.color.linear(.sRGB), red.linear(.sRGB), within: 1e-9) })
+    }
+
+    @Test(arguments: 0..<12) func aFailureInAnyStepOfASubdivisionEndsItWithThatFailure(step: Int) {
+        let gradient = ColorGradient(colors: [Self.blue, Self.coral], interpolation: .oklch(.longer))
+        var steps = 0
+        func pass() throws(ColorError) {
+            defer { steps += 1 }
+            try (steps == step ? Result<Void, ColorError>.failure(.invalidHex("\(step)")) : .success(())).get()
+        }
+        #expect(throws: ColorError.invalidHex("\(step)")) {
+            try gradient.sampled(maximumDeltaE: 1e-6, samplesPerSegment: 4) { color throws(ColorError) -> (color: PerceptualColor, components: [CGFloat]) in
+                try pass()
+                return (color, [])
+            } chord: { start, end, ratio throws(ColorError) -> PerceptualColor in
+                try pass()
+                return start.color.mixed(with: end.color, ratio: ratio, in: .linear)
+            } emission: { sample throws(ColorError) -> Double in
+                try pass()
+                return sample.location
+            }
+        }
+        #expect(steps == step + 1)
+    }
+
+    // --- [QUARTZ]
+
     @Test func quartzDrawsTheGradientItIsGiven() throws {
         let gradient = ColorGradient(colors: [Self.blue, Self.coral.withAlpha(0.4)], interpolation: .oklab)
         let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
@@ -646,28 +680,6 @@ struct ColorGradientTests {
         let bytes = try #require(context.makeImage()?.dataProvider?.data) as Data
         let middle = unsafe bytes.withUnsafeBytes { buffer in unsafe buffer.loadUnaligned(fromByteOffset: 50 * 16, as: SIMD4<Float>.self) }
         #expect(abs(Double(middle.y) - pow(0.5, 1.8)) < 0.02)
-    }
-
-    @Test(arguments: 0..<12) func aFailureInAnyStepOfASubdivisionEndsItWithThatFailure(step: Int) {
-        let gradient = ColorGradient(colors: [Self.blue, Self.coral], interpolation: .oklch(.longer))
-        var steps = 0
-        func pass() throws(ColorError) {
-            defer { steps += 1 }
-            try (steps == step ? Result<Void, ColorError>.failure(.invalidHex("\(step)")) : .success(())).get()
-        }
-        #expect(throws: ColorError.invalidHex("\(step)")) {
-            try gradient.sampled(maximumDeltaE: 1e-6, samplesPerSegment: 4) { color throws(ColorError) -> (color: PerceptualColor, components: [CGFloat]) in
-                try pass()
-                return (color, [])
-            } chord: { start, end, ratio throws(ColorError) -> PerceptualColor in
-                try pass()
-                return start.color.mixed(with: end.color, ratio: ratio, in: .linear)
-            } emission: { sample throws(ColorError) -> Double in
-                try pass()
-                return sample.location
-            }
-        }
-        #expect(steps == step + 1)
     }
 
     @Test(arguments: [(3, false), (4, true), (5, false)]) func aRowHoldsOneNumberForEachChannelAndItsOpacity(count: Int, isWhole: Bool) throws {

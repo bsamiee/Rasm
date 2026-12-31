@@ -5,16 +5,45 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Binding where Value: Equatable {
-    @MainActor package func commit(_ value: Value) {
-        switch value {
-        case wrappedValue: ()
-        default: wrappedValue = value
-        }
+extension Binding {
+    public subscript<Member>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? where Value: CasePathable {
+        wrappedValue[case: path].map { last in self[dynamicMember: \.[case: path, last: Reference(last)]] }
+    }
+
+    public subscript<Enum: CasePathable, Member>(case path: CaseKeyPath<Enum, Member>) -> Binding<Member?> where Value == Enum? { self[dynamicMember: \.[payload: path]] }
+    public subscript<Enum: CasePathable>(case path: CaseKeyPath<Enum, Void>) -> Binding<Bool> where Value == Enum? { self[dynamicMember: \.[holds: path]] }
+}
+
+extension CasePathable {
+    fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: Reference<Member>) -> Member {
+        get { self[case: path] ?? last.value }
+        set { self[case: path] = newValue }
+    }
+}
+
+extension Optional where Wrapped: CasePathable {
+    fileprivate subscript<Member>(payload path: CaseKeyPath<Wrapped, Member>) -> Member? {
+        get { self?[case: path] }
+        set { self = self?.is(path) == true ? newValue.map { path($0) } : self }
+    }
+
+    fileprivate subscript(holds path: CaseKeyPath<Wrapped, Void>) -> Bool {
+        get { self?.is(path) == true }
+        set { self = !newValue && self[holds: path] ? nil : self }
     }
 }
 
 extension Binding where Value: FixedWidthInteger { public var real: Binding<Double> { self[dynamicMember: \.real] } }
+
+extension FixedWidthInteger {
+    fileprivate var real: Double {
+        get { Double(self) }
+        set {
+            let rounded = newValue.rounded()
+            self = Self(exactly: rounded) ?? (rounded.isNaN ? self : rounded < 0 ? .min : .max)
+        }
+    }
+}
 
 extension Binding where Value == Data? {
     public func decoded<Model: Codable & Sendable>(or standard: Model) -> Binding<Model> {
@@ -38,14 +67,13 @@ extension Binding where Value == Data? {
     }
 }
 
-extension Binding {
-    public subscript<Member>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? where Value: CasePathable {
-        wrappedValue[case: path].map { last in self[dynamicMember: \.[case: path, last: Reference(last)]] }
+extension Binding where Value: Equatable {
+    @MainActor package func commit(_ value: Value) {
+        switch value {
+        case wrappedValue: ()
+        default: wrappedValue = value
+        }
     }
-
-    public subscript<Enum: CasePathable, Member>(case path: CaseKeyPath<Enum, Member>) -> Binding<Member?> where Value == Enum? { self[dynamicMember: \.[payload: path]] }
-
-    public subscript<Enum: CasePathable>(case path: CaseKeyPath<Enum, Void>) -> Binding<Bool> where Value == Enum? { self[dynamicMember: \.[holds: path]] }
 }
 
 extension Optional where Wrapped: Hashable {
@@ -84,38 +112,9 @@ extension ClosedRange {
     }
 }
 
-extension FixedWidthInteger {
-    fileprivate var real: Double {
-        get { Double(self) }
-        set {
-            let rounded = newValue.rounded()
-            self = Self(exactly: rounded) ?? (rounded.isNaN ? self : rounded < 0 ? .min : .max)
-        }
-    }
-}
-
 extension Comparable where Self: Hashable {
     public subscript(within limits: ClosedRange<Self>) -> Self {
         get { min(max(self, limits.lowerBound), limits.upperBound) }
         set { self = min(max(newValue, limits.lowerBound), limits.upperBound) }
-    }
-}
-
-extension CasePathable {
-    fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: Reference<Member>) -> Member {
-        get { self[case: path] ?? last.value }
-        set { self[case: path] = newValue }
-    }
-}
-
-extension Optional where Wrapped: CasePathable {
-    fileprivate subscript<Member>(payload path: CaseKeyPath<Wrapped, Member>) -> Member? {
-        get { self?[case: path] }
-        set { self = self?.is(path) == true ? newValue.map { path($0) } : self }
-    }
-
-    fileprivate subscript(holds path: CaseKeyPath<Wrapped, Void>) -> Bool {
-        get { self?.is(path) == true }
-        set { self = !newValue && self[holds: path] ? nil : self }
     }
 }

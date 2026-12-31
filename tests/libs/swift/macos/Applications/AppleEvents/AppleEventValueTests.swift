@@ -10,10 +10,6 @@ import Testing
 
 @testable import Applications
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), encoding: .utf8) }
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let dictionary = Result {
@@ -22,9 +18,6 @@ private let dictionary = Result {
             #"<dictionary title="Fixture"><suite name="Fixture" code="Fixt"><enumeration name="script language" code="Fsla"><enumerator name="javascript" code="Fjvs"/></enumeration></suite></dictionary>"#
                 .utf8))
 }
-
-private let scalar = Gen<AppleEventValue>.oneOf(
-    Gen.always(AppleEventValue.null), Gen.bool.map(AppleEventValue.bool), Gen.double(in: -1e15...1e15).map(AppleEventValue.number), Gen.letterOrNumber.string(of: 0...12).map(AppleEventValue.text))
 
 private let wire: [(AppleEventValue, String)] = [
     (.list([.null, .bool(true), .number(2.5), .text("A4")]), #"[null,true,2.5,"A4"]"#), (.record(type: DescType(typeAERecord), fields: ["name": .text("A4")]), #"{"name":"A4"}"#),
@@ -39,9 +32,12 @@ private let ordinals: [(AppleEventValue.KeyForm, String, DescType, FourCharCode)
     (.relative, "next", DescType(typeEnumerated), FourCharCode(kAENext)), (.relative, "previous", DescType(typeEnumerated), FourCharCode(kAEPrevious))
 ]
 
-private let texts: [(String, DescType)] = [("javascript", DescType(typeEnumerated)), ("Fjvs", DescType(typeEnumerated)), ("Fred", DescType(typeUnicodeText))]
-
 private let numbers: [(Double, DescType)] = [(7, DescType(typeSInt32)), (0x1p32, DescType(typeSInt64)), (-0x1p53, DescType(typeSInt64)), (2.5, DescType(typeIEEE64BitFloatingPoint))]
+
+private let scalar = Gen<AppleEventValue>.oneOf(
+    Gen.always(AppleEventValue.null), Gen.bool.map(AppleEventValue.bool), Gen.double(in: -1e15...1e15).map(AppleEventValue.number), Gen.letterOrNumber.string(of: 0...12).map(AppleEventValue.text))
+
+private let texts: [(String, DescType)] = [("javascript", DescType(typeEnumerated)), ("Fjvs", DescType(typeEnumerated)), ("Fred", DescType(typeUnicodeText))]
 
 private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], nil),
@@ -49,6 +45,8 @@ private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeSInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F], nil), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00], nil),
     (DescType(typeUInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0x1p63), (DescType(typeUInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], nil)
 ]
+
+private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), encoding: .utf8) }
 
 private func makeProofFile() throws -> URL {
     let created = try TemporaryFolder.current.url.appending(component: "proof.pdf")
@@ -59,15 +57,8 @@ private func makeProofFile() throws -> URL {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct AppleEventValueTests {
-    @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
-        let dictionary = try dictionary.get()
-        await propertyCheck(
-            input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list)),
-            perform: { value in
-                let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
-                expectNoDifference(try json(read), try json(value))
-            }, sourceLocation: #Testing::sourceLocation)
-    }
+
+    // --- [WIRE]
 
     @Test(arguments: wire) func encodesAndDecodesTheWireFormOfTheClientContract(value: AppleEventValue, form: String) throws {
         expectNoDifference(try json(value), form)
@@ -88,6 +79,8 @@ struct AppleEventValueTests {
         expectNoDifference(try json(JSONDecoder().decode(AppleEventValue.self, from: encoded)), try json(date))
     }
 
+    // --- [SPECIFIERS]
+
     @Test(arguments: ordinals) func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: AppleEventValue.KeyForm, text: String, type: DescType, code: FourCharCode) throws {
         let value = AppleEventValue.specifier(class: "cpar", form: form, key: .text(text), container: .null)
         let specifier = try value.descriptor(as: [], in: dictionary.get())
@@ -102,6 +95,25 @@ struct AppleEventValueTests {
         expectNoDifference(specifier.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue, FourCharCode(cProperty))
     }
 
+    @Test(arguments: numbers) func sendsAnIdentifierAsTheWholeNumberItIs(number: Double, type: DescType) throws {
+        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
+        let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
+        expectNoDifference(key.descriptorType, type)
+        expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
+    }
+
+    // --- [DESCRIPTORS]
+
+    @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
+        let dictionary = try dictionary.get()
+        await propertyCheck(
+            input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list)),
+            perform: { value in
+                let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
+                expectNoDifference(try json(read), try json(value))
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
     @Test(arguments: integers) func readsA64BitIntegerAsANumberOnlyWhenADoubleHoldsItExactly(type: DescType, bytes: [UInt8], number: Double?) throws {
         let data = Data(bytes)
         let read = AppleEventValue(try #require(NSAppleEventDescriptor(descriptorType: type, data: data)), in: try dictionary.get())
@@ -113,13 +125,6 @@ struct AppleEventValueTests {
             expectNoDifference(opaqueData, data)
         default: Issue.record("Read \(String(customDumping: read))")
         }
-    }
-
-    @Test(arguments: numbers) func sendsAnIdentifierAsTheWholeNumberItIs(number: Double, type: DescType) throws {
-        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
-        let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
-        expectNoDifference(key.descriptorType, type)
-        expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
     }
 
     @Test func preservesTheLastDecodedReplyValueAndTheFirstOpaqueValue() throws {

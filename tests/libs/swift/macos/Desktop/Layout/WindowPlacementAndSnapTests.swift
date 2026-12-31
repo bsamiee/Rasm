@@ -12,6 +12,10 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowPlacementAndSnapTests {
+    private static let reasonableSizeCases: [((ratio: Double, maximum: CGSize), CGRect)] = [
+        ((ratio: 0.5, maximum: CGSize(width: 300, height: 400)), CGRect(x: 270, y: 190, width: 300, height: 300)),
+        ((ratio: 0.4, maximum: CGSize(width: 500, height: 200)), CGRect(x: 260, y: 240, width: 320, height: 200))
+    ]
 
     // --- [PLACEMENT]
 
@@ -30,11 +34,6 @@ struct WindowPlacementAndSnapTests {
         let aligned = try #require(WindowPlacement(.aligned(size: CGSize(width: 200, height: 100), at: CGPoint(x: 100, y: 200), alignment: CGPoint(x: 0.5, y: 1.0)), in: screen))
         expectNoDifference(aligned.frame, CGRect(x: 0, y: 100, width: 200, height: 100))
     }
-
-    private static let reasonableSizeCases: [((ratio: Double, maximum: CGSize), CGRect)] = [
-        ((ratio: 0.5, maximum: CGSize(width: 300, height: 400)), CGRect(x: 270, y: 190, width: 300, height: 300)),
-        ((ratio: 0.4, maximum: CGSize(width: 500, height: 200)), CGRect(x: 260, y: 240, width: 320, height: 200))
-    ]
 
     @Test(arguments: Self.reasonableSizeCases) func reasonableSizeUsesInjectedPolicy(policy: (ratio: Double, maximum: CGSize), expected: CGRect) throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
@@ -115,16 +114,6 @@ struct WindowPlacementAndSnapTests {
         expectNoDifference(reversedFrame, expected)
     }
 
-    private func gridOracle(in bounds: CGRect, avoiding obstacles: [CGRect]) -> CGRect? {
-        let x = Int(bounds.minX)...Int(bounds.maxX)
-        let y = Int(bounds.minY)...Int(bounds.maxY)
-        let candidates: [CGRect] = x.flatMap { left in
-            x.filter { $0 - left >= 2 }.flatMap { right in y.flatMap { top in y.filter { $0 - top >= 3 }.map { bottom in CGRect(x: left, y: top, width: right - left, height: bottom - top) } } }
-        }
-        return candidates.filter { rect in obstacles.allSatisfy { obstacle in rect.maxX <= obstacle.minX || obstacle.maxX <= rect.minX || rect.maxY <= obstacle.minY || obstacle.maxY <= rect.minY } }
-            .max { lhs, rhs in lhs.width * lhs.height < rhs.width * rhs.height }
-    }
-
     @Test func fillRejectsSubpointIntersectionAndBreaksTiesByLeadingCoordinate() throws {
         let bounds = CGRect(x: -10, y: 0, width: 20, height: 12)
         let obstacle = CGRect(x: -0.125, y: 0, width: 0.25, height: 12)
@@ -135,6 +124,16 @@ struct WindowPlacementAndSnapTests {
     @Test func emptyDisplayStillRequiresMinimumSizeForFill() {
         let bounds = CGRect(x: -10, y: 0, width: 20, height: 12)
         expectNoDifference(WindowPlacement(.fill(avoiding: []), in: bounds, minimumSize: CGSize(width: 21, height: 1)), nil)
+    }
+
+    private func gridOracle(in bounds: CGRect, avoiding obstacles: [CGRect]) -> CGRect? {
+        let x = Int(bounds.minX)...Int(bounds.maxX)
+        let y = Int(bounds.minY)...Int(bounds.maxY)
+        let candidates: [CGRect] = x.flatMap { left in
+            x.filter { $0 - left >= 2 }.flatMap { right in y.flatMap { top in y.filter { $0 - top >= 3 }.map { bottom in CGRect(x: left, y: top, width: right - left, height: bottom - top) } } }
+        }
+        return candidates.filter { rect in obstacles.allSatisfy { obstacle in rect.maxX <= obstacle.minX || obstacle.maxX <= rect.minX || rect.maxY <= obstacle.minY || obstacle.maxY <= rect.minY } }
+            .max { lhs, rhs in lhs.width * lhs.height < rhs.width * rhs.height }
     }
 
     // --- [RESIZING]

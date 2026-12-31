@@ -23,11 +23,18 @@ private enum Revocation {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowIdentityTests {
+    private static let tabKeys: [(shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String])] = [
+        ([[1]], [], [1: "a", 2: "a"], [1: "a", 2: "a"]), ([[1], [2]], [], [1: "a", 2: "a"], [1: "a", 2: "2"]), ([[1], [2]], [], [1: "a", 2: "a", 3: "a"], [1: "a", 2: "2", 3: "3"]),
+        ([], [1], [1: "a", 2: "a", 3: "a"], [2: "a", 3: "a"]), ([[1, 3]], [], [1: "a", 2: "b", 3: "b"], [1: "b", 2: "b", 3: "b"]),
+        ([[1, 3], [2]], [], [1: "a", 2: "b", 3: "b"], [1: "a", 2: "b", 3: "a"]), ([[1, 9]], [], [:], [1: "1"])
+    ]
 
-    // --- [LOOKUPS]
+    private static let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(71), 6: .part, 9: .window(72)]
 
     private let table = WindowProcesses(policy: .init())
     private let worker = ProcessRequests(pid: .max, identity: ProcessInstance(pid: .max, started: 1))
+
+    // --- [LOOKUPS]
 
     @Test func aFinishedTableRefusesTheLookupsAndProcessesThatComeLater() async throws {
         let windows = try table.windows(through: worker)
@@ -104,19 +111,11 @@ struct WindowIdentityTests {
         expectNoDifference(tabs.bars(of: [1, 3]), [:])
     }
 
-    private static let tabKeys: [(shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String])] = [
-        ([[1]], [], [1: "a", 2: "a"], [1: "a", 2: "a"]), ([[1], [2]], [], [1: "a", 2: "a"], [1: "a", 2: "2"]), ([[1], [2]], [], [1: "a", 2: "a", 3: "a"], [1: "a", 2: "2", 3: "3"]),
-        ([], [1], [1: "a", 2: "a", 3: "a"], [2: "a", 3: "a"]), ([[1, 3]], [], [1: "a", 2: "b", 3: "b"], [1: "b", 2: "b", 3: "b"]),
-        ([[1, 3], [2]], [], [1: "a", 2: "b", 3: "b"], [1: "a", 2: "b", 3: "a"]), ([[1, 9]], [], [:], [1: "1"])
-    ]
-
     @Test(arguments: Self.tabKeys) func aBarAWindowShowsWinsOverTheGroupItWasLastSeenIn(
         shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String]
     ) { expectNoDifference(TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: prior), expected) }
 
     // --- [HIDDEN_WINDOWS]
-
-    private static let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(71), 6: .part, 9: .window(72)]
 
     @Test func aSearchForAWindowTheAppDoesNotListGoesOnWhereItLastAnswered() {
         var asked: [UInt64] = []

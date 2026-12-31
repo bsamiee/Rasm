@@ -7,117 +7,6 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedCodable public enum WindowTarget: Hashable, Sendable {
-    case focused
-    case window(id: WindowSnapshot.ID)
-    case instance(id: UUID)
-    case frontmost
-    case underCursor(point: CGPoint)
-    case application(bundleID: String)
-}
-
-@TaggedCodable(tag: "action") public enum SpaceSelector: Hashable, Sendable {
-    case next
-    case previous
-    case index(slot: Int)
-
-    var nativeTarget: NativeSpaceTarget {
-        switch self {
-        case .next: .next
-        case .previous: .previous
-        case .index(let slot): .space(slot)
-        }
-    }
-
-    fileprivate var opposite: Self? {
-        switch self {
-        case .next: .previous
-        case .previous: .next
-        case .index: nil
-        }
-    }
-}
-
-public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterable {
-    case close
-    case minimize
-    case unminimize
-    case minimizeOthers
-    case fullscreen
-    case hide
-    case quit
-}
-
-public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterable {
-    case next
-    case previous
-    case up
-    case down
-    case left
-    case right
-    case first
-    case last
-
-    fileprivate var opposite: Self {
-        switch self {
-        case .next: .previous
-        case .previous: .next
-        case .up: .down
-        case .down: .up
-        case .left: .right
-        case .right: .left
-        case .first: .last
-        case .last: .first
-        }
-    }
-
-    func destination(from index: Int, count: Int, columns: Int) -> Int {
-        let last = max(1, count) - 1
-        let stride = min(last, max(1, columns))
-        return switch self {
-        case .down: index > last - stride ? last : index + stride
-        case .up: max(0, index - stride)
-        case .next, .right: index < last ? index + 1 : 0
-        case .previous, .left: index > 0 ? index - 1 : last
-        case .first: 0
-        case .last: last
-        }
-    }
-}
-
-@TaggedCodable(tag: "action") public enum ZoneCommand: Hashable, Sendable {
-    case edit(surface: ZoneSurfaceKey? = nil)
-    case assign(layout: ZoneLayout, surface: ZoneSurfaceKey)
-    case quickSwitch(hotkey: Int, displayID: Display.ID? = nil)
-    case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
-}
-
-@TaggedCodable public enum WorkspaceTarget: Hashable, Sendable {
-    case active
-    case space(id: Tagged<Space, UInt64>)
-    case logical(key: LogicalWorkspaceKey)
-}
-
-@TaggedCodable(tag: "action") public enum WorkspaceCommand: Hashable, Sendable {
-    case capture(name: String, id: WorkspaceLayoutSnapshot.ID)
-    case editCapture(name: String, id: WorkspaceLayoutSnapshot.ID)
-    case apply(id: WorkspaceLayoutSnapshot.ID)
-    case applyNamed(name: String)
-    case save(layout: WorkspaceLayoutSnapshot)
-    case delete(id: WorkspaceLayoutSnapshot.ID)
-    case undoLayout
-    case redoLayout
-    case switchTo(slot: Tagged<VirtualWorkspace, Int>, on: ZoneSurfaceKey? = nil)
-    case toggleScratchpad(name: String)
-    case setLayoutMode(on: WorkspaceTarget = .active, mode: LayoutMode)
-    case moveWindow(workspace: LogicalWorkspaceKey)
-
-    public static func capture(named name: String, reviewing: Bool = false) -> Self {
-        let id = WorkspaceLayoutSnapshot.ID(UUID())
-        return reviewing ? .editCapture(name: name, id: id) : .capture(name: name, id: id)
-    }
-}
-
 @TaggedCodable public indirect enum WindowCommand: Hashable, Sendable {
     @TaggedCodable(tag: "action") public enum Placement: Hashable, Sendable {
         case frame(by: WindowAction, name: String? = nil)
@@ -179,6 +68,8 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case cycle(id: String, steps: [Self], reverseOnShift: Bool = false)
     case paired(primary: Self, opposite: Self)
 
+    fileprivate static let presets = Dictionary(PlacementPreset.catalog.map { entry in (entry.preset.action, entry) }) { first, _ in first }
+
     public var opposite: Self? {
         switch self {
         case .place(let placement): placement.opposite.map(Self.place)
@@ -196,17 +87,6 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case .focus, .arrange, .switcher, .zones, .workspace, .display(.index), .system, .cycle: nil
         }
     }
-
-    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
-        switch self {
-        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
-        case .tile(let tile): tile.requiresTargetWindow
-        case .focus, .place, .display, .moveToSpace, .system, .stash, .cycle, .workspace(.moveWindow): true
-        case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
-        }
-    }
-
-    fileprivate static let presets = Dictionary(PlacementPreset.catalog.map { entry in (entry.preset.action, entry) }) { first, _ in first }
 
     public var title: LocalizedStringResource {
         switch self {
@@ -239,6 +119,15 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case .unstash: (LocalizedStringResource("Unstash Window", bundle: .module), "tray.and.arrow.up")
         case .cycle: (LocalizedStringResource("Cycle Window Placement", bundle: .module), "arrow.triangle.2.circlepath")
         case .paired(let primary, _): primary.traits
+        }
+    }
+
+    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
+        switch self {
+        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
+        case .tile(let tile): tile.requiresTargetWindow
+        case .focus, .place, .display, .moveToSpace, .system, .stash, .cycle, .workspace(.moveWindow): true
+        case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
         }
     }
 }
@@ -324,6 +213,94 @@ extension WindowCommand.Strip {
     }
 }
 
+// --- [SELECTORS]
+
+@TaggedCodable public enum WindowTarget: Hashable, Sendable {
+    case focused
+    case window(id: WindowSnapshot.ID)
+    case instance(id: UUID)
+    case frontmost
+    case underCursor(point: CGPoint)
+    case application(bundleID: String)
+}
+
+@TaggedCodable public enum WorkspaceTarget: Hashable, Sendable {
+    case active
+    case space(id: Tagged<Space, UInt64>)
+    case logical(key: LogicalWorkspaceKey)
+}
+
+@TaggedCodable(tag: "action") public enum SpaceSelector: Hashable, Sendable {
+    case next
+    case previous
+    case index(slot: Int)
+
+    var nativeTarget: NativeSpaceTarget {
+        switch self {
+        case .next: .next
+        case .previous: .previous
+        case .index(let slot): .space(slot)
+        }
+    }
+
+    fileprivate var opposite: Self? {
+        switch self {
+        case .next: .previous
+        case .previous: .next
+        case .index: nil
+        }
+    }
+}
+
+public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterable {
+    case next
+    case previous
+    case up
+    case down
+    case left
+    case right
+    case first
+    case last
+
+    fileprivate var opposite: Self {
+        switch self {
+        case .next: .previous
+        case .previous: .next
+        case .up: .down
+        case .down: .up
+        case .left: .right
+        case .right: .left
+        case .first: .last
+        case .last: .first
+        }
+    }
+
+    func destination(from index: Int, count: Int, columns: Int) -> Int {
+        let last = max(1, count) - 1
+        let stride = min(last, max(1, columns))
+        return switch self {
+        case .down: index > last - stride ? last : index + stride
+        case .up: max(0, index - stride)
+        case .next, .right: index < last ? index + 1 : 0
+        case .previous, .left: index > 0 ? index - 1 : last
+        case .first: 0
+        case .last: last
+        }
+    }
+}
+
+// --- [SUBCOMMANDS]
+
+public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterable {
+    case close
+    case minimize
+    case unminimize
+    case minimizeOthers
+    case fullscreen
+    case hide
+    case quit
+}
+
 extension SystemWindowCommand {
     fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
         switch self {
@@ -338,6 +315,13 @@ extension SystemWindowCommand {
     }
 }
 
+@TaggedCodable(tag: "action") public enum ZoneCommand: Hashable, Sendable {
+    case edit(surface: ZoneSurfaceKey? = nil)
+    case assign(layout: ZoneLayout, surface: ZoneSurfaceKey)
+    case quickSwitch(hotkey: Int, displayID: Display.ID? = nil)
+    case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
+}
+
 extension ZoneCommand {
     fileprivate var title: LocalizedStringResource {
         switch self {
@@ -345,6 +329,26 @@ extension ZoneCommand {
         case .assign, .quickSwitch: LocalizedStringResource("Switch Zone Layout", bundle: .module)
         case .cycleTab: LocalizedStringResource("Cycle Zone Tab", bundle: .module)
         }
+    }
+}
+
+@TaggedCodable(tag: "action") public enum WorkspaceCommand: Hashable, Sendable {
+    case capture(name: String, id: WorkspaceLayoutSnapshot.ID)
+    case editCapture(name: String, id: WorkspaceLayoutSnapshot.ID)
+    case apply(id: WorkspaceLayoutSnapshot.ID)
+    case applyNamed(name: String)
+    case save(layout: WorkspaceLayoutSnapshot)
+    case delete(id: WorkspaceLayoutSnapshot.ID)
+    case undoLayout
+    case redoLayout
+    case switchTo(slot: Tagged<VirtualWorkspace, Int>, on: ZoneSurfaceKey? = nil)
+    case toggleScratchpad(name: String)
+    case setLayoutMode(on: WorkspaceTarget = .active, mode: LayoutMode)
+    case moveWindow(workspace: LogicalWorkspaceKey)
+
+    public static func capture(named name: String, reviewing: Bool = false) -> Self {
+        let id = WorkspaceLayoutSnapshot.ID(UUID())
+        return reviewing ? .editCapture(name: name, id: id) : .capture(name: name, id: id)
     }
 }
 

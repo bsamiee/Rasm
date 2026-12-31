@@ -89,7 +89,6 @@ public actor BacklightDimmer {
     }
 
     @discardableResult public func step(by change: Float) async throws(WindowServerError) -> Float? { try await move { (goal ?? $0) + change } }
-
     @discardableResult public func move(to level: Float) async throws(WindowServerError) -> Float? { try await move { _ in level } }
 
     private func move(_ target: (Float) -> Float) async throws(WindowServerError) -> Float? {

@@ -146,11 +146,9 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     // --- [ARBITRATION]
 
     override func canPrevent(_ other: NSGestureRecognizer) -> Bool { rule.isExclusive && super.canPrevent(other) }
-
     override func canBePrevented(by other: NSGestureRecognizer) -> Bool { rule.isExclusive && super.canBePrevented(by: other) }
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith _: NSGestureRecognizer) -> Bool { !rule.isExclusive }
-
     func gestureRecognizerShouldBegin(_: NSGestureRecognizer) -> Bool { press.map { shouldBegin?(contact($0.start, of: $0)) != false } == true }
 
     // --- [EVENTS]

@@ -34,6 +34,16 @@ public import Foundation
     indirect case cleanup(lastWrite: HIDConnection.Write, cause: Self)
     case aggregate([Self])
 
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case let failure as Self: failure
+            case is CancellationError: .cancelled
+            case let failure as HIDDeviceError: .coreHID(failure)
+            default: .underlying(error)
+            }
+    }
+
     var stage: Self {
         switch self {
         case .transaction(_, let cause): cause
@@ -49,14 +59,4 @@ public import Foundation
     }
 
     public static func == (left: Self, right: Self) -> Bool { left.reason == right.reason }
-
-    public init(classifying error: any Error) {
-        self =
-            switch error {
-            case let failure as Self: failure
-            case is CancellationError: .cancelled
-            case let failure as HIDDeviceError: .coreHID(failure)
-            default: .underlying(error)
-            }
-    }
 }

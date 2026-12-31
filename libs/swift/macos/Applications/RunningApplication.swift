@@ -33,7 +33,6 @@ internal import System
     }
 
     public var isAlive: Bool { (try? requireLive()) != nil }
-
     public var displayName: String { application.localizedName ?? application.bundleIdentifier ?? "process \(process.pid)" }
 
     public var bundleURL: URL? {
@@ -53,13 +52,20 @@ internal import System
     }
 
     static func present(_ resolve: () throws(ApplicationError) -> Self) throws(ApplicationError) -> Self? { do throws(ApplicationError) { return try resolve() } catch .notRunning { return nil } }
-
     static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? { try present { () throws(ApplicationError) in try Self(application) } }
 
     func living() throws(ApplicationError) -> Self? {
         try Self.present { () throws(ApplicationError) in
             try requireLive()
             return self
+        }
+    }
+
+    private var refusal: ApplicationError {
+        switch Result(catching: living) {
+        case .success(.some): .refused
+        case .success(nil): .notRunning
+        case .failure(let failure): failure
         }
     }
 
@@ -100,6 +106,21 @@ internal import System
         return changes.prefix { _ in !Task.isCancelled }
     }
 
+    public func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
+        let outlivesProcess = property == \NSRunningApplication.isTerminated && target as? Bool == true
+        let (matches, match) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observation = application.observe(property, options: [.initial, .new]) { _, change in
+            switch change.newValue {
+            case target: match.yield()
+            default: ()
+            }
+        }
+        defer { observation.invalidate() }
+        let matched: @Sendable () async -> Bool = { await matches.contains { _ in true } }
+        let observed = await outlivesProcess || application[keyPath: property] == target ? matched() : Task.race(matched, against: { [self] in await terminated() ? .success(false) : nil })
+        return observed && !Task.isCancelled && application[keyPath: property] == target && (outlivesProcess || isAlive)
+    }
+
     @MainActor static func observations<Element: Sendable>(
         buffering policy: AsyncStream<Element>.Continuation.BufferingPolicy, _ register: (AsyncStream<Element>.Continuation) -> @Sendable () -> Void
     ) -> AsyncStream<Element> {
@@ -116,30 +137,7 @@ internal import System
         }
     }
 
-    public func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
-        let outlivesProcess = property == \NSRunningApplication.isTerminated && target as? Bool == true
-        let (matches, match) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observation = application.observe(property, options: [.initial, .new]) { _, change in
-            switch change.newValue {
-            case target: match.yield()
-            default: ()
-            }
-        }
-        defer { observation.invalidate() }
-        let matched: @Sendable () async -> Bool = { await matches.contains { _ in true } }
-        let observed = await outlivesProcess || application[keyPath: property] == target ? matched() : Task.race(matched, against: { [self] in await terminated() ? .success(false) : nil })
-        return observed && !Task.isCancelled && application[keyPath: property] == target && (outlivesProcess || isAlive)
-    }
-
     // --- [ACTIVATION]
-
-    private var refusal: ApplicationError {
-        switch Result(catching: living) {
-        case .success(.some): .refused
-        case .success(nil): .notRunning
-        case .failure(let failure): failure
-        }
-    }
 
     @MainActor public func activate(options: NSApplication.ActivationOptions = [], unhide: Bool = true) throws(ApplicationError) {
         try ApplicationError.checkCancellation()

@@ -13,6 +13,7 @@ private struct MarqueeSelection<ID: Hashable & Sendable, Space: CoordinateSpaceP
     }
 
     @Binding var selection: Set<ID>
+
     let intersections: @MainActor (CGRect) -> Set<ID>
     let coordinateSpace: Space
     let minimumDistance: CGFloat
@@ -21,6 +22,7 @@ private struct MarqueeSelection<ID: Hashable & Sendable, Space: CoordinateSpaceP
 
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.theme) private var theme
+
     @State private var session: Session?
 
     func body(content: Content) -> some View {
@@ -70,11 +72,13 @@ private struct MarqueeSelection<ID: Hashable & Sendable, Space: CoordinateSpaceP
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension GeometryProxy {
-    fileprivate func local(_ rect: CGRect, in space: some CoordinateSpaceProtocol) -> CGRect? {
-        let frame = frame(in: space)
-        let isDrawn = !rect.isEmpty && frame.size.isPositiveFinite && size.isPositiveFinite
-        return isDrawn ? rect.offsetBy(dx: -frame.minX, dy: -frame.minY).applying(CGAffineTransform(scaleX: size.width / frame.width, y: size.height / frame.height)) : nil
+extension View {
+    public func marqueeSelection<ID: Hashable & Sendable>(
+        selection: Binding<Set<ID>>, intersections: @escaping @MainActor (CGRect) -> Set<ID>, coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3,
+        isEnabled: Bool = true, shouldBegin: (@MainActor (Contact) -> Bool)? = nil
+    ) -> some View {
+        modifier(
+            MarqueeSelection(selection: selection, intersections: intersections, coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
     }
 }
 
@@ -88,12 +92,10 @@ extension Set {
     }
 }
 
-extension View {
-    public func marqueeSelection<ID: Hashable & Sendable>(
-        selection: Binding<Set<ID>>, intersections: @escaping @MainActor (CGRect) -> Set<ID>, coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3,
-        isEnabled: Bool = true, shouldBegin: (@MainActor (Contact) -> Bool)? = nil
-    ) -> some View {
-        modifier(
-            MarqueeSelection(selection: selection, intersections: intersections, coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
+extension GeometryProxy {
+    fileprivate func local(_ rect: CGRect, in space: some CoordinateSpaceProtocol) -> CGRect? {
+        let frame = frame(in: space)
+        let isDrawn = !rect.isEmpty && frame.size.isPositiveFinite && size.isPositiveFinite
+        return isDrawn ? rect.offsetBy(dx: -frame.minX, dy: -frame.minY).applying(CGAffineTransform(scaleX: size.width / frame.width, y: size.height / frame.height)) : nil
     }
 }

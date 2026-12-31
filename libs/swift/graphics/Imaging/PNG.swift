@@ -37,40 +37,6 @@ internal import zlib
     }
 }
 
-private struct PNGStream {
-    let url: URL
-    let staging: StagingFolder
-    let file: FileHandle
-    let packing: OutputFilter
-
-    init(_ opening: Data, to url: URL) throws(RenderingError) {
-        let staging = try StagingFolder(beside: url.deletingLastPathComponent())
-        (self.url, self.staging) = (url, staging)
-        (file, packing) = try RenderingError.bridging(as: RenderingError.unwritten) {
-            let staged = staging.url.appending(component: url.lastPathComponent)
-            try opening.write(to: staged)
-            let file = try FileHandle(forWritingTo: staged)
-            _ = try file.seekToEnd()
-            let packing = try OutputFilter(.compress, using: .zlib) { packed in
-                let chunk = try packed.map { packed throws(RenderingError) in try Data.chunk("IDAT", packed) }
-                try file.write(contentsOf: chunk ?? Data())
-            }
-            return (file, packing)
-        }
-    }
-
-    func write(_ rows: [UInt8]) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(rows) } }
-
-    func finish(with check: uLong) throws(RenderingError) {
-        try RenderingError.bridging(as: RenderingError.unwritten) {
-            try packing.finalize()
-            try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
-            try file.close()
-        }
-        try publish(staging.url.appending(component: url.lastPathComponent), at: url)
-    }
-}
-
 public actor PNGWriter {
     private let picture: PNG
     private var stream: PNGStream?
@@ -83,8 +49,6 @@ public actor PNGWriter {
         stream = try PNGStream(picture.opening, to: url)
         (self.picture, above) = (picture, Array(repeating: 0, count: picture.width * picture.step))
     }
-
-    // --- [ROWS]
 
     public func append(_ samples: [UInt16]) throws(RenderingError) {
         let (across, length, step) = (picture.width * picture.channels, picture.width * picture.step, picture.step)
@@ -117,6 +81,40 @@ public actor PNGWriter {
         let guess = left + above - corner
         let (across, down, slanted) = (abs(guess - left), abs(guess - above), abs(guess - corner))
         return across <= down && across <= slanted ? left : down <= slanted ? above : corner
+    }
+}
+
+private struct PNGStream {
+    let url: URL
+    let staging: StagingFolder
+    let file: FileHandle
+    let packing: OutputFilter
+
+    init(_ opening: Data, to url: URL) throws(RenderingError) {
+        let staging = try StagingFolder(beside: url.deletingLastPathComponent())
+        (self.url, self.staging) = (url, staging)
+        (file, packing) = try RenderingError.bridging(as: RenderingError.unwritten) {
+            let staged = staging.url.appending(component: url.lastPathComponent)
+            try opening.write(to: staged)
+            let file = try FileHandle(forWritingTo: staged)
+            _ = try file.seekToEnd()
+            let packing = try OutputFilter(.compress, using: .zlib) { packed in
+                let chunk = try packed.map { packed throws(RenderingError) in try Data.chunk("IDAT", packed) }
+                try file.write(contentsOf: chunk ?? Data())
+            }
+            return (file, packing)
+        }
+    }
+
+    func write(_ rows: [UInt8]) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(rows) } }
+
+    func finish(with check: uLong) throws(RenderingError) {
+        try RenderingError.bridging(as: RenderingError.unwritten) {
+            try packing.finalize()
+            try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
+            try file.close()
+        }
+        try publish(staging.url.appending(component: url.lastPathComponent), at: url)
     }
 }
 

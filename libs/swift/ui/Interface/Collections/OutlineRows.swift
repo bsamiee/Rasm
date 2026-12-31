@@ -7,6 +7,7 @@ public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Se
     private struct Branch: View {
         let rows: OutlineRows
         let item: Item
+
         @State private var isOpen = true
 
         var body: some View {
@@ -24,7 +25,9 @@ public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Se
     private let shown: Set<Item.ID>?
     private let onMove: (([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Void)?
     private let row: (Item) -> Row
+
     @Binding private var expanded: Set<Item.ID>
+
     @State private var present: [Item.ID] = []
 
     public init(

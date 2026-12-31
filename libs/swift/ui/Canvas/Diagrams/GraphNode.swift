@@ -5,31 +5,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
-    case normal
-    case current
-    case selected
-    case inSelection
-
-    var label: LocalizedStringResource? {
-        switch self {
-        case .normal: nil
-        case .current: .init("Current", bundle: .module)
-        case .selected: .init("Selected", bundle: .module)
-        case .inSelection: .init("In Selection", bundle: .module)
-        }
-    }
-
-    var isSelectedState: Bool { self == .selected || self == .inSelection }
-}
-
 public struct GraphNode<ContextMenuContent: View>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+
     @FocusState private var isFocused: Bool
+
     @State private var isHovered = false
     @State private var isDragging = false
 
@@ -118,4 +102,22 @@ public struct GraphNode<ContextMenuContent: View>: View {
             isFocused: isFocused, in: shape
         ).contentShape(shape).accessibilityElement(children: .combine)
     }
+}
+
+public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
+    case normal
+    case current
+    case selected
+    case inSelection
+
+    var label: LocalizedStringResource? {
+        switch self {
+        case .normal: nil
+        case .current: .init("Current", bundle: .module)
+        case .selected: .init("Selected", bundle: .module)
+        case .inSelection: .init("In Selection", bundle: .module)
+        }
+    }
+
+    var isSelectedState: Bool { self == .selected || self == .inSelection }
 }

@@ -26,19 +26,6 @@ public final class MenuBarClearanceMonitor: Sendable {
         return try await measure(displays, menusOf: owner, or: active)
     }
 
-    private func measure(_ displays: [Display], menusOf owner: pid_t? = nil, or active: NSRunningApplication?) async throws(WindowServerError) -> [MenuBarClearance] {
-        let occupied: (menus: [CGRect], statusItems: [CGRect]) = try await displays.isEmpty ? ([], []) : occupancy(menusOf: owner, or: active)
-        return displays.sorted { lhs, rhs in lhs.id < rhs.id }.map { display in
-            let bar = display.bounds.divided(atDistance: max(0, display.usableBounds.minY - display.bounds.minY), from: .minYEdge).slice
-            let limit = bar.width * maximumStatusItemWidthFraction
-            let (menus, items) = (occupied.menus.filter(bar.intersects), occupied.statusItems.filter { item in item.width < limit && bar.intersects(item) })
-            let (left, right) = (menus.map(\.maxX).max() ?? bar.minX, items.map(\.minX).min() ?? bar.maxX)
-            return MenuBarClearance(
-                displayID: display.id, displayBounds: display.bounds, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right),
-                notch: display.notch.map { notch in notch.minX..<notch.maxX })
-        }
-    }
-
     public func updates(
         every interval: Duration = .seconds(3), settling delay: Duration = .milliseconds(50), clock: some Clock<Duration> = ContinuousClock()
     ) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
@@ -69,6 +56,19 @@ public final class MenuBarClearanceMonitor: Sendable {
             WindowServerError.init)
     }
 
+    private func measure(_ displays: [Display], menusOf owner: pid_t? = nil, or active: NSRunningApplication?) async throws(WindowServerError) -> [MenuBarClearance] {
+        let occupied: (menus: [CGRect], statusItems: [CGRect]) = try await displays.isEmpty ? ([], []) : occupancy(menusOf: owner, or: active)
+        return displays.sorted { lhs, rhs in lhs.id < rhs.id }.map { display in
+            let bar = display.bounds.divided(atDistance: max(0, display.usableBounds.minY - display.bounds.minY), from: .minYEdge).slice
+            let limit = bar.width * maximumStatusItemWidthFraction
+            let (menus, items) = (occupied.menus.filter(bar.intersects), occupied.statusItems.filter { item in item.width < limit && bar.intersects(item) })
+            let (left, right) = (menus.map(\.maxX).max() ?? bar.minX, items.map(\.minX).min() ?? bar.maxX)
+            return MenuBarClearance(
+                displayID: display.id, displayBounds: display.bounds, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right),
+                notch: display.notch.map { notch in notch.minX..<notch.maxX })
+        }
+    }
+
     private func occupancy(menusOf owner: pid_t?, or active: NSRunningApplication?) async throws(WindowServerError) -> (menus: [CGRect], statusItems: [CGRect]) {
         async let menus = Result { () async throws(WindowServerError) in try await menuBarItems(of: owner, or: active) }
         async let hosts = Result { () async throws(WindowServerError) in try await connection.statusItems(priority: .low, timeout: messagingTimeout) }
@@ -92,6 +92,14 @@ public final class MenuBarClearanceMonitor: Sendable {
     }
 }
 
+extension ServerConnection {
+    public struct StatusItems: Sendable {
+        public let host: ProcessInstance?
+        public let elements: [Element]
+        public let failure: WindowServerError?
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
@@ -102,12 +110,6 @@ extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
 }
 
 extension ServerConnection {
-    public struct StatusItems: Sendable {
-        public let host: ProcessInstance?
-        public let elements: [Element]
-        public let failure: WindowServerError?
-    }
-
     public func statusItems(priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil) async throws(WindowServerError) -> [pid_t: StatusItems] {
         await statusItems(in: try windows(reading: []).menuBarWindows, priority: priority, timeout: timeout)
     }

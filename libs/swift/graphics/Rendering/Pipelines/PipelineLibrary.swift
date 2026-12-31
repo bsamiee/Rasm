@@ -32,9 +32,11 @@ public actor PipelineLibrary {
 
     public nonisolated let device: any MTLDevice
     public nonisolated let library: any MTLLibrary
+
     private nonisolated let functionNames: Set<String>
     nonisolated let records = ReflectedRecords()
     private nonisolated let signatures = Mutex<[String: Signature]>([:])
+
     private let executor = DispatchSerialQueue(label: String(reflecting: PipelineLibrary.self))
     private let compiler: any MTL4Compiler
     private let serializer: (any MTL4PipelineDataSetSerializer)?
@@ -42,6 +44,7 @@ public actor PipelineLibrary {
     private nonisolated let recording: MTL4PipelineDataSetSerializerConfiguration
     private var pending: (stage: URL, destination: URL, archives: PipelineArchives?)?
     private nonisolated let unsaved = Mutex(false)
+
     private nonisolated let kernels = PipelineCache<ComputeRequest, any MTLComputePipelineState>()
     private nonisolated let chainedKernels = PipelineCache<ComputeRequest, any MTLComputePipelineState>(limit: 64)
     private nonisolated let draws = PipelineCache<RenderRequest, any MTLRenderPipelineState>()
@@ -85,19 +88,9 @@ public actor PipelineLibrary {
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe executor.asUnownedSerialExecutor() }
 
+    // --- [SHADERS]
+
     nonisolated func holds(_ function: String) -> Bool { functionNames.contains(function) }
-
-    // --- [FUNCTIONS]
-
-    private nonisolated func signature(of name: String) -> Signature {
-        switch signatures.withLock({ $0[name] }) {
-        case let signature?: return signature
-        case nil:
-            let signature = Signature(library.makeFunction(name: name))
-            signatures.withLock { $0[name] = signature }
-            return signature
-        }
-    }
 
     nonisolated func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:], specializedName: String? = nil) -> MTL4FunctionDescriptor {
         let function = MTL4LibraryFunctionDescriptor()
@@ -107,6 +100,16 @@ public actor PipelineLibrary {
         constants.forEach { index, value in (signature.types[index] == nil ? nil : value)?.set(on: values, at: index) }
         (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (function, values, specializedName)
         return signature.types.isEmpty ? function : specialized
+    }
+
+    private nonisolated func signature(of name: String) -> Signature {
+        switch signatures.withLock({ $0[name] }) {
+        case let signature?: return signature
+        case nil:
+            let signature = Signature(library.makeFunction(name: name))
+            signatures.withLock { $0[name] = signature }
+            return signature
+        }
     }
 
     // --- [REQUIREMENTS]
@@ -315,14 +318,19 @@ public actor PipelineLibrary {
 
     public func loadArchive(at url: URL) throws(RenderingError) { lookupArchives.append(try device.pipelineArchive(at: url)) }
 
-    func flushArchive(to archives: PipelineArchives) throws(RenderingError) {
-        try publish()
-        try (unsaved.withLock(\.self) ? archives.next() : nil).map { url throws(RenderingError) in try serialize(to: url, archives: archives) }
-    }
-
     public func serializeArchive(to url: URL) throws(RenderingError) {
         try publish()
         try serialize(to: url, archives: nil)
+    }
+
+    public func serializePipelineScript(to url: URL) throws(RenderingError) {
+        let serializer = try RenderingError.require(recording.contains(.captureDescriptors) ? serializer : nil, or: .unavailable(.pipelineSerializer))
+        try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }, { try serializer.serializeAsPipelinesScript().write(to: url, options: .atomic) })
+    }
+
+    func flushArchive(to archives: PipelineArchives) throws(RenderingError) {
+        try publish()
+        try (unsaved.withLock(\.self) ? archives.next() : nil).map { url throws(RenderingError) in try serialize(to: url, archives: archives) }
     }
 
     private func serialize(to destination: URL, archives: PipelineArchives?) throws(RenderingError) {
@@ -346,11 +354,6 @@ public actor PipelineLibrary {
             pending = nil
             archives?.prune(keeping: destination)
         }
-    }
-
-    public func serializePipelineScript(to url: URL) throws(RenderingError) {
-        let serializer = try RenderingError.require(recording.contains(.captureDescriptors) ? serializer : nil, or: .unavailable(.pipelineSerializer))
-        try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }, { try serializer.serializeAsPipelinesScript().write(to: url, options: .atomic) })
     }
 }
 

@@ -37,6 +37,7 @@ private func abandon(_ lock: FilePath) throws {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct LockfileTests {
+
     // --- [ACQUISITION]
 
     @Test func aStaleLockHoldingAFileIsRefusedWholeAndTheLocksBeforeItAreReleased() async throws {

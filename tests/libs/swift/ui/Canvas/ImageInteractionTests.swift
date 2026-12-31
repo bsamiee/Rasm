@@ -13,6 +13,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ImageInteractionTests {
+    private static func picture(_ color: SIMD4<UInt8>) throws -> Data { try Raster(width: 2, height: 2, values: Array(repeating: color, count: 4)).image().encoded() }
+
     @MainActor @Test func aPictureMovedAndScaledPastItsViewIsStatedInPartsOfThatView() {
         let view = ImageInteractionView()
         view.placement = CGRect(x: -100, y: 25, width: 400, height: 200)
@@ -31,10 +33,6 @@ struct ImageInteractionTests {
         expectNoDifference(capped.maximumPixelDimension, 32)
         expectNoDifference(capped.targetPixelSize, CGSize(width: 32, height: 16))
     }
-
-    // --- [THUMBNAILS]
-
-    private static func picture(_ color: SIMD4<UInt8>) throws -> Data { try Raster(width: 2, height: 2, values: Array(repeating: color, count: 4)).image().encoded() }
 
     @Test(.temporaryFolder) func aFileReplacedUnderItsNameIsAnotherPicture() async throws {
         let file = try TemporaryFolder.current.url.appending(path: "sample.png")

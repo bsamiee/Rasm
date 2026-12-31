@@ -50,8 +50,6 @@ internal import Vector
     public var opening: Field? = nil
     public var space: SimulationSpace = SimulationSpace()
 
-    // --- [GROWING]
-
     @concurrent public func grown(in frame: EffectFrame, over picture: (any MTLTexture)? = nil, using renderer: Renderer) async throws(RenderingError) -> Trees {
         let grid = try space.grid(in: frame)
         let (step, most, girth) = form.shared

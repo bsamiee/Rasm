@@ -11,6 +11,8 @@ internal import Testing
 struct ZoneAndTilingTests {
     private static let nested = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal, ratio: 0.25).inserting(3, beside: 2, axis: .vertical)
 
+    // --- [ZONES]
+
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let grid = ZoneLayout(

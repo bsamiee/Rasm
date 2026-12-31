@@ -9,7 +9,6 @@ internal import SwiftUI
     private(set) var application: NSRunningApplication?
 
     mutating func capture(_ owner: NSWindow?) { (window, responder) = window == nil ? (owner, FocusRestoreStack.unwrapResponder(owner?.firstResponder)) : (window, responder) }
-
     mutating func inherit(_ previous: NSRunningApplication?) { application = application ?? previous }
 
     func perform(from panel: SurfacePanelWindow?, reason: DismissReason, activate: (NSRunningApplication) -> Void) {
@@ -64,9 +63,9 @@ internal import SwiftUI
         }
     }
 
-    private static func clips(around view: NSView) -> [NSClipView] { sequence(first: view) { view in unsafe view.superview }.compactMap { $0 as? NSClipView } }
-
     func follows(_ anchor: NSView?) -> Bool { anchor.map { anchor in anchor === view && (unsafe anchor.window) === window && Self.clips(around: anchor).map(ObjectIdentifier.init) == clips } == true }
+
+    private static func clips(around view: NSView) -> [NSClipView] { sequence(first: view) { view in unsafe view.superview }.compactMap { $0 as? NSClipView } }
 }
 
 @MainActor final class PanelInput {

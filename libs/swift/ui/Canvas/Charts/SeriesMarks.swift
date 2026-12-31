@@ -16,64 +16,6 @@ internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SeriesPlotStyle: Equatable, Sendable {
-    public enum Interpolation: Hashable, Sendable {
-        case linear, monotone, stepStart, stepCenter, stepEnd
-        case cardinal(tension: CGFloat = 0)
-        case catmullRom(alpha: CGFloat = 0.5)
-    }
-
-    public enum Points: Hashable, Sendable {
-        case isolated
-        case all
-        case spaced(by: CGFloat = 7)
-    }
-
-    case points
-    case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
-    case line(interpolation: Interpolation = .linear, area: Bool = false, minimumPointSpacing: CGFloat? = nil, points: Points = .isolated, showsExtrema: Bool = false)
-
-    var lineOptions: (interpolation: Interpolation, area: Bool, spacing: CGFloat?)? {
-        switch self {
-        case .bars, .points: nil
-        case .line(let interpolation, let area, let spacing, _, _): (interpolation, area, spacing)
-        }
-    }
-
-    var positionAxis: Axis {
-        switch self {
-        case .bars(.horizontal, _): .vertical
-        case .bars(.vertical, _), .line, .points: .horizontal
-        }
-    }
-
-    var usesNativeStack: Bool {
-        switch self {
-        case .bars(_, .center?), .bars(_, .normalized?): true
-        default: false
-        }
-    }
-}
-
-@MemberwiseInit(.public) public struct ChartGuide<Position: Plottable & Sendable>: Sendable {
-    public enum Anchor: Sendable {
-        case at(Position)
-        case after(Position)
-        case value(Double)
-
-        var isLevel: Bool {
-            switch self {
-            case .value: true
-            case .at, .after: false
-            }
-        }
-    }
-
-    @Init(label: "_") public let anchor: Anchor
-    public var tone: SolvedColorScheme.Role = .secondary
-    @Init(default: nil) public var label: LocalizedStringResource?
-}
-
 public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
     enum Part { case drawn, printed, captions }
 
@@ -180,8 +122,6 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         strokes = zip(data.series, cues.cycled()).map { held, cue in StrokeStyle(lineWidth: held.style.lineWidth ?? chartStyle.lineWidth, dash: (held.style.dash ?? cue).visible) }
     }
 
-    // --- [CONTENT]
-
     private var isUpright: Bool { style.positionAxis == .horizontal }
     private var isBanded: Bool { data.isBanded(on: style.positionAxis) }
     private var share: CGFloat { min(1, max(0, chartStyle.barFillRatio)) }
@@ -224,24 +164,28 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         return isUpright ? PointPlot(marks, x: place, y: level) : PointPlot(marks, x: level, y: place)
     }
 
-    private func points<X: Plottable>(on track: Track<X>) -> some ChartContent {
-        let points = Dictionary(grouping: rows.points, by: \.observation.series)
-        return ForEach(data.series, id: \.id) { held in labeled(dots(points[held.id] ?? [], at: value, on: track)).symbol(symbols[held.id]?.shape ?? .circle).symbolSize(symbolSize) }
-    }
+    // --- [BARS]
 
-    @ChartContentBuilder private func lines<X: Plottable>(interpolation: InterpolationMethod, area: Bool, on track: Track<X>) -> some ChartContent {
-        let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
-        let run: PlottableProjection<Mark, Int> = .value(Text("Run", bundle: .module), \.observation.run)
-        let lines = Dictionary(grouping: rows.lines, by: \.observation.series)
-        AreaPlot(area ? rows.lines : [], x: place, y: value, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
-            .accessibilityHidden(true)
-        LinePlot(rows.bridges, x: place, y: value, series: run).interpolationMethod(.linear).foregroundStyle(theme.colors.secondary).lineStyle(guideStroke).accessibilityHidden(true)
-        ForEach(data.series.enumerated(), id: \.element.id) { index, held in
-            labeled(LinePlot(lines[held.id] ?? [], x: place, y: value, series: run)).lineStyle(strokes[index]).interpolationMethod(interpolation)
+    @ChartContentBuilder private func nativeBars<X: Plottable>(_ stacking: MarkStackingMethod, on track: Track<X>) -> some ChartContent {
+        if symbols.isEmpty {
+            let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+            let bars = isUpright ? BarPlot(rows.bars, x: place, y: value, width: .ratio(share), stacking: stacking) : BarPlot(rows.bars, x: value, y: place, height: .ratio(share), stacking: stacking)
+            labeled(bars).cornerRadius(0)
+        } else {
+            ForEach(rows.bars, id: \.observation.source) { bar in
+                nativeBar(bar, stacking: stacking, on: track).foregroundStyle(by: .value(titles.series, bar.observation.series)).cornerRadius(0).accessibilityLabel(Text(verbatim: bar[label: text]))
+                    .accessibilityValue(Text(verbatim: bar[reading: text])).accessibilityHidden(bar.isDecoration).annotation(position: .overlay) {
+                        symbols[bar.observation.series].map { symbol in symbol.shape.fill(theme.colors.canvas).frame(width: symbolSize.width, height: symbolSize.height).accessibilityHidden(true) }
+                    }
+            }
         }
     }
 
-    // --- [BARS]
+    private func nativeBar<X: Plottable>(_ bar: Mark, stacking: MarkStackingMethod, on track: Track<X>) -> BarMark {
+        let place = PlottableValue.value(titles.position, bar[keyPath: track.place])
+        let level = PlottableValue.value(titles.value, bar.observation.value)
+        return isUpright ? BarMark(x: place, y: level, width: .ratio(share), stacking: stacking) : BarMark(x: level, y: place, height: .ratio(share), stacking: stacking)
+    }
 
     @ChartContentBuilder private func bars<X: Plottable>(grouped: Bool, on track: Track<X>) -> some ChartContent {
         let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
@@ -269,25 +213,23 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         }
     }
 
-    @ChartContentBuilder private func nativeBars<X: Plottable>(_ stacking: MarkStackingMethod, on track: Track<X>) -> some ChartContent {
-        if symbols.isEmpty {
-            let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
-            let bars = isUpright ? BarPlot(rows.bars, x: place, y: value, width: .ratio(share), stacking: stacking) : BarPlot(rows.bars, x: value, y: place, height: .ratio(share), stacking: stacking)
-            labeled(bars).cornerRadius(0)
-        } else {
-            ForEach(rows.bars, id: \.observation.source) { bar in
-                nativeBar(bar, stacking: stacking, on: track).foregroundStyle(by: .value(titles.series, bar.observation.series)).cornerRadius(0).accessibilityLabel(Text(verbatim: bar[label: text]))
-                    .accessibilityValue(Text(verbatim: bar[reading: text])).accessibilityHidden(bar.isDecoration).annotation(position: .overlay) {
-                        symbols[bar.observation.series].map { symbol in symbol.shape.fill(theme.colors.canvas).frame(width: symbolSize.width, height: symbolSize.height).accessibilityHidden(true) }
-                    }
-            }
+    // --- [LINES_AND_POINTS]
+
+    @ChartContentBuilder private func lines<X: Plottable>(interpolation: InterpolationMethod, area: Bool, on track: Track<X>) -> some ChartContent {
+        let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+        let run: PlottableProjection<Mark, Int> = .value(Text("Run", bundle: .module), \.observation.run)
+        let lines = Dictionary(grouping: rows.lines, by: \.observation.series)
+        AreaPlot(area ? rows.lines : [], x: place, y: value, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
+            .accessibilityHidden(true)
+        LinePlot(rows.bridges, x: place, y: value, series: run).interpolationMethod(.linear).foregroundStyle(theme.colors.secondary).lineStyle(guideStroke).accessibilityHidden(true)
+        ForEach(data.series.enumerated(), id: \.element.id) { index, held in
+            labeled(LinePlot(lines[held.id] ?? [], x: place, y: value, series: run)).lineStyle(strokes[index]).interpolationMethod(interpolation)
         }
     }
 
-    private func nativeBar<X: Plottable>(_ bar: Mark, stacking: MarkStackingMethod, on track: Track<X>) -> BarMark {
-        let place = PlottableValue.value(titles.position, bar[keyPath: track.place])
-        let level = PlottableValue.value(titles.value, bar.observation.value)
-        return isUpright ? BarMark(x: place, y: level, width: .ratio(share), stacking: stacking) : BarMark(x: level, y: place, height: .ratio(share), stacking: stacking)
+    private func points<X: Plottable>(on track: Track<X>) -> some ChartContent {
+        let points = Dictionary(grouping: rows.points, by: \.observation.series)
+        return ForEach(data.series, id: \.id) { held in labeled(dots(points[held.id] ?? [], at: value, on: track)).symbol(symbols[held.id]?.shape ?? .circle).symbolSize(symbolSize) }
     }
 
     // --- [GUIDES]
@@ -322,8 +264,6 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         }
     }
 }
-
-// --- [LAYERS]
 
 extension SeriesMarks {
     struct Trace: Equatable, Sendable {
@@ -428,7 +368,44 @@ extension SeriesMarks {
     }
 }
 
-// --- [CURVES]
+public enum SeriesPlotStyle: Equatable, Sendable {
+    public enum Interpolation: Hashable, Sendable {
+        case linear, monotone, stepStart, stepCenter, stepEnd
+        case cardinal(tension: CGFloat = 0)
+        case catmullRom(alpha: CGFloat = 0.5)
+    }
+
+    public enum Points: Hashable, Sendable {
+        case isolated
+        case all
+        case spaced(by: CGFloat = 7)
+    }
+
+    case points
+    case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
+    case line(interpolation: Interpolation = .linear, area: Bool = false, minimumPointSpacing: CGFloat? = nil, points: Points = .isolated, showsExtrema: Bool = false)
+
+    var lineOptions: (interpolation: Interpolation, area: Bool, spacing: CGFloat?)? {
+        switch self {
+        case .bars, .points: nil
+        case .line(let interpolation, let area, let spacing, _, _): (interpolation, area, spacing)
+        }
+    }
+
+    var positionAxis: Axis {
+        switch self {
+        case .bars(.horizontal, _): .vertical
+        case .bars(.vertical, _), .line, .points: .horizontal
+        }
+    }
+
+    var usesNativeStack: Bool {
+        switch self {
+        case .bars(_, .center?), .bars(_, .normalized?): true
+        default: false
+        }
+    }
+}
 
 extension SeriesPlotStyle.Interpolation {
     fileprivate var method: InterpolationMethod {
@@ -502,4 +479,23 @@ extension SeriesPlotStyle.Interpolation {
         }
         return [(.zero, end(steps.first, beside: inner.first?.before))] + inner + [(end(steps.last, beside: inner.last?.after), .zero)]
     }
+}
+
+@MemberwiseInit(.public) public struct ChartGuide<Position: Plottable & Sendable>: Sendable {
+    public enum Anchor: Sendable {
+        case at(Position)
+        case after(Position)
+        case value(Double)
+
+        var isLevel: Bool {
+            switch self {
+            case .value: true
+            case .at, .after: false
+            }
+        }
+    }
+
+    @Init(label: "_") public let anchor: Anchor
+    public var tone: SolvedColorScheme.Role = .secondary
+    @Init(default: nil) public var label: LocalizedStringResource?
 }

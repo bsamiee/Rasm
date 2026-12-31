@@ -8,10 +8,12 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let now = Duration.seconds(1_000)
+
 private let stages: [(direct: NSEvent.Phase, momentum: NSEvent.Phase, stage: WheelEvent.Timing.Stage)] = [
     ([], [], .impulse), (.mayBegin, [], .preview), (.began, [], .gesture(.began)), (.stationary, [], .gesture(.changed)), ([.began, .changed], [], .gesture(.began)),
     ([.changed, .ended], [], .gesture(.ended)), ([.ended, .cancelled], [], .gesture(.cancelled)), (.changed, .began, .momentum(.began)), ([], .ended, .momentum(.ended)), ([], .mayBegin, .ignored)
 ]
+
 private let motions: [(delta: CGVector, hasMotion: Bool)] = [(CGVector(dx: 0, dy: -1), true), (.zero, false), (CGVector(dx: 1, dy: CGFloat.infinity), false), (CGVector(dx: CGFloat.nan, dy: 1), false)]
 
 private func scroll(_ fields: KeyValuePairs<CGEventField, Int64>) throws -> CGEvent {

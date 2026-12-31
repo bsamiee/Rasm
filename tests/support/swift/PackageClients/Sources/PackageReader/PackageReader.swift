@@ -65,6 +65,7 @@ private struct Reading: Encodable {
     let frame = frameSize
     let body = bodySize
     let meshes = String(meshDigest, radix: 16)
+
     let presets = studio_coat.presets.map { preset in Coat(preset.name, preset.value) }
     let listing = studio_coat.listing
 
@@ -73,19 +74,24 @@ private struct Reading: Encodable {
         let millimeters: [Double?]
         let grain = studio_coat.parameter(\.grain.size).map(Control.init)
         let aggregate = studio_coat.parameter(\.grain) != nil
+
         let mesh = meshSize
         let reach = reachSize
         let denoising = String(denoisingDigest, radix: 16)
+
         let glyphSize = MemoryLayout<vector_glyph>.size
         let glyphAlignment = MemoryLayout<vector_glyph>.alignment
         let outline = MemoryLayout<vector_glyph>.offset(of: \.outline)
+
         let duration = unsafe scheduling_commands.parameter(\.longest).map(Control.init)
         let seconds = unsafe scheduling_commands.parameter(\.seconds) != nil
         let held = [0.0, 0.5, 1.25].map { value in unsafe scheduling_commands.held(value, at: \.longest) }
         let refusals = unsafe scheduling_commands.refusals(of: 1.25, at: \.longest).map(Refusal.init)
+
         let distance = material_view.parameter(\.distance).map { field in [field.usual.lowerBound, field.usual.upperBound] }
         let camera: [Float]
         let preservedView: Bool
+
         let design: String
         let preservedHalo: Bool
         let preservedImageHalo: Bool

@@ -35,6 +35,13 @@ public enum WindowEvent: Equatable, Sendable {
     case screenParametersChanged
     case activeSpaceChanged
 
+    fileprivate var reachesEveryWindow: Bool {
+        switch self {
+        case .applicationActivated, .willResignActive, .applicationDeactivated, .screenParametersChanged, .activeSpaceChanged: true
+        default: false
+        }
+    }
+
     func reveals(_ state: WindowState) -> Bool {
         switch self {
         case .becameKey, .becameMain: true
@@ -42,29 +49,6 @@ public enum WindowEvent: Equatable, Sendable {
         default: false
         }
     }
-
-    fileprivate var reachesEveryWindow: Bool {
-        switch self {
-        case .applicationActivated, .willResignActive, .applicationDeactivated, .screenParametersChanged, .activeSpaceChanged: true
-        default: false
-        }
-    }
-}
-
-@MainActor package final class WindowObservation {
-    let observer: WindowObserver
-    private let id = UUID()
-    private let handle: @MainActor (WindowEvent, WindowState) -> Void
-
-    init(_ observer: WindowObserver, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) {
-        self.observer = observer
-        self.handle = handle
-        observer.handlers[id] = { [weak self] event, state in self?.handle(event, state) }
-    }
-
-    package convenience init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) { self.init(WindowObserver.observing(window), handle) }
-
-    isolated deinit { observer.handlers[id] = nil }
 }
 
 @MainActor @Observable @dynamicMemberLookup public final class WindowObserver {
@@ -126,6 +110,25 @@ public enum WindowEvent: Equatable, Sendable {
         }
     }
 
+    public static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
+
+    public func synchronize(emitting event: WindowEvent? = nil) {
+        let updated = window.map { window in
+            trackContentView(of: window)
+            return WindowState(window: window)
+        }
+        receive(event, state: updated ?? currentState)
+    }
+
+    func receive(_ event: WindowEvent?, state updated: WindowState) {
+        switch phase.admitting(event, from: currentState, to: updated) {
+        case let next?:
+            phase = next
+            deliver(event, updated)
+        case nil: ()
+        }
+    }
+
     private func installObservers(on window: NSWindow, workspace: NSWorkspace) {
         func observeWindow<Message: NotificationCenter.MainActorMessage>(_ messageType: Message.Type, emitting event: WindowEvent) -> NotificationCenter.ObservationToken
         where Message.Subject == NSWindow { NotificationCenter.default.addObserver(of: window, for: messageType) { [weak self] _ in self?.synchronize(emitting: event) } }
@@ -153,16 +156,6 @@ public enum WindowEvent: Equatable, Sendable {
         trackContentView(of: window)
     }
 
-    public static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
-
-    public func synchronize(emitting event: WindowEvent? = nil) {
-        let updated = window.map { window in
-            trackContentView(of: window)
-            return WindowState(window: window)
-        }
-        receive(event, state: updated ?? currentState)
-    }
-
     private func trackContentView(of window: NSWindow) {
         let content = window.contentView
         contentFrame =
@@ -172,15 +165,6 @@ public enum WindowEvent: Equatable, Sendable {
                 view.postsFrameChangedNotifications = true
                 return ContentFrame(view: view, token: NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in self?.synchronize() })
             }
-    }
-
-    func receive(_ event: WindowEvent?, state updated: WindowState) {
-        switch phase.admitting(event, from: currentState, to: updated) {
-        case let next?:
-            phase = next
-            deliver(event, updated)
-        case nil: ()
-        }
     }
 
     private func deliver(_ event: WindowEvent?, _ updated: WindowState) {
@@ -196,4 +180,20 @@ public enum WindowEvent: Equatable, Sendable {
         let previous = exchange(&currentState, with: updated)
         reports.values.filter { $0.differs(previous, updated) }.forEach { $0.notify(self) }
     }
+}
+
+@MainActor package final class WindowObservation {
+    let observer: WindowObserver
+    private let id = UUID()
+    private let handle: @MainActor (WindowEvent, WindowState) -> Void
+
+    init(_ observer: WindowObserver, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) {
+        self.observer = observer
+        self.handle = handle
+        observer.handlers[id] = { [weak self] event, state in self?.handle(event, state) }
+    }
+
+    package convenience init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) { self.init(WindowObserver.observing(window), handle) }
+
+    isolated deinit { observer.handlers[id] = nil }
 }

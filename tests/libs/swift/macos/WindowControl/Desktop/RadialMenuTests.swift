@@ -12,19 +12,31 @@ internal import Testing
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let screen = DesktopFixtures.primaryDisplay.usableBounds
 private let left = CGRect(x: 0, y: 40, width: 960, height: 1_040)
 private let right = CGRect(x: 960, y: 40, width: 960, height: 1_040)
+private let screen = DesktopFixtures.primaryDisplay.usableBounds
 private let standing = CGRect(x: 200, y: 180, width: 700, height: 500)
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 private func cursor(_ offset: CGVector) -> CGPoint { CGPoint(x: 600 + offset.dx, y: 500 + offset.dy) }
+private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: cursor(offset), timestamp: .zero)) }
+
 private func radial(_ action: RadialInput.Action, at offset: CGVector = .zero) -> DesktopEvent {
     .input(.radial(RadialInput(invocation: DesktopFixtures.primaryUUID, action: action, location: cursor(offset))))
 }
-private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: cursor(offset), timestamp: .zero)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RadialMenuTests {
+    private static let widths: DesktopPolicy = {
+        var policy = DesktopPolicy.standard
+        policy.radialSlotCommands[2] = .cycle(
+            id: "widths", steps: [.place(.half(.right)), .place(.grid(GridCell(columns: 3, rows: 1, column: 2))), .place(.grid(GridCell(columns: 3, rows: 1, column: 1, columnSpan: 2)))],
+            reverseOnShift: true)
+        return policy
+    }()
+
     @Test(
         arguments: [
             (.zero, screen), (CGVector(dx: 0, dy: -60), CGRect(x: 0, y: 40, width: 1_920, height: 520)), (CGVector(dx: 45, dy: -45), CGRect(x: 960, y: 40, width: 960, height: 520)),
@@ -36,14 +48,6 @@ struct RadialMenuTests {
         [radial(.open(target: window)), pointing(offset), radial(.release, at: offset)].forEach { event in _ = state.reduce(event) }
         expectNoDifference(state.windows[11]?.frame, frame)
     }
-
-    private static let widths: DesktopPolicy = {
-        var policy = DesktopPolicy.standard
-        policy.radialSlotCommands[2] = .cycle(
-            id: "widths", steps: [.place(.half(.right)), .place(.grid(GridCell(columns: 3, rows: 1, column: 2))), .place(.grid(GridCell(columns: 3, rows: 1, column: 1, columnSpan: 2)))],
-            reverseOnShift: true)
-        return policy
-    }()
 
     @Test(
         arguments: [

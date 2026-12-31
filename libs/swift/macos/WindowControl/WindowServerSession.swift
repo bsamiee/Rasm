@@ -116,6 +116,14 @@ struct WindowServerSession: Sendable {
             submit: { command, record throws(WindowServerError) in try await connection.perform(command == .minimize ? .minimize : .unminimize, on: record, clock: clock) })
     }
 
+    func focus(
+        _ window: WindowRecord, raises: Bool, isHandoff: Bool, under policy: DesktopPolicy, within limit: Duration? = nil, whileCurrent isCurrent: @escaping @Sendable () -> Bool
+    ) async throws(WindowServerError) {
+        try await connection.focus(
+            window, raises: raises, handoffDelay: isHandoff ? policy.focusHandoffDelay : nil, notClicking: policy.unclickedApplications,
+            verifying: FocusVerification(timeout: limit ?? policy.focusVerificationTimeout, interval: policy.focusVerificationInterval), clock: clock, whileCurrent: isCurrent)
+    }
+
     private func perform(_ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async throws(any Error) {
         let (policy, overlays) = (desktop.settings.policy, desktop.settings.overlays)
         func window(_ selected: WindowSnapshot) throws(WindowServerError) -> WindowRecord {
@@ -147,14 +155,6 @@ struct WindowServerSession: Sendable {
         }
     }
 
-    func focus(
-        _ window: WindowRecord, raises: Bool, isHandoff: Bool, under policy: DesktopPolicy, within limit: Duration? = nil, whileCurrent isCurrent: @escaping @Sendable () -> Bool
-    ) async throws(WindowServerError) {
-        try await connection.focus(
-            window, raises: raises, handoffDelay: isHandoff ? policy.focusHandoffDelay : nil, notClicking: policy.unclickedApplications,
-            verifying: FocusVerification(timeout: limit ?? policy.focusVerificationTimeout, interval: policy.focusVerificationInterval), clock: clock, whileCurrent: isCurrent)
-    }
-
     @MainActor private static func request(_ command: SystemWindowCommand, of application: RunningApplication, whileCurrent isCurrent: @Sendable () -> Bool) throws(ApplicationError) {
         try application.requireLive()
         try ApplicationError.checkCancellation()
@@ -169,8 +169,6 @@ struct WindowServerSession: Sendable {
         try refused?.requireLive()
         try ApplicationError.require(refused == nil, .refused)
     }
-
-    // --- [FRAME_WRITES]
 
     private func write(_ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
         let writer = FrameBatch(requests: requests, desktop: desktop, policy: policy, session: self)

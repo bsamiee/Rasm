@@ -11,7 +11,9 @@ public struct SecretField: View {
     private enum Focus: Hashable { case masked, revealed, toggle }
 
     private let title: LocalizedStringResource
+
     @Binding private var text: String
+
     private let prompt: Text?
     private let contentType: NSTextContentType
     private let reveal: Reveal
@@ -20,9 +22,11 @@ public struct SecretField: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
+
     @State private var isRevealed = false
     @State private var caret: NSRange?
     @State private var place = ViewReference()
+
     @FocusState private var focus: Focus?
 
     public init(

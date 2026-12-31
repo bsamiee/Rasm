@@ -16,6 +16,25 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let preflights: [(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status)] = [
+    (.granted, true, .granted), (.denied, true, .restricted), (.denied, false, .denied), (.unknown, true, .restricted), (.unknown, false, .notDetermined),
+    (tcc_access_preflight_result(rawValue: 99), true, .unavailable), (nil, true, .unavailable)
+]
+
+private let pastes: [(behavior: NSPasteboard.AccessBehavior, type: NSPasteboard.PasteboardType?, reads: Int)] = [
+    (.default, .string, 1), (.default, nil, 0), (.ask, .string, 0), (.alwaysDeny, .string, 0)
+]
+
+private let notificationNames: [(length: Int32, bytes: [UInt8], answered: Int32, name: String?)] = [
+    (4, Array("test".utf8), 4, "test"), (2, [0xC3, 0xA9], 2, "é"), (4, Array("test".utf8), 3, nil), (4, Array("te\0t".utf8), 4, nil), (4, Array("tests".utf8), 4, nil), (2, [0xC3, 0x28], 2, nil),
+    (0, [], 0, nil), (-1, [], -1, nil), (512, [], 512, nil)
+]
+
+private let resets: [(service: String?, application: String, result: Result<[String], Errno>)] = [
+    ("kTCCServiceTests", "com.example.app", .success(["reset", "Tests", "com.example.app"])), (nil, "com.example.app", .failure(.notSupported)), ("kTCCServiceTests", "", .failure(.invalidArgument)),
+    ("kTCCServiceAll", "com.example.app", .failure(.invalidArgument)), ("kTCCService", "com.example.app", .failure(.invalidArgument)), ("kTCCServiceTests", "com\0app", .failure(.invalidArgument))
+]
+
 private final class Person: Sendable {
     private let state = Mutex<(answers: [String: Permission.Status], asked: [String], open: Int, mostOpen: Int)>(([:], [], 0, 0))
 
@@ -41,67 +60,20 @@ private final class Person: Sendable {
     }
 }
 
-private let preflights: [(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status)] = [
-    (.granted, true, .granted), (.denied, true, .restricted), (.denied, false, .denied), (.unknown, true, .restricted), (.unknown, false, .notDetermined),
-    (tcc_access_preflight_result(rawValue: 99), true, .unavailable), (nil, true, .unavailable)
-]
-
-private let pastes: [(behavior: NSPasteboard.AccessBehavior, type: NSPasteboard.PasteboardType?, reads: Int)] = [
-    (.default, .string, 1), (.default, nil, 0), (.ask, .string, 0), (.alwaysDeny, .string, 0)
-]
-
-private let notificationNames: [(length: Int32, bytes: [UInt8], answered: Int32, name: String?)] = [
-    (4, Array("test".utf8), 4, "test"), (2, [0xC3, 0xA9], 2, "é"), (4, Array("test".utf8), 3, nil), (4, Array("te\0t".utf8), 4, nil), (4, Array("tests".utf8), 4, nil), (2, [0xC3, 0x28], 2, nil),
-    (0, [], 0, nil), (-1, [], -1, nil), (512, [], 512, nil)
-]
-
-private let resets: [(service: String?, application: String, result: Result<[String], Errno>)] = [
-    ("kTCCServiceTests", "com.example.app", .success(["reset", "Tests", "com.example.app"])), (nil, "com.example.app", .failure(.notSupported)), ("kTCCServiceTests", "", .failure(.invalidArgument)),
-    ("kTCCServiceAll", "com.example.app", .failure(.invalidArgument)), ("kTCCService", "com.example.app", .failure(.invalidArgument)), ("kTCCServiceTests", "com\0app", .failure(.invalidArgument))
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct PermissionTests {
 
-    // --- [REQUESTS]
+    // --- [STATUS]
 
-    @Test func asksOnceForEachUndecidedPermissionInTheOrderGiven() async {
-        let person = Person()
-        let permissions = [person.permission("second", answering: .denied), person.permission("refused", .denied), person.permission("held", .granted), person.permission("first")]
-        let missing = await Permission.request(permissions + permissions, forResponsibleProcess: true)
-        await Permission.request(permissions, forResponsibleProcess: true)
-        expectNoDifference(person.asked, ["second", "first"])
-        expectNoDifference(missing.map { $0[case: \.denied]?.0.id }, ["second", "refused"])
+    @Test func fourSettingsHaveNoPromptToOpen() { expectNoDifference(Permission.all.filter { !$0.isRequestable }, [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes]) }
+
+    @Test(arguments: preflights) func aRestrictionReplacesOnlyARefusalOrAnOpenQuestion(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status) {
+        expectNoDifference(Permission.Status(preflight: access).restricting(if: isRestricted), status)
     }
 
-    @Test(arguments: [(0, false, ["camera"]), (1, false, []), (1, true, ["camera"]), (nil, false, [])] as [(pid_t?, Bool, [String])]) func anotherProcessIsAskedForOnlyWhereTheCallerSaysSo(
-        distance: pid_t?, forResponsibleProcess: Bool, asked: [String]
-    ) async {
-        let person = Person()
-        let camera = person.permission("camera", answering: .denied)
-        let missing = await Permission.request([camera], forResponsibleProcess: forResponsibleProcess) { distance.map { distance in (getpid() + distance, "Host") } }
-        expectNoDifference(person.asked, asked)
-        expectNoDifference(missing, [asked.isEmpty ? .notDetermined(camera, to: distance.map { _ in "Host" }) : .denied(camera, to: "Host")])
-    }
-
-    @Test func callersOpenOnePromptAtATime() async {
-        let person = Person()
-        await withDiscardingTaskGroup { group in
-            (0..<4).forEach { caller in
-                let batch = (0..<3).map { index in person.permission("\(caller).\(index)") { await Task.yield() } }
-                group.addTask { await Permission.request(batch, forResponsibleProcess: true) }
-            }
-        }
-        expectNoDifference(person.asked.count, 12)
-        expectNoDifference(person.mostPromptsOpen, 1)
-    }
-
-    @Test func cancellingAnOpenPromptAsksNothingMoreAndStillReadsEveryAnswer() async {
-        let person = Person()
-        let missing = await Task { await Permission.request([person.permission("open") { Task.cancelCurrent() }, person.permission("waiting")], forResponsibleProcess: true) { nil } }.value
-        expectNoDifference(person.asked, ["open"])
-        expectNoDifference(missing.map { $0[case: \.notDetermined]?.0.id }, ["waiting"])
+    @Test func aStoredGrantCannotOverruleAScreenThatCannotBeCaptured() {
+        expectNoDifference([Permission.Status.granted, .denied].map { stored in Permission.Status(screenCapture: false, stored: stored) }, [.unavailable, .denied])
     }
 
     @Test func recoveryNamesTheSettingAndTheApplicationAndNoIdentifier() throws {
@@ -112,22 +84,10 @@ private let resets: [(service: String?, application: String, result: Result<[Str
         expectNoDifference(Person().permission("camera", .unavailable).missing(to: "Studio")?.recoverySuggestion, nil)
     }
 
-    // --- [STATUS]
-
-    @Test func fourSettingsHaveNoPromptToOpen() { expectNoDifference(Permission.all.filter { !$0.isRequestable }, [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes]) }
-
-    @Test(arguments: preflights) func aRestrictionReplacesOnlyARefusalOrAnOpenQuestion(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status) {
-        expectNoDifference(Permission.Status(preflight: access).restricting(if: isRestricted), status)
-    }
-
     @Test(arguments: [(true, .denied, .notDetermined), (false, .denied, .denied), (false, .granted, .notDetermined)] as [(Bool, Permission.Status, Permission.Status)])
     func asksAboutANamedApplicationAfterARefusalForAll(isNamed: Bool, stored: Permission.Status, status: Permission.Status) {
         expectNoDifference(Permission.accessibilityStatus(isTrusted: false, isNamed: isNamed, stored: stored), status)
         expectNoDifference(Permission.accessibilityStatus(isTrusted: true, isNamed: isNamed, stored: stored), .granted)
-    }
-
-    @Test func aStoredGrantCannotOverruleAScreenThatCannotBeCaptured() {
-        expectNoDifference([Permission.Status.granted, .denied].map { stored in Permission.Status(screenCapture: false, stored: stored) }, [.unavailable, .denied])
     }
 
     @Test func namedApplicationsFormOneRequestWhateverTheirOrder() {
@@ -208,6 +168,46 @@ private let resets: [(service: String?, application: String, result: Result<[Str
             return answered
         }
         expectNoDifference(read, name)
+    }
+
+    // --- [REQUESTS]
+
+    @Test func asksOnceForEachUndecidedPermissionInTheOrderGiven() async {
+        let person = Person()
+        let permissions = [person.permission("second", answering: .denied), person.permission("refused", .denied), person.permission("held", .granted), person.permission("first")]
+        let missing = await Permission.request(permissions + permissions, forResponsibleProcess: true)
+        await Permission.request(permissions, forResponsibleProcess: true)
+        expectNoDifference(person.asked, ["second", "first"])
+        expectNoDifference(missing.map { $0[case: \.denied]?.0.id }, ["second", "refused"])
+    }
+
+    @Test(arguments: [(0, false, ["camera"]), (1, false, []), (1, true, ["camera"]), (nil, false, [])] as [(pid_t?, Bool, [String])]) func anotherProcessIsAskedForOnlyWhereTheCallerSaysSo(
+        distance: pid_t?, forResponsibleProcess: Bool, asked: [String]
+    ) async {
+        let person = Person()
+        let camera = person.permission("camera", answering: .denied)
+        let missing = await Permission.request([camera], forResponsibleProcess: forResponsibleProcess) { distance.map { distance in (getpid() + distance, "Host") } }
+        expectNoDifference(person.asked, asked)
+        expectNoDifference(missing, [asked.isEmpty ? .notDetermined(camera, to: distance.map { _ in "Host" }) : .denied(camera, to: "Host")])
+    }
+
+    @Test func callersOpenOnePromptAtATime() async {
+        let person = Person()
+        await withDiscardingTaskGroup { group in
+            (0..<4).forEach { caller in
+                let batch = (0..<3).map { index in person.permission("\(caller).\(index)") { await Task.yield() } }
+                group.addTask { await Permission.request(batch, forResponsibleProcess: true) }
+            }
+        }
+        expectNoDifference(person.asked.count, 12)
+        expectNoDifference(person.mostPromptsOpen, 1)
+    }
+
+    @Test func cancellingAnOpenPromptAsksNothingMoreAndStillReadsEveryAnswer() async {
+        let person = Person()
+        let missing = await Task { await Permission.request([person.permission("open") { Task.cancelCurrent() }, person.permission("waiting")], forResponsibleProcess: true) { nil } }.value
+        expectNoDifference(person.asked, ["open"])
+        expectNoDifference(missing.map { $0[case: \.notDetermined]?.0.id }, ["waiting"])
     }
 
     // --- [RESETTING]

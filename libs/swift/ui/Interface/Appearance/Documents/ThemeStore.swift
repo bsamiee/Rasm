@@ -20,17 +20,6 @@ public actor ThemeStore {
         public static func == (lhs: Self, rhs: Self) -> Bool { lhs.file == rhs.file && lhs.contents == rhs.contents }
     }
 
-    enum Change: Sendable {
-        case save(ThemeDocument, replacing: Entry? = nil)
-        case trash(Entry)
-        case restore(Entry, replacing: Entry? = nil)
-    }
-
-    fileprivate enum Revision: Equatable, Sendable {
-        case data(Data)
-        case unreadable(Stat?)
-    }
-
     public struct Catalog: Sendable {
         public struct Issue: Identifiable, Sendable {
             public let file: URL
@@ -87,18 +76,30 @@ public actor ThemeStore {
                 })
         }
 
+        public var themes: [UUID: ThemeDocument.Resolved] { resolutions.compactMapValues { resolution in resolution[case: \.success] } }
+
         public func copy(of document: ThemeDocument) -> ThemeDocument {
             let names = Set(entries.values.map(\.document.name))
             let name = (2...).lazy.map { index in "\(document.name) \(index)" }.first { name in !names.contains(name) }
             return document.duplicate(name: name ?? document.name)
         }
+    }
 
-        public var themes: [UUID: ThemeDocument.Resolved] { resolutions.compactMapValues { resolution in resolution[case: \.success] } }
+    enum Change: Sendable {
+        case save(ThemeDocument, replacing: Entry? = nil)
+        case trash(Entry)
+        case restore(Entry, replacing: Entry? = nil)
+    }
+
+    fileprivate enum Revision: Equatable, Sendable {
+        case data(Data)
+        case unreadable(Stat?)
     }
 
     private static let logger = Logger(label: String(reflecting: ThemeStore.self))
 
     public let directory: URL
+
     private let versionLimit: Int
     private let watcherLatency: Duration
     private let discard: @Sendable (URL) throws(FileError) -> Void
@@ -117,6 +118,7 @@ public actor ThemeStore {
     }
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe fileExecutor.asUnownedSerialExecutor() }
+    private var unusedFile: URL { directory.appending(component: UUID().uuidString).appendingPathExtension(for: .json) }
 
     // --- [READING]
 
@@ -211,8 +213,6 @@ public actor ThemeStore {
             }
         }
     }
-
-    private var unusedFile: URL { directory.appending(component: UUID().uuidString).appendingPathExtension(for: .json) }
 
     private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog, at directory: URL, contents: Data? = nil) throws(InterfaceError) -> Entry {
         _ = try document.resolve { id in catalog.entries[id]?.document }

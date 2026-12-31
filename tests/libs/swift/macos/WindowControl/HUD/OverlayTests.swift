@@ -18,12 +18,21 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct OverlayTests {
+    private static let bordered = DesktopFixtures.makeWindow(id: 9, frame: CGRect(x: 100, y: 100, width: 400, height: 200), displayID: DesktopFixtures.primaryDisplay.id)
+
+    private static let move = WindowMove(
+        window: DesktopFixtures.makeWindow(id: 42, pid: 70, frame: CGRect(x: -150, y: 250, width: 300, height: 150), opacity: 0.75), to: CGRect(x: -100, y: 900, width: 150, height: 75))
+
+    // --- [GEOMETRY]
+
     @Test func anArrangedWindowIsMeasuredWithinItsDisplay() {
         let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
         expectNoDifference(item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600)), CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
     }
 
     @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
+
+    // --- [MENU]
 
     @Test(arguments: [(0, -90.0), (2, 0), (4, 90), (6, 180)]) func theMenuLightsTheSlotItRuns(slot: Int, middle: Double) throws {
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
@@ -46,6 +55,8 @@ struct OverlayTests {
         let arc = try #require(arcs[0])
         #expect(abs(arc - middle) < 1e-9)
     }
+
+    // --- [PREVIEWS]
 
     @Test(
         arguments: [
@@ -76,7 +87,7 @@ struct OverlayTests {
         expectNoDifference(surfaces.map(\.frame), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
-    private static let bordered = DesktopFixtures.makeWindow(id: 9, frame: CGRect(x: 100, y: 100, width: 400, height: 200), displayID: DesktopFixtures.primaryDisplay.id)
+    // --- [BORDERS]
 
     @Test(arguments: [(FocusBorderAlignment.inside, CGFloat(0), CGFloat(0)), (.center, 0, 2), (.outside, 0, 4), (.inside, 6, 18), (.center, 6, 20), (.outside, 6, 22)]) func aBorderKeepsRoomForItsGlow(
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
@@ -91,8 +102,7 @@ struct OverlayTests {
         #expect(!pulses.isEmpty && pulses.allSatisfy { pulse in pulse.rise + pulse.hold + pulse.fall <= 1 })
     }
 
-    private static let move = WindowMove(
-        window: DesktopFixtures.makeWindow(id: 42, pid: 70, frame: CGRect(x: -150, y: 250, width: 300, height: 150), opacity: 0.75), to: CGRect(x: -100, y: 900, width: 150, height: 75))
+    // --- [MOVES]
 
     @Test(arguments: [(Self.move.from, CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25)), (Self.move.to, CGAffineTransform(a: 1.5, b: 0, c: 0, d: 1.5, tx: 12.5, ty: -306.25))])
     func aWindowIsShownHalfwayFromWhereverItStands(current: CGRect, transform: CGAffineTransform) { expectNoDifference(Self.move.transform(at: 0.5, from: current), transform) }
@@ -116,17 +126,18 @@ struct OverlayTests {
         expectNoDifference(groups.map(\.opacity), [opacity])
     }
 
-    @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
-        let display = DesktopFixtures.secondaryDisplay
-        let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
-        let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display)
-        let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, display: display, isIncluded: false)
-        let layout = ZoneLayout(name: "Dual", kind: .columns(count: 2))
-        let capture = DesktopCaptureEditorModel(name: layout.name, displays: [display], windows: [included, excluded], activeLayout: layout)
-        let expected = WorkspaceAppSnapshot(
-            bundleID: window.bundleID, displayUUID: display.uuid, normalizedFrame: CGRect(x: 0.5, y: 0, width: 0.5, height: 1), zoneIndices: [1], windowTitle: window.title)
-        expectNoDifference(capture.snapshot.apps, [expected])
-    }
+    @Test(
+        arguments: [
+            (Self.move.window.record(), .success(true), nil), (Self.move.window.record(), .failure(.unanswered), .unanswered), (Self.move.window.record(), .success(false), .noSuchProcess),
+            (DesktopFixtures.makeWindow(id: 42, pid: 71).record(), .success(true), .noSuchProcess),
+            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: 9).record(), .success(true), .noSuchProcess),
+            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: nil).record(), .success(true), .unanswered), (nil, .success(true), .noSuchProcess)
+        ] as [(WindowRecord?, Result<Bool, WindowServerError>, WindowServerError?)]) func aHiddenWindowIsRestoredToItsConfirmedOwnerAlone(
+            found: WindowRecord?, living: Result<Bool, WindowServerError>, conflict: WindowServerError?
+        )
+    { expectNoDifference(Self.move.original.conflict(with: found) { _ throws(WindowServerError) in try living.get() }, conflict) }
+
+    // --- [PEEK]
 
     @Test(arguments: [(0, [2: .right]), (740, [0: .left]), (1_440, [0: .left, 1: .left])] as [(Double, [Int: Direction])]) func aColumnScrolledOutOfViewPeeksAtTheEdgeItLeftBy(
         offset: Double, peeks: [Int: Direction]
@@ -143,6 +154,20 @@ struct OverlayTests {
         ] as [(Direction, CGRect)]) func aPeekLiesAlongItsEdgeBetweenTheMargins(edge: Direction, band: CGRect)
     { expectNoDifference(WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1).band(along: edge, of: CGSize(width: 1_000, height: 800)), band) }
 
+    // --- [EDITORS]
+
+    @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
+        let display = DesktopFixtures.secondaryDisplay
+        let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
+        let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display)
+        let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, display: display, isIncluded: false)
+        let layout = ZoneLayout(name: "Dual", kind: .columns(count: 2))
+        let capture = DesktopCaptureEditorModel(name: layout.name, displays: [display], windows: [included, excluded], activeLayout: layout)
+        let expected = WorkspaceAppSnapshot(
+            bundleID: window.bundleID, displayUUID: display.uuid, normalizedFrame: CGRect(x: 0.5, y: 0, width: 0.5, height: 1), zoneIndices: [1], windowTitle: window.title)
+        expectNoDifference(capture.snapshot.apps, [expected])
+    }
+
     @Test @MainActor func undoAndRedoStepThroughZoneEdits() {
         let (undo, target, first) = (UndoManager(), NSObject(), ZoneEditorModel(layout: ZoneLayout(name: "Undo", kind: .columns(count: 2)), referenceSize: CGSize(width: 1_000, height: 500)))
         undo.groupsByEvent = false
@@ -157,15 +182,4 @@ struct OverlayTests {
         expectNoDifference(model, second)
         withExtendedLifetime(target) {}
     }
-
-    @Test(
-        arguments: [
-            (Self.move.window.record(), .success(true), nil), (Self.move.window.record(), .failure(.unanswered), .unanswered), (Self.move.window.record(), .success(false), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 71).record(), .success(true), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: 9).record(), .success(true), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: nil).record(), .success(true), .unanswered), (nil, .success(true), .noSuchProcess)
-        ] as [(WindowRecord?, Result<Bool, WindowServerError>, WindowServerError?)]) func aHiddenWindowIsRestoredToItsConfirmedOwnerAlone(
-            found: WindowRecord?, living: Result<Bool, WindowServerError>, conflict: WindowServerError?
-        )
-    { expectNoDifference(Self.move.original.conflict(with: found) { _ throws(WindowServerError) in try living.get() }, conflict) }
 }

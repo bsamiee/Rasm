@@ -57,6 +57,8 @@ extension AudioDevice {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AudioSystem {
     func listening(on device: AudioDevice) throws(HostError) -> AudioDevice.Listening? {
         try admit(device.target)

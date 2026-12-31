@@ -17,12 +17,14 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     private let title: ((Item) -> LocalizedStringResource)?
     private let row: (Item, Bool) -> Row
     private var confirm: (() -> Void)?
+
     @Binding private var highlighted: Item.ID?
     @Binding private var expanded: Set<Item.ID>
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var hovered: Item.ID?
     @State private var visibleCount = 1
     @State private var isScrolling = false
@@ -42,12 +44,6 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         self.row = row
         _highlighted = highlighted
         _expanded = expanded
-    }
-
-    func confirming(_ confirm: @escaping () -> Void) -> Self {
-        var list = self
-        list.confirm = confirm
-        return list
     }
 
     public var body: some View {
@@ -78,6 +74,12 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         }.onChange(of: reachable.elements) { previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous) }.onChange(
             of: active(), initial: true
         ) { _, current in $position.commit((current == hovered ? nil : current).map { ScrollPosition(id: $0) } ?? position) }.offersReload().accessibilityElement(children: .contain)
+    }
+
+    func confirming(_ confirm: @escaping () -> Void) -> Self {
+        var list = self
+        list.confirm = confirm
+        return list
     }
 
     private func cell(_ entry: Outline<Item>.Row, isReachable: Bool) -> some View {

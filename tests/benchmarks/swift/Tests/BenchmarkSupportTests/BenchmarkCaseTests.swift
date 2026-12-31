@@ -38,12 +38,13 @@ private final class Fixture: Sendable {
     private let events = Mutex<[Event]>([])
     private let fault: Fault?
     private let failsClose: Bool
-    var history: [Event] { events.withLock { $0 } }
 
     init(failing fault: Fault? = nil, failsClose: Bool = false) {
         self.fault = fault
         self.failsClose = failsClose
     }
+
+    var history: [Event] { events.withLock { $0 } }
 
     func acquire() throws -> Self {
         events.withLock { $0.append(.acquired) }

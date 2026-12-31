@@ -8,6 +8,30 @@ public import ParametersLayout
 
 public protocol ListedRecord: Ranged where Frame == Void { static var storage: RecordStorage<Self> { get } }
 
+extension ListedRecord {
+    public static var layout: RecordLayout { storage.layout }
+    public static var parameters: OrderedDictionary<String, RecordParameter> { layout.parameters }
+
+    public var held: Self { Self.storage.answered(self).held }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] { Self.storage.answered(self).refusals }
+
+    public static func parameter<Value>(_ member: KeyPath<Self, Value>) -> RecordParameter? { lane(member)?.parameter }
+
+    public static func held<Number: BinaryFloatingPoint, Value>(_ number: Number, at member: KeyPath<Self, Value>) -> Number {
+        lane(member).map { lane in min(max(number, Number(lane.limits.lowerBound)), Number(lane.limits.upperBound)) } ?? number
+    }
+
+    public static func refusals<Value>(of number: some BinaryFloatingPoint, at member: KeyPath<Self, Value>) -> [RenderingError.Refusal] {
+        [lane(member).flatMap { lane in lane.refusal(of: Double(number), in: String(describing: Self.self)) }].compactMap(\.self)
+    }
+
+    private static func lane<Value>(_ member: KeyPath<Self, Value>) -> RecordLayout.Field? {
+        let lanes = RecordLayout(measuring: Value.self).isRecord ? [] : layout.lanes(at: member)
+        return Set(lanes.map { lane in lane.parameter?.name }).count == 1 ? lanes.first : nil
+    }
+}
+
 @MemberwiseInit(.package) public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
 
@@ -32,8 +56,6 @@ public protocol ListedRecord: Ranged where Frame == Void { static var storage: R
     public let cases: [Case]
     @Init(default: false) public let isCombined: Bool
 }
-
-// --- [LISTINGS]
 
 extension RecordParameter: Decodable {
     private enum Key: String, CodingKey {
@@ -61,9 +83,10 @@ extension RecordParameter: Decodable {
     }
 }
 
-// --- [UNITS]
-
 extension RecordParameter {
+
+    // --- [UNITS]
+
     public var displayUnit: Dimension? {
         switch unit {
         case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
@@ -76,13 +99,9 @@ extension RecordParameter {
     public var symbol: String { displayUnit?.symbol ?? (code == "1" ? "" : code) }
 
     public func shown(_ number: Double) -> Double { displayUnit.flatMap { unit in number.isFinite ? measurement(number)?.converted(to: unit).value : nil } ?? number }
-
     public func shown(_ range: ClosedRange<Double>) -> ClosedRange<Double> { shown(range.lowerBound)...shown(range.upperBound) }
-
     public func stored(_ number: Double) -> Double { displayUnit.flatMap { unit in self.number(Measurement(value: number, unit: unit)) } ?? number }
-
     public func measurement(_ number: Double) -> Measurement<Dimension>? { unit.dimension.map { dimension in Measurement(value: number, unit: dimension) } }
-
     public func number<Unit: Dimension>(_ measurement: Measurement<Unit>) -> Double? { (unit.dimension as? Unit).map { dimension in measurement.converted(to: dimension).value } }
 
     // --- [LIMITS]
@@ -97,30 +116,5 @@ extension RecordParameter {
         case (_, _, true): nil
         default: .init(value, outside: limits, at: place, titled: title)
         }
-    }
-}
-
-extension ListedRecord {
-    public static var layout: RecordLayout { storage.layout }
-
-    public static var parameters: OrderedDictionary<String, RecordParameter> { layout.parameters }
-
-    public var held: Self { Self.storage.answered(self).held }
-
-    public func refusals(in _: Void) -> [RenderingError.Refusal] { Self.storage.answered(self).refusals }
-
-    public static func parameter<Value>(_ member: KeyPath<Self, Value>) -> RecordParameter? { lane(member)?.parameter }
-
-    public static func held<Number: BinaryFloatingPoint, Value>(_ number: Number, at member: KeyPath<Self, Value>) -> Number {
-        lane(member).map { lane in min(max(number, Number(lane.limits.lowerBound)), Number(lane.limits.upperBound)) } ?? number
-    }
-
-    public static func refusals<Value>(of number: some BinaryFloatingPoint, at member: KeyPath<Self, Value>) -> [RenderingError.Refusal] {
-        [lane(member).flatMap { lane in lane.refusal(of: Double(number), in: String(describing: Self.self)) }].compactMap(\.self)
-    }
-
-    private static func lane<Value>(_ member: KeyPath<Self, Value>) -> RecordLayout.Field? {
-        let lanes = RecordLayout(measuring: Value.self).isRecord ? [] : layout.lanes(at: member)
-        return Set(lanes.map { lane in lane.parameter?.name }).count == 1 ? lanes.first : nil
     }
 }

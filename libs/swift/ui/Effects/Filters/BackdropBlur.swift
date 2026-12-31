@@ -17,17 +17,6 @@ public import Rendering
 
     public var authoredColors: [EffectColor] { [tint] }
 
-    private func steps(in context: EffectContext) throws(RenderingError) -> EffectChain {
-        let (light, isSolid) = (context.perceived(tint), context.reduceTransparency)
-        let surface = try ColorStep.fill(light.withAlpha(light.alpha * Double(isSolid ? 1 : tintOpacity)), in: .sceneLinear())
-        return isSolid
-            ? EffectChain { Grade([surface]) }
-            : EffectChain {
-                blur
-                Grade([.cdl(slope: SIMD3(repeating: brightness), saturation: saturation, in: .light), surface])
-            }
-    }
-
     public func passes(in frame: EffectFrame) -> [EffectPass] {
         switch Result(catching: { () throws(RenderingError) in try steps(in: frame.context) }) {
         case .success(let chain): chain.passes(in: frame)
@@ -43,4 +32,15 @@ public import Rendering
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try steps(in: frame.context).encode(textures, in: frame, into: &graph) }
+
+    private func steps(in context: EffectContext) throws(RenderingError) -> EffectChain {
+        let (light, isSolid) = (context.perceived(tint), context.reduceTransparency)
+        let surface = try ColorStep.fill(light.withAlpha(light.alpha * Double(isSolid ? 1 : tintOpacity)), in: .sceneLinear())
+        return isSolid
+            ? EffectChain { Grade([surface]) }
+            : EffectChain {
+                blur
+                Grade([.cdl(slope: SIMD3(repeating: brightness), saturation: saturation, in: .light), surface])
+            }
+    }
 }

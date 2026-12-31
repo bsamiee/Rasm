@@ -10,12 +10,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func bundle(in languages: [String]) throws -> Bundle {
-    let folder = try TemporaryFolder.current.url.appending(component: "Offered.bundle")
-    try languages.forEach { language in try FileManager.default.createDirectory(at: folder.appending(path: "Contents/Resources/\(language).lproj"), withIntermediateDirectories: true) }
-    return try #require(Bundle(url: folder))
-}
-
 @MainActor @Observable private final class Machine {
     let center = NotificationCenter()
     var language = "en"
@@ -26,6 +20,12 @@ private func bundle(in languages: [String]) throws -> Bundle {
             center: center, current: { Locale(identifier: self.language) }, content: { locale in Color.clear.onChange(of: locale, initial: true) { self.shown = locale.identifier } })
         return Offscreen().host(reader.environment(\.locale, .autoupdatingCurrent), size: CGSize(width: 10, height: 10))
     }
+}
+
+private func bundle(in languages: [String]) throws -> Bundle {
+    let folder = try TemporaryFolder.current.url.appending(component: "Offered.bundle")
+    try languages.forEach { language in try FileManager.default.createDirectory(at: folder.appending(path: "Contents/Resources/\(language).lproj"), withIntermediateDirectories: true) }
+    return try #require(Bundle(url: folder))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

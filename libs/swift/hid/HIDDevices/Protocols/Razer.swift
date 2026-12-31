@@ -19,6 +19,7 @@ public struct Razer: HIDConnection.Peripheral {
 
         public let target: HIDConnection.Target
         public let report: HIDReport
+
         public var x: UInt16 { report.word(at: 9) }
         public var y: UInt16 { report.word(at: 11) }
 
@@ -34,11 +35,11 @@ public struct Razer: HIDConnection.Peripheral {
     }
 
     struct Session: HIDConnection.Session {
+        init(_: HIDConnection.Descriptor) {}
+
         static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
             descriptor.vendorID == 0x1532 && descriptor.productID == 0x0084 && descriptor.usbInterfaceNumber == 0 && descriptor.wireLength(.feature, id: nil) == 90
         }
-
-        init(_: HIDConnection.Descriptor) {}
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             let bytes = request.wireBytes.padded(to: 90)
@@ -53,10 +54,10 @@ public struct Razer: HIDConnection.Peripheral {
         }
     }
 
-    public static var collections: [HIDDiscovery.ReportCollection] { [.init(vendorID: 0x1532, productID: 0x0084)] }
-
     public let target: HIDConnection.Target
     let connection: HIDConnection
+
+    public static var collections: [HIDDiscovery.ReportCollection] { [.init(vendorID: 0x1532, productID: 0x0084)] }
 
     public func dpi(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Axes {
         try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await turn.axes() }

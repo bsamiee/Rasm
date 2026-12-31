@@ -18,28 +18,9 @@ public struct History<Value: Equatable>: Equatable {
     public var canRedo: Bool { !future.isEmpty }
 
     public mutating func commit(_ next: Value) { self = next == current ? self : recording(next) }
-
-    private consuming func recording(_ next: Value) -> Self {
-        past.removeFirst(past.count == limit ? 1 : 0)
-        past.append(exchange(&current, with: next))
-        future = []
-        return self
-    }
-
     public mutating func amend(_ next: Value) { current = next }
-
     @discardableResult public mutating func undo() -> Bool { Self.step(&current, from: &past, to: &future) }
-
     @discardableResult public mutating func redo() -> Bool { Self.step(&current, from: &future, to: &past) }
-
-    private static func step(_ current: inout Value, from source: inout Deque<Value>, to destination: inout Deque<Value>) -> Bool {
-        switch source.popLast() {
-        case let next?:
-            destination.append(exchange(&current, with: next))
-            return true
-        case nil: return false
-        }
-    }
 
     public func mapping(_ transform: (Value) -> Value) -> Self {
         var mapped = Self(transform(current), limit: limit)
@@ -51,6 +32,22 @@ public struct History<Value: Equatable>: Equatable {
         mapped.past = steps(past)
         mapped.future = steps(future)
         return mapped
+    }
+
+    private consuming func recording(_ next: Value) -> Self {
+        past.removeFirst(past.count == limit ? 1 : 0)
+        past.append(exchange(&current, with: next))
+        future = []
+        return self
+    }
+
+    private static func step(_ current: inout Value, from source: inout Deque<Value>, to destination: inout Deque<Value>) -> Bool {
+        switch source.popLast() {
+        case let next?:
+            destination.append(exchange(&current, with: next))
+            return true
+        case nil: return false
+        }
     }
 }
 

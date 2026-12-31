@@ -20,17 +20,18 @@ private struct Node: Identifiable, Equatable, Sendable, ExpressibleByStringLiter
     init(stringLiteral id: String) { self.init(id) }
 }
 
+private let tree: [Node] = [Node("a", ["b", Node("c", ["d"])]), Node("e", []), "f"]
+
 private func board(_ columns: [(String, [Int])], capacity: Int? = nil) throws -> Board<String, Card> {
     try #require(Board(columns.map { id, cards in BoardColumn(id: id, title: "\(id)", cards: cards.map(Card.init), capacity: capacity) }))
 }
 
 private func cards(_ board: Board<String, Card>?) -> [[Int]]? { board.map { board in board.columns.map { column in column.cards.map(\.id) } } }
-
 private func shape(_ nodes: [Node]?) -> String? { nodes.map { nodes in nodes.map { node in node.id + (shape(node.children).map { "(\($0))" } ?? "") }.joined(separator: " ") } }
 
-private let tree: [Node] = [Node("a", ["b", Node("c", ["d"])]), Node("e", []), "f"]
-
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [REORDERING]
 
 struct BoardTests {
     @Test(arguments: [[("todo", [1]), ("todo", [2])], [("todo", [1]), ("done", [1])], [("todo", [1, 1])]]) func refusesARepeatedColumnOrCard(columns: [(String, [Int])]) {
@@ -173,6 +174,8 @@ struct OutlineTests {
     }
 }
 
+// --- [PAGINATION]
+
 struct PageTests {
     @Test(arguments: [(1, 0, 10, 1, 1, 0..<0), (0, 25, 10, 1, 3, 0..<10), (2, 25, 10, 2, 3, 10..<20), (9, 25, 10, 3, 3, 20..<25), (2, 3, 0, 2, 3, 1..<2)]) func staysWithinItsItems(
         number: Int, items: Int, size: Int, clamped: Int, count: Int, range: Range<Int>
@@ -234,6 +237,8 @@ struct PageStripTests {
         laps: Int, distance: CGFloat, expected: Double
     ) { #expect(abs(PagePosition.value(at: distance, in: CGFloat(laps) * 550 - 10, spacing: 10, count: 5, laps: laps) - expected) < 0.001) }
 }
+
+// --- [ROWS_AND_CELLS]
 
 struct LogOutputTests {
     private func line(_ id: Int) -> LogLine<Int> { LogLine(id: id, text: id.isMultiple(of: 3) ? "Café \(id)" : "tea \(id)") }

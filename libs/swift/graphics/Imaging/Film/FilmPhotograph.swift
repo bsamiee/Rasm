@@ -7,22 +7,6 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct FilmWear: RecordGroup, Sendable {
-    public var marks: [imaging_film_marks] = []
-    public var events: [imaging_film_event] = []
-    public var points: [imaging_film_point] = []
-
-    public mutating func hold(in holder: inout RecordHolder) {
-        holder.hold(&marks)
-        holder.hold(&events)
-        holder.hold(&points)
-    }
-
-    fileprivate func record(in arena: RecordArena) -> imaging_film_wear {
-        unsafe imaging_film_wear(marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
-    }
-}
-
 @DefaultedCodable @MemberwiseInit(.public) public struct FilmPhotograph: RecordGroup, Sendable {
     @DefaultedCodable @MemberwiseInit(.public) public struct Strip: RecordGroup, Sendable {
         public var grain: SIMD3<Float> = .zero
@@ -151,31 +135,26 @@ public import ShadingLayout
     }
 }
 
+@DefaultedCodable @MemberwiseInit(.public) public struct FilmWear: RecordGroup, Sendable {
+    public var marks: [imaging_film_marks] = []
+    public var events: [imaging_film_event] = []
+    public var points: [imaging_film_point] = []
+
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&marks)
+        holder.hold(&events)
+        holder.hold(&points)
+    }
+
+    fileprivate func record(in arena: RecordArena) -> imaging_film_wear {
+        unsafe imaging_film_wear(marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Dictionary where Key: RawRepresentable<UInt32>, Value == FieldPicture {
-    fileprivate func resolved(beside reading: [Key: Pass.Plan.Resource?], writing: [Key: Pass.Plan.Resource]) throws(RenderingError) -> [Key: Pass.Plan.Resource?] {
-        let written = writing.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap(\.value.texture)
-        let read = reading.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap { _, given in given?.texture }
-        let device = (written + read).first?.device
-        let absent = filter { role, _ in reading.index(forKey: role) == nil }
-        return try absent.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }.merging(reading) { _, given in given }
-    }
-}
-
 extension imaging_film_role: @retroactive CodingKeyRepresentable {}
-
 extension imaging_film_wear_role: @retroactive CodingKeyRepresentable {}
-
-extension imaging_film_burning {
-    public func passes(from picture: any MTLTexture, into light: any MTLTexture, following stream: Pass.Plan.Stream? = nil) -> [Pass] {
-        [.plan(plan(reading: [.picture: .texture(picture)], writing: [.transmitted: .texture(light)], stream: stream))]
-    }
-
-    public func plan(
-        reading: [imaging_film_burn_role: Pass.Plan.Resource?], writing: [imaging_film_burn_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_burn_role> = [], stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan { Pass.Plan(unsafe imaging_film_burn_plan, self, reading: reading, writing: writing, making: making, stream: stream, library: .imaging) }
-}
 
 extension imaging_film_stage {
     public init(_ stock: imaging_film_stock) {
@@ -194,5 +173,25 @@ extension imaging_picture_grain {
     public init(_ film: imaging_film_stage, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: shading_kernel_origin = .init(), seed: UInt32 = 0, frame: Int32 = 0) {
         let place = imaging_film_frame(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin, motion: .init())
         self.init(scan: .init(), grain: .init(frame: place, amount: .init(amount), crystals: imaging_film_crystals_of(film)), chroma: chroma)
+    }
+}
+
+extension imaging_film_burning {
+    public func passes(from picture: any MTLTexture, into light: any MTLTexture, following stream: Pass.Plan.Stream? = nil) -> [Pass] {
+        [.plan(plan(reading: [.picture: .texture(picture)], writing: [.transmitted: .texture(light)], stream: stream))]
+    }
+
+    public func plan(
+        reading: [imaging_film_burn_role: Pass.Plan.Resource?], writing: [imaging_film_burn_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_burn_role> = [], stream: Pass.Plan.Stream? = nil
+    ) -> Pass.Plan { Pass.Plan(unsafe imaging_film_burn_plan, self, reading: reading, writing: writing, making: making, stream: stream, library: .imaging) }
+}
+
+extension Dictionary where Key: RawRepresentable<UInt32>, Value == FieldPicture {
+    fileprivate func resolved(beside reading: [Key: Pass.Plan.Resource?], writing: [Key: Pass.Plan.Resource]) throws(RenderingError) -> [Key: Pass.Plan.Resource?] {
+        let written = writing.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap(\.value.texture)
+        let read = reading.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap { _, given in given?.texture }
+        let device = (written + read).first?.device
+        let absent = filter { role, _ in reading.index(forKey: role) == nil }
+        return try absent.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }.merging(reading) { _, given in given }
     }
 }

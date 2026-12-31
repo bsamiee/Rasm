@@ -36,19 +36,19 @@ public enum ColorDeficiency: Hashable, Codable, Sendable {
                 return (cone, anchors.map { anchor in simd_double3x3(cone.axis, xyzToCones * anchor, xyzToCones * whiteD65).inverse })
             })
 
-        private var axis: SIMD3<Double> {
-            switch self {
-            case .l: SIMD3(1, 0, 0)
-            case .m: SIMD3(0, 1, 0)
-            case .s: SIMD3(0, 0, 1)
-            }
-        }
-
         fileprivate var anomalies: [simd_double3x3]? {
             switch self {
             case .l: protanomaly
             case .m: deuteranomaly
             case .s: nil
+            }
+        }
+
+        private var axis: SIMD3<Double> {
+            switch self {
+            case .l: SIMD3(1, 0, 0)
+            case .m: SIMD3(0, 1, 0)
+            case .s: SIMD3(0, 0, 1)
             }
         }
 

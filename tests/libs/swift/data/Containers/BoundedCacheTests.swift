@@ -30,27 +30,6 @@ private enum Release: CaseIterable {
     case competingValue
 }
 
-private struct Admission: Sendable {
-    let key: String
-    let cost: Int
-    let pinned: Bool
-    let displaced: [String]
-    let absent: [String]
-    let count: Int
-    let total: Int
-    let next: Int?
-    let victim: String?
-
-    static let cases = [
-        Self(key: "c", cost: 5, pinned: false, displaced: ["c5"], absent: ["c5"], count: 3, total: 10, next: 1, victim: "a"),
-        Self(key: "a", cost: 5, pinned: false, displaced: ["a2", "a5"], absent: ["a2", "a5"], count: 2, total: 8, next: 3, victim: "b"),
-        Self(key: "a", cost: 4, pinned: false, displaced: ["a2", "b2"], absent: ["b2"], count: 2, total: 10, next: 1, victim: "a"),
-        Self(key: "p", cost: 5, pinned: false, displaced: ["p6"], absent: [], count: 3, total: 9, next: 2, victim: "a"),
-        Self(key: "p", cost: 9, pinned: true, displaced: ["p6", "a2", "b2"], absent: ["a2", "b2"], count: 1, total: 9, next: nil, victim: nil),
-        Self(key: "q", cost: 8, pinned: true, displaced: ["a2", "b2"], absent: ["a2", "b2"], count: 2, total: 14, next: nil, victim: nil)
-    ]
-}
-
 private enum Operation: Sendable {
     case insert(key: Int, cost: Int)
     case read(key: Int)
@@ -60,18 +39,14 @@ private enum Operation: Sendable {
 
 private struct Item: Equatable, Sendable {
     let cost: Int
-    var isPinned: Bool { cost == 7 }
-}
 
-private struct Shared {
-    private var storage = Storage()
-    final class Storage {}
-    mutating func isUnique() -> Bool { isKnownUniquelyReferenced(&storage) }
+    var isPinned: Bool { cost == 7 }
 }
 
 private struct Model {
     let capacity: Int?
     let costLimit: Int?
+
     var entries: [(key: Int, item: Item)] = []
 
     var cost: Int { entries.reduce(0) { total, entry in total + entry.item.cost } }
@@ -103,6 +78,37 @@ private struct Model {
     }
 }
 
+private struct Admission: Sendable {
+    static let cases = [
+        Self(key: "c", cost: 5, pinned: false, displaced: ["c5"], absent: ["c5"], count: 3, total: 10, next: 1, victim: "a"),
+        Self(key: "a", cost: 5, pinned: false, displaced: ["a2", "a5"], absent: ["a2", "a5"], count: 2, total: 8, next: 3, victim: "b"),
+        Self(key: "a", cost: 4, pinned: false, displaced: ["a2", "b2"], absent: ["b2"], count: 2, total: 10, next: 1, victim: "a"),
+        Self(key: "p", cost: 5, pinned: false, displaced: ["p6"], absent: [], count: 3, total: 9, next: 2, victim: "a"),
+        Self(key: "p", cost: 9, pinned: true, displaced: ["p6", "a2", "b2"], absent: ["a2", "b2"], count: 1, total: 9, next: nil, victim: nil),
+        Self(key: "q", cost: 8, pinned: true, displaced: ["a2", "b2"], absent: ["a2", "b2"], count: 2, total: 14, next: nil, victim: nil)
+    ]
+
+    let key: String
+    let cost: Int
+    let pinned: Bool
+
+    let displaced: [String]
+    let absent: [String]
+    let count: Int
+    let total: Int
+
+    let next: Int?
+    let victim: String?
+}
+
+private struct Shared {
+    final class Storage {}
+
+    private var storage = Storage()
+
+    mutating func isUnique() -> Bool { isKnownUniquelyReferenced(&storage) }
+}
+
 private let operations = Gen.oneOf(
     zip(Gen.int(in: 0...6), Gen.int(in: 0...12)).map(Operation.insert), Gen.int(in: 0...6).map(Operation.read), Gen.int(in: 0...6).map(Operation.remove), Gen.int(in: 6...12).map(Operation.removeCosts)
 ).array(of: 0...40)
@@ -110,6 +116,9 @@ private let operations = Gen.oneOf(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BoundedCacheTests {
+
+    // --- [CONCURRENCY]
+
     @Test(arguments: Release.allCases) private func releasesAfterUnlockingWithTheWinnerInPlace(release: Release) throws {
         let policies = Recorded<Int>()
         let cache = Mutex(
@@ -173,20 +182,7 @@ struct BoundedCacheTests {
         #expect(observed.withLock(\.self) == true)
     }
 
-    @Test(arguments: Admission.cases) private func replacingAPinPaysForItsNewCostOnlyOnce(row: Admission) {
-        let charges = Recorded<String>()
-        var cache = BoundedCache<String, (cost: Int, pinned: Bool)>(costLimit: 10) { key, value in
-            charges.append(key)
-            return value
-        }
-        (cache["p"], cache["a"], cache["b"]) = ((6, true), (2, false), (2, false))
-        let change = cache.insert((row.cost, row.pinned), forKey: row.key)
-        expectNoDifference(charges.elements, ["p", "a", "b", row.key])
-        expectNoDifference(change.displaced.map { "\($0.key)\($0.value.cost)" }, row.displaced)
-        expectNoDifference(change.absent.map { "\($0.key)\($0.value.cost)" }, row.absent)
-        expectNoDifference([cache.count, cache.totalCost], [row.count, row.total])
-        expectNoDifference(row.next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, row.victim.map { [$0] })
-    }
+    // --- [MODEL]
 
     @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(
         capacity: Int?, costLimit: Int?
@@ -216,7 +212,22 @@ struct BoundedCacheTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    // --- [REPLACEMENT]
+    // --- [ADMISSION]
+
+    @Test(arguments: Admission.cases) private func replacingAPinPaysForItsNewCostOnlyOnce(row: Admission) {
+        let charges = Recorded<String>()
+        var cache = BoundedCache<String, (cost: Int, pinned: Bool)>(costLimit: 10) { key, value in
+            charges.append(key)
+            return value
+        }
+        (cache["p"], cache["a"], cache["b"]) = ((6, true), (2, false), (2, false))
+        let change = cache.insert((row.cost, row.pinned), forKey: row.key)
+        expectNoDifference(charges.elements, ["p", "a", "b", row.key])
+        expectNoDifference(change.displaced.map { "\($0.key)\($0.value.cost)" }, row.displaced)
+        expectNoDifference(change.absent.map { "\($0.key)\($0.value.cost)" }, row.absent)
+        expectNoDifference([cache.count, cache.totalCost], [row.count, row.total])
+        expectNoDifference(row.next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, row.victim.map { [$0] })
+    }
 
     @Test func aReplacementLeavesWithTheKeyItWasStoredUnder() {
         let (first, next) = (Key(7), Key(7))

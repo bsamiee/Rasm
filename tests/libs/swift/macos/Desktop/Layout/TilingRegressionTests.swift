@@ -26,15 +26,18 @@ struct TilingRegressionTests {
         }
     }
 
+    private static let arrangements = ContainerStyle.allCases.map(ContainerArrangement.styled) + [.split(.horizontal), .split(.vertical)]
+    private static let trees = Gen.int(in: 0...999).array(of: 1...12)
+    private static let tiled = arrangements.filter { arrangement in [nil, .tiles].contains(arrangement.style?.kind) }
+    private static let columnBounds = CGRect(x: 10, y: 20, width: 200, height: 320)
+
+    private var column: TilingWorkspace<Int> { TilingWorkspace(root: tiles((leaf(1), 1), (leaf(2), 2), style: ContainerStyle(kind: .tiles, axis: .vertical))) }
+
     private func leaf(_ id: Int) -> TilingNode<Int> { .stack(TileStack([id])) }
 
     private func tiles(_ children: (TilingNode<Int>, Double)..., style: ContainerStyle = .tiles, activeIndex: Int = 0) -> TilingNode<Int> {
         .container(.init(.styled(style), children: children.map { node, weight in .init(node, weight: weight) }, activeIndex: activeIndex))
     }
-
-    private static let arrangements = ContainerStyle.allCases.map(ContainerArrangement.styled) + [.split(.horizontal), .split(.vertical)]
-
-    private static let trees = Gen.int(in: 0...999).array(of: 1...12)
 
     private func tree(_ codes: [Int], arrangements: [ContainerArrangement] = Self.arrangements) -> TilingNode<Int> {
         func joined(_ nodes: ArraySlice<TilingNode<Int>>, _ code: Int) -> TilingNode<Int> {
@@ -48,11 +51,6 @@ struct TilingRegressionTests {
         }
         return joined(nodes[...], codes[0])
     }
-
-    private static let tiled = arrangements.filter { arrangement in [nil, .tiles].contains(arrangement.style?.kind) }
-    private static let columnBounds = CGRect(x: 10, y: 20, width: 200, height: 320)
-
-    private var column: TilingWorkspace<Int> { TilingWorkspace(root: tiles((leaf(1), 1), (leaf(2), 2), style: ContainerStyle(kind: .tiles, axis: .vertical))) }
 
     private func moved(_ old: [Int: CGRect]?, _ new: [Int: CGRect]?) -> [Int] {
         let (old, new) = (old ?? [:], new ?? [:])
@@ -211,6 +209,17 @@ struct TilingRegressionTests {
         expectNoDifference(workspace.removing(1).removing(3).root, tiles((.stack(TileStack([2, 4], recent: [4, 2])), 5), (leaf(5), 7), style: style))
     }
 
+    @Test func decodingAWorkspaceRepairsInvalidWeightsActiveIndexAndRejectsEmptyContainers() throws {
+        let sample = TilingWorkspace(root: tiles((leaf(1), 2), (leaf(2), 3), style: .accordion, activeIndex: 0))
+        let encoded = String(decoding: try JSONEncoder().encode(sample), as: UTF8.self)
+        let repaired = try JSONDecoder().decode(
+            TilingWorkspace<Int>.self, from: Data(encoded.replacing("\"weight\":2", with: "\"weight\":-1").replacing("\"activeIndex\":0", with: "\"activeIndex\":7").utf8))
+        expectNoDifference(repaired.root, tiles((leaf(1), 1), (leaf(2), 3), style: .accordion, activeIndex: 1))
+
+        let emptyRoot = try JSONEncoder().encode(TilingWorkspace<Int>(root: .container(.init(.styled(.accordion), children: []))))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(TilingWorkspace<Int>.self, from: emptyRoot) }
+    }
+
     // --- [INSERTION]
 
     @Test func insertingBesideNestedTargetDoesNotAppendToUnrelatedContainer() {
@@ -273,17 +282,6 @@ struct TilingRegressionTests {
     {
         let workspace = TilingWorkspace(root: .stack(TileStack([1, 2]))).unstacking(2, toward: edge)
         expectNoDifference(rounded(workspace.root?.layout(in: CGRect(x: 0, y: 0, width: 100, height: 200)).frames), [1: rest, 2: frame])
-    }
-
-    @Test func decodingAWorkspaceRepairsInvalidWeightsActiveIndexAndRejectsEmptyContainers() throws {
-        let sample = TilingWorkspace(root: tiles((leaf(1), 2), (leaf(2), 3), style: .accordion, activeIndex: 0))
-        let encoded = String(decoding: try JSONEncoder().encode(sample), as: UTF8.self)
-        let repaired = try JSONDecoder().decode(
-            TilingWorkspace<Int>.self, from: Data(encoded.replacing("\"weight\":2", with: "\"weight\":-1").replacing("\"activeIndex\":0", with: "\"activeIndex\":7").utf8))
-        expectNoDifference(repaired.root, tiles((leaf(1), 1), (leaf(2), 3), style: .accordion, activeIndex: 1))
-
-        let emptyRoot = try JSONEncoder().encode(TilingWorkspace<Int>(root: .container(.init(.styled(.accordion), children: []))))
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(TilingWorkspace<Int>.self, from: emptyRoot) }
     }
 
     // --- [DROPS]

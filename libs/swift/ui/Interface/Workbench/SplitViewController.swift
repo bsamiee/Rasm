@@ -40,6 +40,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     } whenSettled: { [weak self] in
         self?.needsInitialLayout == false
     }
+
     private let initialSize: CGSize
     private var look = Look()
     private var rootController: NSViewController?
@@ -63,13 +64,21 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
 
     private var rootSplit: SplitBranchController? { rootController as? SplitBranchController }
 
-    // --- [LIFECYCLE]
+    // --- [MOUNTING]
 
     override func loadView() {
         let root = WorkbenchContainerView(frame: NSRect(origin: .zero, size: initialSize))
         root.onAttach = { [weak self] window in self?.attach(to: window) }
         view = root
         rebuildHierarchy()
+    }
+
+    fileprivate func retire() {
+        (animation, windowObservation, onTreeChanged) = (nil, nil, nil)
+        focus.detach()
+        bridge([], to: nil)
+        (view as? WorkbenchContainerView)?.onAttach = nil
+        rootSplit?.disconnect()
     }
 
     private func attach(to window: NSWindow?) {
@@ -88,14 +97,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             }
         }
         focus.attach(to: window)
-    }
-
-    fileprivate func retire() {
-        (animation, windowObservation, onTreeChanged) = (nil, nil, nil)
-        focus.detach()
-        bridge([], to: nil)
-        (view as? WorkbenchContainerView)?.onAttach = nil
-        rootSplit?.disconnect()
     }
 
     // --- [HIERARCHY]
@@ -218,21 +219,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         }
     }
 
-    private func replaceTree(with next: SplitTree<Pane>, animated: Bool) {
-        let previous = tree
-        let keepsHierarchy = previous.hasSameTopology(as: next)
-        let retained = Set(next.leaves)
-        animation = nil
-        focus.retain(retained, visible: next.visiblePanes, keepsHierarchy: keepsHierarchy)
-        tree = next
-        liveHosts = liveHosts.filter { pane, _ in retained.contains(pane) }
-        switch (isViewLoaded, keepsHierarchy) {
-        case (true, true): resolvePositions(from: previous, animated: animated)
-        case (true, false): rebuildHierarchy()
-        case (false, _): ()
-        }
-    }
-
     func equalizeSplitSizes(_ splitID: SplitTree<Pane>.Split.ID? = nil, animated: Bool = true) {
         switch tree.equalized(splitID) {
         case tree: ()
@@ -251,17 +237,32 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         focus.layoutChanged()
     }
 
-    private func placeInitially() {
-        needsInitialLayout = false
-        applySplitPositions()
-    }
-
     fileprivate func updateActivity(_ activity: RenderActivity) {
         renderActivity = activity
         switch activity {
         case .paused: settle()
         case .active, .throttled: animation?.activity = activity
         }
+    }
+
+    private func replaceTree(with next: SplitTree<Pane>, animated: Bool) {
+        let previous = tree
+        let keepsHierarchy = previous.hasSameTopology(as: next)
+        let retained = Set(next.leaves)
+        animation = nil
+        focus.retain(retained, visible: next.visiblePanes, keepsHierarchy: keepsHierarchy)
+        tree = next
+        liveHosts = liveHosts.filter { pane, _ in retained.contains(pane) }
+        switch (isViewLoaded, keepsHierarchy) {
+        case (true, true): resolvePositions(from: previous, animated: animated)
+        case (true, false): rebuildHierarchy()
+        case (false, _): ()
+        }
+    }
+
+    private func placeInitially() {
+        needsInitialLayout = false
+        applySplitPositions()
     }
 
     private func settle() {

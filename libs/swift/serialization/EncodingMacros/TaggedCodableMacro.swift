@@ -5,19 +5,33 @@ internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Key {
-    let name: String
-    let source: Syntax
-
-    init(_ name: String, at source: some SyntaxProtocol) { (self.name, self.source) = (name, Syntax(source)) }
-
-    var literal: String { name.debugDescription }
-
-    static func collisions(_ keys: [Self], _ id: CodingDiagnostic.ID, _ message: (String) -> String) -> [Diagnostic] {
-        let firstUses = Dictionary(keys.map { ($0.name, $0.source) }) { first, _ in first }
-        return keys.compactMap { key in
-            firstUses[key.name].flatMap { first in
-                first == key.source ? nil : Diagnostic(id, at: key.source, message(key.name), notes: [Note(node: first, message: MacroExpansionNoteMessage("First use of '\(key.name)'"))])
+struct TaggedCodableMacro: ConformanceMacro {
+    static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
+        let (attribute, context, stated) = (declaration.attribute, declaration.context, declaration.stated)
+        let directions = try attribute.directions()
+        let missing = directions.filter { !stated.contains($0.witness) }
+        let (discriminator, isCapitalized) = try (attribute.discriminator(), attribute.isCapitalized())
+        let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, isCapitalized: isCapitalized) }
+        let fields = entries.flatMap(\.fields)
+        let tags = Key.collisions(entries.map(\.tag), .duplicateTag) { "Tag '\($0)' names more than one case" }
+        let keys = entries.flatMap { entry in Key.collisions(entry.siblings(discriminator), .duplicateKey) { "Case '\(entry.element.name.unescaped)' writes key '\($0)' twice" } }
+        let unread = missing.contains(.decode) ? fields.compactMap { $0.key == nil ? $0.parameter.defaultValue : nil } : []
+        let anonymous = unread.map { Diagnostic(.anonymousDefault, at: $0.equal, "A defaulted payload needs a field name") }
+        try context.report((tags + keys + anonymous).sorted { first, second in first.position < second.position })
+        let types = fields.map { (type: $0.parameter.type, requirement: String?.none) }
+        return directions.map { direction in
+            declaration.coding(direction, types, keyedBy: "Encoding::StringCodingKey") { coder, container in
+                switch direction {
+                case .encode:
+                    let arms = entries.map { $0.write(discriminator, to: coder, container, in: context) }
+                    return ["switch self {"] + arms + ["}"]
+                case .decode:
+                    let tag = context.makeUniqueName("tag")
+                    let arms = entries.map { $0.read(discriminator, from: coder, container) }
+                    let description = #""\(\#(tag)) is not a valid \(Self.self)""#
+                    let unknown = "throw Swift::DecodingError.dataCorruptedError(forKey: \(discriminator.literal), in: \(container), debugDescription: \(description))"
+                    return ["let \(tag) = try \(container).decode(Swift::String.self, forKey: \(discriminator.literal))", "switch \(tag) {"] + arms + ["default:", unknown, "}"]
+                }
             }
         }
     }
@@ -68,33 +82,19 @@ private struct Entry {
     }
 }
 
-struct TaggedCodableMacro: ConformanceMacro {
-    static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
-        let (attribute, context, stated) = (declaration.attribute, declaration.context, declaration.stated)
-        let directions = try attribute.directions()
-        let missing = directions.filter { !stated.contains($0.witness) }
-        let (discriminator, isCapitalized) = try (attribute.discriminator(), attribute.isCapitalized())
-        let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, isCapitalized: isCapitalized) }
-        let fields = entries.flatMap(\.fields)
-        let tags = Key.collisions(entries.map(\.tag), .duplicateTag) { "Tag '\($0)' names more than one case" }
-        let keys = entries.flatMap { entry in Key.collisions(entry.siblings(discriminator), .duplicateKey) { "Case '\(entry.element.name.unescaped)' writes key '\($0)' twice" } }
-        let unread = missing.contains(.decode) ? fields.compactMap { $0.key == nil ? $0.parameter.defaultValue : nil } : []
-        let anonymous = unread.map { Diagnostic(.anonymousDefault, at: $0.equal, "A defaulted payload needs a field name") }
-        try context.report((tags + keys + anonymous).sorted { first, second in first.position < second.position })
-        let types = fields.map { (type: $0.parameter.type, requirement: String?.none) }
-        return directions.map { direction in
-            declaration.coding(direction, types, keyedBy: "Encoding::StringCodingKey") { coder, container in
-                switch direction {
-                case .encode:
-                    let arms = entries.map { $0.write(discriminator, to: coder, container, in: context) }
-                    return ["switch self {"] + arms + ["}"]
-                case .decode:
-                    let tag = context.makeUniqueName("tag")
-                    let arms = entries.map { $0.read(discriminator, from: coder, container) }
-                    let description = #""\(\#(tag)) is not a valid \(Self.self)""#
-                    let unknown = "throw Swift::DecodingError.dataCorruptedError(forKey: \(discriminator.literal), in: \(container), debugDescription: \(description))"
-                    return ["let \(tag) = try \(container).decode(Swift::String.self, forKey: \(discriminator.literal))", "switch \(tag) {"] + arms + ["default:", unknown, "}"]
-                }
+private struct Key {
+    let name: String
+    let source: Syntax
+
+    init(_ name: String, at source: some SyntaxProtocol) { (self.name, self.source) = (name, Syntax(source)) }
+
+    var literal: String { name.debugDescription }
+
+    static func collisions(_ keys: [Self], _ id: CodingDiagnostic.ID, _ message: (String) -> String) -> [Diagnostic] {
+        let firstUses = Dictionary(keys.map { ($0.name, $0.source) }) { first, _ in first }
+        return keys.compactMap { key in
+            firstUses[key.name].flatMap { first in
+                first == key.source ? nil : Diagnostic(id, at: key.source, message(key.name), notes: [Note(node: first, message: MacroExpansionNoteMessage("First use of '\(key.name)'"))])
             }
         }
     }

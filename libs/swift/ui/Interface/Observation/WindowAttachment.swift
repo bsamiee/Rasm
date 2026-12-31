@@ -8,6 +8,7 @@ public import SwiftUI
 @MainActor @Observable final class WindowAttachment {
     private(set) var observation: WindowObservation?
     private var published: UUID?
+
     @ObservationIgnored private var live: UUID?
     @ObservationIgnored private var turn: Task<Void, Never>?
     @ObservationIgnored fileprivate weak var host: NSView?
@@ -49,6 +50,12 @@ public import SwiftUI
     }
 }
 
+struct WindowActivity: ViewModifier {
+    let observer: WindowObserver?
+
+    func body(content: Content) -> some View { content.renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
+}
+
 private struct WindowAttachmentView: NSViewRepresentable {
     final class Host: NSView {
         weak var attachment: WindowAttachment?
@@ -81,12 +88,6 @@ private struct WindowAttachmentView: NSViewRepresentable {
         attachment?.host = attachment?.host === view ? nil : attachment?.host
         attachment?.reconcile()
     }
-}
-
-struct WindowActivity: ViewModifier {
-    let observer: WindowObserver?
-
-    func body(content: Content) -> some View { content.renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
 }
 
 private struct WindowObserverModifier: ViewModifier {

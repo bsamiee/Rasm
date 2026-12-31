@@ -12,6 +12,17 @@ private enum FittedWidth: Layout {
         let proposal: ProposedViewSize
     }
 
+    func makeCache(subviews _: Subviews) -> Measurement? { nil }
+
+    func sizeThatFits(proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGSize {
+        let proposal = proposal(in: room, subviews, cache: &cache)
+        return subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal(in: room, subviews, cache: &cache))
+    }
+
     private func fitted(_ content: LayoutSubview, in room: ProposedViewSize) -> ProposedViewSize {
         let ideal = content.sizeThatFits(.unspecified)
         switch self {
@@ -30,21 +41,10 @@ private enum FittedWidth: Layout {
         }
     }
 
-    func makeCache(subviews _: Subviews) -> Measurement? { nil }
-
     private func proposal(in room: ProposedViewSize, _ subviews: Subviews, cache: inout Measurement?) -> ProposedViewSize {
         let proposal = cache.flatMap { measured in measured.room == room ? measured.proposal : nil } ?? subviews.first.map { content in fitted(content, in: room) } ?? room
         cache = Measurement(room: room, proposal: proposal)
         return proposal
-    }
-
-    func sizeThatFits(proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGSize {
-        let proposal = proposal(in: room, subviews, cache: &cache)
-        return subviews.first?.sizeThatFits(proposal) ?? .zero
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal(in: room, subviews, cache: &cache))
     }
 }
 

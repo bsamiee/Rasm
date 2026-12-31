@@ -133,8 +133,6 @@ package final class NotificationStream: AsyncSequence, Sendable {
         }
     }
 
-    private func isCurrent(_ entry: Entry) -> Bool { !Task.isCancelled && session.delivers(entry.ticket, of: entry.notice.name) }
-
     package var ended: Concurrency.Deferred<Void, Never> { session.ended }
 
     package func makeAsyncIterator() -> AsyncIterator { AsyncIterator(self) }
@@ -145,6 +143,8 @@ package final class NotificationStream: AsyncSequence, Sendable {
         finish(throwing: failure)
         _ = await session.retirement()
     }
+
+    private func isCurrent(_ entry: Entry) -> Bool { !Task.isCancelled && session.delivers(entry.ticket, of: entry.notice.name) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

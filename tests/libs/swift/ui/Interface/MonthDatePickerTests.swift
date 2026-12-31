@@ -11,7 +11,6 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let zones = ["GMT", "America/Sao_Paulo", "Asia/Beirut", "Pacific/Auckland"]
-
 private let systems = [Calendar.Identifier.gregorian, .chinese, .hebrew, .islamicUmmAlQura]
 
 private func zoned(_ system: Calendar.Identifier = .gregorian, in zone: String = "GMT", firstWeekday: Int = 2) throws -> Calendar {

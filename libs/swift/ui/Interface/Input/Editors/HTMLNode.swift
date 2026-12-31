@@ -6,9 +6,11 @@ internal import libxml2
 
 struct HTMLNode {
     private static let structure: Set = ["ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "pre", "hr"]
+
     private static let blocks = structure.union([
         "p", "div", "section", "article", "header", "footer", "main", "nav", "aside", "figure", "figcaption", "dl", "dt", "dd", "details", "summary", "address", "html", "body"
     ])
+
     private static let hidden: Set = ["head", "style", "script", "title", "meta", "link", "template", "button", "svg"]
     private static let deepest = 48
     private static let marks = ["b": "**", "strong": "**", "i": "*", "em": "*", "del": "~~", "s": "~~", "strike": "~~"]
@@ -33,21 +35,32 @@ struct HTMLNode {
         holdsBlock = Self.blocks.contains(name) || children.contains(where: \.holdsBlock)
     }
 
-    private static func shown(in node: xmlNodePtr) -> [xmlNodePtr] {
-        let children = unsafe node.pointee.children.map { first in unsafe Array(sequence(first: first) { child in unsafe child.pointee.next }) } ?? []
-        return unsafe children.filter { child in
-            unsafe [XML_ELEMENT_NODE, XML_TEXT_NODE, XML_CDATA_SECTION_NODE].contains(child.pointee.type) && child.pointee.name.map { name in unsafe !hidden.contains(String(cString: name)) } ?? true
+    fileprivate var plain: String { name == "br" ? "\n" : text + children.map(\.plain).joined() }
+    fileprivate var isBlank: Bool { name.isEmpty && text.allSatisfy(\.isWhitespace) }
+    fileprivate var isList: Bool { name == "ul" || name == "ol" }
+
+    fileprivate var isChecked: Bool? {
+        switch name {
+        case "ul", "ol": nil
+        case "input" where attributes["type"] == "checkbox": attributes["checked"] != nil
+        default: children.firstNonNil(\.isChecked)
         }
     }
 
-    private static func text(under node: xmlNodePtr) -> String {
-        let parts = unsafe sequence(state: [node]) { pending in
-            unsafe pending.popLast().map { next -> String in
-                unsafe pending.append(contentsOf: shown(in: next).reversed())
-                return unsafe next.pointee.content.map { text in unsafe String(cString: text) } ?? ""
+    private var names: [String] { [name] + children.flatMap(\.names) }
+
+    private var language: String? {
+        attributes["class"]?.split(separator: " ").first { name in name.hasPrefix("language-") }.map { name in String(name.dropFirst("language-".count)) } ?? children.firstNonNil(\.language)
+    }
+
+    private var rows: [Self] {
+        children.flatMap { child -> [Self] in
+            switch child.name {
+            case "tr": [child]
+            case "table": []
+            default: child.rows
             }
         }
-        return unsafe parts.joined()
     }
 
     static func parse(_ html: String) -> [Self] {
@@ -64,31 +77,21 @@ struct HTMLNode {
         return isProse || names.contains(where: structure.contains) ? nodes.markdownBlocks.joined(separator: "\n\n") : nil
     }
 
-    private var names: [String] { [name] + children.flatMap(\.names) }
-    fileprivate var plain: String { name == "br" ? "\n" : text + children.map(\.plain).joined() }
-    fileprivate var isBlank: Bool { name.isEmpty && text.allSatisfy(\.isWhitespace) }
-    fileprivate var isList: Bool { name == "ul" || name == "ol" }
-
-    private var language: String? {
-        attributes["class"]?.split(separator: " ").first { name in name.hasPrefix("language-") }.map { name in String(name.dropFirst("language-".count)) } ?? children.firstNonNil(\.language)
-    }
-
-    fileprivate var isChecked: Bool? {
-        switch name {
-        case "ul", "ol": nil
-        case "input" where attributes["type"] == "checkbox": attributes["checked"] != nil
-        default: children.firstNonNil(\.isChecked)
+    private static func shown(in node: xmlNodePtr) -> [xmlNodePtr] {
+        let children = unsafe node.pointee.children.map { first in unsafe Array(sequence(first: first) { child in unsafe child.pointee.next }) } ?? []
+        return unsafe children.filter { child in
+            unsafe [XML_ELEMENT_NODE, XML_TEXT_NODE, XML_CDATA_SECTION_NODE].contains(child.pointee.type) && child.pointee.name.map { name in unsafe !hidden.contains(String(cString: name)) } ?? true
         }
     }
 
-    private var rows: [Self] {
-        children.flatMap { child -> [Self] in
-            switch child.name {
-            case "tr": [child]
-            case "table": []
-            default: child.rows
+    private static func text(under node: xmlNodePtr) -> String {
+        let parts = unsafe sequence(state: [node]) { pending in
+            unsafe pending.popLast().map { next -> String in
+                unsafe pending.append(contentsOf: shown(in: next).reversed())
+                return unsafe next.pointee.content.map { text in unsafe String(cString: text) } ?? ""
             }
         }
+        return unsafe parts.joined()
     }
 
     // --- [BLOCKS]
@@ -191,17 +194,14 @@ extension [HTMLNode] {
 }
 
 extension String {
-    fileprivate var escapingMarks: String { unsafe replacing(MarkdownPattern.blank, with: " ").replacing(MarkdownPattern.special) { match in "\\\(match.0)" } }
-
-    fileprivate var escapingOpening: String { unsafe replacing(MarkdownPattern.opening) { match in match.1.first?.isNumber == true ? "\(match.1)\\" : "\\\(match.1)" } }
-
-    fileprivate var markdownTarget: String { unsafe contains(MarkdownPattern.spaced) ? "<\(self)>" : self }
-
     var markdownCodeMarks: (opening: String, closing: String) {
         let (fence, padding) = (fence(ofAtLeast: 1), hasPrefix("`") || hasSuffix("`") ? " " : "")
         return (fence + padding, padding + fence)
     }
 
+    fileprivate var escapingMarks: String { unsafe replacing(MarkdownPattern.blank, with: " ").replacing(MarkdownPattern.special) { match in "\\\(match.0)" } }
+    fileprivate var escapingOpening: String { unsafe replacing(MarkdownPattern.opening) { match in match.1.first?.isNumber == true ? "\(match.1)\\" : "\\\(match.1)" } }
+    fileprivate var markdownTarget: String { unsafe contains(MarkdownPattern.spaced) ? "<\(self)>" : self }
     fileprivate var markdownCode: String { markdownCodeMarks.opening + self + markdownCodeMarks.closing }
 
     fileprivate func fence(ofAtLeast count: Int) -> String { String(repeating: "`", count: Swift.max(count, 1 + (unsafe matches(of: MarkdownPattern.ticks).map(\.0.count).max() ?? 0))) }

@@ -24,7 +24,6 @@ extension Sysctl {
 
 extension Data {
     init(native value: Int32) { self = Swift.withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) } }
-
     init(terminated text: String) { self.init((text + "\0").utf8) }
 }
 

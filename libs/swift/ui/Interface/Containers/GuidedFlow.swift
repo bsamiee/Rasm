@@ -22,7 +22,9 @@ public enum GuidedFlowOutcome: Sendable {
 
 public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     private let steps: IdentifiedArrayOf<GuidedStep<ID>>
+
     @Binding private var currentStepID: ID
+
     private let finishLabel: LocalizedStringResource?
     private let onAdvance: @MainActor (GuidedStep<ID>) async throws(any Error) -> Void
     private let onFinish: @MainActor (GuidedFlowOutcome) -> Void
@@ -30,9 +32,11 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
+
     @State private var run = ActionRun()
     @State private var accepted: ObjectIdentifier?
     @State private var answer: GuidedFlowOutcome?
+
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     public init(

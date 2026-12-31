@@ -72,7 +72,6 @@ final class PictureCache: Sendable {
 
 extension MaterialLibrary {
     var ciContext: CIContext { imaging?.ciContext ?? CIContext(options: [.useSoftwareRenderer: true]) }
-
     var requiredPictures: PictureCache { get throws(RenderingError) { try RenderingError.require(pictures, or: .unavailable(.commandQueue)) } }
 
     @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = true) async throws(RenderingError) -> MaterialProgram.ImageBinding {

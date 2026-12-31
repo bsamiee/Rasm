@@ -30,6 +30,7 @@ extension PerceptualColor { fileprivate init(_ stop: SwiftUI.Gradient.Stop) { se
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct GradientTests {
+
     // --- [STOPS]
 
     @Test(arguments: [
@@ -95,8 +96,6 @@ struct GradientTests {
         try drawn.expect(matches: offscreen.raster(of: Rectangle().fill(reference(gradient.sampledStops())), size: size), within: 2)
     }
 
-    // --- [MESHES]
-
     @Test(arguments: [(.linear(), 1), (.mesh(curved), 0)] as [(GradientFill.Geometry, Int)]) func onlyAGradientSamplesItsStops(geometry: GradientFill.Geometry, expected: Int) {
         var samples = 0
         func stops() -> [SwiftUI.Gradient.Stop] {
@@ -105,6 +104,27 @@ struct GradientTests {
         }
         _ = geometry.shapeStyle(stops: stops())
         expectNoDifference(samples, expected)
+    }
+
+    // --- [MESHES]
+
+    @Test func meshesHoldFullRowsWithHandlesOnEveryPointOrNone() throws {
+        let mesh = try #require(ColorMesh(columns: 2, rows: 3) { position in PerceptualColor.black.mixed(with: .white, ratio: position.y) })
+        expectNoDifference(mesh.points.map(\.position), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1)])
+        expectNoDifference(mesh.rows, 3)
+        let refused: [(columns: Int, points: [ColorMesh.Point])] = [
+            (6, mesh.points), (1, mesh.points), (0, []), (-2, mesh.points), (2, mesh.points.dropLast()), (2, mesh.points.dropLast() + curved.points.suffix(1)), (.max, mesh.points)
+        ]
+        expectNoDifference(refused.compactMap { columns, points in ColorMesh(columns: columns, points: points) }, [])
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(ColorMesh.self, from: Data(#"{"columns":2,"points":[],"background":{"xyz":[0,0,0],"alpha":0},"smoothsColors":true,"interpolation":"device"}"#.utf8))
+        }
+    }
+
+    @Test func editedPointsKeepTheHandlesOfTheirMesh() {
+        var mesh = curved
+        mesh[3] = ColorMesh.Point(position: .one, color: .white)
+        expectNoDifference(mesh[3], ColorMesh.Point(position: .one, color: .white, handles: curved[3].handles))
     }
 
     @Test func aMeshKeepsTheHeadroomOfEachPointAndItsBackground() {
@@ -130,24 +150,5 @@ struct GradientTests {
             try Offscreen(scale: 1).raster(of: Rectangle().fill(GradientFill(gradient: ColorGradient(), geometry: .mesh(mesh)).shapeStyle()), size: CGSize(width: 60, height: 60))
         }
         #expect(pictures[0].difference(from: pictures[1], within: 2).share > 0)
-    }
-
-    @Test func meshesHoldFullRowsWithHandlesOnEveryPointOrNone() throws {
-        let mesh = try #require(ColorMesh(columns: 2, rows: 3) { position in PerceptualColor.black.mixed(with: .white, ratio: position.y) })
-        expectNoDifference(mesh.points.map(\.position), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1)])
-        expectNoDifference(mesh.rows, 3)
-        let refused: [(columns: Int, points: [ColorMesh.Point])] = [
-            (6, mesh.points), (1, mesh.points), (0, []), (-2, mesh.points), (2, mesh.points.dropLast()), (2, mesh.points.dropLast() + curved.points.suffix(1)), (.max, mesh.points)
-        ]
-        expectNoDifference(refused.compactMap { columns, points in ColorMesh(columns: columns, points: points) }, [])
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ColorMesh.self, from: Data(#"{"columns":2,"points":[],"background":{"xyz":[0,0,0],"alpha":0},"smoothsColors":true,"interpolation":"device"}"#.utf8))
-        }
-    }
-
-    @Test func editedPointsKeepTheHandlesOfTheirMesh() {
-        var mesh = curved
-        mesh[3] = ColorMesh.Point(position: .one, color: .white)
-        expectNoDifference(mesh[3], ColorMesh.Point(position: .one, color: .white, handles: curved[3].handles))
     }
 }

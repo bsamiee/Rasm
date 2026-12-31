@@ -3,23 +3,6 @@ internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Defect: Error { let error: any Error }
-
-@TaggedEncodable(cases: .capitalized) private enum Reason: Sendable {
-    case fail(error: EncodedError)
-    case die(defect: EncodedError)
-    case interrupt(fiberId: JSONValue = .null)
-
-    init(_ error: any Error) {
-        self =
-            switch error {
-            case let defect as Defect: .die(defect: EncodedError(defect.error))
-            case _ where error.isCancellation: .interrupt()
-            default: .fail(error: EncodedError(error))
-            }
-    }
-}
-
 struct Fault: Encodable, Sendable {
     fileprivate enum CodingKeys: String, CodingKey {
         case tag = "_tag"
@@ -38,10 +21,6 @@ struct Fault: Encodable, Sendable {
     private let message: String
     private let data: (any Encodable & Sendable)?
 
-    fileprivate init(_ code: JSONRPCError.ErrorObject.Code, tag: Tag? = nil, _ message: String, data: (any Encodable & Sendable)? = nil) {
-        (self.code, self.tag, self.message, self.data) = (code, tag, message, data)
-    }
-
     init?(_ failure: any Error, in dialect: Dialect) {
         let error = (failure as? Defect)?.error ?? failure
         let message = error.encodedMessage
@@ -53,6 +32,10 @@ struct Fault: Encodable, Sendable {
         case (.errorObjects, JSONRPCError.malformed): self.init(.invalidParams, message, data: EncodedError(error))
         case (.errorObjects, _): self.init(.internalError, message, data: EncodedError(error))
         }
+    }
+
+    fileprivate init(_ code: JSONRPCError.ErrorObject.Code, tag: Tag? = nil, _ message: String, data: (any Encodable & Sendable)? = nil) {
+        (self.code, self.tag, self.message, self.data) = (code, tag, message, data)
     }
 
     func encode(to encoder: any Encoder) throws(any Error) {
@@ -90,6 +73,23 @@ struct Refusal: DecodableWithConfiguration {
                     }) ?? .refused(object)
             case (.defect?, true, let data?) where object.code == .internalError: .died(message: object.message, data)
             default: .refused(object)
+            }
+    }
+}
+
+struct Defect: Error { let error: any Error }
+
+@TaggedEncodable(cases: .capitalized) private enum Reason: Sendable {
+    case fail(error: EncodedError)
+    case die(defect: EncodedError)
+    case interrupt(fiberId: JSONValue = .null)
+
+    init(_ error: any Error) {
+        self =
+            switch error {
+            case let defect as Defect: .die(defect: EncodedError(defect.error))
+            case _ where error.isCancellation: .interrupt()
+            default: .fail(error: EncodedError(error))
             }
     }
 }

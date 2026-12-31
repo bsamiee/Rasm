@@ -22,6 +22,8 @@ internal import simd
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct HUDRenderingTests {
+    private static let quarters: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 1, 1), SIMD4(1, 1, 1, 1)]
+
     private let device: any MTLDevice
     private let ring: FrameRing
 
@@ -39,6 +41,8 @@ internal import simd
         _ = try await submission.completion()
         return try target.raster(.rgba16)
     }
+
+    // --- [MENUS]
 
     @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws
     {
@@ -70,6 +74,8 @@ internal import simd
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
+    // --- [PREVIEWS]
+
     @Test func aDropTargetLightsItsSideOverThePreview() async throws {
         let bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
         let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: 60, y: 32), using: .default)
@@ -88,18 +94,6 @@ internal import simd
     }
 
     // --- [PROXIES]
-
-    private static let quarters: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 1, 1), SIMD4(1, 1, 1, 1)]
-
-    private func proxy(
-        _ mode: WindowProxyMode, from: CGRect, to: CGRect, at progress: Double, vanishes: Bool = false, timing: WindowProxyStyle.GenieTiming? = nil
-    ) async throws -> Raster<SIMD4<Float16>> {
-        let picture = try device.texture(.rgba16, 64, 64) { x, y in Self.quarters[(x < 32 ? 0 : 1) + (y < 32 ? 0 : 2)] }
-        var style = WindowProxyStyle.standard
-        (style.shadowColor, style.rimWidth, style.shadowPad, style.edgePeekExtent) = (PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0), 0, 0, 2)
-        style.genieTiming = timing
-        return try await drawn(WindowTravel(from: from, to: to, vanishes: vanishes).groups(showing: picture, at: progress, as: mode, style))
-    }
 
     @Test(arguments: WindowProxyMode.allCases, [0, 1.0]) func aWindowStartsAndEndsAsItself(mode: WindowProxyMode, progress: Double) async throws {
         let ends = [CGRect(x: 4, y: 4, width: 24, height: 24), CGRect(x: 36, y: 32, width: 24, height: 24)]
@@ -140,15 +134,17 @@ internal import simd
         #expect(image.values.contains { pixel in pixel.y > 0.08 && pixel.w > 0.08 })
     }
 
-    // --- [BORDERS]
-
-    private func border(_ configuration: FocusBorderConfiguration, at time: Double = 0, isStill: Bool = false) async throws -> Raster<SIMD4<Float16>> {
-        let window = WindowSnapshot(
-            id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1,
-            cornerRadii: .uniform(4))
-        let styles = configuration.defaultLayers(of: window).map { style in isStill ? style.still : style }
-        return try await drawn(styles.map { layer in RegionGroup(frame: window.frame, layer: layer.with { layer in layer.outline = .rounded(.even(4)) }) }, at: time)
+    private func proxy(
+        _ mode: WindowProxyMode, from: CGRect, to: CGRect, at progress: Double, vanishes: Bool = false, timing: WindowProxyStyle.GenieTiming? = nil
+    ) async throws -> Raster<SIMD4<Float16>> {
+        let picture = try device.texture(.rgba16, 64, 64) { x, y in Self.quarters[(x < 32 ? 0 : 1) + (y < 32 ? 0 : 2)] }
+        var style = WindowProxyStyle.standard
+        (style.shadowColor, style.rimWidth, style.shadowPad, style.edgePeekExtent) = (PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0), 0, 0, 2)
+        style.genieTiming = timing
+        return try await drawn(WindowTravel(from: from, to: to, vanishes: vanishes).groups(showing: picture, at: progress, as: mode, style))
     }
+
+    // --- [BORDERS]
 
     @Test(arguments: [(0, false, true), (0.25, false, false), (0.5, false, true), (0.25, true, true)] as [(Double, Bool, Bool)]) func aGradientTurnsWithTimeUnlessItHoldsStill(
         time: Double, isStill: Bool, isGreen: Bool
@@ -173,5 +169,13 @@ internal import simd
         let image = try await border(configuration)
         let share = (16..<48).map { x in Float(image[x, 19].w) }.reduce(0, +) / 32
         #expect(abs(share - duty) < 0.1)
+    }
+
+    private func border(_ configuration: FocusBorderConfiguration, at time: Double = 0, isStill: Bool = false) async throws -> Raster<SIMD4<Float16>> {
+        let window = WindowSnapshot(
+            id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1,
+            cornerRadii: .uniform(4))
+        let styles = configuration.defaultLayers(of: window).map { style in isStill ? style.still : style }
+        return try await drawn(styles.map { layer in RegionGroup(frame: window.frame, layer: layer.with { layer in layer.outline = .rounded(.even(4)) }) }, at: time)
     }
 }

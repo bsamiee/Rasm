@@ -28,7 +28,6 @@ final class SurfaceLink: Sendable {
     }
 
     func owns(_ link: CAMetalDisplayLink) -> Bool { ObjectIdentifier(link) == id }
-
     func admits(_ moment: CFTimeInterval, most: Int) -> Bool { loop.turns?.admit(id, at: moment, most: most) ?? true }
 
     func play(_ playback: Playback) {
@@ -55,6 +54,7 @@ final class SurfaceLink: Sendable {
 
 final class RenderLoop: Sendable {
     @MainActor static let interface = RenderLoop(nil)
+
     @MainActor static let shared = RenderLoop(
         DedicatedRunLoopThread(name: "Effects.MetalSurface.SharedRenderLoop", qualityOfService: .userInteractive, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize), turns: FrameTurns())
 

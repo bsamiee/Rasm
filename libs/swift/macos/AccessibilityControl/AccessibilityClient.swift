@@ -79,15 +79,6 @@ public final class AccessibilityClient: Sendable {
 
     public var systemWide: Element { Element(element: ProcessRequests.system, client: self, process: nil) }
 
-    public static func withClient<Value, Failure: Error>(
-        policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }, isolation _: isolated (any Actor)? = #isolation,
-        _ body: (AccessibilityClient) async throws(Failure) -> Value
-    ) async throws(Failure) -> Value {
-        let client = AccessibilityClient(policy: policy, stall: stall)
-        defer { await client.finish() }
-        return try await body(client)
-    }
-
     // --- [SYSTEM]
 
     public static func permission(for bundleIdentifiers: [String] = []) -> Permission { .accessibility(of: bundleIdentifiers) }
@@ -187,15 +178,6 @@ public final class AccessibilityClient: Sendable {
 
     // --- [BATCHES]
 
-    package func access<Value: Sendable>(
-        _ elements: [AXUIElement], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
-    ) async -> [Result<Value, AccessibilityError>] {
-        let start = currentInstant()
-        return await Self.ordered(elements, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests, key: bind) { element async throws(AccessibilityError) in
-            try await element.access(priority: priority, timeout: timeout, startingAt: start, operation)
-        }
-    }
-
     public func snapshots(
         _ requests: [(element: Element, request: ElementSnapshotRequest)], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, file: StaticString = #fileID,
         line: UInt = #line
@@ -224,6 +206,15 @@ public final class AccessibilityClient: Sendable {
         return zip(requests, results).map { request, outcome in outcome.flatMap { deliver in delivery.flatMap { request.element.flatMap(deliver) } }.mapError { $0.located(file: file, line: line) } }
     }
 
+    package func access<Value: Sendable>(
+        _ elements: [AXUIElement], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
+    ) async -> [Result<Value, AccessibilityError>] {
+        let start = currentInstant()
+        return await Self.ordered(elements, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests, key: bind) { element async throws(AccessibilityError) in
+            try await element.access(priority: priority, timeout: timeout, startingAt: start, operation)
+        }
+    }
+
     static func ordered<Source, Key: Hashable & Sendable, Value: Sendable>(
         _ subjects: [Source], maxConcurrent: Int, key: (Source) throws(AccessibilityError) -> Key, _ operation: @escaping @Sendable (Key) async throws(AccessibilityError) -> Value
     ) async -> [Result<Value, AccessibilityError>] {
@@ -233,7 +224,16 @@ public final class AccessibilityClient: Sendable {
         return positions.map { $0.flatMap { outcomes[$0] } }
     }
 
-    // --- [SHUTDOWN]
+    // --- [LIFETIME]
+
+    public static func withClient<Value, Failure: Error>(
+        policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }, isolation _: isolated (any Actor)? = #isolation,
+        _ body: (AccessibilityClient) async throws(Failure) -> Value
+    ) async throws(Failure) -> Value {
+        let client = AccessibilityClient(policy: policy, stall: stall)
+        defer { await client.finish() }
+        return try await body(client)
+    }
 
     package func requireOpen() throws(AccessibilityError) {
         try AccessibilityError.checkCancellation()

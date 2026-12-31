@@ -33,6 +33,14 @@ public struct EffectContext: Editable, Equatable, Sendable {
         private let rec2020: SIMD4<Float>
         let headroom: Float?
 
+        init(sRGB: SIMD4<Float>, headroom: Float? = nil) { self.init(sRGB, in: .sRGB, headroom: headroom) }
+        init(displayP3: SIMD4<Float>) { self.init(displayP3, in: .displayP3) }
+        init(_ color: Color.ResolvedHDR) { self.init(sRGB: SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity), headroom: color.headroom) }
+
+        init(_ color: PerceptualColor) {
+            self.init(sRGB: color.linearRGBA(.sRGB), displayP3: color.linearRGBA(.displayP3), rec2020: color.linearRGBA(.rec2020), headroom: color.headroom.map(Float.init))
+        }
+
         private init(sRGB: SIMD4<Float>, displayP3: SIMD4<Float>, rec2020: SIMD4<Float>, headroom: Float?) {
             (self.sRGB, self.displayP3, self.rec2020, self.headroom) = (sRGB, displayP3, rec2020, headroom)
         }
@@ -42,16 +50,6 @@ public struct EffectContext: Editable, Equatable, Sendable {
             func light(_ target: Gamut) -> SIMD4<Float> { source == target ? rgba : SIMD4(SIMD3<Float>(source.convert(rgb, to: target)), rgba.w) }
             self.init(sRGB: light(.sRGB), displayP3: light(.displayP3), rec2020: light(.rec2020), headroom: headroom)
         }
-
-        init(sRGB: SIMD4<Float>, headroom: Float? = nil) { self.init(sRGB, in: .sRGB, headroom: headroom) }
-
-        init(displayP3: SIMD4<Float>) { self.init(displayP3, in: .displayP3) }
-
-        init(_ color: PerceptualColor) {
-            self.init(sRGB: color.linearRGBA(.sRGB), displayP3: color.linearRGBA(.displayP3), rec2020: color.linearRGBA(.rec2020), headroom: color.headroom.map(Float.init))
-        }
-
-        init(_ color: Color.ResolvedHDR) { self.init(sRGB: SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity), headroom: color.headroom) }
 
         var color: Color {
             let resolved = Color.Resolved(colorSpace: .sRGBLinear, red: sRGB.x, green: sRGB.y, blue: sRGB.z, opacity: sRGB.w)
@@ -129,6 +127,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
     }
 
     public static let idle = Self()
+
     @TaskLocal private static var encodingColors: [Color: ResolvedColor] = [:]
 
     public var interaction: SurfaceInteraction
@@ -191,26 +190,25 @@ public struct EffectContext: Editable, Equatable, Sendable {
         get { appearance.pixelLength }
         set { appearance.displayScale = 1 / newValue }
     }
+
     public var colorScheme: ColorScheme { appearance.colorScheme }
     public var contrast: ColorSchemeContrast { appearance.contrast }
     public var reduceTransparency: Bool { appearance.reduceTransparency }
 
-    func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
-
     var content: Self { with { still in (still.interaction, still.time, still.frameTiming, still.headroom) = (.idle, 0, nil, 1) } }
-
     var still: Self { with { still in (still.time, still.frameTiming) = (0, nil) } }
+
+    public func isContentEqual(to other: Self) -> Bool { content == other.content }
+
+    func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     func read(by drivers: EffectDriver) -> Self {
         with { read in (read.time, read.interaction, read.frameTiming) = (drivers.contains(.clock) ? time : 0, drivers.isDisjoint(with: [.hover, .drag]) ? .idle : interaction, nil) }
     }
 
-    public func isContentEqual(to other: Self) -> Bool { content == other.content }
-
     // --- [TIME]
 
     private var repeated: Double? { loop.flatMap { seconds in seconds > 0 ? seconds : nil } }
-
     private var moment: Double { time - (overlap ?? 0) }
 
     public func looped(_ time: Double) -> Double {
@@ -218,13 +216,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
         return repeated.map { seconds in max(0, shown - seconds * (shown / seconds + 1e-6).rounded(.down)) } ?? shown
     }
 
-    func looped(_ step: SimulationStep) -> SimulationStep { SimulationStep(index: step.index, time: looped(step.time - step.seconds) + step.seconds, seconds: step.seconds) }
-
     public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
-
-    func cycle(_ perSecond: Double, offset: Double = 0) -> Double { simd_fract(moment * paced(perSecond) + offset) }
-
-    func round(of rate: Double) -> UInt32? { repeated.flatMap { seconds in UInt32(exactly: max(1, (seconds * max(0, rate)).rounded())) } }
 
     public func period(_ rate: Double) -> UInt32 {
         let whole = round(of: rate).map(Double.init) ?? Double(UInt64(UInt32.max) + 1)
@@ -232,9 +224,44 @@ public struct EffectContext: Editable, Equatable, Sendable {
         return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
     }
 
+    func looped(_ step: SimulationStep) -> SimulationStep { SimulationStep(index: step.index, time: looped(step.time - step.seconds) + step.seconds, seconds: step.seconds) }
+    func cycle(_ perSecond: Double, offset: Double = 0) -> Double { simd_fract(moment * paced(perSecond) + offset) }
+    func round(of rate: Double) -> UInt32? { repeated.flatMap { seconds in UInt32(exactly: max(1, (seconds * max(0, rate)).rounded())) } }
+
     // --- [COLORS]
 
     var decorativeInteraction: SurfaceInteraction { reduceHighlightingEffects ? .idle : interaction }
+    var luminance: SIMD3<Float> { destination.gamut.luminanceWeights }
+
+    public func perceived(_ color: EffectColor) -> PerceptualColor {
+        let sample = color.resolved(in: self)
+        let rgba = sample.sRGB
+        return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(SIMD3(rgba.x, rgba.y, rgba.z)), alpha: Double(rgba.w), headroom: sample.headroom.map(Double.init))
+    }
+
+    public func themeColor(_ role: SolvedColorScheme.Role) -> Color { themeColors[role].color }
+
+    public func withEncodingColors<Value, Failure: Error>(_ encode: () throws(Failure) -> Value) throws(Failure) -> Value {
+        try Self.$encodingColors.withValue(resolvedColors ?? [:]) { Result(catching: encode) }.get()
+    }
+
+    func restricted(to colors: [EffectColor]) -> Self {
+        with { context in context.resolvedColors = resolvedColors.map { samples in Self.samples(in: [colors, lighting?.colors ?? []].joined()) { samples[$0] } } }
+    }
+
+    func resolved(_ color: Color) -> ResolvedColor {
+        switch resolvedColors {
+        case let samples?: samples[color] ?? .clear
+        case nil: ResolvedColor(color.resolvedHDR(in: appearance.environmentValues))
+        }
+    }
+
+    func resolved(_ role: SolvedColorScheme.Role) -> ResolvedColor { themeColors[role] }
+    func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
+    func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { color.resolved(in: self).straight(in: space) }
+    func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { color.resolved(in: self).premultiplied(in: space) }
+    func luminance(of picture: any MTLTexture) -> SIMD3<Float> { working(for: picture).gamut.luminanceWeights }
+    static func captured(_ color: Color) -> ResolvedColor? { encodingColors[color] ?? color.cgColor.flatMap(PerceptualColor.init(cgColor:)).map(ResolvedColor.init) }
 
     private static func samples(in roots: some Sequence<EffectColor>, using sample: (Color) -> ResolvedColor?) -> [Color: ResolvedColor] {
         var pending: [EffectColor] = roots.reversed()
@@ -251,41 +278,4 @@ public struct EffectContext: Editable, Equatable, Sendable {
         }
         return entries
     }
-
-    func restricted(to colors: [EffectColor]) -> Self {
-        with { context in context.resolvedColors = resolvedColors.map { samples in Self.samples(in: [colors, lighting?.colors ?? []].joined()) { samples[$0] } } }
-    }
-
-    func resolved(_ color: Color) -> ResolvedColor {
-        switch resolvedColors {
-        case let samples?: samples[color] ?? .clear
-        case nil: ResolvedColor(color.resolvedHDR(in: appearance.environmentValues))
-        }
-    }
-
-    func resolved(_ role: SolvedColorScheme.Role) -> ResolvedColor { themeColors[role] }
-
-    func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
-
-    func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { color.resolved(in: self).straight(in: space) }
-
-    func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { color.resolved(in: self).premultiplied(in: space) }
-
-    var luminance: SIMD3<Float> { destination.gamut.luminanceWeights }
-
-    func luminance(of picture: any MTLTexture) -> SIMD3<Float> { working(for: picture).gamut.luminanceWeights }
-
-    public func perceived(_ color: EffectColor) -> PerceptualColor {
-        let sample = color.resolved(in: self)
-        let rgba = sample.sRGB
-        return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(SIMD3(rgba.x, rgba.y, rgba.z)), alpha: Double(rgba.w), headroom: sample.headroom.map(Double.init))
-    }
-
-    public func themeColor(_ role: SolvedColorScheme.Role) -> Color { themeColors[role].color }
-
-    public func withEncodingColors<Value, Failure: Error>(_ encode: () throws(Failure) -> Value) throws(Failure) -> Value {
-        try Self.$encodingColors.withValue(resolvedColors ?? [:]) { Result(catching: encode) }.get()
-    }
-
-    static func captured(_ color: Color) -> ResolvedColor? { encodingColors[color] ?? color.cgColor.flatMap(PerceptualColor.init(cgColor:)).map(ResolvedColor.init) }
 }

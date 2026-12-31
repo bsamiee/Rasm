@@ -33,8 +33,6 @@ struct MarkdownFormat {
         return !pieces.isEmpty && pieces.allSatisfy { piece in enclosing(piece, contents: contents) != nil }
     }
 
-    // --- [CHANGES]
-
     private static func holds(_ range: NSRange, _ piece: NSRange) -> Bool { range.location <= piece.location && range.upperBound >= piece.upperBound }
 
     private func enclosing(_ piece: NSRange, contents: [NSRange]) -> NSRange? { contents.first { content in Self.holds(content, piece) } }

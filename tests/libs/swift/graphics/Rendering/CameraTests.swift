@@ -24,7 +24,8 @@ extension Camera {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CameraTests {
-    private static func pose(through lens: CameraLens) throws -> CameraPose { try #require(CameraPose(eye: SIMD3(10_006, -7_009, 135), target: SIMD3(10_001, -6_998, 131), lens: lens)) }
+
+    // --- [LENSES]
 
     @Test(arguments: [.perspective(height: 0.7), .parallel(height: 6)] as [CameraLens]) func aMillimeterTenKilometersOutCoversItsShareOfThePicture(_ lens: CameraLens) throws {
         let pose = try Self.pose(through: lens).dollied(by: 0.01)
@@ -37,6 +38,8 @@ struct CameraTests {
         let camera = try Camera.watching(from: Self.pose(through: lens))
         #expect(throws: RenderingError.self) { try camera.matrix }
     }
+
+    private static func pose(through lens: CameraLens) throws -> CameraPose { try #require(CameraPose(eye: SIMD3(10_006, -7_009, 135), target: SIMD3(10_001, -6_998, 131), lens: lens)) }
 
     // --- [MATRICES]
 

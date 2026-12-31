@@ -503,23 +503,6 @@ private struct ProgressRing: View {
 
 extension EnvironmentValues { @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary) }
 
-extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
-
-extension Edge { fileprivate func oriented<Length>(_ length: Length, _ thickness: Length) -> (Length, Length) { isHorizontal ? (length, thickness) : (thickness, length) } }
-
-extension View {
-    fileprivate func spoken(as fraction: Double?, label: (some View)?, value: (some View)?, options: MeterOptions = MeterOptions()) -> some View {
-        accessibilityRepresentation {
-            ProgressView(value: fraction) {
-                label
-            } currentValueLabel: {
-                value
-                options.qualifiers(at: fraction)
-            }.progressViewStyle(.linear)
-        }.accessibilityAddTraits(options.currency == .live ? .updatesFrequently : [])
-    }
-}
-
 extension GaugeStyle where Self == MeterStyle { public static func meter(_ options: MeterOptions = MeterOptions()) -> Self { Self(options: options) } }
 
 extension ProgressViewStyle {
@@ -535,4 +518,21 @@ extension ProgressViewStyle {
     }
 
     public static func inlineTask(onCancel: (@MainActor () -> Void)? = nil) -> Self where Self == InlineTaskProgressViewStyle { Self(onCancel: onCancel) }
+}
+
+extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
+
+extension Edge { fileprivate func oriented<Length>(_ length: Length, _ thickness: Length) -> (Length, Length) { isHorizontal ? (length, thickness) : (thickness, length) } }
+
+extension View {
+    fileprivate func spoken(as fraction: Double?, label: (some View)?, value: (some View)?, options: MeterOptions = MeterOptions()) -> some View {
+        accessibilityRepresentation {
+            ProgressView(value: fraction) {
+                label
+            } currentValueLabel: {
+                value
+                options.qualifiers(at: fraction)
+            }.progressViewStyle(.linear)
+        }.accessibilityAddTraits(options.currency == .live ? .updatesFrequently : [])
+    }
 }

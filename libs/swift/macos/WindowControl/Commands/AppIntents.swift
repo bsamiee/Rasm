@@ -113,7 +113,6 @@ public struct WorkspaceLayoutEntityQuery: EntityStringQuery, EnumerableEntityQue
     }
 
     public func entities(matching text: String) async -> [WorkspaceLayoutEntity] { await allEntities().filter { layout in layout.name.localizedStandardContains(text) } }
-
     public func allEntities() async -> [WorkspaceLayoutEntity] { await controller.snapshot.workspaceLayouts.map { layout in WorkspaceLayoutEntity(layout) } }
 }
 
@@ -128,6 +127,7 @@ public struct PlaceWindowIntent: AppIntent {
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Place Window"
     public static let description: IntentDescription? = IntentDescription("Applies a window placement, tiling, or layout command.")
+
     public static var parameterSummary: some ParameterSummary { Summary("Apply \(\.$command) to \(\.$window)") }
 
     @Parameter(title: "Command", description: "What happens to the window.") public var command: WindowCommandEntity
@@ -135,7 +135,6 @@ public struct PlaceWindowIntent: AppIntent {
     @Dependency private var controller: WindowController
 
     public init() {}
-
     public init(command: WindowCommandEntity, window: WindowEntity? = nil) { (self.command, self.window) = (command, window) }
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WindowEntity?> {
@@ -148,15 +147,16 @@ public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Apply Workspace Layout"
+
     public static let description: IntentDescription? = IntentDescription(
         "Arranges windows and launches apps for a saved layout. Some windows may fail or time out. Applying another layout ends the wait.")
+
     public static var parameterSummary: some ParameterSummary { Summary("Arrange windows as \(\.$layout)") }
 
     @Parameter(title: "Layout", description: "The saved arrangement of windows.") public var layout: WorkspaceLayoutEntity
     @Dependency private var controller: WindowController
 
     public init() {}
-
     public init(layout: WorkspaceLayoutEntity) { self.layout = layout }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
@@ -172,6 +172,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Capture Workspace Layout"
     public static let description: IntentDescription? = IntentDescription("Saves the desktop arrangement or opens it for review. Review can continue after this action finishes.")
+
     public static var parameterSummary: some ParameterSummary { Summary("Save the desktop as \(\.$layoutName)") { \.$review } }
 
     @Parameter(title: "Layout Name", description: "The name the layout is saved under.") public var layoutName: String
@@ -192,13 +193,13 @@ public struct SwitchWorkspaceIntent: AppIntent {
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Switch Virtual Workspace"
     public static let description: IntentDescription? = IntentDescription("Switches the active virtual workspace slot.")
+
     public static var parameterSummary: some ParameterSummary { Summary("Switch to workspace \(\.$workspaceSlot)") }
 
     @Parameter(title: "Workspace", description: "The number of the workspace, from 1.", controlStyle: .stepper, inclusiveRange: (1, 99)) public var workspaceSlot: Int
     @Dependency private var controller: WindowController
 
     public init() {}
-
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {

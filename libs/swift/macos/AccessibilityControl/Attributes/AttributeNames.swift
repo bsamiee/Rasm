@@ -86,7 +86,7 @@ extension Element {
         public var sharedTextUIElements: Attribute<[Element], ReadOnly> { .init(.sharedTextUIElements) }
         public var visibleCharacterRange: Attribute<Range<Int>, ReadOnly> { .init(.visibleCharacterRange, decoding: \.characterRange) }
 
-        // --- [STATE]
+        // --- [FLAGS]
 
         public var alternateUIVisible: Attribute<Bool, ReadOnly> { .init(.alternateUIVisible) }
         public var containsProtectedContent: Attribute<Bool, ReadOnly> { .init(.containsProtectedContent) }
@@ -309,14 +309,11 @@ extension Element {
 
 extension Attribute {
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == [Element], Access == ReadOnly { self.init(name, elements: \.element) }
-
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == [Element], Access == ReadWrite<Value> { self.init(name, elements: \.element, encoding: AttributeValue.element(id:)) }
 
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == Element, Access == ReadOnly { self.init(name, decoding: \.element) }
-
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == Element, Access == ReadWrite<Value> { self.init(name, case: \.element) }
 
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == Bool, Access == ReadOnly { self.init(name, decoding: \.flag) }
-
     fileprivate init(_ name: NSAccessibility.Attribute) where Value == Bool, Access == ReadWrite<Value> { self.init(name, decoding: \.flag, encoding: AttributeValue.bool(value:)) }
 }

@@ -54,12 +54,6 @@ internal import SwiftUI
         return previous != nil
     }
 
-    private func replace(with next: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> GraphModel<NodeID, PortID, EdgeID, PortKind>? {
-        let previous = inputs?.model.wrappedValue
-        inputs?.model.commit(next)
-        return inputs?.model.wrappedValue == previous ? nil : previous
-    }
-
     func nudge(by offset: CGVector, holding key: KeyEquivalent, phase: KeyPress.Phases) -> Bool {
         switch inputs?.model.wrappedValue {
         case var next? where phase == .down || nudged?.key == key && nudged?.model == next:
@@ -72,6 +66,12 @@ internal import SwiftUI
     }
 
     func endNudge() { nudged = nil }
+
+    private func replace(with next: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> GraphModel<NodeID, PortID, EdgeID, PortKind>? {
+        let previous = inputs?.model.wrappedValue
+        inputs?.model.commit(next)
+        return inputs?.model.wrappedValue == previous ? nil : previous
+    }
 }
 
 @MainActor final class GraphArrangement<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable> {

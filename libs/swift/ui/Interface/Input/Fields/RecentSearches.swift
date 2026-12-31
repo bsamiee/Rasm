@@ -18,11 +18,11 @@ public struct RecentSearches: RawRepresentable, Codable, Equatable, Sendable {
         searches = search.isEmpty ? searches : Self.distinct([search] + searches, limit: limit, locale: locale)
     }
 
+    public mutating func clear() { searches = [] }
+
     static func distinct(_ searches: [String], limit: Int, locale: Locale) -> [String] {
         Array(searches.lazy.uniqued { search in search.folding(options: .caseInsensitive, locale: locale) }.prefix(max(0, limit)))
     }
-
-    public mutating func clear() { searches = [] }
 }
 
 struct RecentSearchMenu: View {

@@ -5,6 +5,7 @@ internal import simd
 
 private let d65ToD50 = ChromaticAdaptation.bradford.matrix(from: whiteD65, to: whiteD50)
 private let d50ToD65 = d65ToD50.inverse
+
 private let kappa: Double = 24389 / 27
 
 // --- [TYPES] ---------------------------------------------------------------------------

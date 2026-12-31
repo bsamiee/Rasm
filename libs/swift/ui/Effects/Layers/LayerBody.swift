@@ -23,10 +23,12 @@ internal import ShadingLayout
         let parts: [EffectDriver?] = [outline.drivers, heights?.drivers, surface?.drivers, foil?.drivers, flakes?.drivers]
         return EffectDriver(parts.compactMap(\.self)).union(EffectDriver(styles.map(\.drivers)))
     }
+
     public var authoredColors: [EffectColor] {
         let parts: [[EffectColor]] = [styles.flatMap(\.colors), surface?.colors ?? [], flakes.map { flakes in [flakes.color] } ?? [], LayerLighting().colors]
         return parts.flatMap(\.self)
     }
+
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
     public var withoutTransparency: Self {
@@ -34,20 +36,12 @@ internal import ShadingLayout
             ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self
     }
 
-    private var edges: (across: shading_texture_wrap, down: shading_texture_wrap) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
-
     var beside: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = [outline.drawing, heights].shared
         return (shown.picture?.holding(.data), shown.refusal ?? surface?.material.cells.failure)
     }
 
-    @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
-        unsafe foil == nil && flakes == nil
-            ? nil
-            : effect_layer_finish(
-                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? shading_scatter_settings(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
-                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
-    }
+    private var edges: (across: shading_texture_wrap, down: shading_texture_wrap) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let arena = RecordArena()
@@ -74,23 +68,6 @@ internal import ShadingLayout
         case (let refusal?, _): throw refusal
         case (nil, .some): try draw(in: frame).encode(textures, in: frame, into: &graph)
         case (nil, nil): try graph.encode(try plan(from: textures.source, beside: graph.texture(of: beside.picture, over: textures, in: frame), into: textures.destination, in: frame))
-        }
-    }
-
-    private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {
-        nonisolated(unsafe) let arena = RecordArena()
-        let encoding = frame.context.destination.stored(in: target.pixelFormat).displayEncoding
-        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe [finish.held] } ?? []
-        let (layer, _, refusals) = unsafe lowered(in: frame, storing: target.pixelFormat, by: arena)
-        try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
-        nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(
-            layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding, reads: UInt32(frame.reads()),
-            across: edges.across, down: edges.down)
-        return Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)],
-            library: EffectLibrary.planLibrary
-        ) { request, storage, bytes, refusal in
-            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
     }
 
@@ -121,6 +98,31 @@ internal import ShadingLayout
             colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count),
             side_count: UInt32(edge.sides.count), color_count: UInt32(colors.count))
         return unsafe (layer, rows.colors, refusals)
+    }
+
+    private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {
+        nonisolated(unsafe) let arena = RecordArena()
+        let encoding = frame.context.destination.stored(in: target.pixelFormat).displayEncoding
+        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe [finish.held] } ?? []
+        let (layer, _, refusals) = unsafe lowered(in: frame, storing: target.pixelFormat, by: arena)
+        try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
+        nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(
+            layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding, reads: UInt32(frame.reads()),
+            across: edges.across, down: edges.down)
+        return Pass.Plan(
+            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)],
+            library: EffectLibrary.planLibrary
+        ) { request, storage, bytes, refusal in
+            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
+        }
+    }
+
+    @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
+        unsafe foil == nil && flakes == nil
+            ? nil
+            : effect_layer_finish(
+                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? shading_scatter_settings(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
     }
 }
 

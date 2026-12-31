@@ -17,7 +17,8 @@ private let rightCommand = NSEvent.ModifierFlags(rawValue: UInt(NX_COMMANDMASK |
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandsTests {
-    // --- [COMMANDS]
+
+    // --- [SHORTCUTS]
 
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
         let modifier = Keyboard::Modifier.command
@@ -65,6 +66,29 @@ struct CommandsTests {
         expectNoDifference(commands.map { inventory.shortcuts(running: $0).first }, [.key("k"), nil, .physical(space), .physical(tab), nil])
     }
 
+    @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
+        let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
+        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
+        let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
+        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
+        expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
+        expectNoDifference(inventory.collisions, [])
+    }
+
+    @Test func sideRestrictedShortcutRefusesConversionToAggregateSystemShortcut() throws {
+        let sided = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: rightCommand))
+        expectNoDifference(sided.systemShortcut, nil)
+    }
+
+    @Test func hintsShowAgainOnlyAfterEveryKeyIsReleased() {
+        let policy = ShortcutHintPolicy()
+        let steps: [(held: EventModifiers, isUsed: Bool)] = [(.option, false), ([.command, .option], false), (.command, true), (.command, false), ([], false), (.command, false)]
+        let phases = steps.reductions(ShortcutHintPhase.idle) { phase, step in phase.next(holding: step.held, isUsed: step.isUsed, under: policy) }
+        expectNoDifference(phases, [.idle, .idle, .waiting, .spent, .spent, .idle, .waiting])
+    }
+
+    // --- [SEARCH]
+
     @Test(
         arguments: [("", [["close"], ["open", "save"], ["find", "format"]]), ("format", [["format"]]), ("cl", [["close"], ["find"]]), ("in", [["find"], ["open"]]), ("missing", [])]
             as [(String, [[Command.ID]])]) func theGroupOfTheBestMatchComesFirstAndRecentCommandsAtRest(query: String, expected: [[Command.ID]])
@@ -110,6 +134,8 @@ struct CommandsTests {
         expectNoDifference(["save", "keep"].map { query in found(query, in: renamed)?.id }, [nil, "save"])
     }
 
+    // --- [EXECUTION_AND_MENUS]
+
     @MainActor @Test(arguments: [(true, 1), (false, 0)]) func onlyAnEnabledCommandRuns(isEnabled: Bool, expected: Int) async throws {
         var runs = 0
         let hasRun = try await Command("save", "Save", isEnabled: isEnabled) { runs += 1 }.perform()
@@ -130,26 +156,5 @@ struct CommandsTests {
         expectNoDifference(menus.map { menu in menu.entries.map(\.id) }, [["grid", "ruler"], ["close", "new"]])
         expectNoDifference(menus.map { menu in menu.entries.map(\.command.canPerform) }, [[false, false], [false, true]])
         expectNoDifference(menus.map { menu in menu.entries.map(\.shortcut) }, [[KeyboardShortcut("g"), nil], [KeyboardShortcut("w"), KeyboardShortcut("t")]])
-    }
-
-    @Test func hintsShowAgainOnlyAfterEveryKeyIsReleased() {
-        let policy = ShortcutHintPolicy()
-        let steps: [(held: EventModifiers, isUsed: Bool)] = [(.option, false), ([.command, .option], false), (.command, true), (.command, false), ([], false), (.command, false)]
-        let phases = steps.reductions(ShortcutHintPhase.idle) { phase, step in phase.next(holding: step.held, isUsed: step.isUsed, under: policy) }
-        expectNoDifference(phases, [.idle, .idle, .waiting, .spent, .spent, .idle, .waiting])
-    }
-
-    @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
-        let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
-        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
-        let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
-        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
-        expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
-        expectNoDifference(inventory.collisions, [])
-    }
-
-    @Test func sideRestrictedShortcutRefusesConversionToAggregateSystemShortcut() throws {
-        let sided = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: rightCommand))
-        expectNoDifference(sided.systemShortcut, nil)
     }
 }

@@ -43,9 +43,9 @@ public struct ElementObservation: AsyncSequence, Sendable {
         (self.target, self.file, self.line) = (target, file, line)
     }
 
-    // --- [REGISTRATION]
-
     public var registrations: [NSAccessibility.Notification: Result<AXError, AccessibilityError>] { located(stream.registrations) }
+
+    public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(self) }
 
     public func add(_ notifications: [NSAccessibility.Notification]) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
         located(await stream.session.changeNotifications(adding: notifications))
@@ -58,10 +58,6 @@ public struct ElementObservation: AsyncSequence, Sendable {
     private func located(_ replies: [NSAccessibility.Notification: Result<AXError, AccessibilityError>]) -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
         replies.mapValues { reply in reply.mapError { $0.located(file: file, line: line) } }
     }
-
-    // --- [DELIVERY]
-
-    public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(self) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

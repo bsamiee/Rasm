@@ -82,6 +82,12 @@ internal import simd
             bindings: Pass.bindings([depth], buffers: [.value(record)]))
     }
 
+    public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
+        let record = try color?.record(from: source, to: target)
+        let steps = record.map { record in [ImageColorStep.stored(as: record)] } ?? []
+        return [.plan(try ImageColorProgram(steps, alpha: record?.source.alpha ?? .premultiplied).plan(of: source, into: target))]
+    }
+
     private func draw(
         _ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction, record: imaging_present_uniforms, cuts: [SIMD4<Float>] = [], vertex: String, count: Int,
         bindings: [Pass.Binding: Pass.Argument]
@@ -118,11 +124,5 @@ internal import simd
         return imaging_present_uniforms(
             opacity: opacity, flipped: flipped ? 1 : 0, software_linear: softwareInterpolation || !source.pixelFormat.canFilter(on: source.device) ? 1 : 0, sections: UInt32(sections),
             half_plane: plane, clip: clip, color: mapping)
-    }
-
-    public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
-        let record = try color?.record(from: source, to: target)
-        let steps = record.map { record in [ImageColorStep.stored(as: record)] } ?? []
-        return [.plan(try ImageColorProgram(steps, alpha: record?.source.alpha ?? .premultiplied).plan(of: source, into: target))]
     }
 }

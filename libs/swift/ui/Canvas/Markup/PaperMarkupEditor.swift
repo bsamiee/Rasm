@@ -188,32 +188,6 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
 
     // --- [EDITS]
 
-    private func options(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? { session?.paper === paper && !isWriting && reconciliation == nil ? inputs?.options : nil }
-
-    private func editableOptions(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? { isEditable ? options(of: paper) : nil }
-
-    private func commit(_ proposed: PaperMarkup?, from paper: PaperMarkupViewController) {
-        switch (session?.accepted, options(of: paper)?.markup, proposed) {
-        case (let accepted?, let field?, let proposed?) where proposed != accepted:
-            let isAdmitted = isEditable && proposed.id == accepted.id && field.wrappedValue == accepted
-            isWriting = true
-            field.commit(isAdmitted ? proposed : field.wrappedValue)
-            isWriting = false
-            session?.accepted = field.wrappedValue
-            reconcile(when: paper.markup != field.wrappedValue)
-        case (_, _, _): ()
-        }
-    }
-
-    private func report(_ event: PaperMarkupAdornmentEvent, from paper: PaperMarkupViewController) {
-        commit(session.flatMap { session in editableOptions(of: paper)?.onAdornment?(event, session.accepted) }, from: paper)
-    }
-
-    private func adornment(_ id: UUID) -> MarkupAdornment? {
-        let matches = inputs?.options.adornments?.wrappedValue.filter { $0.id == id } ?? []
-        return matches.count == 1 ? matches.first : nil
-    }
-
     func paperMarkupViewControllerDidChangeMarkup(_ paper: PaperMarkupViewController) {
         commit(paper.markup, from: paper)
         reconcile(when: paper.markup == nil && options(of: paper) != nil)
@@ -254,5 +228,30 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         case .some, nil: ()
         }
         reconcile(when: accepted != anchor)
+    }
+
+    private func options(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? { session?.paper === paper && !isWriting && reconciliation == nil ? inputs?.options : nil }
+    private func editableOptions(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? { isEditable ? options(of: paper) : nil }
+
+    private func commit(_ proposed: PaperMarkup?, from paper: PaperMarkupViewController) {
+        switch (session?.accepted, options(of: paper)?.markup, proposed) {
+        case (let accepted?, let field?, let proposed?) where proposed != accepted:
+            let isAdmitted = isEditable && proposed.id == accepted.id && field.wrappedValue == accepted
+            isWriting = true
+            field.commit(isAdmitted ? proposed : field.wrappedValue)
+            isWriting = false
+            session?.accepted = field.wrappedValue
+            reconcile(when: paper.markup != field.wrappedValue)
+        case (_, _, _): ()
+        }
+    }
+
+    private func report(_ event: PaperMarkupAdornmentEvent, from paper: PaperMarkupViewController) {
+        commit(session.flatMap { session in editableOptions(of: paper)?.onAdornment?(event, session.accepted) }, from: paper)
+    }
+
+    private func adornment(_ id: UUID) -> MarkupAdornment? {
+        let matches = inputs?.options.adornments?.wrappedValue.filter { $0.id == id } ?? []
+        return matches.count == 1 ? matches.first : nil
     }
 }

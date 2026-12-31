@@ -10,8 +10,6 @@ import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }
-
 private struct LeadingBar: InsettableShape {
     let layoutDirectionBehavior: LayoutDirectionBehavior
     var margin: CGFloat = 0
@@ -20,6 +18,8 @@ private struct LeadingBar: InsettableShape {
 
     func inset(by amount: CGFloat) -> Self { Self(layoutDirectionBehavior: layoutDirectionBehavior, margin: margin + amount) }
 }
+
+extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

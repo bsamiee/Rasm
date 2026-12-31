@@ -16,6 +16,19 @@ internal import UniformTypeIdentifiers
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private struct LeftwardChart: View {
+    @Edited var point: SIMD2<Double>
+    let found: (ChartHandle<Int>, ChartProxy, ChartPlotFrames?) -> Void
+
+    var body: some View {
+        let scale = NumericScale(in: 0...100, step: 1)
+        let handle = ChartHandle(id: 0, point: $point, x: AdjustableAxis("Across", on: scale), y: AdjustableAxis("Up", on: scale), reset: nil)
+        Chart { ForEach([0.0, 100], id: \.self) { place in PointMark(x: .value("Across", place), y: .value("Up", place)) } }.chartXScale(domain: .automatic(reversed: true)).chartOverlay { proxy in
+            GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) } }
+        }
+    }
+}
+
 private func gregorian(in zone: String = "GMT") throws -> Calendar {
     var calendar = Calendar(identifier: .gregorian)
     (calendar.locale, calendar.timeZone, calendar.firstWeekday) = (.testPOSIX, try #require(TimeZone(identifier: zone)), 1)
@@ -34,26 +47,14 @@ private func activity(in zone: String, from first: DateComponents, through last:
     return try #require(ActivityCalendar(.init(days: days, range: date(first)...date(last), calendar: calendar)))
 }
 
-extension DateComponents { fileprivate static func day(_ year: Int, _ month: Int, _ day: Int, hour: Int? = nil) -> Self { Self(year: year, month: month, day: day, hour: hour) } }
-
 extension ActivityCalendar { fileprivate func days(_ dates: [Date]) -> [Int] { dates.map { date in calendar.component(.day, from: date) } } }
 
-private struct LeftwardChart: View {
-    @Edited var point: SIMD2<Double>
-    let found: (ChartHandle<Int>, ChartProxy, ChartPlotFrames?) -> Void
-
-    var body: some View {
-        let scale = NumericScale(in: 0...100, step: 1)
-        let handle = ChartHandle(id: 0, point: $point, x: AdjustableAxis("Across", on: scale), y: AdjustableAxis("Up", on: scale), reset: nil)
-        Chart { ForEach([0.0, 100], id: \.self) { place in PointMark(x: .value("Across", place), y: .value("Up", place)) } }.chartXScale(domain: .automatic(reversed: true)).chartOverlay { proxy in
-            GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) } }
-        }
-    }
-}
+extension DateComponents { fileprivate static func day(_ year: Int, _ month: Int, _ day: Int, hour: Int? = nil) -> Self { Self(year: year, month: month, day: day, hour: hour) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartTests {
+
     // --- [TEXT]
 
     @Test(arguments: [("GMT", 0.125, 0.875), ("GMT", 0.125125, 0.12525), ("Asia/Tokyo", 0, 3_600)]) func neighboringMomentsNeverReadAlike(zone: String, first: Double, second: Double) throws {
@@ -78,16 +79,6 @@ struct ChartTests {
     }
 
     // --- [EXPORT]
-
-    private static let wall: ChartData<Double> = [ChartSeries("Heat, \"north\"\r\nwall", samples: [.init(0, 1.5), .init(1, nil), .init(2, -3)])]
-
-    @MainActor private static func export(_ style: ChartStyle.Export = .init(), includingGaps: Bool = true) -> ChartExport {
-        ChartExport("Heat", style: style) {
-            wall.table(positions: "Hour", series: "Series", values: "Value", includingGaps: includingGaps, locale: .testPOSIX)
-        } picture: {
-            Rectangle().fill(.blue)
-        }
-    }
 
     @MainActor @Test(arguments: [(false, []), (true, ["1.0,\"Heat, \"\"north\"\"\r\nwall\","])] as [(Bool, [String])]) func aTableQuotesItsTextAndLeavesAGapEmpty(includingGaps: Bool, gap: [String]) {
         let rows = ["Hour,Series,Value", "0.0,\"Heat, \"\"north\"\"\r\nwall\",1.5"] + gap + ["2.0,\"Heat, \"\"north\"\"\r\nwall\",-3.0"]
@@ -123,6 +114,16 @@ struct ChartTests {
         ).dropFirst()
         expectNoDifference(rows.map { row in row[2] }, ["4.0", ""])
         expectNoDifference(rows.map { row in Double(row[3]) }, moments.map(\.timeIntervalSinceReferenceDate))
+    }
+
+    private static let wall: ChartData<Double> = [ChartSeries("Heat, \"north\"\r\nwall", samples: [.init(0, 1.5), .init(1, nil), .init(2, -3)])]
+
+    @MainActor private static func export(_ style: ChartStyle.Export = .init(), includingGaps: Bool = true) -> ChartExport {
+        ChartExport("Heat", style: style) {
+            wall.table(positions: "Hour", series: "Series", values: "Value", includingGaps: includingGaps, locale: .testPOSIX)
+        } picture: {
+            Rectangle().fill(.blue)
+        }
     }
 
     // --- [HISTOGRAM]

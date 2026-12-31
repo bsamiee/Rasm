@@ -3,7 +3,7 @@ internal import Encoding
 public import Foundation
 public import System
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension Stat {
     public struct Identity: Hashable, Sendable {
@@ -18,9 +18,7 @@ extension Stat {
     }
 
     public var identity: Identity { Identity(device: deviceID, inode: inode) }
-
     public var modified: Duration { Duration(st_mtim) }
-
     public var modificationDate: Date { Date(timeIntervalSince1970: modified / .seconds(1)) }
 
     package var revision: Revision { Revision(identity: identity, size: size, modified: modified) }
@@ -31,6 +29,8 @@ extension Stat {
         return version
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Date {
     var unixDuration: Duration {

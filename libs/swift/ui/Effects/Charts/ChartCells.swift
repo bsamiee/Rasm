@@ -22,6 +22,73 @@ internal import ShadingLayout
     public var colors: ColorScale? = nil
 }
 
+extension ChartCells: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { unsafe edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) + colors.refusals } }
+
+extension ChartCells {
+    var authoredColors: [EffectColor] {
+        let categories: [EffectColor] =
+            switch measure {
+            case .count, .value: []
+            case .categories(_, let colors): colors
+            }
+        return categories + (colors?.authoredColors ?? [])
+    }
+
+    func lattice(on geometry: chart_frame) -> chart_lattice { chart_lattice(over: geometry, size: Float(size), cell: shape) }
+
+    func binned(
+        _ rows: ChartRows, giving crowding: chart_crowding, on page: ChartPage, graph: inout PassGraph
+    ) throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass])? {
+        let binning = try binning(rows, giving: crowding, on: page.frame, over: page.geometry, in: page.context)
+        return try binning.map { binning throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass]) in
+            func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: page.target, size: binning.size, format: format, label: "Chart.Cells") }
+            let bins = try graph.buffer(of: UInt8.self, count: binning.record.size, label: "Chart.Bins")
+            let picture = try colors.map { colors throws(RenderingError) -> (values: any MTLTexture, tints: (any MTLTexture)?, colors: ColorScale) in
+                (values: try plane(.rgba32Float), tints: try binning.record.category.knots == 0 ? nil : plane(.rgba16Float), colors: colors)
+            }
+            let writing: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(bins), .picture: picture.map { .texture($0.values) }, .tints: picture?.tints.map { .texture($0) }]
+            try graph.encode(binning.plan(writing: writing.compactMapValues(\.self)))
+            let beneath = try picture.map { picture throws(RenderingError) -> [Pass] in
+                try page.scaled(picture.values, over: binning.record.lattice, colors: picture.colors, tinted: picture.tints, edge: edge, sizing: sizing, graph: &graph)
+            }
+            return (binning.record.lattice, bins, beneath ?? [])
+        }
+    }
+
+    func counted(_ rows: ChartRows, giving crowding: chart_crowding, by pointer: ChartPointer) async throws(RenderingError) -> CountedCells? {
+        switch try binning(rows, giving: crowding, on: pointer.frame, over: pointer.geometry, in: pointer.context) {
+        case let binning?:
+            let bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
+            let seen = binning.record.lattice.seen
+            let isInked = try await colors == nil ? false : pointer.isInked { page, graph throws(RenderingError) in try binned(rows, giving: crowding, on: page, graph: &graph)?.beneath ?? [] }
+            var counted = CountedCells(record: binning.record, bins: bins)
+            counted.hit = (isInked ? seen.cell(at: pointer.values, in: pointer.frame) : nil).map { cell in
+                let total = counted.total(in: cell, of: seen)
+                return seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame)
+            }
+            return counted
+        case nil: return nil
+        }
+    }
+
+    private func binning(_ rows: ChartRows, giving crowding: chart_crowding, on frame: ChartFrame, over geometry: chart_frame, in context: EffectContext) throws(RenderingError) -> Binning? {
+        let (value, statistic, category): (ChartColumn, chart_statistic, ChartChannel) =
+            switch measure {
+            case .count: (.number(1), .count, .number(0))
+            case .value(let column, let statistic): (column, statistic, .number(0))
+            case .categories(let column, let colors): (column, .count, .colors(column, of: colors))
+            }
+        let (joined, lattice) = (rows.joined(by: value, category.column), lattice(on: geometry))
+        let (told, longest) = (value.sliced(to: joined.range), Int(max(lattice.columns, lattice.rows)))
+        let table = try frame.table(of: [joined], beside: [category.sliced(to: joined.range)], in: context)
+        let isRead = colors != nil || crowding.handover.y > 0 || crowding.thinning > 0
+        try RenderingError.require(size > 0 && min(lattice.columns, lattice.rows) > 0, .parameters)
+        try RenderingError.require(count: longest, within: 1...Int(UInt16.max), at: "cells.size", of: "cells along one side")
+        let record = chart_binning(rows: table.rows[0], value: told.measured(), category: table.channels[0], lattice: lattice, crowding: crowding, statistic: statistic).held
+        return isRead && !table.isEmpty ? Binning(record: record, table: table, measured: told.buffers) : nil
+    }
+}
+
 private struct Binning {
     let record: chart_binning
     let table: ChartTable
@@ -57,73 +124,6 @@ struct CountedCells: Sendable {
             case .most: held.map { bin in Double(Float(rank: bin.most)) }.max() ?? .nan
             }
         return (count, value)
-    }
-}
-
-extension ChartCells: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { unsafe edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) + colors.refusals } }
-
-extension ChartCells {
-    var authoredColors: [EffectColor] {
-        let categories: [EffectColor] =
-            switch measure {
-            case .count, .value: []
-            case .categories(_, let colors): colors
-            }
-        return categories + (colors?.authoredColors ?? [])
-    }
-
-    func lattice(on geometry: chart_frame) -> chart_lattice { chart_lattice(over: geometry, size: Float(size), cell: shape) }
-
-    private func binning(_ rows: ChartRows, giving crowding: chart_crowding, on frame: ChartFrame, over geometry: chart_frame, in context: EffectContext) throws(RenderingError) -> Binning? {
-        let (value, statistic, category): (ChartColumn, chart_statistic, ChartChannel) =
-            switch measure {
-            case .count: (.number(1), .count, .number(0))
-            case .value(let column, let statistic): (column, statistic, .number(0))
-            case .categories(let column, let colors): (column, .count, .colors(column, of: colors))
-            }
-        let (joined, lattice) = (rows.joined(by: value, category.column), lattice(on: geometry))
-        let (told, longest) = (value.sliced(to: joined.range), Int(max(lattice.columns, lattice.rows)))
-        let table = try frame.table(of: [joined], beside: [category.sliced(to: joined.range)], in: context)
-        let isRead = colors != nil || crowding.handover.y > 0 || crowding.thinning > 0
-        try RenderingError.require(size > 0 && min(lattice.columns, lattice.rows) > 0, .parameters)
-        try RenderingError.require(count: longest, within: 1...Int(UInt16.max), at: "cells.size", of: "cells along one side")
-        let record = chart_binning(rows: table.rows[0], value: told.measured(), category: table.channels[0], lattice: lattice, crowding: crowding, statistic: statistic).held
-        return isRead && !table.isEmpty ? Binning(record: record, table: table, measured: told.buffers) : nil
-    }
-
-    func binned(
-        _ rows: ChartRows, giving crowding: chart_crowding, on page: ChartPage, graph: inout PassGraph
-    ) throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass])? {
-        let binning = try binning(rows, giving: crowding, on: page.frame, over: page.geometry, in: page.context)
-        return try binning.map { binning throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass]) in
-            func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: page.target, size: binning.size, format: format, label: "Chart.Cells") }
-            let bins = try graph.buffer(of: UInt8.self, count: binning.record.size, label: "Chart.Bins")
-            let picture = try colors.map { colors throws(RenderingError) -> (values: any MTLTexture, tints: (any MTLTexture)?, colors: ColorScale) in
-                (values: try plane(.rgba32Float), tints: try binning.record.category.knots == 0 ? nil : plane(.rgba16Float), colors: colors)
-            }
-            let writing: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(bins), .picture: picture.map { .texture($0.values) }, .tints: picture?.tints.map { .texture($0) }]
-            try graph.encode(binning.plan(writing: writing.compactMapValues(\.self)))
-            let beneath = try picture.map { picture throws(RenderingError) -> [Pass] in
-                try page.scaled(picture.values, over: binning.record.lattice, colors: picture.colors, tinted: picture.tints, edge: edge, sizing: sizing, graph: &graph)
-            }
-            return (binning.record.lattice, bins, beneath ?? [])
-        }
-    }
-
-    func counted(_ rows: ChartRows, giving crowding: chart_crowding, by pointer: ChartPointer) async throws(RenderingError) -> CountedCells? {
-        switch try binning(rows, giving: crowding, on: pointer.frame, over: pointer.geometry, in: pointer.context) {
-        case let binning?:
-            let bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
-            let seen = binning.record.lattice.seen
-            let isInked = try await colors == nil ? false : pointer.isInked { page, graph throws(RenderingError) in try binned(rows, giving: crowding, on: page, graph: &graph)?.beneath ?? [] }
-            var counted = CountedCells(record: binning.record, bins: bins)
-            counted.hit = (isInked ? seen.cell(at: pointer.values, in: pointer.frame) : nil).map { cell in
-                let total = counted.total(in: cell, of: seen)
-                return seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame)
-            }
-            return counted
-        case nil: return nil
-        }
     }
 }
 

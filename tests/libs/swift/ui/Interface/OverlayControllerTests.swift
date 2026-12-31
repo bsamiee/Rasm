@@ -16,12 +16,6 @@ internal import Testing
 
 private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_000, height: 800))
 
-@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), host: PanelHost = PanelHost(offscreen: desk)) -> OverlayController {
-    let controller = OverlayController(clock: clock, host: host)
-    controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
-    return controller
-}
-
 private final class SheetWindow: NSWindow {
     private var requests: [(sheet: NSWindow, answer: ((NSApplication.ModalResponse) -> Void)?)] = []
 
@@ -48,7 +42,15 @@ private struct SwappedRoot: View {
     var body: some View { WindowRoot(overlays: shown.controller) { Color.clear } }
 }
 
+@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), host: PanelHost = PanelHost(offscreen: desk)) -> OverlayController {
+    let controller = OverlayController(clock: clock, host: host)
+    controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
+    return controller
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PRESENTATION]
 
 @MainActor @Test(.timeLimit(.minutes(1))) func aSheetOfAControllerThatComesBackOutlivesItsFirstMount() async throws {
     let (first, second) = (OverlayController(), OverlayController())
@@ -208,42 +210,6 @@ private struct SwappedRoot: View {
     expectNoDifference(controller.cards, [])
 }
 
-@MainActor @Test(.timeLimit(.minutes(1))) func droppedHoldFreesItsLane() async {
-    let controller = attachedController()
-    defer { controller.invalidate() }
-    let events = controller.events()
-    let reservation = controller.reserve(.toast, priority: 1).reservation
-    let isReleased = await events.contains(.released(reservation))
-    #expect(isReleased)
-}
-
-@MainActor @Test(.timeLimit(.minutes(1))) func eventsNameEachStepOnce() async {
-    let controller = OverlayController(host: PanelHost(offscreen: desk))
-    let events = controller.events()
-    controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
-    let presentation = controller.present(.hud) { Text("Volume") }
-    presentation.dismiss(animated: false)
-    controller.invalidate()
-    let received = await Array(events)
-    expectNoDifference(received, [.attached, .presented(presentation.id, in: .hud), .finished(presentation.id, in: .hud, .dismissed(.programmatic)), .invalidated])
-}
-
-@Test(
-    arguments: [
-        (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 39), .leftToRight, false), (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 40), .leftToRight, true),
-        (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: -40), .leftToRight, false), (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .leftToRight, true),
-        (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .rightToLeft, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: 0), .leftToRight, true),
-        (.init(toward: .bottom, distance: 40), CGSize(width: 60, height: 50), .leftToRight, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: -30), .leftToRight, true)
-    ] as [(Overlay.Swipe, CGSize, LayoutDirection, Bool)]) func swipeDismissesPastItsDistanceTowardItsEdgeAlone(swipe: Overlay.Swipe, translation: CGSize, direction: LayoutDirection, dismisses: Bool)
-{ #expect(swipe.dismisses(at: translation, layoutDirection: direction) == dismisses) }
-
-@Test(
-    arguments: [
-        (.bottom, CGVector(dx: 9, dy: 1), .vertical), (.leading, CGVector(dx: 1, dy: 9), .horizontal), ([.trailing, .bottom], CGVector(dx: 9, dy: 1), .horizontal),
-        ([.trailing, .bottom], CGVector(dx: 1, dy: 9), .vertical)
-    ] as [(Edge.Set, CGVector, Axis)]) func aWheelSwipeFollowsTheWayItSetsOffAmongTheEdgesOffered(edges: Edge.Set, delta: CGVector, axis: Axis)
-{ #expect(Overlay.Swipe(toward: edges).axis(along: delta) == axis) }
-
 @MainActor @Test func openerHearsTheEndOnce() {
     let controller = attachedController()
     var reasons: [Overlay.EndReason] = []
@@ -261,15 +227,6 @@ private struct SwappedRoot: View {
     controller?.present(.hud) { Text("First") }
     #expect(next?.phase == .queued)
     controller?.invalidate()
-}
-
-@MainActor @Test(.timeLimit(.minutes(1))) func unreadEventsKeepTheNewestAlone() async throws {
-    let controller = attachedController()
-    let events = controller.events(bufferingNewest: 2)
-    let reservations = (0..<5).map { _ in controller.reserve(.toast).reservation }
-    controller.invalidate()
-    let kept = await Array(events)
-    expectNoDifference(kept, [.reserved(try #require(reservations.last)), .invalidated])
 }
 
 @MainActor @Test func presenterMayDismissWhileItPresents() {
@@ -369,20 +326,54 @@ private struct SwappedRoot: View {
     expectNoDifference(shown.map(\.depth), [1, 1, 0])
 }
 
-@Test(arguments: [(UnitPoint.bottom, [30, 20, 0], 70), (.top, [0, 10, 0], 70)] as [(UnitPoint, [CGFloat], CGFloat)]) func foldedDeckStaysWithinItsEdge(
-    _ placement: UnitPoint, tops: [CGFloat], height: CGFloat
-) {
-    let sizes = [40, 40, 70].map { CGSize(width: 100, height: $0) }
-    let arranged = Overlay.Deck(peek: 10).arranged(sizes, at: placement)
-    expectNoDifference(arranged.frames.map(\.minY), tops)
-    expectNoDifference(arranged.size, CGSize(width: 100, height: height))
+// --- [EVENTS]
+
+@MainActor @Test(.timeLimit(.minutes(1))) func droppedHoldFreesItsLane() async {
+    let controller = attachedController()
+    defer { controller.invalidate() }
+    let events = controller.events()
+    let reservation = controller.reserve(.toast, priority: 1).reservation
+    let isReleased = await events.contains(.released(reservation))
+    #expect(isReleased)
 }
 
-@Test(arguments: [(UnitPoint.bottom, CGFloat(380)), (.top, 600), (.bottomTrailing, 600)]) func cardsRestAboveTheBarsTheyWouldCover(_ placement: UnitPoint, floor: CGFloat) {
-    let bars = [CGRect(x: 100, y: 390, width: 200, height: 90), CGRect(x: 100, y: 500, width: 200, height: 80)].map { OverlayBar(frame: $0, edges: .bottom) }
-    let room = bars.room(for: CGSize(width: 100, height: 60), in: CGRect(x: 0, y: 0, width: 600, height: 600), at: placement, gap: 10)
-    expectNoDifference(room, CGRect(x: 0, y: 0, width: 600, height: floor))
+@MainActor @Test(.timeLimit(.minutes(1))) func eventsNameEachStepOnce() async {
+    let controller = OverlayController(host: PanelHost(offscreen: desk))
+    let events = controller.events()
+    controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
+    let presentation = controller.present(.hud) { Text("Volume") }
+    presentation.dismiss(animated: false)
+    controller.invalidate()
+    let received = await Array(events)
+    expectNoDifference(received, [.attached, .presented(presentation.id, in: .hud), .finished(presentation.id, in: .hud, .dismissed(.programmatic)), .invalidated])
 }
+
+@MainActor @Test(.timeLimit(.minutes(1))) func unreadEventsKeepTheNewestAlone() async throws {
+    let controller = attachedController()
+    let events = controller.events(bufferingNewest: 2)
+    let reservations = (0..<5).map { _ in controller.reserve(.toast).reservation }
+    controller.invalidate()
+    let kept = await Array(events)
+    expectNoDifference(kept, [.reserved(try #require(reservations.last)), .invalidated])
+}
+
+// --- [SWIPES]
+
+@Test(
+    arguments: [
+        (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 39), .leftToRight, false), (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 40), .leftToRight, true),
+        (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: -40), .leftToRight, false), (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .leftToRight, true),
+        (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .rightToLeft, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: 0), .leftToRight, true),
+        (.init(toward: .bottom, distance: 40), CGSize(width: 60, height: 50), .leftToRight, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: -30), .leftToRight, true)
+    ] as [(Overlay.Swipe, CGSize, LayoutDirection, Bool)]) func swipeDismissesPastItsDistanceTowardItsEdgeAlone(swipe: Overlay.Swipe, translation: CGSize, direction: LayoutDirection, dismisses: Bool)
+{ #expect(swipe.dismisses(at: translation, layoutDirection: direction) == dismisses) }
+
+@Test(
+    arguments: [
+        (.bottom, CGVector(dx: 9, dy: 1), .vertical), (.leading, CGVector(dx: 1, dy: 9), .horizontal), ([.trailing, .bottom], CGVector(dx: 9, dy: 1), .horizontal),
+        ([.trailing, .bottom], CGVector(dx: 1, dy: 9), .vertical)
+    ] as [(Edge.Set, CGVector, Axis)]) func aWheelSwipeFollowsTheWayItSetsOffAmongTheEdgesOffered(edges: Edge.Set, delta: CGVector, axis: Axis)
+{ #expect(Overlay.Swipe(toward: edges).axis(along: delta) == axis) }
 
 @Test func shortScrollsDoNotAddUp() {
     let swipe = Overlay.Swipe(toward: .bottom, distance: 40)
@@ -403,4 +394,21 @@ private struct SwappedRoot: View {
     }.dropFirst()
     expectNoDifference(steps.map(\.wheel.pendingPosition), [20, 20, 55])
     expectNoDifference(steps.map(\.isConsumed), [true, false, true])
+}
+
+// --- [PLACEMENT]
+
+@Test(arguments: [(UnitPoint.bottom, [30, 20, 0], 70), (.top, [0, 10, 0], 70)] as [(UnitPoint, [CGFloat], CGFloat)]) func foldedDeckStaysWithinItsEdge(
+    _ placement: UnitPoint, tops: [CGFloat], height: CGFloat
+) {
+    let sizes = [40, 40, 70].map { CGSize(width: 100, height: $0) }
+    let arranged = Overlay.Deck(peek: 10).arranged(sizes, at: placement)
+    expectNoDifference(arranged.frames.map(\.minY), tops)
+    expectNoDifference(arranged.size, CGSize(width: 100, height: height))
+}
+
+@Test(arguments: [(UnitPoint.bottom, CGFloat(380)), (.top, 600), (.bottomTrailing, 600)]) func cardsRestAboveTheBarsTheyWouldCover(_ placement: UnitPoint, floor: CGFloat) {
+    let bars = [CGRect(x: 100, y: 390, width: 200, height: 90), CGRect(x: 100, y: 500, width: 200, height: 80)].map { OverlayBar(frame: $0, edges: .bottom) }
+    let room = bars.room(for: CGSize(width: 100, height: 60), in: CGRect(x: 0, y: 0, width: 600, height: 600), at: placement, gap: 10)
+    expectNoDifference(room, CGRect(x: 0, y: 0, width: 600, height: floor))
 }

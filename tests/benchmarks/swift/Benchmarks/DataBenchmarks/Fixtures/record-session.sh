@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 folder=$(dirname "$0")
 recording=$(realpath "${folder}")/session.jsonl
 home=$(mktemp -d)

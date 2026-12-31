@@ -19,6 +19,7 @@ extension HIDPP {
         public var transportMask: UInt16? { reading.feature.revision >= 1 ? reading.word(5) : nil }
         public var productIDs: [UInt16] { (0..<min(3, transportMask?.nonzeroBitCount ?? 0)).map { offset in reading.word(7 + offset * 2) } }
         public var extensionByte: UInt8? { reading.feature.revision >= 2 ? reading[13] : nil }
+
         public var unit: Unit? {
             let (models, id) = (productIDs, reading.bytes(1..<5))
             return models.isEmpty || models.contains(0) || !id.isIdentifying ? nil : Unit(vendorID: 0x046D, modelIDs: models, id: id)
@@ -41,22 +42,10 @@ extension HIDPP {
         private static func decimal(_ value: UInt16) -> UInt16? { UInt16(String(value, radix: 16)) }
     }
 
-    public struct Names: HIDConnection.Observation {
-        public let target: HIDConnection.Target
-        public let marketing: Result<String, DeviceError>
-        public let type: Result<UInt8, DeviceError>
-        public let friendly: Result<String, DeviceError>
-        public let defaultName: Result<String, DeviceError>
-        public let marketingInfo: Reading?
-        public let friendlyInfo: Reading?
-        public var maximum: UInt8? { friendlyInfo?[1] }
-
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.names() }
-    }
-
     public struct Battery: Sendable {
         public struct Capabilities: Sendable {
             public let reading: Reading
+
             public var bands: UInt8 { reading[0] }
             public var flags: UInt8 { reading[1] }
             public var rechargeable: Bool { flags & 1 != 0 }
@@ -79,7 +68,22 @@ extension HIDPP {
 
         public let reading: Reading
         public let capabilities: Capabilities
+
         public var status: Status { Status(report: reading.report, revision: reading.feature.revision, isGauged: capabilities.reportsPercentage) }
+    }
+
+    public struct Names: HIDConnection.Observation {
+        public let target: HIDConnection.Target
+        public let marketing: Result<String, DeviceError>
+        public let type: Result<UInt8, DeviceError>
+        public let friendly: Result<String, DeviceError>
+        public let defaultName: Result<String, DeviceError>
+        public let marketingInfo: Reading?
+        public let friendlyInfo: Reading?
+
+        public var maximum: UInt8? { friendlyInfo?[1] }
+
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.names() }
     }
 }
 
@@ -114,8 +118,6 @@ extension HIDPP.Device {
             return HIDPP.Battery(reading: try await turn.query(capabilities.reading.feature, 1), capabilities: capabilities)
         }
     }
-
-    // --- [NAMES]
 
     public func names(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Names { try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.names() } }
 

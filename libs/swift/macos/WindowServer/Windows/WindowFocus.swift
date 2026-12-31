@@ -125,17 +125,7 @@ final class FocusObservation: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ProcessSerial.FrontOptions { fileprivate init(raisingAllWindows: Bool) { self = raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser } }
-
 extension ServerConnection {
-    @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-
-    private static func application(_ process: ProcessInstance) throws(WindowServerError) -> NSRunningApplication {
-        let application = NSRunningApplication(processIdentifier: process.pid)
-        try process.requireLiving()
-        return try WindowServerError.require(application, or: .noSuchProcess)
-    }
-
     public func focus(
         _ window: WindowRecord, raises: Bool = true, raisingAllWindows: Bool = false, handoffDelay: Duration? = nil, notClicking unclicked: ApplicationSigns = ApplicationSigns(),
         verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock(), whileCurrent isCurrent: @escaping @Sendable () -> Bool = { true }
@@ -223,6 +213,14 @@ extension ServerConnection {
         }
     }
 
+    @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+
+    private static func application(_ process: ProcessInstance) throws(WindowServerError) -> NSRunningApplication {
+        let application = NSRunningApplication(processIdentifier: process.pid)
+        try process.requireLiving()
+        return try WindowServerError.require(application, or: .noSuchProcess)
+    }
+
     private func focusedWindow(after event: ElementNotification<AXElementHandle>, through worker: ProcessRequests) async throws(WindowServerError) -> CGWindowID? {
         let sender = try event.element == event.target ? nil : WindowServerError.catching { try accessibility.element(event.rawValue) }
         let projected: WindowRecord? =
@@ -244,3 +242,5 @@ extension ServerConnection {
         } catch where error.isAbsent || (remaining != nil && [.unanswered, .system(.timedOut)].contains(error.cause)) { return nil }
     }
 }
+
+extension ProcessSerial.FrontOptions { fileprivate init(raisingAllWindows: Bool) { self = raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser } }

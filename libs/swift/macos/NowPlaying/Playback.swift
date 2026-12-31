@@ -27,7 +27,6 @@ internal import MemberwiseInit
     public var isPlaying: Bool = false
 
     public func elapsed(at now: Date) -> TimeInterval? { position.flatMap { position in bounded(position.seconds(at: now)) } }
-
     public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { elapsed(at: now).flatMap { elapsed in bounded(elapsed + offset / .seconds(1)) } }
 
     private func bounded(_ seconds: TimeInterval) -> TimeInterval? {

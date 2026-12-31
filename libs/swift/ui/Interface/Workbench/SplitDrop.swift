@@ -41,6 +41,7 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics.dropZone) private var metrics
+
     @State private var preview: Drop?
 
     func body(content: Content) -> some View {
@@ -89,6 +90,15 @@ extension DragConfiguration { static var movesWithinApp: Self { Self(operationsW
 extension Edge {
     static let sides: [Self] = [.leading, .trailing, .top, .bottom]
 
+    var titles: (place: LocalizedStringResource, split: LocalizedStringResource) {
+        switch self {
+        case .leading: (LocalizedStringResource.leading, LocalizedStringResource.splitLeading)
+        case .trailing: (LocalizedStringResource.trailing, LocalizedStringResource.splitTrailing)
+        case .top: (LocalizedStringResource.above, LocalizedStringResource.splitAbove)
+        case .bottom: (LocalizedStringResource.below, LocalizedStringResource.splitBelow)
+        }
+    }
+
     static func nearest(to point: CGPoint, in bounds: CGRect, band: CGFloat = WorkbenchMetrics.standard.dropZone.band) -> Self? {
         switch (bounds.contains(point), (point.x - bounds.minX) / bounds.width, (point.y - bounds.minY) / bounds.height) {
         case (true, ..<band, _): .leading
@@ -96,15 +106,6 @@ extension Edge {
         case (true, _, ..<band): .top
         case (true, _, (1 - band)...): .bottom
         case (_, _, _): nil
-        }
-    }
-
-    var titles: (place: LocalizedStringResource, split: LocalizedStringResource) {
-        switch self {
-        case .leading: (LocalizedStringResource.leading, LocalizedStringResource.splitLeading)
-        case .trailing: (LocalizedStringResource.trailing, LocalizedStringResource.splitTrailing)
-        case .top: (LocalizedStringResource.above, LocalizedStringResource.splitAbove)
-        case .bottom: (LocalizedStringResource.below, LocalizedStringResource.splitBelow)
         }
     }
 }

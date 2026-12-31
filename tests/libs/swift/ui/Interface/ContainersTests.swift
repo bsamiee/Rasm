@@ -12,6 +12,24 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ContainersTests {
+    @MainActor private func frames(ofRow label: some View, control width: CGFloat?, contentLimit: CGFloat?) throws -> (label: CGRect, control: CGRect) {
+        var frames: [String: CGRect] = [:]
+        func measured(_ view: some View, as name: String) -> some View {
+            view.onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("row"))
+            } action: { frame in
+                frames[name] = frame
+            }
+        }
+        let row = LabeledContent {
+            measured(Color.clear.frame(width: width, height: 16), as: "control")
+        } label: {
+            measured(label, as: "label")
+        }.labeledContentStyle(.adaptive(contentLimit: contentLimit)).frame(width: 300).coordinateSpace(.named("row"))
+        let host = Offscreen().host(row.theme { $0.spacing.md = 12 })
+        return try withExtendedLifetime(host) { try (#require(frames["label"]), #require(frames["control"])) }
+    }
+
     @MainActor @Test func fittedScrollHeightIncludesAccessoriesAndCapsLongContent() {
         let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
         let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
@@ -43,24 +61,6 @@ struct ContainersTests {
         let (above, below) = (flush.minY - inset.maxY, wide.minY - flush.maxY)
         expectNoDifference(above, below)
         #expect(above > 8 && above < 10)
-    }
-
-    @MainActor private func frames(ofRow label: some View, control width: CGFloat?, contentLimit: CGFloat?) throws -> (label: CGRect, control: CGRect) {
-        var frames: [String: CGRect] = [:]
-        func measured(_ view: some View, as name: String) -> some View {
-            view.onGeometryChange(for: CGRect.self) { geometry in
-                geometry.frame(in: .named("row"))
-            } action: { frame in
-                frames[name] = frame
-            }
-        }
-        let row = LabeledContent {
-            measured(Color.clear.frame(width: width, height: 16), as: "control")
-        } label: {
-            measured(label, as: "label")
-        }.labeledContentStyle(.adaptive(contentLimit: contentLimit)).frame(width: 300).coordinateSpace(.named("row"))
-        let host = Offscreen().host(row.theme { $0.spacing.md = 12 })
-        return try withExtendedLifetime(host) { try (#require(frames["label"]), #require(frames["control"])) }
     }
 
     @MainActor @Test(arguments: [(40, 60, 240, 60), (40, nil, 156, 144), (200, nil, 212, 88)] as [(CGFloat, CGFloat?, CGFloat, CGFloat)]) func aControlEndsAtTheEdgeOfItsRowAndTakesNoMoreThanItsShare(

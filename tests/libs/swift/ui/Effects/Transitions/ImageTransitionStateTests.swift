@@ -8,13 +8,13 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ImageTransitionStateTests {
+    private static let crossing = updated(ImageTransitionState(key: 0, source: "first"), to: 1, "second", at: 0)
+
     private static func updated(_ state: ImageTransitionState<Int, String>, to key: Int, _ source: String, at time: Double, by policy: Motion.Policy = .system) -> ImageTransitionState<Int, String> {
         var state = state
         state.update(key: key, source: source, transition: PictureTransition<FlatGeometry>.crossfade, at: time, duration: 1, curve: .linear, motionPolicy: policy)
         return state
     }
-
-    private static let crossing = updated(ImageTransitionState(key: 0, source: "first"), to: 1, "second", at: 0)
 
     @Test func aCrossingSentBackTakesTheTimeItHasRun() throws {
         var state = Self.updated(Self.crossing, to: 0, "again", at: 0.25)

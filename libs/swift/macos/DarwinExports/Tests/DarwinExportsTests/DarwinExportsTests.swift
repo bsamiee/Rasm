@@ -10,6 +10,18 @@ internal import os
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let integers: [(number: NSNumber, representation: IntegerRepresentation, bits: UInt64)] = [
+    (0, .signed, 0), (42, .signed, 42), (-1, .signed, .max), (NSNumber(value: Int64.max), .signed, UInt64(Int64.max)), (NSNumber(value: UInt64(Int64.max) + 1), .unsigned, UInt64(Int64.max) + 1),
+    (NSNumber(value: UInt64.max), .unsigned, .max), (NSNumber(value: 1.0), .invalid, 7)
+]
+
+private let malformed: [[UInt8]] = [[], Array("{".utf8), [0x7B, 0xFF], Array(#"{"languages":[],"words":[]}"#.utf8) + [0]]
+
+private let refusedOptions: [(key: String, value: String)] = [
+    ("level", #""Unknown""#), ("orientation", "0"), ("orientation", "9"), ("minimumTextHeightFraction", "1.5"), ("maximumCandidateCount", "0"), ("maximumCandidateCount", "11"),
+    ("regionOfInterest", #"{"x":0.5,"y":0,"width":0.6,"height":1}"#), ("regionOfInterest", #"{"x":0,"y":0,"width":0,"height":1}"#)
+]
+
 private struct Refusal: Decodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
@@ -50,29 +62,11 @@ private func refusal(of options: [UInt8], by recognize: (CGImage, Span<UInt8>, U
     return try JSONDecoder().decode(Refusal.self, from: Data(#require(text).utf8))
 }
 
-private let integers: [(number: NSNumber, representation: IntegerRepresentation, bits: UInt64)] = [
-    (0, .signed, 0), (42, .signed, 42), (-1, .signed, .max), (NSNumber(value: Int64.max), .signed, UInt64(Int64.max)), (NSNumber(value: UInt64(Int64.max) + 1), .unsigned, UInt64(Int64.max) + 1),
-    (NSNumber(value: UInt64.max), .unsigned, .max), (NSNumber(value: 1.0), .invalid, 7)
-]
-
-private let malformed: [[UInt8]] = [[], Array("{".utf8), [0x7B, 0xFF], Array(#"{"languages":[],"words":[]}"#.utf8) + [0]]
-
-private let refusedOptions: [(key: String, value: String)] = [
-    ("level", #""Unknown""#), ("orientation", "0"), ("orientation", "9"), ("minimumTextHeightFraction", "1.5"), ("maximumCandidateCount", "0"), ("maximumCandidateCount", "11"),
-    ("regionOfInterest", #"{"x":0.5,"y":0,"width":0.6,"height":1}"#), ("regionOfInterest", #"{"x":0,"y":0,"width":0,"height":1}"#)
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DarwinExportsTests {
 
     // --- [NUMBERS]
-
-    @Test(arguments: integers) func anIntegerKeepsItsBitsAndItsSign(number: NSNumber, representation: IntegerRepresentation, bits: UInt64) {
-        var read: UInt64 = 7
-        expectNoDifference(unsafe DarwinExportsABI.readInteger(number as CFNumber, bits: &read), representation)
-        expectNoDifference(read, bits)
-    }
 
     @Test(arguments: [UInt64.zero, UInt64(Int64.max) + 1, .max]) func aCreatedNumberStaysAnInteger(value: UInt64) {
         let number = DarwinExportsABI.createNumber(value)
@@ -80,7 +74,13 @@ struct DarwinExportsTests {
         expectNoDifference((number as NSNumber).uint64Value, value)
     }
 
-    // --- [TEXT]
+    @Test(arguments: integers) func anIntegerKeepsItsBitsAndItsSign(number: NSNumber, representation: IntegerRepresentation, bits: UInt64) {
+        var read: UInt64 = 7
+        expectNoDifference(unsafe DarwinExportsABI.readInteger(number as CFNumber, bits: &read), representation)
+        expectNoDifference(read, bits)
+    }
+
+    // --- [LOGS_AND_NOTIFICATIONS]
 
     @Test func invalidTextOpensAndWritesNothing() throws {
         let invalid: [CChar] = [-1, -2, 0]

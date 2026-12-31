@@ -19,9 +19,11 @@ package struct ServerTransport: Sendable {
     package var connectionIdentity: @Sendable (Int32) throws(WindowServerError) -> (process: pid_t, version: UInt32)? = { _ in nil }
     package var applyTransaction: @Sendable ([WindowTransactionOperation], Int32, Bool) throws(WindowServerError) -> Void = { _, _, _ in }
     package var requestWindowNotifications: @Sendable ([CGWindowID], Int32) throws(WindowServerError) -> Void = { _, _ in }
+
     package var subscribeNotifications:
         @Sendable (Set<WindowServerNotification>, Int32, @escaping @Sendable () -> Void, @escaping @Sendable (WindowServerEvent) -> Void) throws(WindowServerError) ->
             @Sendable () -> WindowServerError? = { _, _, _, _ in { nil } }
+
     package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { _, _ in nil }
     var processInstance: @Sendable (pid_t) throws(WindowServerError) -> ProcessInstance = { _ throws(WindowServerError) in throw .unanswered }
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
@@ -46,9 +48,6 @@ package struct ServerTransport: Sendable {
 }
 
 extension ServerTransport {
-
-    // --- [LIVE]
-
     static let live = Self(
         mainConnectionID: { () throws(WindowServerError) -> Int32 in try ServerTransport.connectionID() },
         openConnection: { () throws(WindowServerError) -> Int32 in
@@ -111,8 +110,6 @@ extension ServerTransport {
 
     // --- [MISSION_CONTROL]
 
-    private static func processes(of bundleIdentifier: String) -> Set<pid_t> { Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.processIdentifier)) }
-
     private static var windowManagers: Set<pid_t> { processes(of: "com.apple.WindowManager") }
 
     static func queryStageManagerWindows(on connection: Int32) -> [CGRect] {
@@ -132,6 +129,8 @@ extension ServerTransport {
                         && record.title.map(["ExposeShieldWindow", "Mission Control"].contains) == true)
             } == true
     }
+
+    private static func processes(of bundleIdentifier: String) -> Set<pid_t> { Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.processIdentifier)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

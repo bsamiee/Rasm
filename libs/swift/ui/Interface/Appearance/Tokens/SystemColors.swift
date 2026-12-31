@@ -32,6 +32,19 @@ final class SystemColors: Hashable, Sendable {
             ?? read(key, from: appearance, isCanonical: isCanonical, in: environment)
     }
 
+    func refreshed() -> SystemColors {
+        let held = samples.withLock(\.self)
+        let next = SystemColors(supplied)
+        let fresh: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = held.keys.reduce(into: [:]) { fresh, key in
+            let sample = key.traits.map { scheme, contrast in next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues) }
+            fresh[key] = sample.flatMap { $0.isReusable ? $0.colors : nil }
+        }
+        return fresh == held && next.choosesAccent == choosesAccent ? self : next
+    }
+
+    static func == (lhs: SystemColors, rhs: SystemColors) -> Bool { lhs === rhs }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
     private func read(_ key: ThemeDocument.Appearance, from appearance: NSAppearance?, isCanonical: Bool, in environment: EnvironmentValues) -> Sample {
         let readings = SolvedColorScheme.Role.system.map { color, roles in
             let native = appearance.flatMap(color.resolvedPerceptualColor)
@@ -48,20 +61,6 @@ final class SystemColors: Hashable, Sendable {
             } : nil
         return Sample(colors: kept ?? colors, isReusable: isReusable)
     }
-
-    func refreshed() -> SystemColors {
-        let held = samples.withLock(\.self)
-        let next = SystemColors(supplied)
-        let fresh: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = held.keys.reduce(into: [:]) { fresh, key in
-            let sample = key.traits.map { scheme, contrast in next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues) }
-            fresh[key] = sample.flatMap { $0.isReusable ? $0.colors : nil }
-        }
-        return fresh == held && next.choosesAccent == choosesAccent ? self : next
-    }
-
-    static func == (lhs: SystemColors, rhs: SystemColors) -> Bool { lhs === rhs }
-
-    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
 final class SystemColorStore: Observable, Sendable {
@@ -96,6 +95,10 @@ private struct SystemColorHost: ViewModifier { func body(content: Content) -> so
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EnvironmentValues { @Entry var systemColors: SystemColors? }
+
+extension View { func observingSystemColors() -> some View { modifier(SystemColorHost()) } }
+
 extension SolvedColorScheme.Role {
     fileprivate static var system: [(NSColor, [Self])] {
         [
@@ -106,7 +109,3 @@ extension SolvedColorScheme.Role {
         ]
     }
 }
-
-extension EnvironmentValues { @Entry var systemColors: SystemColors? }
-
-extension View { func observingSystemColors() -> some View { modifier(SystemColorHost()) } }

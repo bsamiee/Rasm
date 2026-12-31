@@ -28,6 +28,7 @@ public struct SoftwareUpdate: Service {
         var setBadge: @MainActor (String?) -> Void = { NSApplication.shared.dockTile.badgeLabel = $0 }
         var current: @MainActor () throws(any Error) -> ProcessInstance = { try ProcessInstance.current() }
         var runsInstalledCode: @MainActor (ProcessInstance) async throws(any Error) -> Bool = { try await $0.runsInstalledCode() }
+
         var open: @MainActor (URL) async throws(any Error) -> ProcessInstance = { installed in
             let installation = try Installation(at: installed)
             let opened = try await installation.open(stateRestoration: .system) { $0.activates = false }
@@ -51,6 +52,8 @@ public struct SoftwareUpdate: Service {
 
         var supportsGentleScheduledUpdateReminders: Bool { restore != nil || application.policy() == .accessory }
 
+        // --- [CYCLES]
+
         func allowedChannels(for _: SPUUpdater) -> Set<String> { configuration.channels }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) { finishCycle(error) }
@@ -64,8 +67,6 @@ public struct SoftwareUpdate: Service {
             }
         }
 
-        private static func location(of bundle: URL) -> URL { bundle.resolvingSymlinksInPath().standardizedFileURL }
-
         func reopenIfReplaced(_ installed: URL) async -> Bool {
             var isWatching: Bool { !Task.isCancelled && !Task.isShuttingDownGracefully }
             do {
@@ -78,6 +79,8 @@ public struct SoftwareUpdate: Service {
                 return false
             }
         }
+
+        private static func location(of bundle: URL) -> URL { bundle.resolvingSymlinksInPath().standardizedFileURL }
 
         // --- [REMINDERS]
 
@@ -145,12 +148,6 @@ public struct SoftwareUpdate: Service {
 
     public static var automatic: Self { Self(configuration: .automatic) }
 
-    static func failure(_ error: any Error) -> (any Error)? {
-        let answers: [SUError] = [.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
-        let ended = error as NSError
-        return ended.domain == SUSparkleErrorDomain && answers.contains { answer in Int(answer.rawValue) == ended.code } ? nil : error
-    }
-
     @MainActor public func run() async throws(HostingError) {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))
         let delegate = Delegate(bundle: bundle.bundleURL, logger: logger, configuration: configuration, application: Application())
@@ -171,9 +168,13 @@ public struct SoftwareUpdate: Service {
         delegate.replacements.continuation.finish()
         try await HostingError.catching { try await gracefulShutdown() }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    static func failure(_ error: any Error) -> (any Error)? {
+        let answers: [SUError] = [.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
+        let ended = error as NSError
+        return ended.domain == SUSparkleErrorDomain && answers.contains { answer in Int(answer.rawValue) == ended.code } ? nil : error
+    }
+}
 
 extension SPUUpdater {
     public enum Automation: CaseIterable, Hashable, Sendable {

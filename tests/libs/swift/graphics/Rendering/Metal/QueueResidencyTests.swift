@@ -27,6 +27,9 @@ extension QueueResidency {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct QueueResidencyTests {
+
+    // --- [ROOTS]
+
     @Test func aFrameHoldsATextureAndItsViewsOnceAndTileMemoryNever() throws {
         let device = try GPU.current.device
         let texture = try device.output(.rgba8, 16, 16)

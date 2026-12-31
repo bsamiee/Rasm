@@ -10,10 +10,16 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let (firstID, secondID) = (HIDReportID(rawValue: 1), HIDReportID(rawValue: 2))
+private let refusals: [(packets: Set<Data>, closing: DeviceError?)] = [([bytes("02 01")], nil), ([bytes("02 01"), bytes("02 00")], .coreHID(.ioError))]
+private let stamp = SuspendingClock().systemEpoch
+
 private actor Host: VirtualKeyboard.Device {
     nonisolated let log = Recorded<String>()
+
     private let activated: @Sendable () -> Void
     private let answer: @Sendable (Data) async throws -> Void
+
     private(set) var delegate: VirtualKeyboard.Delegate?
 
     init(activating activated: @escaping @Sendable () -> Void = {}, answering answer: @escaping @Sendable (Data) async throws -> Void = { _ in }) {
@@ -36,10 +42,6 @@ private actor Host: VirtualKeyboard.Device {
         try await answer(data)
     }
 }
-
-private let stamp = SuspendingClock().systemEpoch
-private let (firstID, secondID) = (HIDReportID(rawValue: 1), HIDReportID(rawValue: 2))
-private let refusals: [(packets: Set<Data>, closing: DeviceError?)] = [([bytes("02 01")], nil), ([bytes("02 01"), bytes("02 00")], .coreHID(.ioError))]
 
 private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws -> (keyboard: VirtualKeyboard, delegate: VirtualKeyboard.Delegate) {
     let keyboard = try #require(try await VirtualKeyboard(vendorID: 0x1234, standardType: .ansi, usages: usages) { _ in host })

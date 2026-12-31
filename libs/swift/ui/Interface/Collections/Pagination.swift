@@ -25,6 +25,7 @@ public import SwiftUI
 
 public struct Pagination: View {
     @Binding private var page: Page
+
     private let itemCount: Int
     private let sizes: [Int]
 
@@ -95,6 +96,7 @@ public struct PageIndicator<Mark: View>: View {
     }
 
     @Binding private var page: Int
+
     private let count: Int
     private let axis: Axis
     private let maximumVisible: Int
@@ -105,9 +107,11 @@ public struct PageIndicator<Mark: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var slots: [Int: CGRect] = [:]
     @State private var movement = Movement()
     @State private var heading = 0
+
     @Namespace private var strip
 
     public init(
@@ -120,12 +124,6 @@ public struct PageIndicator<Mark: View>: View {
     }
 
     private var current: Int { min(max(page, 1), count) }
-
-    private func visible(around number: Int) -> Range<Int> {
-        let length = count > 1 ? min(maximumVisible, count) : 0
-        let first = min(max(number - length / 2, 1), count - length + 1)
-        return first..<first + length
-    }
 
     public var body: some View {
         let shown = visible(around: current)
@@ -155,6 +153,12 @@ public struct PageIndicator<Mark: View>: View {
     }
 
     // --- [MARKS]
+
+    private func visible(around number: Int) -> Range<Int> {
+        let length = count > 1 ? min(maximumVisible, count) : 0
+        let first = min(max(number - length / 2, 1), count - length + 1)
+        return first..<first + length
+    }
 
     private func button(_ number: Int, in shown: Range<Int>) -> some View {
         let name = title?(number) ?? Text("Page \(number) of \(count)", bundle: .module)

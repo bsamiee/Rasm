@@ -10,6 +10,7 @@ private struct BoundCard<Item, Card: View> {
 
 @MainActor @Observable private final class BoundOverlay {
     private(set) var endings = 0
+
     @ObservationIgnored var animated = true
     @ObservationIgnored private var submission: (id: UUID, presentation: Overlay.Presentation?)?
 
@@ -28,6 +29,10 @@ private struct BoundCard<Item, Card: View> {
         submission = submission?.id == id ? (id, next) : submission
     }
 
+    func update<Card: View>(_ content: @escaping @MainActor () -> Card) { submission?.presentation?.update(content) }
+
+    func withdraw(animated: Bool) { submission.take()?.presentation?.withdraw(animated: animated) }
+
     private func finish(_ id: UUID, _ reason: Overlay.EndReason, _ end: @MainActor (Overlay.EndReason) -> Bool) {
         switch submission {
         case let current? where current.id == id:
@@ -36,10 +41,6 @@ private struct BoundCard<Item, Card: View> {
         case .some, nil: ()
         }
     }
-
-    func update<Card: View>(_ content: @escaping @MainActor () -> Card) { submission?.presentation?.update(content) }
-
-    func withdraw(animated: Bool) { submission.take()?.presentation?.withdraw(animated: animated) }
 }
 
 private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewModifier {
@@ -53,12 +54,15 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
 
     @Environment(OverlayController.self) private var enclosing: OverlayController?
     @Environment(\.overlayPresentation) private var origin
+
     @State private var bound = BoundOverlay()
     @State private var current: Reference<BoundCard<Item, Card>>?
 
     let overlay: Overlay
     let controller: OverlayController?
+
     @Binding var item: Item?
+
     let identify: @MainActor (Item) -> ID
     let card: Reference<BoundCard<Item, Card>>
 

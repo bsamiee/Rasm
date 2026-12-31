@@ -34,11 +34,23 @@ internal import notify
 @MemberwiseInit(.public) public struct DarwinNotification: Sendable {
     public protocol State: RawRepresentable<UInt64>, Equatable, Sendable { static var notification: DarwinNotification { get } }
 
+    public struct Publisher: ~Copyable, Sendable {
+        fileprivate let token: Token
+
+        public func set(state: UInt64) throws(HostError) {
+            try token.publish(state)
+            let held = try token.state()
+            try HostError.require(held == state, .readBack(.notification(token.notification.name), held))
+        }
+    }
+
     struct Calls: Sendable {
         var user: @Sendable () -> uid_t = { geteuid() }
         var check: @Sendable (String, inout Int32) -> UInt32 = { name, token in unsafe notify_register_check(name, &token) }
+
         var dispatch: @Sendable (String, inout Int32, @escaping @Sendable () -> Void) -> UInt32 = { name, token, deliver in unsafe notify_register_dispatch(name, &token, .global()) { _ in deliver() }
         }
+
         var state: @Sendable (Int32, inout UInt64) -> UInt32 = { token, state in unsafe notify_get_state(token, &state) }
         var publish: @Sendable (Int32, UInt64) -> UInt32 = { token, state in notify_set_state(token, state) }
         var post: @Sendable (String) -> UInt32 = { name in unsafe notify_post(name) }
@@ -66,31 +78,12 @@ internal import notify
         func publish(_ state: UInt64) throws(HostError) { try notification.check(notification.calls.publish(id, state)) }
     }
 
-    public struct Publisher: ~Copyable, Sendable {
-        fileprivate let token: Token
-
-        public func set(state: UInt64) throws(HostError) {
-            try token.publish(state)
-            let held = try token.state()
-            try HostError.require(held == state, .readBack(.notification(token.notification.name), held))
-        }
-    }
-
     public let name: String
     @Init(.ignore) var calls = Calls()
-
-    fileprivate func check(_ call: @autoclosure () -> UInt32) throws(HostError) {
-        let status = name.utf8.contains(0) ? UInt32(NOTIFY_STATUS_INVALID_NAME) : call()
-        try HostError.require(status == UInt32(NOTIFY_STATUS_OK), .notify(.notification(name), NotifyStatus(status)))
-    }
-
-    // --- [STATE]
 
     public var state: UInt64 { get throws(HostError) { try Token(self, calls.check).state() } }
 
     public func publisher() throws(HostError) -> Publisher { try Publisher(token: Token(self, calls.check)) }
-
-    // --- [DELIVERY]
 
     public func post() throws(HostError) {
         let user = calls.user()
@@ -98,15 +91,12 @@ internal import notify
         try check(calls.post(name))
     }
 
-    private func isReserved(from user: uid_t) -> Bool {
-        let own = "user.uid.\(user)"
-        return name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
-    }
-
-    fileprivate func observe(_ deliver: @escaping @Sendable () -> Void) throws(HostError) -> Token { try Token(self) { name, id in calls.dispatch(name, &id, deliver) } }
-
     public static func deliveries(of names: Set<String>, bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(HostError) -> AsyncStream<Void> {
         try deliveries(of: names, bufferingPolicy: bufferingPolicy, through: Calls())
+    }
+
+    public static func readings<Value: Equatable & Sendable>(after names: Set<String>, _ read: @escaping @Sendable () -> Value) throws(HostError) -> some AsyncSequence<Value, Never> & Sendable {
+        try deliveries(of: names).readings(read)
     }
 
     static func deliveries(of names: Set<String>, bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy, through calls: Calls) throws(HostError) -> AsyncStream<Void> {
@@ -121,8 +111,16 @@ internal import notify
             })
     }
 
-    public static func readings<Value: Equatable & Sendable>(after names: Set<String>, _ read: @escaping @Sendable () -> Value) throws(HostError) -> some AsyncSequence<Value, Never> & Sendable {
-        try deliveries(of: names).readings(read)
+    fileprivate func check(_ call: @autoclosure () -> UInt32) throws(HostError) {
+        let status = name.utf8.contains(0) ? UInt32(NOTIFY_STATUS_INVALID_NAME) : call()
+        try HostError.require(status == UInt32(NOTIFY_STATUS_OK), .notify(.notification(name), NotifyStatus(status)))
+    }
+
+    fileprivate func observe(_ deliver: @escaping @Sendable () -> Void) throws(HostError) -> Token { try Token(self) { name, id in calls.dispatch(name, &id, deliver) } }
+
+    private func isReserved(from user: uid_t) -> Bool {
+        let own = "user.uid.\(user)"
+        return name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
     }
 }
 

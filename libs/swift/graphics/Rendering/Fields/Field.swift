@@ -16,8 +16,6 @@ public struct Field: Hashable, Sendable {
         let digest: Int
         let moves = Mutex<Bool?>(nil)
 
-        var designed: AnyHashable? { design.map { design in AnyHashable(design) } }
-
         init(_ record: AuthoredRecord, design: (any FieldDesign)? = nil) {
             var hasher = Hasher()
             hasher.combine(record.name)
@@ -28,20 +26,15 @@ public struct Field: Hashable, Sendable {
             hasher.combine(design.map { design in AnyHashable(design) })
             digest = hasher.finalize()
         }
+
+        var designed: AnyHashable? { design.map { design in AnyHashable(design) } }
     }
 
     private let node: Node
 
-    package init(_ record: AuthoredRecord) { node = Node(record) }
-
     public init(_ design: some FieldDesign) { node = Node(design.field(over: .one).record, design: design) }
-
     public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members, storage: Record.storage)) }
-
-    package var record: AuthoredRecord { node.record }
-    var design: (any FieldDesign)? { node.design }
-
-    package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
+    package init(_ record: AuthoredRecord) { node = Node(record) }
 
     public var refusals: [RenderingError.Refusal] { record.refusals }
 
@@ -53,16 +46,19 @@ public struct Field: Hashable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
+    package var record: AuthoredRecord { node.record }
+    var design: (any FieldDesign)? { node.design }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
+
+    package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
 }
 
 // --- [SOURCES]
 
 extension Field {
     public static func value(_ value: SIMD4<Float>, unit: parameter_unit = parameter_unit_one) -> Self { Self(field_value(value: value, least: value.min(), most: value.max(), unit: unit)) }
-
     public static func value(_ value: Float, unit: parameter_unit = parameter_unit_one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
@@ -119,6 +115,8 @@ extension Field {
 // --- [COMBINATIONS]
 
 extension Field {
+    public var inverted: Self { .value(1).combined(.difference, with: self) }
+
     public func combined(
         _ operation: field_operation, with other: Self, lanes: (first: field_lane, second: field_lane) = (.each, .each), share: Float = 1, softness: Float = 0, within mask: Self? = nil
     ) -> Self {
@@ -127,8 +125,6 @@ extension Field {
         let masks: [FieldMember<field_combination>] = mask.map { mask in [.field(mask, at: \.mask)] } ?? []
         return Self(AuthoredRecord(record, [.field(self, at: \.first), .field(other, at: \.second)] + masks))
     }
-
-    public var inverted: Self { .value(1).combined(.difference, with: self) }
 
     public func repeated(every length: Float, past: field_repeat = .repeated) -> Self {
         Self(field_ramp(shape: .linear, past: past, basis: .site, start: .init(), end: .init(x: length, y: 0, z: 0), along: 0), .field(self, at: \.along))

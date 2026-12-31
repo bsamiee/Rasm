@@ -75,7 +75,6 @@ struct Bursts: Equatable {
     }
 
     mutating func keep(_ limit: Int) { flying = flying.suffix(max(1, limit)) }
-
     mutating func retire(at now: AnyClock<Duration>.Instant) { flying.removeAll { burst in burst.deadline <= now } }
 }
 
@@ -105,6 +104,7 @@ private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier
     @Environment(\.renderActivity) private var activity
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.hasEmissionLayer) private var hasLayer
+
     @State private var bursts = Bursts()
     @State private var clock = AnyClock(ContinuousClock())
 
@@ -116,6 +116,12 @@ private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier
     var particles: (Int) -> [Particle] = { _ in [] }
     let symbols: Symbols
     let draw: (GraphicsContext, CGRect, Bursts.Burst, TimeInterval, Bool) -> Void
+
+    private var flight: Flight<Symbols>? {
+        let travels = policy.permitsMotion
+        return bursts.flying.isEmpty
+            ? nil : Flight(bursts: bursts.flying, clock: clock, room: room, draw: { context, bounds, burst, age in draw(context, bounds, burst, age, travels) }, symbols: symbols)
+    }
 
     func body(content: Content) -> some View {
         let isShown = isEnabled && policy.permitsCrossfade
@@ -131,12 +137,6 @@ private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier
             } catch { return }
         }
     }
-
-    private var flight: Flight<Symbols>? {
-        let travels = policy.permitsMotion
-        return bursts.flying.isEmpty
-            ? nil : Flight(bursts: bursts.flying, clock: clock, room: room, draw: { context, bounds, burst, age in draw(context, bounds, burst, age, travels) }, symbols: symbols)
-    }
 }
 
 private struct FlightReport<Drawing: View>: View {
@@ -145,6 +145,7 @@ private struct FlightReport<Drawing: View>: View {
     @Environment(\.themeAccent) private var accent
     @Environment(\.layoutDirection) private var direction
     @Environment(\.renderActivity) private var activity
+
     @Namespace private var id
 
     let drawing: Drawing

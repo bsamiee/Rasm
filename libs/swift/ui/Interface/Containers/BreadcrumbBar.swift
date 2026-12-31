@@ -38,6 +38,8 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
         ViewThatFits(in: .horizontal) { ForEach(metrics.hiddenCounts(for: items.count), id: \.self) { hidden in row(hiding: hidden) } }.accessibilityElement(children: .contain)
     }
 
+    private var separator: some View { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
+
     private func row(hiding count: Int) -> some View {
         let lastID = items.last?.id
         return HStack(spacing: theme.spacing.xs) {
@@ -63,8 +65,6 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
             separator
         }.font(theme.typography.callout).foregroundStyle(.theme(.secondary))
     }
-
-    private var separator: some View { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
         let siblings = item.siblings.contains { $0.id == item.id } ? item.siblings : [item] + item.siblings

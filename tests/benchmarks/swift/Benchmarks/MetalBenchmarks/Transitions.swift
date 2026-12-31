@@ -20,8 +20,6 @@ extension Workload {
         }.shows(light: 0.02...2.5, detail: 0.005...3, changed: 0.1...1)
     }
 
-    // --- [WORKLOADS]
-
     @ListBuilder<Workload> static var transitions: [Self] {
         let flats: KeyValuePairs<String, PictureTransition<FlatGeometry>> = [
             "crossfade": .crossfade, "clock-wipe": .clockWipe, "meniscus": .meniscus, "wind": .wind, "squeeze": .squeeze, "closing-grid": .closingGrid, "rising-dust": .risingDust,

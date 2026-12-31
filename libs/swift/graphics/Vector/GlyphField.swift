@@ -33,6 +33,7 @@ public struct GlyphField: Sendable {
         public var color: SIMD4<Float>
         public var appearance = Appearance()
         public let rank: Int?
+
         fileprivate let tables: Tables
         fileprivate let outline: UInt32
         fileprivate let picture: UInt32
@@ -60,6 +61,8 @@ public struct GlyphField: Sendable {
 
     public var letters: [Letter]
 }
+
+// --- [DRAWING]
 
 extension GlyphField {
     public init(_ glyphs: [(outline: GlyphOutline, clipTransform: simd_float4x4)], color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
@@ -130,6 +133,26 @@ extension GlyphField.Letter {
 // --- [SHAPING]
 
 extension GlyphField {
+    private struct Glyph {
+        let run: CTRun
+        let range: CFRange
+        let path: CGPath?
+        let index: Int?
+
+        func draw(in context: CGContext) {
+            context.saveGState()
+            defer { context.restoreGState() }
+            switch path {
+            case let path?:
+                context.addPath(path)
+                context.fillPath()
+            case nil:
+                context.textMatrix = .identity
+                CTRunDraw(run, context, range)
+            }
+        }
+    }
+
     package static func ranks<Index: Comparable & Hashable>(_ groups: some Sequence<[Index]>) -> [Index: Int] {
         var parents: [Index: Index] = [:]
         func root(of index: Index) -> Index {
@@ -183,24 +206,21 @@ extension GlyphField {
         }.flatMap(\.self)
     }
 
-    private struct Glyph {
-        let run: CTRun
-        let range: CFRange
-        let path: CGPath?
-        let index: Int?
-
-        func draw(in context: CGContext) {
-            context.saveGState()
-            defer { context.restoreGState() }
-            switch path {
-            case let path?:
-                context.addPath(path)
-                context.fillPath()
-            case nil:
-                context.textMatrix = .identity
-                CTRunDraw(run, context, range)
-            }
-        }
+    static func bitmap(in bounds: CGRect, scale: CGFloat, space: CGColorSpace, remaining: inout Int, draw: (CGContext) -> Void) throws(RenderingError) -> Bitmap {
+        let area = bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.insetBy(dx: -1, dy: -1)
+        let size = SIMD2(UInt32(exactly: area.width) ?? 0, UInt32(exactly: area.height) ?? 0)
+        let (width, height) = (Int(size.x), Int(size.y))
+        try RenderingError.require(size.min() > 0, .parameters)
+        try RenderingError.require(width <= remaining / height, .capacity(width, limit: remaining / height))
+        remaining -= width * height
+        let context = try BitmapLayout.rgba16Float.context(width: width, height: height, in: space)
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: -area.minX, y: -area.minY)
+        context.scaleBy(x: scale, y: scale)
+        draw(context)
+        let data = try unsafe RenderingError.require(context.data, or: .unavailable(.bitmapContext(width: width, height: height)))
+        let pixels: [SIMD4<Float16>] = withExtendedLifetime(context) { unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: SIMD4<Float16>.self), count: width * height)) }
+        return Bitmap(bounds: SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale)), size: size, pixels: pixels)
     }
 
     private static func glyphs(of run: CTRun, in characters: NSString) -> [Glyph] {
@@ -222,22 +242,5 @@ extension GlyphField {
             let isBreak = character.map { range in characters.substring(with: range).allSatisfy(\.isNewline) } ?? false
             return isBreak ? nil : Glyph(run: run, range: CFRange(location: offset, length: 1), path: path, index: character?.location)
         }
-    }
-
-    static func bitmap(in bounds: CGRect, scale: CGFloat, space: CGColorSpace, remaining: inout Int, draw: (CGContext) -> Void) throws(RenderingError) -> Bitmap {
-        let area = bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.insetBy(dx: -1, dy: -1)
-        let size = SIMD2(UInt32(exactly: area.width) ?? 0, UInt32(exactly: area.height) ?? 0)
-        let (width, height) = (Int(size.x), Int(size.y))
-        try RenderingError.require(size.min() > 0, .parameters)
-        try RenderingError.require(width <= remaining / height, .capacity(width, limit: remaining / height))
-        remaining -= width * height
-        let context = try BitmapLayout.rgba16Float.context(width: width, height: height, in: space)
-        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        context.translateBy(x: -area.minX, y: -area.minY)
-        context.scaleBy(x: scale, y: scale)
-        draw(context)
-        let data = try unsafe RenderingError.require(context.data, or: .unavailable(.bitmapContext(width: width, height: height)))
-        let pixels: [SIMD4<Float16>] = withExtendedLifetime(context) { unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: SIMD4<Float16>.self), count: width * height)) }
-        return Bitmap(bounds: SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale)), size: size, pixels: pixels)
     }
 }

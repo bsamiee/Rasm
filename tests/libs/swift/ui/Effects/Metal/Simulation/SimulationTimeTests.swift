@@ -26,14 +26,6 @@ private struct Film {
         source = try device.texture(.rgba16, 48, 32) { _, _ in SIMD4(0.25, 0.25, 0.25, 1) }
     }
 
-    private func frame(at time: Double) -> EffectFrame { EffectFrame(covering: source, context: EffectContext(time: time)) }
-
-    private func submit(_ effect: some ComputeEffect, in frame: EffectFrame) async throws -> any MTLTexture {
-        let output = try source.device.output(.rgba16, source.width, source.height)
-        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(effect, EffectTextures(source: source, destination: output, session: session), in: frame) }.completion()
-        return output
-    }
-
     func play(_ effect: some ComputeEffect, at rate: Int, through time: Double) async throws -> Raster<SIMD4<Float16>> {
         try await frames(rate, to: time).async.forEach { instant in _ = try await submit(effect, in: frame(at: instant)) }
         return try await submit(effect, in: frame(at: time)).raster(.rgba16)
@@ -44,6 +36,14 @@ private struct Film {
             sent()
             return try await submit(effect, in: frame)
         }.raster(.rgba16)
+    }
+
+    private func frame(at time: Double) -> EffectFrame { EffectFrame(covering: source, context: EffectContext(time: time)) }
+
+    private func submit(_ effect: some ComputeEffect, in frame: EffectFrame) async throws -> any MTLTexture {
+        let output = try source.device.output(.rgba16, source.width, source.height)
+        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(effect, EffectTextures(source: source, destination: output, session: session), in: frame) }.completion()
+        return output
     }
 }
 
@@ -60,6 +60,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         (maze.spacing, maze.speed) = (0.4, 0.6)
         return Reaction(maze, spots: Scatter(spacing: 0.4, size: 0.1, density: 1, seed: 3), space: SimulationSpace(cells: 64))
     }()
+
     private static let sparks = ParticleSystem(
         sources: [.burst(.box, .init(burst: 200, start: 0.1, length: 0.01), of: .init(life: 1...2, radius: 0.02...0.04, speed: 0.2...0.6))], forces: .flight(gravity: SIMD2(0, 1.5), swirls: 0.5),
         looks: [.glowing(covers: true)])

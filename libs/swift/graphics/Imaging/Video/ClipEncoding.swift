@@ -31,12 +31,15 @@ let referenceWhite: Float = 203
         public static let h264 = Self(
             description: "h264", type: .h264, isDeep: false, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
             profile: kVTProfileLevel_H264_High_AutoLevel as String)
+
         public static let hevc = Self(
             description: "hevc", type: .hevc, withAlpha: .hevcWithAlpha, isDeep: false, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
             profile: kVTProfileLevel_HEVC_Main_AutoLevel as String)
+
         public static let hevc10 = Self(
             description: "hevc10", type: .hevc, format: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
             profile: kVTProfileLevel_HEVC_Main10_AutoLevel as String)
+
         public static let hevc422 = Self(description: "hevc422", type: .hevc, profile: kVTProfileLevel_HEVC_Main42210_AutoLevel as String)
         public static let proRes422Proxy = Self(description: "proRes422Proxy", type: .proRes422Proxy)
         public static let proRes422LT = Self(description: "proRes422LT", type: .proRes422LT)
@@ -44,6 +47,7 @@ let referenceWhite: Float = 203
         public static let proRes422HQ = Self(description: "proRes422HQ", type: .proRes422HQ)
         public static let proRes4444 = Self(description: "proRes4444", type: .proRes4444, withAlpha: .proRes4444, isSubsampled: false)
         public static let proRes4444XQ = Self(description: "proRes4444XQ", type: .appleProRes4444XQ, withAlpha: .appleProRes4444XQ, isSubsampled: false)
+
         public static let allCases = [h264, hevc, hevc10, hevc422, proRes422Proxy, proRes422LT, proRes422, proRes422HQ, proRes4444, proRes4444XQ]
     }
 
@@ -103,35 +107,8 @@ extension ClipEncoding {
     }
 }
 
-extension ClipEncoding.Range {
-    static let widest = [hdr10(), hlg(), displayP3, sdr]
-
-    var isMeasured: Bool { ceiling != nil && (peak == nil || average == nil) }
-
-    var headroom: Float { ceiling.map { ceiling in max(1, min(peak ?? ceiling, ceiling) / referenceWhite) } ?? 1 }
-
-    func isAlike(_ other: Self) -> Bool { transfer == other.transfer && primaries == other.primaries }
-
-    func content(by measured: SIMD2<Float>? = nil) throws(RenderingError) -> Data? {
-        switch (peak ?? measured?.x, average ?? measured?.y) {
-        case (let peak?, let average?):
-            let levels = [peak, min(average, peak)].compactMap { level in UInt16(exactly: level.rounded()) }
-            try RenderingError.require(levels.count == 2, .invalid, at: "range", stating: "The light of a clip is written in whole nits up to \(UInt16.max)")
-            return Data(levels.flatMap { level in [UInt8(truncatingIfNeeded: level >> 8), UInt8(truncatingIfNeeded: level)] })
-        default: return nil
-        }
-    }
-
-    fileprivate func requireStated() throws(RenderingError) {
-        let (peak, average) = (peak ?? .greatestFiniteMagnitude, average ?? 0)
-        try RenderingError.require(peak.isFinite && peak > 0 && average >= 0 && average <= peak, .invalid, at: "range", stating: "The light of a clip has a peak above 0 and an average up to it")
-        try RenderingError.require(display.map { display in display.count == 24 } ?? true, .malformed, at: "range", stating: "The volume of a mastering display takes 24 bytes")
-    }
-}
-
 extension ClipEncoding {
     var eyes: [ImageFrame.Eye?] { stereo == nil ? [nil] : ImageFrame.Eye.allCases }
-
     var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA }
 
     func decodedBytes(at size: CMVideoDimensions) -> Int {
@@ -146,8 +123,6 @@ extension ClipEncoding {
         return Int(clamping: bytes * Int128(eyes.count))
     }
 }
-
-// --- [FORMATS]
 
 extension ClipEncoding {
     func format(of url: URL, width: Int, height: Int, in contract: PixelContract) throws(RenderingError) -> Format {
@@ -172,6 +147,31 @@ extension ClipEncoding {
         (tags.contentLightLevelInfo, tags.masteringDisplayColorVolume) = (try range.content(), range.display)
         tags.alphaChannelMode = isOpaque ? nil : alpha == .straight ? .straightAlpha : .premultipliedAlpha
         return Format(file: written, encoding: encoding, range: range, size: CVImageSize(width: size.width, height: size.height), tags: tags)
+    }
+}
+
+extension ClipEncoding.Range {
+    static let widest = [hdr10(), hlg(), displayP3, sdr]
+
+    var isMeasured: Bool { ceiling != nil && (peak == nil || average == nil) }
+    var headroom: Float { ceiling.map { ceiling in max(1, min(peak ?? ceiling, ceiling) / referenceWhite) } ?? 1 }
+
+    func isAlike(_ other: Self) -> Bool { transfer == other.transfer && primaries == other.primaries }
+
+    func content(by measured: SIMD2<Float>? = nil) throws(RenderingError) -> Data? {
+        switch (peak ?? measured?.x, average ?? measured?.y) {
+        case (let peak?, let average?):
+            let levels = [peak, min(average, peak)].compactMap { level in UInt16(exactly: level.rounded()) }
+            try RenderingError.require(levels.count == 2, .invalid, at: "range", stating: "The light of a clip is written in whole nits up to \(UInt16.max)")
+            return Data(levels.flatMap { level in [UInt8(truncatingIfNeeded: level >> 8), UInt8(truncatingIfNeeded: level)] })
+        default: return nil
+        }
+    }
+
+    fileprivate func requireStated() throws(RenderingError) {
+        let (peak, average) = (peak ?? .greatestFiniteMagnitude, average ?? 0)
+        try RenderingError.require(peak.isFinite && peak > 0 && average >= 0 && average <= peak, .invalid, at: "range", stating: "The light of a clip has a peak above 0 and an average up to it")
+        try RenderingError.require(display.map { display in display.count == 24 } ?? true, .malformed, at: "range", stating: "The volume of a mastering display takes 24 bytes")
     }
 }
 
@@ -264,31 +264,7 @@ extension ClipEncoding.Stereo {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AVVideoCodecType { fileprivate var code: FourCharCode { CMFormatDescription.MediaSubType(string: rawValue).rawValue } }
-
-extension Sequence<UInt8> { fileprivate var number: UInt32 { reduce(0) { number, byte in (number << 8) + UInt32(byte) } } }
-
-// --- [WRITTEN_CLIPS]
-
 extension CMFormatDescription {
-    private func stated<Value>(_ key: Extensions.Key, as _: Value.Type = Value.self) -> Value? { extensions[key]?.propertyListRepresentation as? Value }
-
-    private var light: (peak: Float?, average: Float?, display: Data?) {
-        let content: Data = stated(.contentLightLevelInfo) ?? Data()
-        let volume: Data? = stated(.masteringDisplayColorVolume)
-        func level(_ bytes: Data) -> Float? {
-            let nits = Float(bytes.number)
-            return bytes.count == 2 && nits > 0 ? nits : nil
-        }
-        return (level(content.prefix(2)), level(content.dropFirst(2)), volume?.count == 24 ? volume : nil)
-    }
-
-    private var hdrHeadroom: Float {
-        let brightest = light.display.map { volume in Float(volume.dropFirst(16).prefix(4).number) / 10_000 }
-        let peak = [light.peak, brightest].compacted().first { level in level > 0 }
-        return ClipEncoding.Range.hdr10(peak: peak ?? 1_000).headroom
-    }
-
     var clipFormat: (encoding: ClipEncoding, headroom: Float) {
         let code = mediaSubType.rawValue
         let isHEVC = [AVVideoCodecType.hevc, .hevcWithAlpha].map(\.code).contains(code)
@@ -321,4 +297,25 @@ extension CMFormatDescription {
             stereo: isStereo ? ClipEncoding.Stereo(AVSpatialVideoConfiguration(formatDescription: self), primary: hero) : nil)
         return (encoding, transfer == .smpte_ST_2084_PQ ? hdrHeadroom : range.headroom)
     }
+
+    private var light: (peak: Float?, average: Float?, display: Data?) {
+        let content: Data = stated(.contentLightLevelInfo) ?? Data()
+        let volume: Data? = stated(.masteringDisplayColorVolume)
+        func level(_ bytes: Data) -> Float? {
+            let nits = Float(bytes.number)
+            return bytes.count == 2 && nits > 0 ? nits : nil
+        }
+        return (level(content.prefix(2)), level(content.dropFirst(2)), volume?.count == 24 ? volume : nil)
+    }
+
+    private var hdrHeadroom: Float {
+        let brightest = light.display.map { volume in Float(volume.dropFirst(16).prefix(4).number) / 10_000 }
+        let peak = [light.peak, brightest].compacted().first { level in level > 0 }
+        return ClipEncoding.Range.hdr10(peak: peak ?? 1_000).headroom
+    }
+
+    private func stated<Value>(_ key: Extensions.Key, as _: Value.Type = Value.self) -> Value? { extensions[key]?.propertyListRepresentation as? Value }
 }
+
+extension AVVideoCodecType { fileprivate var code: FourCharCode { CMFormatDescription.MediaSubType(string: rawValue).rawValue } }
+extension Sequence<UInt8> { fileprivate var number: UInt32 { reduce(0) { number, byte in (number << 8) + UInt32(byte) } } }

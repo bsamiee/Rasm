@@ -8,30 +8,20 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension MultitouchDevice {
-    final class Delivery: Sendable {
-        fileprivate let id: UInt64
-        fileprivate let callbacks = DispatchGroup()
-        private let intake: Mutex<(makeReceiver: @Sendable () -> @Sendable (Frame?) -> Void, receipts: SerialQueue<@Sendable () -> Void>)?>
+    public final class Subscription: Sendable {
+        package let senderID: UInt64?
+        private let stream: Mutex<Stream?>
 
-        fileprivate init(id: UInt64, makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) {
-            self.id = id
-            intake = Mutex((makeReceiver, SerialQueue(suspended: true)))
+        fileprivate init(_ stream: Stream) {
+            senderID = stream.senderID
+            self.stream = Mutex(stream)
         }
 
-        func receive(_ copy: (UInt64) -> Frame?) {
-            callbacks.enter()
-            defer { callbacks.leave() }
-            let receiver = intake.withLock { $0?.makeReceiver }?()
-            intake.withLock { $0?.receipts.append { [frame = copy(id)] in receiver?(frame) } }
-            drain(owning: false)
-        }
+        deinit { cancel() }
 
-        fileprivate func drain(owning: Bool) { sequence(state: owning) { [self] owns in intake.withLock { $0?.receipts.next(&owns) } }.forEach { receipt in receipt() } }
+        fileprivate var isActive: Bool { stream.withLock { $0 != nil } }
 
-        fileprivate func close() {
-            let withdrawn = intake.withLock { $0.take() }
-            extendLifetime(withdrawn)
-        }
+        public func cancel() { stream.withLock { $0.take() }?.retire() }
     }
 
     struct Stream: Sendable {
@@ -63,30 +53,41 @@ extension MultitouchDevice {
         }
     }
 
+    final class Delivery: Sendable {
+        fileprivate let id: UInt64
+        fileprivate let callbacks = DispatchGroup()
+        private let intake: Mutex<(makeReceiver: @Sendable () -> @Sendable (Frame?) -> Void, receipts: SerialQueue<@Sendable () -> Void>)?>
+
+        fileprivate init(id: UInt64, makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) {
+            self.id = id
+            intake = Mutex((makeReceiver, SerialQueue(suspended: true)))
+        }
+
+        func receive(_ copy: (UInt64) -> Frame?) {
+            callbacks.enter()
+            defer { callbacks.leave() }
+            let receiver = intake.withLock { $0?.makeReceiver }?()
+            intake.withLock { $0?.receipts.append { [frame = copy(id)] in receiver?(frame) } }
+            drain(owning: false)
+        }
+
+        fileprivate func drain(owning: Bool) { sequence(state: owning) { [self] owns in intake.withLock { $0?.receipts.next(&owns) } }.forEach { receipt in receipt() } }
+
+        fileprivate func close() {
+            let withdrawn = intake.withLock { $0.take() }
+            extendLifetime(withdrawn)
+        }
+    }
+
     private enum Claim: Sendable {
         case streaming
         case closing
         case failed(Stream)
     }
 
-    public final class Subscription: Sendable {
-        package let senderID: UInt64?
-        private let stream: Mutex<Stream?>
-
-        fileprivate init(_ stream: Stream) {
-            senderID = stream.senderID
-            self.stream = Mutex(stream)
-        }
-
-        deinit { cancel() }
-
-        fileprivate var isActive: Bool { stream.withLock { $0 != nil } }
-
-        public func cancel() { stream.withLock { $0.take() }?.retire() }
-    }
-
     private static let claims = Mutex<[UInt64: Claim]>([:])
     private static let subscribers = CallbackRegistry<(device: MTDevice, delivery: Delivery)>()
+
     private static let callback: @convention(c) (MTDevice, UnsafePointer<mt_touch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { device, touches, count, timestamp, number, context in
         let entry = unsafe subscribers[context]
         entry?.delivery.receive { id in unsafe entry?.device === device ? Frame(of: id, touches: touches, count: count, timestamp: timestamp, number: number) : nil }
@@ -180,6 +181,8 @@ extension MultitouchDevice {
         return stream.prefix { _ in subscription.isActive && !Task.isCancelled }.singleReader()
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MultitouchDevice.Frame {
     init?(of deviceID: UInt64, touches: UnsafePointer<mt_touch>?, count: Int32, timestamp: Double, number: UInt64) {

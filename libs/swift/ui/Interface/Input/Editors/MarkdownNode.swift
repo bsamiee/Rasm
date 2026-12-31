@@ -67,22 +67,9 @@ struct MarkdownNode: Identifiable, Sendable {
     }
 }
 
-struct MarkdownSection: Identifiable, Sendable {
-    let id: Int
-    let offset: Int
-    let nodes: [MarkdownNode]
-
-    @concurrent static func sections(of source: String, baseURL: URL?, reusing known: [MarkdownBlock: [MarkdownNode]]) async -> (sections: [Self], blocks: [MarkdownBlock: [MarkdownNode]]) {
-        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in MarkdownNode.parse(block.source, baseURL: baseURL) }
-        let sections = pieces.enumerated().map { index, piece in Self(id: index, offset: piece.offset, nodes: piece.output) }
-        return (sections.filter { section in !section.nodes.isEmpty }, blocks)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MarkdownNode {
-    static func html(of source: String) -> String { MarkdownBlock.occurrences(in: source).flatMap { _, block in parse(block.source, baseURL: nil) }.map(\.html).joined(separator: "\n") }
+    var cells: [Int: Self] { Dictionary(children.compactMap { cell in cell.kind?.tableColumn.map { column in (column, cell) } }, uniquingKeysWith: { first, _ in first }) }
+    var plainText: String { children.isEmpty ? String(text.characters) : children.map(\.plainText).joined(separator: " ") }
 
     private var html: String {
         let nested = children.map(\.html).joined(separator: "\n")
@@ -100,10 +87,6 @@ extension MarkdownNode {
         }
     }
 
-    var cells: [Int: Self] { Dictionary(children.compactMap { cell in cell.kind?.tableColumn.map { column in (column, cell) } }, uniquingKeysWith: { first, _ in first }) }
-
-    var plainText: String { children.isEmpty ? String(text.characters) : children.map(\.plainText).joined(separator: " ") }
-
     private var firstOrdinal: Int {
         switch children.first?.kind {
         case .listItem(let ordinal)?: ordinal
@@ -112,12 +95,6 @@ extension MarkdownNode {
     }
 
     private var checkbox: String { task.map { task in "<input type=\"checkbox\" disabled\(task.isCompleted ? " checked" : "")> " } ?? "" }
-
-    private func htmlRow(_ columns: [PresentationIntent.TableColumn]) -> String {
-        let tag = kind == .tableHeaderRow ? "th" : "td"
-        let cells = cells
-        return "<tr>\(columns.enumerated().map { index, column in "<\(tag) align=\"\(column.alignment.html)\">\(cells[index]?.line ?? "")</\(tag)>" }.joined())</tr>"
-    }
 
     private var line: String {
         text.runs[\.link].map { link, range in
@@ -128,7 +105,29 @@ extension MarkdownNode {
             return link.map { url in "<a href=\"\(url.absoluteString.escapedForHTML)\">\(content)</a>" } ?? content
         }.joined()
     }
+
+    static func html(of source: String) -> String { MarkdownBlock.occurrences(in: source).flatMap { _, block in parse(block.source, baseURL: nil) }.map(\.html).joined(separator: "\n") }
+
+    private func htmlRow(_ columns: [PresentationIntent.TableColumn]) -> String {
+        let tag = kind == .tableHeaderRow ? "th" : "td"
+        let cells = cells
+        return "<tr>\(columns.enumerated().map { index, column in "<\(tag) align=\"\(column.alignment.html)\">\(cells[index]?.line ?? "")</\(tag)>" }.joined())</tr>"
+    }
 }
+
+struct MarkdownSection: Identifiable, Sendable {
+    let id: Int
+    let offset: Int
+    let nodes: [MarkdownNode]
+
+    @concurrent static func sections(of source: String, baseURL: URL?, reusing known: [MarkdownBlock: [MarkdownNode]]) async -> (sections: [Self], blocks: [MarkdownBlock: [MarkdownNode]]) {
+        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in MarkdownNode.parse(block.source, baseURL: baseURL) }
+        let sections = pieces.enumerated().map { index, piece in Self(id: index, offset: piece.offset, nodes: piece.output) }
+        return (sections.filter { section in !section.nodes.isEmpty }, blocks)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InlinePresentationIntent {
     fileprivate func html(around text: String) -> String {

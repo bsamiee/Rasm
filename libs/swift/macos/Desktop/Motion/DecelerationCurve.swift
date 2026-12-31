@@ -10,7 +10,6 @@ public struct DecelerationCurve: Equatable, Sendable {
     public init(rate: Double = Self.defaultRate) { decayConstant = -1000 * log(rate.isFinite ? min(max(.leastNormalMagnitude, rate), 1.nextDown) : Self.defaultRate) }
 
     public func velocity(_ initial: Double, at elapsed: Double) -> Double { initial * exp(-decayConstant * max(0, elapsed)) }
-
     public func displacement(_ initial: Double, at elapsed: Double) -> Double { initial * (-expm1(-decayConstant * max(0, elapsed)) / decayConstant) }
 
     public func duration(initialVelocity: Double, stopThreshold: Double = 0.5) -> Double {

@@ -7,24 +7,14 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct GraphMap: View, Equatable {
-    let plain: [CGRect]
-    let highlighted: [CGRect]
-    let transform: CGAffineTransform
-    let colors: [SwiftUI.Color]
-
-    var body: some View {
-        SwiftUI.Canvas { graphics, _ in zip([plain, highlighted], colors).forEach { frames, color in graphics.fill(Path { path in path.addRects(frames, transform: transform) }, with: .color(color)) }
-        }
-    }
-}
-
 public struct GraphOverview: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.theme.radii.control) private var cornerRadius
+
     private let nodes: [(frame: CGRect, highlighted: Bool)]
     private let extent: CanvasExtent
+
     @Binding private var viewport: CanvasViewport
 
     public init(nodes: [(frame: CGRect, highlighted: Bool)], viewport: Binding<CanvasViewport>, within extent: CanvasExtent) {
@@ -55,5 +45,17 @@ public struct GraphOverview: View {
                 let (direction, size) = (edge.outwardNormal, viewport.viewportSize)
                 viewport = viewport.translated(by: CGSize(width: -direction.dx * size.width, height: -direction.dy * size.height)).constrained(to: extent.region)
             }
+    }
+}
+
+private struct GraphMap: View, Equatable {
+    let plain: [CGRect]
+    let highlighted: [CGRect]
+    let transform: CGAffineTransform
+    let colors: [SwiftUI.Color]
+
+    var body: some View {
+        SwiftUI.Canvas { graphics, _ in zip([plain, highlighted], colors).forEach { frames, color in graphics.fill(Path { path in path.addRects(frames, transform: transform) }, with: .color(color)) }
+        }
     }
 }

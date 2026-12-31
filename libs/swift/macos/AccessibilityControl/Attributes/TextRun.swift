@@ -84,12 +84,15 @@ private final class TextReader {
             }
         return try count.map { value throws(AccessibilityError) in try value.index.required() }
     }
+
     private lazy var whole: Result<AXTextMarkerRange?, AccessibilityError> = Result { () throws(AccessibilityError) -> AXTextMarkerRange? in
         offers(.textMarkerRangeForUIElement) ? try element.fullTextMarkerRange() : nil
     }
+
     private lazy var extent: Result<Range<Int>?, AccessibilityError> = Result { () throws(AccessibilityError) -> Range<Int>? in
         offers(.indexForTextMarker) ? try whole.get().flatMap(element.indices(of:)) : nil
     }
+
     private lazy var indexedExtent: Result<Range<Int>?, AccessibilityError> = Result { () throws(AccessibilityError) -> Range<Int>? in
         let count = try characterCount.available().flatMap(\.self)
         return try extent.get().flatMap { $0.count == count ? $0 : nil }
@@ -103,8 +106,6 @@ private final class TextReader {
 
     private var convertsMarkers: Bool { offers(.indexForTextMarker, .textMarkerForIndex) }
 
-    private func offers(_ names: NSAccessibility.ParameterizedAttribute...) -> Bool { offered.isSuperset(of: names) }
-
     func runs(includingBounds: Bool) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
         try extract().map { extract throws(AccessibilityError) -> [TextRun<AXElementHandle>] in
             let text = extract.styled.text as NSString
@@ -114,6 +115,8 @@ private final class TextReader {
             }
         } ?? []
     }
+
+    private func offers(_ names: NSAccessibility.ParameterizedAttribute...) -> Bool { offered.isSuperset(of: names) }
 
     // --- [EXTRACTION]
 
@@ -168,7 +171,6 @@ private final class TextReader {
     // --- [COORDINATES]
 
     private func markerExtent(of extract: Extract) throws(AccessibilityError) -> Range<Int>? { try extract.markers == nil ? indexedExtent.get() : extent.get() }
-
     private func usesIndices(_ extract: Extract) throws(AccessibilityError) -> Bool { extract.markers == nil ? true : try indexedExtent.get() != nil }
 
     private func markerRange(of span: Range<Int>, in whole: AXTextMarkerRange, at document: Range<Int>?) throws(AccessibilityError) -> AXTextMarkerRange? {
@@ -273,11 +275,11 @@ extension AXUIElement {
         try unprotected { () throws(AccessibilityError) in try TextReader(self, in: requested).runs(includingBounds: includesBounds) } ?? []
     }
 
-    fileprivate func bounds(_ name: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CGRect? {
-        try projectedValue(name, passing: parameter, projecting: \.rect).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
     fileprivate static func encoded(_ range: Range<Int>) throws(AccessibilityError) -> CFTypeRef {
         try AttributeValue<AXElementHandle>.characterRange(range).accessibility.required(or: .init(.illegalArgument))
+    }
+
+    fileprivate func bounds(_ name: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CGRect? {
+        try projectedValue(name, passing: parameter, projecting: \.rect).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

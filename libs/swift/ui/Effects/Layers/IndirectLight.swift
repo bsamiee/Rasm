@@ -15,13 +15,6 @@ public import Rendering
     public var falloff: CGFloat = 0.08
     public var gain: Float = 0.65
 
-    private func light(in frame: EffectFrame, over pixel: CGFloat) -> effect_indirect_light {
-        var sent = light
-        (sent.reach, sent.falloff) = (Float(frame.points(reach) / Double(pixel)), Float(falloff * pixel))
-        sent.tint = packed_float3(SIMD3(light.tint.x, light.tint.y, light.tint.z) * max(gain, 0))
-        return sent
-    }
-
     public func draw(in frame: EffectFrame) -> EffectDraw {
         var light = light(in: frame, over: 1)
         let held = light.held
@@ -40,6 +33,13 @@ public import Rendering
         var light = light(in: frame, over: frame.pixelSize.width)
         (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
         try graph.encode(light.held.plan(of: source, into: [.picture: destination]))
+    }
+
+    private func light(in frame: EffectFrame, over pixel: CGFloat) -> effect_indirect_light {
+        var sent = light
+        (sent.reach, sent.falloff) = (Float(frame.points(reach) / Double(pixel)), Float(falloff * pixel))
+        sent.tint = packed_float3(SIMD3(light.tint.x, light.tint.y, light.tint.z) * max(gain, 0))
+        return sent
     }
 }
 

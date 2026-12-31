@@ -13,8 +13,6 @@ public import SwiftUI
     func dismiss(reason: DismissReason, animated: Bool)
 }
 
-extension SurfacePanel: PresentedPanel {}
-
 @MainActor private final class PanelPresenter {
     struct Request {
         let presentation: Binding<Bool>
@@ -50,6 +48,12 @@ extension SurfacePanel: PresentedPanel {}
         }
     }
 
+    func close() {
+        answered = nil
+        panel?.onPresentationChanged = nil
+        panel?.dismiss(reason: .closed, animated: false)
+    }
+
     private func answer(_ request: Request, beside view: NSView, isMounted: Bool) {
         switch (request.presentation.wrappedValue, isMounted) {
         case (_, false): close()
@@ -82,16 +86,11 @@ extension SurfacePanel: PresentedPanel {}
             presentation.commit(false)
         }
     }
-
-    func close() {
-        answered = nil
-        panel?.onPresentationChanged = nil
-        panel?.dismiss(reason: .closed, animated: false)
-    }
 }
 
 private struct PanelModifier<PanelContent: View>: ViewModifier {
     @Environment(WindowScope.self) private var scope: WindowScope?
+
     @State private var region: CGRect?
     @State private var presenter = PanelPresenter()
 
@@ -117,6 +116,8 @@ private struct PanelModifier<PanelContent: View>: ViewModifier {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfacePanel: PresentedPanel {}
 
 extension View {
     public func panel(isPresented: Binding<Bool>, _ profile: PanelProfile = .popover, at placement: PanelPlacement? = nil, @ContentBuilder content: @escaping () -> some View) -> some View {

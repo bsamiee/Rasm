@@ -14,61 +14,6 @@ public import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct LogRecord: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case timestamp
-        case body
-        case scope
-        case attributes
-        case resource
-        case severityText = "severity_text"
-        case severityNumber = "severity_number"
-        case traceID = "trace_id"
-        case spanID = "span_id"
-        case traceFlags = "trace_flags"
-    }
-
-    struct Attribute: Encodable {
-        let value: Logging.Logger.MetadataValue
-
-        func encode(to encoder: any Encoder) throws(any Error) {
-            var attribute = encoder.singleValueContainer()
-            switch value {
-            case .string(let text): try attribute.encode(text)
-            case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
-            case .stringConvertible(let described): try attribute.encode(described.description)
-            case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
-            case .array(let elements): try attribute.encode(elements.map(Self.init))
-            }
-        }
-    }
-
-    let timestamp: Date
-    let severityText: String
-    let severityNumber: Int
-    let body: String
-    let scope: String
-    let traceID: String?
-    let spanID: String?
-    let traceFlags: String?
-    let attributes: [String: Attribute]?
-    let resource: [String: Attribute]
-}
-
-@MemberwiseInit(.public) public struct UnifiedLogSink: Sendable {
-    public let isEnabled: @Sendable (OSLogType) -> Bool
-    public let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
-
-    public static func system(subsystem: String?, category: String) -> Self {
-        let logger = subsystem.map { value in os.Logger(subsystem: value, category: category) } ?? os.Logger()
-        return Self(
-            isEnabled: { type in logger.isEnabled(type: type) },
-            write: { level, message, publicFields, privateFields in
-                logger.log(level: level, "\(message, privacy: .public)\(publicFields, privacy: .public)\(privateFields, privacy: .private(mask: .hash))")
-            })
-    }
-}
-
 public struct JSONLogHandler: LogHandler {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var redactionMarker = "<private>"
@@ -76,6 +21,20 @@ public struct JSONLogHandler: LogHandler {
         public var backtraceMinimumLevel: Logging.Logger.Level = .error
         public var errorMaximumCauseDepth = 2
     }
+
+    private static let encoder = JSONEncoder(
+        outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
+        nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
+
+    private static let standardError = Mutex(
+        Result { () throws(Errno) in
+            let descriptor = FileDescriptor.standardError
+            switch try descriptor.stat().type {
+            case .fifo, .socket: try descriptor.suppressBrokenPipeSignal()
+            default: ()
+            }
+            return descriptor
+        })
 
     public var metadata: Logging.Logger.Metadata = [:]
     public var metadataProvider: Logging.Logger.MetadataProvider?
@@ -90,18 +49,6 @@ public struct JSONLogHandler: LogHandler {
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
     private let configuration: Configuration
-    private static let encoder = JSONEncoder(
-        outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
-        nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
-    private static let standardError = Mutex(
-        Result { () throws(Errno) in
-            let descriptor = FileDescriptor.standardError
-            switch try descriptor.stat().type {
-            case .fifo, .socket: try descriptor.suppressBrokenPipeSignal()
-            default: ()
-            }
-            return descriptor
-        })
 
     public init(
         label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata = [:],
@@ -183,12 +130,59 @@ public struct JSONLogHandler: LogHandler {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+@MemberwiseInit(.public) public struct UnifiedLogSink: Sendable {
+    public let isEnabled: @Sendable (OSLogType) -> Bool
+    public let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
 
-extension Error {
-    func loggedCauses(maximumDepth: Int) -> [ErrorCause] {
-        causes(maximumDepth: maximumDepth) { error in (error as? SubprocessError).map { failure in [failure.underlyingError].compactMap(\.self) } ?? error.underlyingErrors }
+    public static func system(subsystem: String?, category: String) -> Self {
+        let logger = subsystem.map { value in os.Logger(subsystem: value, category: category) } ?? os.Logger()
+        return Self(
+            isEnabled: { type in logger.isEnabled(type: type) },
+            write: { level, message, publicFields, privateFields in
+                logger.log(level: level, "\(message, privacy: .public)\(publicFields, privacy: .public)\(privateFields, privacy: .private(mask: .hash))")
+            })
     }
+}
+
+private struct LogRecord: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case timestamp
+        case body
+        case scope
+        case attributes
+        case resource
+        case severityText = "severity_text"
+        case severityNumber = "severity_number"
+        case traceID = "trace_id"
+        case spanID = "span_id"
+        case traceFlags = "trace_flags"
+    }
+
+    struct Attribute: Encodable {
+        let value: Logging.Logger.MetadataValue
+
+        func encode(to encoder: any Encoder) throws(any Error) {
+            var attribute = encoder.singleValueContainer()
+            switch value {
+            case .string(let text): try attribute.encode(text)
+            case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
+            case .stringConvertible(let described): try attribute.encode(described.description)
+            case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
+            case .array(let elements): try attribute.encode(elements.map(Self.init))
+            }
+        }
+    }
+
+    let timestamp: Date
+    let severityText: String
+    let severityNumber: Int
+    let body: String
+    let scope: String
+    let traceID: String?
+    let spanID: String?
+    let traceFlags: String?
+    let attributes: [String: Attribute]?
+    let resource: [String: Attribute]
 }
 
 extension ErrorCause {
@@ -203,6 +197,14 @@ extension ErrorCause {
     var identity: Identity {
         let value = error as NSError
         return Identity(parent: parent, domain: value.domain, name: (error as? any DomainError)?.reason.name ?? String(value.code))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Error {
+    func loggedCauses(maximumDepth: Int) -> [ErrorCause] {
+        causes(maximumDepth: maximumDepth) { error in (error as? SubprocessError).map { failure in [failure.underlyingError].compactMap(\.self) } ?? error.underlyingErrors }
     }
 }
 

@@ -68,10 +68,13 @@ private func color(of frame: StreamedWindowFrame) throws -> SIMD4<UInt8> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CaptureTests {
+    private static let pair = [WindowRecord(id: 10, ownerPID: 50, bounds: root), WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 80, width: 400, height: 500), parentID: 10)]
+
+    private func palette() async throws -> ImagePalette? {
+        try await ImagePalette.extract(from: CIImage(cgImage: CGImage.drawn(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))), count: 4)
+    }
 
     // --- [WINDOW_IMAGES]
-
-    private static let pair = [WindowRecord(id: 10, ownerPID: 50, bounds: root), WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 80, width: 400, height: 500), parentID: 10)]
 
     @Test(.gpu) func aWindowIsPicturedByTheFirstSourceThatHasAllOfIt() async throws {
         let (whole, cut, clear) = try (CGImage.drawn(width: 60, height: 40, fill: red), CGImage.drawn(width: 60, height: 5, fill: red), CGImage.drawn(width: 60, height: 40))
@@ -240,10 +243,6 @@ struct CaptureTests {
     }
 
     // --- [WALLPAPER_PALETTE]
-
-    private func palette() async throws -> ImagePalette? {
-        try await ImagePalette.extract(from: CIImage(cgImage: CGImage.drawn(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))), count: 4)
-    }
 
     @Test(.gpu) func aPaletteIsReadAgainOnceItReachesItsAge() async throws {
         let (clock, reads, extracted) = try await (HeldClock(), Recorded<Void>(), palette())

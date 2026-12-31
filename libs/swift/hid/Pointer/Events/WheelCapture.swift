@@ -10,7 +10,6 @@ internal import MemberwiseInit
     public func map<Other>(_ transform: (Owner) -> Other) -> WheelCapture<Other> { WheelCapture<Other>(owner: transform(owner), phase: phase, timestamp: timestamp) }
 
     package func handoffDeadline(policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Duration { timestamp + max(.zero, policy.momentumHandoff) }
-
     package func isExpired(at time: Duration, policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Bool { phase == .handoff && time > handoffDeadline(policy: policy) }
 }
 

@@ -12,6 +12,7 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
     let apply: @MainActor (Cursor, Result<Page, Failure>) -> Void
 
     @Environment(\.layoutDirection) private var direction
+
     @State private var attempt: (id: UUID, cursor: Cursor)?
     @State private var isNear = false
 

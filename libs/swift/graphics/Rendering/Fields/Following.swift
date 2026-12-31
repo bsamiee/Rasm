@@ -12,16 +12,15 @@ public import ShadingLayout
         public var value: SIMD4<Float> { didSet { original = oldValue == value ? original : nil } }
         fileprivate var original: JSONValue?
 
+        public init(_ at: Float, _ value: SIMD4<Float>) { (self.at, self.value) = (at, value) }
+        public init(_ at: Float, _ value: Float) { self.init(at, SIMD4(repeating: value)) }
+
         public static func == (left: Self, right: Self) -> Bool { left.at == right.at && left.value == right.value }
 
         public func hash(into hasher: inout Hasher) {
             hasher.combine(at)
             hasher.combine(value)
         }
-
-        public init(_ at: Float, _ value: SIMD4<Float>) { (self.at, self.value) = (at, value) }
-
-        public init(_ at: Float, _ value: Float) { self.init(at, SIMD4(repeating: value)) }
     }
 
     public var knots: [Knot] = []
@@ -50,10 +49,11 @@ public struct Following: Editable, Equatable, Sendable {
     }
 }
 
-extension Following {
-    package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
+// --- [TRANSFORMS]
 
+extension Following {
     public var inverted: Self { scaled(from: 1, to: 0) }
+    package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
 
     public func scaled(from start: Double, to end: Double) -> Self {
         let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }
@@ -115,13 +115,7 @@ extension FieldResponse.Knot {
 }
 
 extension Following: Codable {
-    package func stated(by parts: DesignParts, lanes: Int = 4, includingDefaults: Bool = false) throws(RenderingError) -> [String: JSONValue] {
-        let answer: [String: JSONValue?] = [
-            "field": try parts.stated(field), "lane": !includingDefaults && lane == .x ? nil : lane.stated, "reach": !includingDefaults && reach == .texel ? nil : reach.stated,
-            "follows": includingDefaults ? .bool(true) : nil
-        ]
-        return answer.compactMapValues(\.self).merging(response.stated(lanes: lanes, includingDefaults: includingDefaults)) { answer, _ in answer }
-    }
+    public init(from decoder: any Decoder) throws(any Error) { try self.init(JSONValue(from: decoder), by: DesignParts.of(decoder.userInfo), at: DesignParts.path(for: decoder.codingPath)) }
 
     package init(_ stated: JSONValue, by parts: DesignParts, at place: String = "") throws(RenderingError) {
         let path = DesignStep.inner("knots", of: place)
@@ -136,7 +130,13 @@ extension Following: Codable {
             lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel)
     }
 
-    public init(from decoder: any Decoder) throws(any Error) { try self.init(JSONValue(from: decoder), by: DesignParts.of(decoder.userInfo), at: DesignParts.path(for: decoder.codingPath)) }
-
     public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).encode(to: encoder) }
+
+    package func stated(by parts: DesignParts, lanes: Int = 4, includingDefaults: Bool = false) throws(RenderingError) -> [String: JSONValue] {
+        let answer: [String: JSONValue?] = [
+            "field": try parts.stated(field), "lane": !includingDefaults && lane == .x ? nil : lane.stated, "reach": !includingDefaults && reach == .texel ? nil : reach.stated,
+            "follows": includingDefaults ? .bool(true) : nil
+        ]
+        return answer.compactMapValues(\.self).merging(response.stated(lanes: lanes, includingDefaults: includingDefaults)) { answer, _ in answer }
+    }
 }

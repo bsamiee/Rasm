@@ -41,11 +41,13 @@ extension FocusInputEvent {
     private(set) var modality: FocusModality = .pointer
     private(set) var isKey: Bool
     let restoreStack = FocusRestoreStack()
+
     @ObservationIgnored weak var unmodifiedShortcutMonitor: EventMonitor?
 
     @ObservationIgnored private var traps: [Trap] = []
     @ObservationIgnored private var observation: WindowObservation?
     @ObservationIgnored private var touches: TouchObservation?
+
     private let monitor = shared.value {
         EventMonitor.local(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             let window = event.type == .keyDown ? event.window ?? NSApp.keyWindow : event.window
@@ -60,7 +62,6 @@ extension FocusInputEvent {
     }
 
     static func `for`(_ window: NSWindow) -> FocusModalityTracker { window.registered(in: trackers, creating: Self.init(window:)) }
-
     static func attached(to window: NSWindow) -> FocusModalityTracker? { trackers.object(forKey: window) }
 
     func record(_ event: FocusInputEvent) { modality = event.modality }
@@ -71,7 +72,6 @@ extension FocusInputEvent {
     }
 
     func addTrap(_ root: NSView) { traps.append(Trap(root: root)) }
-
     func removeTrap(_ root: NSView) { traps.removeAll { trap in trap.root == nil || trap.root === root } }
 
     func activeTrap(in window: NSWindow) -> NSView? {
@@ -91,6 +91,7 @@ extension FocusInputEvent {
 
 @MainActor struct AssistiveFocus: DynamicProperty {
     @AccessibilityFocusState private var isAssistive: Bool
+
     @Environment(\.focusModality) private var stated
     @Environment(\.resolvedFocusModality) private var resolved
 
@@ -101,6 +102,7 @@ extension FocusInputEvent {
 
 private struct WindowFocusScopeModifier: ViewModifier {
     @Environment(\.windowFocusModality) private var inheritedModality
+
     @State private var tracker: FocusModalityTracker?
 
     @ContentBuilder func body(content: Content) -> some View {
@@ -120,6 +122,7 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     let outline: @MainActor (Theme) -> Outline
 
     private var assistive = AssistiveFocus()
+
     @Environment(\.windowInputTracker) private var tracker
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive

@@ -5,24 +5,6 @@ internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Conformance {
-    let type: String?
-    var fields: [(type: TypeSyntax, requirement: String?)] = []
-    let members: [DeclSyntax]
-}
-
-enum CodingDirection: String {
-    case encode = "Encodable"
-    case decode = "Decodable"
-
-    var witness: String {
-        switch self {
-        case .encode: "encode(to:Encoder)"
-        case .decode: "init(from:Decoder)"
-        }
-    }
-}
-
 protocol ConformanceMacro: ExtensionMacro {
     associatedtype Target: DeclGroupSyntax, WithGenericParametersSyntax
 
@@ -55,22 +37,29 @@ extension ConformanceMacro {
     }
 }
 
+struct Conformance {
+    let type: String?
+    var fields: [(type: TypeSyntax, requirement: String?)] = []
+    let members: [DeclSyntax]
+}
+
+enum CodingDirection: String {
+    case encode = "Encodable"
+    case decode = "Decodable"
+
+    var witness: String {
+        switch self {
+        case .encode: "encode(to:Encoder)"
+        case .decode: "init(from:Decoder)"
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [String] { fileprivate var distinct: [String] { indices.filter { !self[..<$0].contains(self[$0]) }.map { self[$0] } } }
 
 // --- [WITNESSES]
-
-extension AnnotatedDeclaration where Target: WithGenericParametersSyntax {
-    fileprivate func requirements(of conformance: Conformance) -> [String] {
-        let parameters: [GenericParameterSyntax] = target.genericParameterClause?.parameters.filter { $0.specifier == nil } ?? []
-        return parameters.flatMap { parameter -> [String] in
-            let fields = conformance.fields.filter { field in field.type.references(parameter.name.unescaped) }
-            let constraints: [String] = fields.compactMap { field in field.requirement ?? conformance.type }
-            return constraints.distinct.map { constraint in "\(parameter.name.text): \(constraint)" }
-        }
-    }
-}
 
 extension AnnotatedDeclaration {
     var stated: Set<String> { Set(members.flatMap { member in member.witnesses }) }
@@ -102,6 +91,17 @@ extension AnnotatedDeclaration {
     }
 }
 
+extension AnnotatedDeclaration where Target: WithGenericParametersSyntax {
+    fileprivate func requirements(of conformance: Conformance) -> [String] {
+        let parameters: [GenericParameterSyntax] = target.genericParameterClause?.parameters.filter { $0.specifier == nil } ?? []
+        return parameters.flatMap { parameter -> [String] in
+            let fields = conformance.fields.filter { field in field.type.references(parameter.name.unescaped) }
+            let constraints: [String] = fields.compactMap { field in field.requirement ?? conformance.type }
+            return constraints.distinct.map { constraint in "\(parameter.name.text): \(constraint)" }
+        }
+    }
+}
+
 extension DeclSyntax {
     fileprivate var witnesses: [String] {
         switch self.as(DeclSyntaxEnum.self) {
@@ -114,7 +114,6 @@ extension DeclSyntax {
 }
 
 extension DeclModifierListSyntax { fileprivate var scope: String { contains(anyOf: .static, .class) ? "static " : contains(anyOf: .mutating) ? "mutating " : "" } }
-
 extension WithGenericParametersSyntax { fileprivate var generics: String { (genericParameterClause?.source ?? "") + (genericWhereClause?.source ?? "") } }
 
 extension FunctionSignatureSyntax {
@@ -125,8 +124,6 @@ extension FunctionSignatureSyntax {
         return "(\(parameters.joined()))" + effect + (result == "Void" || result == "()" ? "" : result)
     }
 }
-
-// --- [TYPE_REFERENCES]
 
 extension TypeSyntax {
     fileprivate var unqualified: String {
@@ -143,7 +140,7 @@ extension TypeSyntax {
     }
 }
 
-// --- [CASES]
+// --- [ENUM_CASES]
 
 extension [DeclSyntax] { var cases: [EnumCaseElementSyntax] { compactMap { $0.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements) } }
 

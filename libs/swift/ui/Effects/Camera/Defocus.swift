@@ -23,6 +23,8 @@ internal import ShadingLayout
         }
     }
 
+    private static let far: [imaging_defocus_role: MTLPixelFormat] = [.front: .rgba16Float, .front_radius: .rg16Float, .back: .rgba16Float, .back_radius: .rg16Float]
+
     @Init(label: "_") public var amount: Amount = .even(.share(0.006))
     public var look: imaging_defocus = .portrait
     public var opening: FieldPicture? = nil
@@ -60,7 +62,7 @@ internal import ShadingLayout
 
     // --- [WINDOWS]
 
-    private static let far: [imaging_defocus_role: MTLPixelFormat] = [.front: .rgba16Float, .front_radius: .rg16Float, .back: .rgba16Float, .back_radius: .rg16Float]
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(in: frame, halved: halvings(in: frame)) }
 
     private func reach(in frame: EffectFrame, halved halvings: Int, making made: Set<imaging_defocus_role> = []) throws(RenderingError) -> PictureWindows.Reach {
         let stated: [imaging_defocus_role: Bool] = [.scene: true, .share: frame.share.isSpatial, .depth: amount.meters != nil, .aperture: opening != nil, .behind: behind != nil, .grain: grain != nil]
@@ -76,23 +78,11 @@ internal import ShadingLayout
         }
     }
 
-    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(in: frame, halved: halvings(in: frame)) }
-
     private func far(beside frame: EffectFrame, halved halvings: Int, of textures: EffectTextures, in graph: borrowing PassGraph) throws(RenderingError) -> [imaging_defocus_role: any MTLTexture] {
         try textures.standing(Self.self, Self.far, size: ((frame.pixels &- 1) &>> SIMD2(repeating: halvings)) &+ 1, in: graph)
     }
 
     // --- [TEXTURES]
-
-    private func measured(
-        _ textures: EffectTextures, sharing share: EffectShare, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) -> (record: imaging_defocus, measures: [imaging_defocus_role: any MTLTexture]) {
-        let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
-        let own: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: try graph.texture(of: opening, over: textures, in: frame)]
-        let beside: [imaging_defocus_role: any MTLTexture] = try graph.textures(of: [.behind: behind, .grain: grain], over: textures, in: frame)
-        let record = record(over: frame.size(of: try textures.content()), in: frame).held
-        return (record, own.compactMapValues(\.self).merging(beside) { own, _ in own })
-    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.drawing(in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
@@ -104,6 +94,16 @@ internal import ShadingLayout
                 return [.plan(record.plan(reading: .pictures(read), halved: halvings, from: part.origin, in: part.whole, writing: [.picture: .texture(output)]))]
             }
         }
+    }
+
+    private func measured(
+        _ textures: EffectTextures, sharing share: EffectShare, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> (record: imaging_defocus, measures: [imaging_defocus_role: any MTLTexture]) {
+        let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
+        let own: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: try graph.texture(of: opening, over: textures, in: frame)]
+        let beside: [imaging_defocus_role: any MTLTexture] = try graph.textures(of: [.behind: behind, .grain: grain], over: textures, in: frame)
+        let record = record(over: frame.size(of: try textures.content()), in: frame).held
+        return (record, own.compactMapValues(\.self).merging(beside) { own, _ in own })
     }
 }
 

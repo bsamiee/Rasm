@@ -10,6 +10,8 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+protocol SweptEffect: ComputeEffect { func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] }
+
 struct EffectSurvey: Equatable, Sendable {
     let size: SIMD2<Int>
     let halvings: Int
@@ -24,8 +26,6 @@ struct EffectSweep: Sendable {
     let reach: PictureWindows.Reach
     let encode: @Sendable (EffectTextures, EffectFrame, PictureWindows.Window, inout PassGraph) throws(RenderingError) -> Void
 }
-
-protocol SweptEffect: ComputeEffect { func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] }
 
 private enum Standing<Owner> {}
 

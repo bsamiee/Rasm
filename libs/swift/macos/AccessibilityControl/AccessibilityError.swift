@@ -20,20 +20,6 @@ public enum AccessibilityCall: Sendable {
 
     @Init(label: "_") public let code: AXError
 
-    public var recoverySuggestion: String? {
-        switch code {
-        case .failure: "Keep the values that succeeded. For a failed attribute, check the element’s attribute names and read that field separately."
-        case .invalidUIElement: "Find the element again in its application before reading it."
-        case .apiDisabled: "Allow Accessibility access for the inspecting app in System Settings."
-        case .attributeUnsupported, .parameterizedAttributeUnsupported: "Choose an attribute advertised by this element."
-        case .actionUnsupported: "Choose an action advertised by this element."
-        case .noValue: "This attribute has no value in the current state."
-        default: nil
-        }
-    }
-
-    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name, NSLocalizedRecoverySuggestionErrorKey: recoverySuggestion].compactMapValues(\.self) }
-
     public var name: String {
         switch code {
         case .success: "kAXErrorSuccess"
@@ -55,6 +41,20 @@ public enum AccessibilityCall: Sendable {
         @unknown default: String(code.rawValue)
         }
     }
+
+    public var recoverySuggestion: String? {
+        switch code {
+        case .failure: "Keep the values that succeeded. For a failed attribute, check the element’s attribute names and read that field separately."
+        case .invalidUIElement: "Find the element again in its application before reading it."
+        case .apiDisabled: "Allow Accessibility access for the inspecting app in System Settings."
+        case .attributeUnsupported, .parameterizedAttributeUnsupported: "Choose an attribute advertised by this element."
+        case .actionUnsupported: "Choose an action advertised by this element."
+        case .noValue: "This attribute has no value in the current state."
+        default: nil
+        }
+    }
+
+    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name, NSLocalizedRecoverySuggestionErrorKey: recoverySuggestion].compactMapValues(\.self) }
 }
 
 @CasePathable @DomainError public enum AccessibilityError: CancellableError, ClassifyingError, Equatable {
@@ -139,16 +139,15 @@ public enum AccessibilityCall: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXError {
+    public var isRegistrationAccepted: Bool { self == .success || self == .notificationAlreadyRegistered }
+    package var confirmsNotificationRemoval: Bool { self == .success || self == .notificationNotRegistered }
+
     package var isAbsent: Bool {
         switch self {
         case .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .actionUnsupported, .notImplemented: true
         default: false
         }
     }
-
-    public var isRegistrationAccepted: Bool { self == .success || self == .notificationAlreadyRegistered }
-
-    package var confirmsNotificationRemoval: Bool { self == .success || self == .notificationNotRegistered }
 
     package func answered<Value>(_ value: Value?, call: AccessibilityCall = .read) throws(AccessibilityError) -> Value? {
         switch (self, call) {

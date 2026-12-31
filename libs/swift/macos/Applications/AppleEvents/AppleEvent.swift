@@ -16,20 +16,6 @@ enum EventDispatch: Sendable {
     case admitted
     case abandoned
 
-    mutating func admit<C: Clock<Duration>>(by deadline: C.Instant?, clock: C) throws(ApplicationError) -> TimeInterval {
-        try ApplicationError.require(self == .queued, .cancelled)
-        try ApplicationError.checkDeadline(deadline, clock: clock)
-        self = .admitted
-        return deadline.map { clock.now.duration(to: $0) / .seconds(1) } ?? NSAppleEventTimeOutDefault
-    }
-
-    mutating func abandon() { self = self == .queued ? .abandoned : self }
-
-    mutating func interruption(afterAdmission: (_ isCancelled: Bool) -> ApplicationError) -> ApplicationError {
-        abandon()
-        return self == .admitted ? afterAdmission(Task.isCancelled) : Task.isCancelled ? .cancelled : .deadlineExpired
-    }
-
     static func perform<Value: Sendable, C: Clock<Duration>>(
         by deadline: C.Instant?, clock: C = ContinuousClock(), requiringLive requireLive: @escaping @Sendable () throws(ApplicationError) -> Void,
         making makeEvent: sending @escaping () throws(ApplicationError) -> NSAppleEventDescriptor,
@@ -59,6 +45,20 @@ enum EventDispatch: Sendable {
         } onCancel: {
             dispatch.withLock { $0.abandon() }
         }
+    }
+
+    mutating func admit<C: Clock<Duration>>(by deadline: C.Instant?, clock: C) throws(ApplicationError) -> TimeInterval {
+        try ApplicationError.require(self == .queued, .cancelled)
+        try ApplicationError.checkDeadline(deadline, clock: clock)
+        self = .admitted
+        return deadline.map { clock.now.duration(to: $0) / .seconds(1) } ?? NSAppleEventTimeOutDefault
+    }
+
+    mutating func abandon() { self = self == .queued ? .abandoned : self }
+
+    mutating func interruption(afterAdmission: (_ isCancelled: Bool) -> ApplicationError) -> ApplicationError {
+        abandon()
+        return self == .admitted ? afterAdmission(Task.isCancelled) : Task.isCancelled ? .cancelled : .deadlineExpired
     }
 }
 
@@ -110,15 +110,21 @@ extension NSAppleEventDescriptor {
             .keyed(parameters, attributes: attributes)
     }
 
-    static func list(_ items: some Sequence<NSAppleEventDescriptor>) -> NSAppleEventDescriptor { items.reduce(into: Self.list()) { list, item in list.insert(item, at: 0) } }
-
-    static func record(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, as type: DescType) -> NSAppleEventDescriptor? { Self.record().keyed(fields).coerce(toDescriptorType: type) }
-
-    private func keyed(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, attributes: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = []) -> Self {
-        fields.forEach { keyword, descriptor in setDescriptor(descriptor, forKeyword: keyword) }
-        attributes.forEach { keyword, descriptor in setAttribute(descriptor, forKeyword: keyword) }
-        return self
+    package static func send<Value: Sendable>(
+        making makeEvent: sending @escaping (pid_t) throws(ApplicationError) -> NSAppleEventDescriptor, to application: RunningApplication, by deadline: ContinuousClock.Instant?,
+        options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))], formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
+        reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
+    ) async throws(ApplicationError) -> Value {
+        try await EventDispatch.perform(
+            by: deadline, requiringLive: application.requireLive, making: { [pid = application.process.pid] () throws(ApplicationError) in try makeEvent(pid) },
+            interrupted: { isCancelled in .unanswered(AppleEventStatus(OSStatus(isCancelled ? errAEWaitCanceled : errAETimeout))) },
+            { event, timeout throws(ApplicationError) in
+                try ApplicationError.catching(event.sendEvent(options: options, timeout: timeout), as: ApplicationError.init(sending:)).answer(formatOffending: formatOffending, reading: reading)
+            })
     }
+
+    static func list(_ items: some Sequence<NSAppleEventDescriptor>) -> NSAppleEventDescriptor { items.reduce(into: Self.list()) { list, item in list.insert(item, at: 0) } }
+    static func record(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, as type: DescType) -> NSAppleEventDescriptor? { Self.record().keyed(fields).coerce(toDescriptorType: type) }
 
     static func specifier(_ desired: DescType, form: AppleEventValue.KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
         withExtendedLifetime((container, key)) { () -> NSAppleEventDescriptor? in
@@ -147,19 +153,6 @@ extension NSAppleEventDescriptor {
         }
     }
 
-    package static func send<Value: Sendable>(
-        making makeEvent: sending @escaping (pid_t) throws(ApplicationError) -> NSAppleEventDescriptor, to application: RunningApplication, by deadline: ContinuousClock.Instant?,
-        options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))], formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
-        reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
-    ) async throws(ApplicationError) -> Value {
-        try await EventDispatch.perform(
-            by: deadline, requiringLive: application.requireLive, making: { [pid = application.process.pid] () throws(ApplicationError) in try makeEvent(pid) },
-            interrupted: { isCancelled in .unanswered(AppleEventStatus(OSStatus(isCancelled ? errAEWaitCanceled : errAETimeout))) },
-            { event, timeout throws(ApplicationError) in
-                try ApplicationError.catching(event.sendEvent(options: options, timeout: timeout), as: ApplicationError.init(sending:)).answer(formatOffending: formatOffending, reading: reading)
-            })
-    }
-
     func answer<Value>(formatOffending: ((NSAppleEventDescriptor) -> String?)? = nil, reading: (NSAppleEventDescriptor) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
         let reported = paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))
         let status = reported?.coerce(toDescriptorType: DescType(typeIEEE64BitFloatingPoint)).flatMap { code in OSStatus(exactly: code.doubleValue) }
@@ -171,6 +164,12 @@ extension NSAppleEventDescriptor {
                 AppleEventStatus(status), message: (paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
                 offending: formatOffending.flatMap { format in paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) })
         }
+    }
+
+    private func keyed(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, attributes: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = []) -> Self {
+        fields.forEach { keyword, descriptor in setDescriptor(descriptor, forKeyword: keyword) }
+        attributes.forEach { keyword, descriptor in setAttribute(descriptor, forKeyword: keyword) }
+        return self
     }
 }
 
@@ -189,6 +188,16 @@ extension ApplicationError {
 }
 
 extension Permission.Status {
+    init(automation status: OSStatus) throws(ApplicationError) {
+        self =
+            switch status {
+            case noErr: .granted
+            case OSStatus(errAEEventNotPermitted): .denied
+            case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
+            default: throw ApplicationError(appleEvent: AppleEventStatus(status))
+            }
+    }
+
     package func requireAutomation() throws(ApplicationError) {
         let refusal: ApplicationError? =
             switch self {
@@ -198,16 +207,6 @@ extension Permission.Status {
             case .unavailable: .system(.notSupported)
             }
         try refusal?.raise()
-    }
-
-    init(automation status: OSStatus) throws(ApplicationError) {
-        self =
-            switch status {
-            case noErr: .granted
-            case OSStatus(errAEEventNotPermitted): .denied
-            case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
-            default: throw ApplicationError(appleEvent: AppleEventStatus(status))
-            }
     }
 }
 

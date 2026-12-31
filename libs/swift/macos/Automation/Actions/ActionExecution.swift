@@ -68,8 +68,6 @@ extension ActionStep {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ActionStep.Execution {
     func run(clipboard: ElementReference?) async throws(AutomationError) -> ActionStep.StepOutcome {
         try AutomationError.checkCancellation()
@@ -98,6 +96,42 @@ extension ActionStep.Execution {
         case (.input(let input, _), nil, nil): try await reaching(input.path.compactMap { point in point.element })
         case (_, _, _): try await reaching([step.target].compactMap(\.self))
         }
+    }
+
+    func targeting(
+        _ target: ElementReference, delivering deliver: (ActionStep.PreparedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
+    ) async throws(AutomationError) -> ActionStep.StepOutcome {
+        try await session.requireReachable(control: target, window: nil)
+        let budget = session.policy.limits.walk
+        let opening: (action: NSAccessibility.Action?, remaining: Int)
+        switch await Result(catching: { () async throws(AutomationError) in try await plan(on: target, menuBudget: budget) }) {
+        case .success(let read):
+            switch read.plan {
+            case .opening(let action, let remaining): opening = (action, remaining)
+            default: return try await deliver(ActionStep.PreparedStep(planned: read, aimed: target), records)
+            }
+        case .failure(.disabled) where await session.isUnopenedMenuItem(target): opening = (nil, budget)
+        case .failure(let failure): throw failure
+        }
+        try requireAccessibility()
+        let keeping =
+            switch step.action {
+            case .press: opening.action != nil
+            case .arrange, .set, .copy, .select, .replace, .input: false
+            }
+        let ref = try AutomationError.require(await session.number(of: target), or: .notOpen(nearest: nil))
+        return try await ActionStep.StepOutcome(
+            session.presenting([ref], foreground: policy.foreground, by: opening.action, keeping: keeping, validating: opening.action == nil, clock: environment.clock) {
+                containers, activation async throws(AutomationError) in
+                let shown = try refreshed()
+                let planned = try await shown.plan(on: target, presented: opening.action != nil, menuBudget: opening.remaining)
+                let opened = keeping ? containers.last?.ref : nil
+                let isStanding = opened != nil && activation == nil
+                return try await deliver(
+                    ActionStep.PreparedStep(
+                        planned: isStanding ? ActionStep.PlannedStep(window: planned.window, plan: .proven(.unchanged, route: nil)) : planned, activation: activation, openedContainer: opened,
+                        aimed: target), shown.records)
+            })
     }
 
     private func copied(_ content: Pasteboard.Content) async throws(AutomationError) -> ActionStep.StepOutcome {
@@ -183,45 +217,14 @@ extension ActionStep.Execution {
         case (.arrange, _, _), (.copy, _, _), (_, nil, _): throw .refused
         }
     }
-
-    func targeting(
-        _ target: ElementReference, delivering deliver: (ActionStep.PreparedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
-    ) async throws(AutomationError) -> ActionStep.StepOutcome {
-        try await session.requireReachable(control: target, window: nil)
-        let budget = session.policy.limits.walk
-        let opening: (action: NSAccessibility.Action?, remaining: Int)
-        switch await Result(catching: { () async throws(AutomationError) in try await plan(on: target, menuBudget: budget) }) {
-        case .success(let read):
-            switch read.plan {
-            case .opening(let action, let remaining): opening = (action, remaining)
-            default: return try await deliver(ActionStep.PreparedStep(planned: read, aimed: target), records)
-            }
-        case .failure(.disabled) where await session.isUnopenedMenuItem(target): opening = (nil, budget)
-        case .failure(let failure): throw failure
-        }
-        try requireAccessibility()
-        let keeping =
-            switch step.action {
-            case .press: opening.action != nil
-            case .arrange, .set, .copy, .select, .replace, .input: false
-            }
-        let ref = try AutomationError.require(await session.number(of: target), or: .notOpen(nearest: nil))
-        return try await ActionStep.StepOutcome(
-            session.presenting([ref], foreground: policy.foreground, by: opening.action, keeping: keeping, validating: opening.action == nil, clock: environment.clock) {
-                containers, activation async throws(AutomationError) in
-                let shown = try refreshed()
-                let planned = try await shown.plan(on: target, presented: opening.action != nil, menuBudget: opening.remaining)
-                let opened = keeping ? containers.last?.ref : nil
-                let isStanding = opened != nil && activation == nil
-                return try await deliver(
-                    ActionStep.PreparedStep(
-                        planned: isStanding ? ActionStep.PlannedStep(window: planned.window, plan: .proven(.unchanged, route: nil)) : planned, activation: activation, openedContainer: opened,
-                        aimed: target), shown.records)
-            })
-    }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension ActionStep.Planner {
+
+    // --- [VALUE_WRITES]
+
     func write(_ value: AttributeScalar, requested: AttributeScalar, stepping: Double?) async throws(AutomationError) -> ActionStep.PlannedStep {
         switch (read.role, value) {
         case (.textField?, .text) where !asyncValueWrite && read.actions.contains(.confirm): _ = try await element.requestKeyboardFocus(within: session.policy.limits.lineage)
@@ -283,7 +286,7 @@ extension ActionStep.Planner {
         } catch { return (value, planned(.answered(expected), observationFailure: AutomationError(error))) }
     }
 
-    // --- [TEXT]
+    // --- [TEXT_SELECTION]
 
     func select(_ range: ActionStep.TextRange, replacing text: String?) async throws(AutomationError) -> ActionStep.PlannedStep {
         let content = try read.readableContent

@@ -29,6 +29,7 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct OptionListTests {
+
     // --- [KEYS]
 
     @Test(arguments: [EventModifiers(), .numericPad, [.numericPad, .capsLock]]) func upAndDownMoveThroughAListAsAKeyboardSendsThem(modifiers: EventModifiers) {

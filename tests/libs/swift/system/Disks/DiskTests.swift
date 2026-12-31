@@ -13,6 +13,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let busy = Disk.Refusal(status: MachStatus(DAReturn(truncatingIfNeeded: kDAReturnBusy)), explanation: "held by Finder", process: 7)
+private let share = Disk.ID.volume(URL(filePath: "/Volumes/Share", directoryHint: .isDirectory))
+private let (own, peer, outsider) = (ProcessInstance(pid: 100, started: 1), ProcessInstance(pid: 101, started: 1), ProcessInstance(pid: 202, started: 1))
+
 private struct Record: Sendable {
     let node: String?
     var values: [String: any Sendable]?
@@ -54,15 +58,10 @@ private final class FakeSession: Sendable {
     func scheduled(_ count: Int) async -> [Bool] { await schedules.prefix(count).reduce(into: []) { read, isScheduled in read.append(isScheduled) } }
 }
 
-private let share = Disk.ID.volume(URL(filePath: "/Volumes/Share", directoryHint: .isDirectory))
-
-private let busy = Disk.Refusal(status: MachStatus(DAReturn(truncatingIfNeeded: kDAReturnBusy)), explanation: "held by Finder", process: 7)
-
-private let (own, peer, outsider) = (ProcessInstance(pid: 100, started: 1), ProcessInstance(pid: 101, started: 1), ProcessInstance(pid: 202, started: 1))
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DiskTests {
+
     // --- [DESCRIPTIONS]
 
     @Test func readsEachFactInTheTypeDiskArbitrationStatesItIn() throws {

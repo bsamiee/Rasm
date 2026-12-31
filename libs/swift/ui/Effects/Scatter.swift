@@ -72,15 +72,9 @@ internal import SwiftUI
     public var layers: Int = 1
     public var recession: Double = 1
 
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(spacing)
-        hasher.combine(seed)
-    }
-
-    var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
-
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
+    var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
     var effectiveLevels: Int { Int(shading_scatter_settings.held(Double(max(levels, 1)), at: \.levels)) }
     var effectiveSpacing: Double { Double(max(Float(spacing), .ulpOfOne)) }
 
@@ -88,6 +82,11 @@ internal import SwiftUI
         let growth = max(0, growth)
         let largest = 2 * effectiveSpacing * exp2(-growth - max(0, growth - 1) * Double(effectiveLevels - 1))
         return (density: density, size: Varying(min(size.value, largest), follows: size.follows), gain: Varying(exp2(brightness.value), follows: brightness.follows))
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(spacing)
+        hasher.combine(seed)
     }
 
     func members<Record: BitwiseCopyable>(at path: KeyPath<Record, shading_scatter_settings>) -> [FieldMember<Record>] {

@@ -87,8 +87,6 @@ struct MaterialDesignTests {
 
     // --- [PICTURES]
 
-    private func sheet(showing picture: URL) throws -> MaterialDesign { try library.sheet(.field("tones", .picture(.file(picture, holds: .data))), .follow(place, "tones")) }
-
     @Test(.temporaryFolder) func aPictureReplacedUnderItsDateIsReadAgain() throws {
         let picture = try TemporaryFolder.current.url.appending(component: "tones.png")
         let date = [FileAttributeKey.modificationDate: Date(timeIntervalSince1970: 1_735_689_600)]
@@ -117,6 +115,8 @@ struct MaterialDesignTests {
         let gathered = try #require(try MaterialDesign(contentsOf: moved.appending(component: "sheet.json"), in: library).images.first?.url)
         expectNoDifference(try Data(contentsOf: gathered), Data("tones".utf8))
     }
+
+    private func sheet(showing picture: URL) throws -> MaterialDesign { try library.sheet(.field("tones", .picture(.file(picture, holds: .data))), .follow(place, "tones")) }
 
     // --- [QUEUES]
 

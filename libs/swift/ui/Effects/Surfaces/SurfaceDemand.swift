@@ -4,58 +4,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class SurfaceAttempt: Sendable {
-    let generation: UInt64
-    let revision: UInt64
-    let content: UInt64
-    let begun: TimeInterval
-    private let spent = Mutex<Duration?>(nil)
-
-    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
-
-    var gpuDuration: Duration? { spent.withLock(\.self) }
-
-    func spend(_ duration: Duration) { spent.withLock { held in held = duration } }
-}
-
-struct FrameFaults: Sendable {
-    let refusedContents: Int
-    let recoveries: Int
-    private(set) var refusal: RenderingError?
-    private(set) var content: UInt64 = 0
-    private var refused: Set<UInt64> = []
-    private var firstContent: UInt64 = 0
-    private var recovered = 0
-
-    init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
-
-    mutating func fail(_ error: RenderingError, of content: UInt64) {
-        let accepts = error.refusesResubmission && content >= firstContent && content <= self.content && refused.count < refusedContents
-        let new = accepts && refused.insert(content).inserted
-        refusal = new && (content == self.content || refused.count == refusedContents) ? error : refusal
-    }
-
-    mutating func recover(from error: RenderingError) {
-        recovered += 1
-        refusal = refusal ?? (recovered > recoveries ? error : nil)
-    }
-
-    mutating func refuse(_ error: RenderingError) { refusal = refusal ?? error }
-
-    mutating func complete(isCurrent: Bool = true) { recovered = isCurrent ? 0 : recovered }
-
-    fileprivate mutating func changeValue() {
-        content &+= 1
-        refusal = refused.count < refusedContents && recovered <= recoveries ? nil : refusal
-    }
-
-    fileprivate mutating func replaceProgram() {
-        let next = content &+ 1
-        self = Self(refusedContents: refusedContents, recoveries: recoveries)
-        (content, firstContent) = (next, next)
-    }
-}
-
 struct SurfaceDemand: Sendable {
     enum Change: Sendable {
         case unchanged
@@ -82,6 +30,10 @@ struct SurfaceDemand: Sendable {
 
     // --- [ANSWERS]
 
+    var awaitsFrame: Bool { !isRecovering && faults.refusal == nil && (encoding != nil || needsPicture) }
+    var wantsFrame: Bool { awaitsFrame && encoding == nil }
+    var wakesOnCompletion: Bool { isFull || cadence != .display && needsPicture }
+
     private var needsPicture: Bool {
         switch cadence {
         case .display: true
@@ -90,16 +42,8 @@ struct SurfaceDemand: Sendable {
         }
     }
 
-    var awaitsFrame: Bool { !isRecovering && faults.refusal == nil && (encoding != nil || needsPicture) }
-
-    var wantsFrame: Bool { awaitsFrame && encoding == nil }
-
-    var wakesOnCompletion: Bool { isFull || cadence != .display && needsPicture }
-
     func isCurrent(_ attempt: SurfaceAttempt) -> Bool { attempt.generation == generation }
-
     func isLatest(_ attempt: SurfaceAttempt) -> Bool { isCurrent(attempt) && attempt.revision == revision }
-
     func allows(_ attempt: SurfaceAttempt) -> Bool { encoding === attempt && faults.refusal == nil }
 
     // --- [CHANGES]
@@ -126,6 +70,11 @@ struct SurfaceDemand: Sendable {
         }
     }
 
+    mutating func reset() {
+        isRecovering = false
+        replaceTarget()
+    }
+
     private mutating func invalidate() {
         revision &+= 1
         switch (cadence, answered?.isShown) {
@@ -139,11 +88,6 @@ struct SurfaceDemand: Sendable {
         (encoding, isFull, lastShown, previewOverrun) = (nil, false, nil, 1)
         (answered, drops) = (nil, 0)
         revision &+= 1
-    }
-
-    mutating func reset() {
-        isRecovering = false
-        replaceTarget()
     }
 
     // --- [ATTEMPTS]
@@ -187,4 +131,56 @@ struct SurfaceDemand: Sendable {
         answered = retries ? nil : answered
         return retries
     }
+}
+
+struct FrameFaults: Sendable {
+    let refusedContents: Int
+    let recoveries: Int
+    private(set) var refusal: RenderingError?
+    private(set) var content: UInt64 = 0
+    private var refused: Set<UInt64> = []
+    private var firstContent: UInt64 = 0
+    private var recovered = 0
+
+    init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
+
+    mutating func fail(_ error: RenderingError, of content: UInt64) {
+        let accepts = error.refusesResubmission && content >= firstContent && content <= self.content && refused.count < refusedContents
+        let new = accepts && refused.insert(content).inserted
+        refusal = new && (content == self.content || refused.count == refusedContents) ? error : refusal
+    }
+
+    mutating func recover(from error: RenderingError) {
+        recovered += 1
+        refusal = refusal ?? (recovered > recoveries ? error : nil)
+    }
+
+    mutating func refuse(_ error: RenderingError) { refusal = refusal ?? error }
+
+    mutating func complete(isCurrent: Bool = true) { recovered = isCurrent ? 0 : recovered }
+
+    fileprivate mutating func changeValue() {
+        content &+= 1
+        refusal = refused.count < refusedContents && recovered <= recoveries ? nil : refusal
+    }
+
+    fileprivate mutating func replaceProgram() {
+        let next = content &+ 1
+        self = Self(refusedContents: refusedContents, recoveries: recoveries)
+        (content, firstContent) = (next, next)
+    }
+}
+
+final class SurfaceAttempt: Sendable {
+    let generation: UInt64
+    let revision: UInt64
+    let content: UInt64
+    let begun: TimeInterval
+    private let spent = Mutex<Duration?>(nil)
+
+    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
+
+    var gpuDuration: Duration? { spent.withLock(\.self) }
+
+    func spend(_ duration: Duration) { spent.withLock { held in held = duration } }
 }

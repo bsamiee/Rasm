@@ -23,6 +23,9 @@ private func hand(at place: Float, pressing pressure: Float = 0.7, turned degree
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct VectorPathTests {
+
+    // --- [CURVES]
+
     @Test(
         arguments: [(SIMD2(0, 0), SIMD2(10, 20), SIMD2(20, 0)), (SIMD2(5, 2), SIMD2(35, 22), SIMD2(15, -8)), (SIMD2(5, 2), SIMD2(25, 22), SIMD2(5, 2)), (SIMD2(5, 2), SIMD2(15, 2), SIMD2(25, 12))]
             as [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)]) func aCurveIsCutWhereItTurnsBackAndKeepsItsArea(start: SIMD2<Float>, control: SIMD2<Float>, end: SIMD2<Float>)

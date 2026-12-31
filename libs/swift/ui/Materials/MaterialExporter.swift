@@ -40,6 +40,7 @@ struct MaterialExporter: View {
         private(set) var progress: Double?
         private(set) var receipt: Receipt?
         private(set) var measured: (delivery: Delivery, outcomes: [MaterialDelivery.Outcome]?)?
+
         private var job: Task<Void, Never>?
 
         var isActive: Bool { job != nil }
@@ -79,11 +80,13 @@ struct MaterialExporter: View {
     }
 
     @Environment(\.theme) private var theme
+
     @State private var format = MaterialFormat.gltf
     @State private var preferredEnding = MaterialFormat.gltf.extensions[0]
     @State private var preferredSide = 2048
     @State private var estimated: (delivery: Delivery, outcome: Result<[MaterialDelivery.Outcome]?, RenderingError>)?
     @State private var attempt = 0
+
     let design: MaterialDesign
     let meters: Float?
     let session: MaterialEditing.Session
@@ -96,8 +99,6 @@ struct MaterialExporter: View {
         case let limit?: controls(for: Array(sequence(first: 1024) { side in side * 2 }.prefix { side in side <= limit }))
         }
     }
-
-    private func delivery(of subject: MaterialSubject, side: Int = 256) -> Delivery { Delivery(subject: subject, meters: meters, format: format, side: side) }
 
     private func controls(for resolutions: [Int]) -> some View {
         let side = resolutions.last { resolution in resolution <= preferredSide } ?? 0
@@ -137,10 +138,13 @@ struct MaterialExporter: View {
             estimated = Task.isCancelled ? estimated : (sample, found)
         }
     }
+
+    private func delivery(of subject: MaterialSubject, side: Int = 256) -> Delivery { Delivery(subject: subject, meters: meters, format: format, side: side) }
 }
 
 private struct MaterialFindings: View {
     @Environment(\.theme) private var theme
+
     let outcomes: [MaterialDelivery.Outcome]
     let side: Int
     let isEstimate: Bool

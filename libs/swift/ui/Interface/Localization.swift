@@ -7,6 +7,7 @@ package import SwiftUI
 
 struct SearchLocaleReader<Content: View>: View {
     @Environment(\.locale) private var locale
+
     @State private var snapshot: Locale?
     @State private var observation: (center: NotificationCenter, token: NotificationCenter.ObservationToken)?
 

@@ -50,23 +50,10 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
 
     public var tabs: [WorkbenchTab<Document>] { Array(entries.values) }
     public var selected: WorkbenchTab<Document>? { history.path.last.flatMap { entries[$0] } }
+
     public subscript(id: WorkbenchTab<Document>.ID) -> WorkbenchTab<Document>? { entries[id] }
 
-    func closable(besides id: WorkbenchTab<Document>.ID, toward direction: NavigationDirection? = nil, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor] = [:]) -> [WorkbenchTab<Document>] {
-        let tabs = entries.values
-        return entries.index(forKey: id).map { index in
-            let range =
-                switch direction {
-                case .forward?: index + 1..<tabs.count
-                case .back?: 0..<index
-                case nil: 0..<tabs.count
-                }
-            return tabs[range].filter { $0.id != id && !$0.isPinned(in: panels) }
-        } ?? []
-    }
-
     public func selecting(_ id: WorkbenchTab<Document>.ID) -> Self { entries[id] == nil || selected?.id == id ? self : Self(entries: entries, history: history.replacingPath(history.path + [id])) }
-
     public func stepping(_ direction: NavigationDirection) -> Self? { history.stepping(direction).flatMap { next in next.path.isEmpty ? nil : Self(entries: entries, history: next) } }
 
     func inserting(_ tab: WorkbenchTab<Document>, before anchor: WorkbenchTab<Document>.ID? = nil, canReplacePreview: (WorkbenchTab<Document>) -> Bool = { _ in false }) -> Self {
@@ -101,7 +88,18 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
         } ?? self
     }
 
-    func removing(_ id: WorkbenchTab<Document>.ID) -> Self { retaining { tab in tab.id != id } }
+    func closable(besides id: WorkbenchTab<Document>.ID, toward direction: NavigationDirection? = nil, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor] = [:]) -> [WorkbenchTab<Document>] {
+        let tabs = entries.values
+        return entries.index(forKey: id).map { index in
+            let range =
+                switch direction {
+                case .forward?: index + 1..<tabs.count
+                case .back?: 0..<index
+                case nil: 0..<tabs.count
+                }
+            return tabs[range].filter { $0.id != id && !$0.isPinned(in: panels) }
+        } ?? []
+    }
 
     func closing(_ id: WorkbenchTab<Document>.ID) -> (tab: WorkbenchTab<Document>, following: WorkbenchTab<Document>.ID?, remaining: Self)? {
         switch entries.index(forKey: id) {
@@ -109,6 +107,8 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
         default: nil
         }
     }
+
+    func removing(_ id: WorkbenchTab<Document>.ID) -> Self { retaining { tab in tab.id != id } }
 
     func retaining(_ admits: (WorkbenchTab<Document>) -> Bool) -> Self {
         let remaining = entries.filter { _, tab in admits(tab) }
@@ -180,6 +180,15 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
         self.closed = closed.filter { entry in !groups.values.contains { $0[entry.tab.id] != nil } }
     }
 
+    var orderedPanes: [Pane] {
+        let leaves = window.tree.leaves
+        let hidden = Set(groups.keys).subtracting(leaves).compactMap { pane in groups[pane]?.tabs.first.map { (pane: pane, first: $0.id) } }
+        return leaves + hidden.sorted { lhs, rhs in lhs.first < rhs.first }.map(\.pane)
+    }
+
+    var orderedTabs: [WorkbenchTab<Document>] { orderedPanes.flatMap { pane in groups[pane]?.tabs ?? [] } }
+    var arrangement: Arrangement { Arrangement(tree: window.tree, tabs: groups.mapValues { group in group.tabs.map(\.id) }) }
+
     public func replacingWindow(_ update: WorkbenchLayout<Pane>) -> Self { Self(admitted: update, groups: groups, closed: closed) }
 
     public func opening(
@@ -247,16 +256,6 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
     public func retainingDocuments(_ admits: (Document) -> Bool) -> Self {
         Self(admitted: window, groups: groups.mapValues { group in group.retaining { tab in admits(tab.document) } }, closed: closed.filter { admits($0.tab.document) })
     }
-
-    var orderedPanes: [Pane] {
-        let leaves = window.tree.leaves
-        let hidden = Set(groups.keys).subtracting(leaves).compactMap { pane in groups[pane]?.tabs.first.map { (pane: pane, first: $0.id) } }
-        return leaves + hidden.sorted { lhs, rhs in lhs.first < rhs.first }.map(\.pane)
-    }
-
-    var orderedTabs: [WorkbenchTab<Document>] { orderedPanes.flatMap { pane in groups[pane]?.tabs ?? [] } }
-
-    var arrangement: Arrangement { Arrangement(tree: window.tree, tabs: groups.mapValues { group in group.tabs.map(\.id) }) }
 
     func restoring(_ arrangement: Arrangement) -> Self {
         arrangement.tree.leaves.first(where: { arrangement.tabs[$0] != nil }).map { refuge in

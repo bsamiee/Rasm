@@ -23,11 +23,7 @@ private let topLeft = CGRect(x: 0, y: 40, width: 960, height: 520)
 struct WorkspacePlacementTests {
     private static let layoutID = WorkspaceLayoutSnapshot.ID(DesktopFixtures.secondaryUUID)
 
-    private func applying(_ apps: [WorkspaceAppSnapshot]) -> (effects: [DesktopEffect], state: DesktopState) {
-        var state = DesktopFixtures.zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
-        state.run(.workspace(.save(layout: WorkspaceLayoutSnapshot(id: Self.layoutID, name: "Coding", displays: state.displays, apps: apps))))
-        return (state.run(.workspace(.apply(id: Self.layoutID))), state)
-    }
+    // --- [PLACEMENT]
 
     @Test func aCaptureStoresTheZonesAWindowFills() {
         var state = DesktopFixtures.zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
@@ -63,9 +59,13 @@ struct WorkspacePlacementTests {
         expectNoDifference([progress.placed, progress.failed, progress.pending], counts)
     }
 
-    // --- [FILES]
+    private func applying(_ apps: [WorkspaceAppSnapshot]) -> (effects: [DesktopEffect], state: DesktopState) {
+        var state = DesktopFixtures.zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
+        state.run(.workspace(.save(layout: WorkspaceLayoutSnapshot(id: Self.layoutID, name: "Coding", displays: state.displays, apps: apps))))
+        return (state.run(.workspace(.apply(id: Self.layoutID))), state)
+    }
 
-    private static func layout(_ app: WorkspaceAppSnapshot) -> WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: layoutID, name: "Studio", displays: [], apps: [app]) }
+    // --- [FILES]
 
     @Test(.temporaryFolder) func aLayoutIsStoredUntilItIsDeleted() async throws {
         let store = LayoutPersistence.file(directory: try TemporaryFolder.current.path)
@@ -104,4 +104,6 @@ struct WorkspacePlacementTests {
             try WindowControlError.replacing("/state/layout.json") { () throws(FileError) in throw refused }
         }
     }
+
+    private static func layout(_ app: WorkspaceAppSnapshot) -> WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: layoutID, name: "Studio", displays: [], apps: [app]) }
 }

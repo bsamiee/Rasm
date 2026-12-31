@@ -10,6 +10,12 @@ public struct TemporaryFolder: CaseResource {
 
     public var path: FilePath { FilePath(url.path(percentEncoded: false)) }
 
+    public static func provide(_ parent: URL, to body: @Sendable (Self) async throws -> Void) async throws {
+        let folder = parent.appending(component: String(UInt64.random(in: .min ... .max), radix: 36), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try await Result { try await body(Self(url: folder)) }.get { try folder.remove() }
+    }
+
     package static func waitForFile(at url: URL) async throws {
         let directory = try FileDescriptor.open(url.deletingLastPathComponent().localPath, .readOnly, options: [.directory, .closeOnExec])
         let watch = OwnedFileDescriptor(directory).watch(.written)
@@ -24,12 +30,6 @@ public struct TemporaryFolder: CaseResource {
         case .some: ()
         case nil: throw Errno.noSuchFileOrDirectory
         }
-    }
-
-    public static func provide(_ parent: URL, to body: @Sendable (Self) async throws -> Void) async throws {
-        let folder = parent.appending(component: String(UInt64.random(in: .min ... .max), radix: 36), directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        try await Result { try await body(Self(url: folder)) }.get { try folder.remove() }
     }
 }
 

@@ -13,6 +13,7 @@ extension DomainError {
     public var errorDescription: String? { reason.description }
     public var recoverySuggestion: String? { underlyingRecoverySuggestion }
     public var underlyingErrors: [any Error] { reason.underlyingErrors }
+
     public var errorUserInfo: [String: Any] {
         switch underlyingErrors {
         case let errors where errors.count > 1: [NSMultipleUnderlyingErrorsKey: errors]
@@ -35,7 +36,6 @@ extension ClassifyingError {
     public init(_ error: any Error) { self = error as? Self ?? Self(classifying: error) }
 
     public static func catching<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { do { return try body() } catch { throw Self(error) } }
-
     public static func catching<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value { do { return try await body() } catch { throw Self(error) } }
 }
 

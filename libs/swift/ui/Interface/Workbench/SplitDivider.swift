@@ -27,6 +27,7 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
     }
 
     var actions: Actions?
+
     var style = SplitDividerStyle() {
         didSet {
             needsDisplay = true
@@ -34,6 +35,7 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
             describe()
         }
     }
+
     private var pull: (initial: Placement, collapsedIndex: Int?)? { didSet { needsDisplay = true } }
     private var pointedArea: NSTrackingArea?
     private var isPointed = false { didSet { needsDisplay = needsDisplay || isPointed != oldValue } }
@@ -57,12 +59,20 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool { ownsDivider(at: event.locationInWindow) }
-
     func gestureRecognizer(_: NSGestureRecognizer, shouldReceive touch: NSTouch) -> Bool { ownsDivider(at: convert(touch.location(in: self), to: nil)) }
+    func gestureRecognizer(_: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool { other.view === self }
+
+    func dividerMoved() {
+        followPointer()
+        switch (pull, actions?.placement()) {
+        case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
+            pull?.collapsedIndex = after.collapsedIndex
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        case (_, _): ()
+        }
+    }
 
     private func ownsDivider(at location: NSPoint) -> Bool { unsafe superview.map { hitTest($0.convert(location, from: nil)) === self } ?? false }
-
-    func gestureRecognizer(_: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool { other.view === self }
 
     @objc private func resetDivider() { actions?.reset() }
 
@@ -91,17 +101,13 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
         }
     }
 
-    func dividerMoved() {
-        followPointer()
-        switch (pull, actions?.placement()) {
-        case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
-            pull?.collapsedIndex = after.collapsedIndex
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        case (_, _): ()
-        }
-    }
-
     // --- [POINTER]
+
+    private var grabArea: NSRect {
+        let edge = arrangedSubviews.map { view in isVertical ? view.frame.maxX : view.frame.maxY }.min() ?? 0
+        let (start, length) = (edge - style.metrics.halo, dividerThickness + 2 * style.metrics.halo)
+        return isVertical ? NSRect(x: start, y: 0, width: length, height: bounds.height) : NSRect(x: 0, y: start, width: bounds.width, height: length)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -116,12 +122,6 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         isPointed = isPointed && event.trackingArea !== pointedArea
-    }
-
-    private var grabArea: NSRect {
-        let edge = arrangedSubviews.map { view in isVertical ? view.frame.maxX : view.frame.maxY }.min() ?? 0
-        let (start, length) = (edge - style.metrics.halo, dividerThickness + 2 * style.metrics.halo)
-        return isVertical ? NSRect(x: start, y: 0, width: length, height: bounds.height) : NSRect(x: 0, y: start, width: bounds.width, height: length)
     }
 
     private func followPointer() {
@@ -142,6 +142,9 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
     // --- [ACCESSIBILITY]
 
+    override func accessibilityPerformIncrement() -> Bool { adjustByAccessibility(1) }
+    override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
+
     private func describe() {
         let reset = LocalizedStringResource.resetSplit.resolved(in: style.locale)
         setAccessibilityHelp(LocalizedStringResource("Windowing.SplitDivider.Hint", bundle: .module).resolved(in: style.locale))
@@ -154,10 +157,6 @@ final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
             }
         ])
     }
-
-    override func accessibilityPerformIncrement() -> Bool { adjustByAccessibility(1) }
-
-    override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
 
     private func adjustByAccessibility(_ direction: CGFloat) -> Bool {
         let before = pull == nil ? actions?.placement() : nil
@@ -185,6 +184,10 @@ final class SplitBranchController: NSSplitViewController {
 
     required init?(coder _: NSCoder) { nil }
 
+    var availableExtent: CGFloat { max(0, divider.bounds.size[keyPath: axis.length] - divider.dividerThickness) }
+    private var firstExtent: CGFloat { splitViewItems.first?.viewController.view.frame.size[keyPath: axis.length] ?? 0 }
+    private var placement: SplitDividerView.Placement? { splitViewItems.isEmpty ? nil : .init(extent: firstExtent, collapsedIndex: splitViewItems.firstIndex(where: \.isCollapsed)) }
+
     func connect(reset: @escaping @MainActor () -> Void, commit: @escaping @MainActor (SplitBranchController, SplitDividerView.Placement) -> Void) {
         divider.actions = SplitDividerView.Actions(
             placement: { [weak self] in self?.placement }, restore: { [weak self] placement in self?.restore(placement) }, reset: reset,
@@ -204,13 +207,27 @@ final class SplitBranchController: NSSplitViewController {
         }
     }
 
-    // --- [PLACEMENT]
+    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
 
-    var availableExtent: CGFloat { max(0, divider.bounds.size[keyPath: axis.length] - divider.dividerThickness) }
+    func position(at ratio: Double, collapsing index: Int?) {
+        collapse(index)
+        let extent = splitViewItems.contains(where: \.isCollapsed) ? nil : extent(at: ratio)
+        switch extent {
+        case let extent? where extent != firstExtent: divider.setPosition(extent, ofDividerAt: 0)
+        case .some, nil: ()
+        }
+    }
 
-    private var firstExtent: CGFloat { splitViewItems.first?.viewController.view.frame.size[keyPath: axis.length] ?? 0 }
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        divider.dividerMoved()
+    }
 
-    private var placement: SplitDividerView.Placement? { splitViewItems.isEmpty ? nil : .init(extent: firstExtent, collapsedIndex: splitViewItems.firstIndex(where: \.isCollapsed)) }
+    override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        let effective = super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex)
+        let halo = divider.style.metrics.halo
+        return splitView.isVertical ? effective.insetBy(dx: -halo, dy: 0) : effective.insetBy(dx: 0, dy: -halo)
+    }
 
     private func restore(_ placement: SplitDividerView.Placement) {
         collapse(placement.collapsedIndex)
@@ -223,17 +240,6 @@ final class SplitBranchController: NSSplitViewController {
     private func collapse(_ index: Int?) {
         let items = splitViewItems.enumerated().map { offset, item in (item: item, isCollapsed: offset == index && item.canCollapse) }
         items.sorted { lhs, rhs in !lhs.isCollapsed && rhs.isCollapsed }.forEach { item, isCollapsed in item.isCollapsed = isCollapsed }
-    }
-
-    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
-
-    func position(at ratio: Double, collapsing index: Int?) {
-        collapse(index)
-        let extent = splitViewItems.contains(where: \.isCollapsed) ? nil : extent(at: ratio)
-        switch extent {
-        case let extent? where extent != firstExtent: divider.setPosition(extent, ofDividerAt: 0)
-        case .some, nil: ()
-        }
     }
 
     private func extent(at ratio: Double) -> CGFloat? {
@@ -250,16 +256,5 @@ final class SplitBranchController: NSSplitViewController {
                 let (least, most) = lower <= upper ? (lower, upper) : native
                 return min(max(available * ratio, least), most)
             }() : nil
-    }
-
-    override func splitViewDidResizeSubviews(_ notification: Notification) {
-        super.splitViewDidResizeSubviews(notification)
-        divider.dividerMoved()
-    }
-
-    override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
-        let effective = super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex)
-        let halo = divider.style.metrics.halo
-        return splitView.isVertical ? effective.insetBy(dx: -halo, dy: 0) : effective.insetBy(dx: 0, dy: -halo)
     }
 }

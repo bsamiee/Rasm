@@ -10,8 +10,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MaterialRecordTests {
-    // --- [VIEWS]
-
     @Test func aViewHoldsItsPackedDirectionsSideBySide() {
         let places = [\.toward, \.up, \.distance, \.share] as [PartialKeyPath<material_view>]
         expectNoDifference(places.map(MemoryLayout<material_view>.offset(of:)), [0, 12, 24, 28])
@@ -29,8 +27,6 @@ struct MaterialRecordTests {
         expectNoDifference(try JSONDecoder().decode(material_view.self, from: JSONEncoder().encode(view)), view)
     }
 
-    // --- [MATERIALS]
-
     @Test func everyFieldASurfaceOffersKnowsWhereItsMembersLie() {
         let fields: [SurfaceField] = [.property(.color), .shelter(within: 0.1), .curvature(over: 0.1), .facing(lean: 0.5), .edge(), .pieceSide(facing: 1), .draw(seed: 7)]
         expectNoDifference(fields.map(\.field.refusals), fields.map { _ in [] })
@@ -42,8 +38,6 @@ struct MaterialRecordTests {
         expectNoDifference([worn, worn.before].map { body in body?.number }, [wear.number, panel.number])
         expectNoDifference([worn, worn.before].map { body in body?.isFormed }, [false, true])
     }
-
-    // --- [FILES]
 
     @Test func facesWhosePicturesRunOppositeWaysKeepAFrameEach() throws {
         let places: [SIMD3<Float>] = [SIMD3(0, 0, 0), SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(-1, 0, 0)]

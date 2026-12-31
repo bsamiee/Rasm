@@ -1,10 +1,11 @@
 package import Concurrency
 package import Foundation
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 package struct Refusal: CancellableError, Equatable {
     package static let cancelled = Self("cancelled")
+
     package let operation: String
 
     package init(_ operation: String = "work") { self.operation = operation }

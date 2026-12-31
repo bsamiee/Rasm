@@ -21,12 +21,6 @@ public struct Raster<Value> {
         }
     }
 
-    private static func area(_ width: Int, _ height: Int) -> Int {
-        let (area, overflow) = width.multipliedReportingOverflow(by: height)
-        precondition(width >= 0 && height >= 0 && !overflow, "Invalid raster extent \(width) by \(height)")
-        return area
-    }
-
     public subscript(x: Int, y: Int) -> Value {
         precondition(0..<width ~= x && 0..<height ~= y, "(\(x), \(y)) is outside \(width) by \(height)")
         return values[y * width + x]
@@ -38,21 +32,18 @@ public struct Raster<Value> {
         precondition(width == reference.width && height == reference.height, "Raster extents differ, \(width) by \(height) and \(reference.width) by \(reference.height)")
         return zip(values, reference.values)
     }
+
+    private static func area(_ width: Int, _ height: Int) -> Int {
+        let (area, overflow) = width.multipliedReportingOverflow(by: height)
+        precondition(width >= 0 && height >= 0 && !overflow, "Invalid raster extent \(width) by \(height)")
+        return area
+    }
 }
 
-extension Raster: Sendable where Value: Sendable {}
 extension Raster: Equatable where Value: Equatable {}
+extension Raster: Sendable where Value: Sendable {}
 
-// --- [TOLERANCE] -----------------------------------------------------------------------
-
-extension SIMD where Scalar: FixedWidthInteger & UnsignedInteger {
-    public func maximumDifference(from other: Self) -> Scalar { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() }
-    public func snapped(to reference: Self, within tolerance: Scalar) -> Self { maximumDifference(from: reference) > tolerance ? self : reference }
-}
-
-extension SIMD where Scalar: FloatingPoint {
-    public func snapped(to reference: Self, within tolerance: Scalar) -> Self { all(((self - reference) .<= tolerance) .& ((reference - self) .<= tolerance)) ? reference : self }
-}
+// --- [TOLERANCE]
 
 extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedInteger {
     public func snapped(to reference: Self, within tolerance: Value.Scalar) -> Self {
@@ -66,7 +57,7 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
     }
 }
 
-// --- [DIFFERENCE] ----------------------------------------------------------------------
+// --- [DIFFERENCE]
 
 @MemberwiseInit(.public) public struct RasterDifference: Equatable, Sendable {
     public let share: Double
@@ -96,25 +87,7 @@ extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedIn
     }
 }
 
-// --- [IMAGES] --------------------------------------------------------------------------
-
-extension CGImage {
-    public static func drawn(
-        width: Int, height: Int, space: CFString = CGColorSpace.sRGB, layout: CGBitmapInfo = .rgba8, bitsPerComponent: Int = 8, fill: CGColor = .clear, _ draw: (CGContext) -> Void = { _ in }
-    ) throws(AllocationError) -> CGImage {
-        let context = try CGContext.bitmap(width, height, space, layout, bitsPerComponent: bitsPerComponent)
-        context.saveGState()
-        context.contentToneMappingInfo = .none
-        context.setBlendMode(.copy)
-        context.setFillColor(fill)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.restoreGState()
-        draw(context)
-        return try context.image()
-    }
-}
-
-extension CGBitmapInfo { public static let rgba8 = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big) }
+// --- [IMAGES]
 
 extension Raster<SIMD4<UInt8>> {
     public init(_ image: CGImage, in space: CFString = CGColorSpace.sRGB) throws(AllocationError) {
@@ -152,14 +125,40 @@ extension Raster<SIMD4<UInt8>> {
     }
 }
 
-extension CGContext {
-    fileprivate func image() throws(AllocationError) -> CGImage {
-        switch makeImage() {
-        case let image?: image
-        case nil: throw .image(width: width, height: height)
-        }
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TOLERANCE]
+
+extension SIMD where Scalar: FixedWidthInteger & UnsignedInteger {
+    public func maximumDifference(from other: Self) -> Scalar { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() }
+    public func snapped(to reference: Self, within tolerance: Scalar) -> Self { maximumDifference(from: reference) > tolerance ? self : reference }
+}
+
+extension SIMD where Scalar: FloatingPoint {
+    public func snapped(to reference: Self, within tolerance: Scalar) -> Self { all(((self - reference) .<= tolerance) .& ((reference - self) .<= tolerance)) ? reference : self }
+}
+
+// --- [IMAGES]
+
+extension CGImage {
+    public static func drawn(
+        width: Int, height: Int, space: CFString = CGColorSpace.sRGB, layout: CGBitmapInfo = .rgba8, bitsPerComponent: Int = 8, fill: CGColor = .clear, _ draw: (CGContext) -> Void = { _ in }
+    ) throws(AllocationError) -> CGImage {
+        let context = try CGContext.bitmap(width, height, space, layout, bitsPerComponent: bitsPerComponent)
+        context.saveGState()
+        context.contentToneMappingInfo = .none
+        context.setBlendMode(.copy)
+        context.setFillColor(fill)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.restoreGState()
+        draw(context)
+        return try context.image()
+    }
+}
+
+extension CGBitmapInfo { public static let rgba8 = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big) }
+
+extension CGContext {
     fileprivate static func bitmap(_ width: Int, _ height: Int, _ space: CFString, _ layout: CGBitmapInfo, bitsPerComponent: Int, pixelStride: Int = 0) throws(AllocationError) -> CGContext {
         let bytesPerRow =
             switch (width, height, bitsPerComponent) {
@@ -171,6 +170,13 @@ extension CGContext {
         }
         return switch context {
         case let context?: context
+        case nil: throw .image(width: width, height: height)
+        }
+    }
+
+    fileprivate func image() throws(AllocationError) -> CGImage {
+        switch makeImage() {
+        case let image?: image
         case nil: throw .image(width: width, height: height)
         }
     }

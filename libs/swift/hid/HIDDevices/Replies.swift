@@ -47,19 +47,21 @@ extension HIDConnection {
             case .wait, .sample: .interrupt
             }
         }
+
         var delay: Duration? { if case .get(let delay) = use { delay } else { nil } }
         var isSample: Bool { if case .sample = use { true } else { false } }
+
         var isRequired: Bool {
             switch use {
             case .wait, .get: true
             case .sample, .observe: false
             }
         }
+
         var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy { !$0.mask.isEmpty } }
         var observation: Self { Self(use: .observe(path), alternatives: alternatives, isComplete: isComplete) }
 
         func accepts(_ report: HIDReport) -> Bool { alternatives.isEmpty || alternatives.contains { $0.matches(report) } && isComplete(report) }
-
         func repeats(_ other: Self) -> Bool { path == other.path && Set(alternatives) == Set(other.alternatives) }
 
         func overlaps(_ other: Self) -> Bool {

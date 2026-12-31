@@ -5,71 +5,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct QueueEventWait: Sendable {
-    public let event: any MTLSharedEvent
-    public let value: UInt64
-    public var timeout: Duration = .seconds(4)
-
-    var isSatisfied: Bool { event.signaledValue >= value }
-}
-
-@MemberwiseInit(.public) public struct QueueEventSignal: Sendable {
-    public let event: any MTLSharedEvent
-    public let value: UInt64
-}
-
-final class TextureExchange: Sendable {
-    private let first: any MTLTexture
-    private let second: any MTLTexture
-    private let turns = Atomic<Int>(0)
-
-    init(_ first: any MTLTexture, _ second: any MTLTexture) {
-        self.first = first
-        self.second = second
-    }
-
-    fileprivate func textures(after steps: Int) -> (held: any MTLTexture, next: any MTLTexture) { (turns.load(ordering: .acquiring) &+ steps).isMultiple(of: 2) ? (first, second) : (second, first) }
-
-    fileprivate func advance(by steps: Int) { turns.wrappingAdd(steps, ordering: .releasing) }
-}
-
-struct FrameSlot: ~Copyable, Sendable {
-    let allocator: any MTL4CommandAllocator
-    var scratch: ScratchArena
-    var argumentTables: ArgumentTablePool
-    var transients: TransientPool
-
-    init(device: any MTLDevice, index: Int, label: String, scratch configuration: ScratchArena.Configuration) throws(RenderingError) {
-        let descriptor = MTL4CommandAllocatorDescriptor()
-        descriptor.label = "\(label).Allocator.\(index)"
-        allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }, { try device.makeCommandAllocator(descriptor: descriptor) })
-        scratch = ScratchArena(device: device, configuration: configuration)
-        argumentTables = ArgumentTablePool(device: device, idleFrames: configuration.idleFrameRetention)
-        transients = TransientPool(device: device, idleFrames: configuration.idleFrameRetention)
-    }
-
-    mutating func begin(_ commandBuffer: any MTL4CommandBuffer, label: String?, options: MTL4CommandBufferOptions) {
-        allocator.reset()
-        scratch.reset()
-        argumentTables.reset()
-        transients.beginFrame()
-        commandBuffer.label = label
-        commandBuffer.beginCommandBuffer(allocator: allocator, options: options)
-    }
-
-    mutating func discardFrame() {
-        scratch.discardFrame()
-        argumentTables.reset()
-        transients.discardFrame()
-    }
-
-    mutating func removeAll() {
-        scratch.removeAll()
-        argumentTables.removeAll()
-        transients.removeAll()
-    }
-}
-
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let commandBuffer: any MTL4CommandBuffer
@@ -82,6 +17,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private(set) var measurements: PassMeasurements?
     private(set) var submittedHistory: [ObjectIdentifier: (object: AnyObject, run: @Sendable () -> Void)] = [:]
     public internal(set) var residency = RecordingResidency()
+
     private let selected: Renderer?
     private let fence: any MTLFence
     private let passLimit: Int
@@ -106,12 +42,12 @@ public struct PassGraph: ~Copyable, ~Sendable {
         self.passLimit = passLimit
     }
 
-    package var renderer: Renderer { get throws(RenderingError) { try selected.value(orMaking: { () throws(RenderingError) in try Renderer.shared(for: commandQueue.device) }) } }
-
     public var scratch: ScratchArena {
         borrow { slot.scratch }
         mutate { &slot.scratch }
     }
+
+    package var renderer: Renderer { get throws(RenderingError) { try selected.value(orMaking: { () throws(RenderingError) in try Renderer.shared(for: commandQueue.device) }) } }
 
     // --- [RESOURCES]
 
@@ -146,13 +82,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     // --- [HISTORY]
 
-    package func shared<Value: Sendable>(_ make: () throws(RenderingError) -> Value) throws(RenderingError) -> Value { try history.value(revision: historyRevision, make) }
-
-    public mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = (object, run) }
-
-    package mutating func onCompletion(_ body: @escaping @Sendable () -> Void) { plans.finished.append(body) }
-
     public func isPrepared(_ object: AnyObject) -> Bool { submittedHistory[ObjectIdentifier(object)] != nil }
+    public mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = (object, run) }
 
     @discardableResult public mutating func prepare<Value>(
         _ object: AnyObject, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Value
@@ -165,6 +96,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
                 return value
             }
     }
+
+    package func shared<Value: Sendable>(_ make: () throws(RenderingError) -> Value) throws(RenderingError) -> Value { try history.value(revision: historyRevision, make) }
+    package mutating func onCompletion(_ body: @escaping @Sendable () -> Void) { plans.finished.append(body) }
 
     mutating func exchange(_ pair: TextureExchange, steps: Int = 1) -> (held: any MTLTexture, next: any MTLTexture) {
         let taken = exchanges[ObjectIdentifier(pair), default: 0]
@@ -301,13 +235,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     // --- [SUBMISSION]
 
-    private mutating func fail(_ error: RenderingError) { failure = failure ?? error }
-
-    private func requireRecording() throws(RenderingError) {
-        try failure?.raise()
-        try RenderingError.require(historyRevision == history.revision, .cancelled)
-    }
-
     mutating func recording<Value>(_ body: (inout Self) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         try requireRecording()
         do throws(RenderingError) { return try body(&self) } catch {
@@ -325,5 +252,76 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try RenderingError.require(retentions.resources.allSatisfy { allocation in allocation.owningDevice.map { device in device === commandQueue.device } ?? true }, .sameDevice)
         try plans.reserve(in: history)
         return retentions
+    }
+
+    private func requireRecording() throws(RenderingError) {
+        try failure?.raise()
+        try RenderingError.require(historyRevision == history.revision, .cancelled)
+    }
+
+    private mutating func fail(_ error: RenderingError) { failure = failure ?? error }
+}
+
+@MemberwiseInit(.public) public struct QueueEventWait: Sendable {
+    public let event: any MTLSharedEvent
+    public let value: UInt64
+    public var timeout: Duration = .seconds(4)
+
+    var isSatisfied: Bool { event.signaledValue >= value }
+}
+
+@MemberwiseInit(.public) public struct QueueEventSignal: Sendable {
+    public let event: any MTLSharedEvent
+    public let value: UInt64
+}
+
+final class TextureExchange: Sendable {
+    private let first: any MTLTexture
+    private let second: any MTLTexture
+    private let turns = Atomic<Int>(0)
+
+    init(_ first: any MTLTexture, _ second: any MTLTexture) {
+        self.first = first
+        self.second = second
+    }
+
+    fileprivate func textures(after steps: Int) -> (held: any MTLTexture, next: any MTLTexture) { (turns.load(ordering: .acquiring) &+ steps).isMultiple(of: 2) ? (first, second) : (second, first) }
+    fileprivate func advance(by steps: Int) { turns.wrappingAdd(steps, ordering: .releasing) }
+}
+
+struct FrameSlot: ~Copyable, Sendable {
+    let allocator: any MTL4CommandAllocator
+    var scratch: ScratchArena
+    var argumentTables: ArgumentTablePool
+    var transients: TransientPool
+
+    init(device: any MTLDevice, index: Int, label: String, scratch configuration: ScratchArena.Configuration) throws(RenderingError) {
+        let descriptor = MTL4CommandAllocatorDescriptor()
+        descriptor.label = "\(label).Allocator.\(index)"
+        allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }, { try device.makeCommandAllocator(descriptor: descriptor) })
+        scratch = ScratchArena(device: device, configuration: configuration)
+        argumentTables = ArgumentTablePool(device: device, idleFrames: configuration.idleFrameRetention)
+        transients = TransientPool(device: device, idleFrames: configuration.idleFrameRetention)
+    }
+
+    mutating func begin(_ commandBuffer: any MTL4CommandBuffer, label: String?, options: MTL4CommandBufferOptions) {
+        allocator.reset()
+        scratch.reset()
+        argumentTables.reset()
+        transients.beginFrame()
+        commandBuffer.label = label
+        commandBuffer.beginCommandBuffer(allocator: allocator, options: options)
+    }
+
+    mutating func discardFrame() {
+        scratch.discardFrame()
+        argumentTables.reset()
+        transients.discardFrame()
+    }
+
+    mutating func removeAll() {
+        scratch.removeAll()
+        argumentTables.removeAll()
+        transients.removeAll()
     }
 }

@@ -20,6 +20,13 @@ extension ProcessInstance {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessInstance {
+    private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask { try ApplicationError.require(SecTaskCreateWithAuditToken(nil, token), or: .system(.noMemory)) }
+
+    private func withToken<Value>(_ body: (audit_token_t) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
+        try read(mapping: ApplicationError.system) { () throws(ApplicationError) in
+            try body(ApplicationError.catching(auditToken()) { (error: ProcessError) in error[case: \.system].map(ApplicationError.system) ?? .process(error) })
+        }
+    }
 
     // --- [KERNEL]
 
@@ -35,6 +42,10 @@ extension ProcessInstance {
                 }
             }
         } catch .system(.noSuchProcess) { return false }
+    }
+
+    private func withTask<Value>(_ body: (SecTask) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
+        try withToken { token throws(ApplicationError) in try body(Self.task(token)) }
     }
 
     // --- [CODE]
@@ -83,24 +94,12 @@ extension ProcessInstance {
 
     private static func onDisk(_ code: SecCode) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecCodeCopyStaticCode(code, [], $0) } }
 
-    private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask { try ApplicationError.require(SecTaskCreateWithAuditToken(nil, token), or: .system(.noMemory)) }
-
-    private func withTask<Value>(_ body: (SecTask) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
-        try withToken { token throws(ApplicationError) in try body(Self.task(token)) }
-    }
-
     private func withCode<Value: Sendable>(_ body: @Sendable (SecCode, audit_token_t) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
         try await blocking { () throws(ApplicationError) in
             try withToken { token throws(ApplicationError) in
                 let attributes = [kSecGuestAttributeAudit: withUnsafeBytes(of: token) { bytes in unsafe Data(bytes) }] as CFDictionary
                 return try body(copy { unsafe SecCodeCopyGuestWithAttributes(nil, attributes, [], $0) }, token)
             }
-        }
-    }
-
-    private func withToken<Value>(_ body: (audit_token_t) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
-        try read(mapping: ApplicationError.system) { () throws(ApplicationError) in
-            try body(ApplicationError.catching(auditToken()) { (error: ProcessError) in error[case: \.system].map(ApplicationError.system) ?? .process(error) })
         }
     }
 }

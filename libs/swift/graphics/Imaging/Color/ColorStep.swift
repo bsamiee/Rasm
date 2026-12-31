@@ -36,13 +36,6 @@ public struct ColorTable: Equatable, Sendable {
 
     init(width: Int, texels: [SIMD4<Float>]) { (self.width, self.texels) = (width, texels) }
 
-    private init(width: Int, bytes: Data) {
-        let count = bytes.count / MemoryLayout<SIMD4<Float>>.stride
-        self.init(
-            width: width,
-            texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride })
-    }
-
     fileprivate init(knots curves: [([SIMD3<Float>], Float?)]) {
         self.init(
             curves.map { points, period -> [SIMD4<Float>] in
@@ -52,18 +45,55 @@ public struct ColorTable: Equatable, Sendable {
             })
     }
 
-    fileprivate var isWhole: Bool {
-        let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return stride <= Int(UInt32.max) && (width > 0 ? texels.count.isMultiple(of: width) : width == 0 && texels.isEmpty)
+    private init(width: Int, bytes: Data) {
+        let count = bytes.count / MemoryLayout<SIMD4<Float>>.stride
+        self.init(
+            width: width,
+            texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride })
     }
-
-    private var numbers: Data { texels.withUnsafeBytes { bytes in unsafe Data(bytes) } }
 
     package var bytes: Data {
         let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
         let height = width == 0 ? 0 : texels.count / width
         let head = imaging_step_table(stride: UInt32(clamping: stride), width: UInt32(clamping: width), height: UInt32(clamping: height), reserved: 0)
         return withUnsafeBytes(of: head) { bytes in unsafe Data(bytes) } + numbers
+    }
+
+    fileprivate var isWhole: Bool {
+        let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
+        return stride <= Int(UInt32.max) && (width > 0 ? texels.count.isMultiple(of: width) : width == 0 && texels.isEmpty)
+    }
+
+    private var numbers: Data { texels.withUnsafeBytes { bytes in unsafe Data(bytes) } }
+}
+
+extension ColorTable: Codable {
+    private enum CodingKeys: CodingKey { case width, texels }
+
+    private static let mostStated = 1_024
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        switch try decoder.singleValueContainer().decodeIfMatching([[SIMD4<Float>]].self) {
+        case let rows?: self.init(rows)
+        case nil:
+            let stated = try decoder.container(keyedBy: CodingKeys.self)
+            let (width, bytes) = (try stated.decode(Int.self, forKey: .width), try stated.decode(Data.self, forKey: .texels))
+            self.init(width: width, bytes: bytes)
+            try RenderingError.require(
+                bytes.count.isMultiple(of: MemoryLayout<SIMD4<Float>>.stride) && isWhole, .malformed, at: "texels", stating: "A table holds 4 numbers a texel, in rows of its width")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch texels.count {
+        case ...Self.mostStated:
+            var stated = encoder.singleValueContainer()
+            try stated.encode(texels.chunks(ofCount: max(width, 1)).map { row in Array(row) })
+        case _:
+            var stated = encoder.container(keyedBy: CodingKeys.self)
+            try stated.encode(width, forKey: .width)
+            try stated.encode(numbers, forKey: .texels)
+        }
     }
 }
 
@@ -79,13 +109,13 @@ public struct ColorStep: Equatable, Sendable {
     private let moves: [imaging_color_move]
     private var mix: Varying = 1
 
+    public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
+        self.init(Record.code, in: space, AuthoredRecord(record, members), tables: tables)
+    }
+
     init(_ code: imaging_color_step_code, in space: imaging_working_space = .light, _ body: AuthoredRecord, tables: [ColorTable] = [], moves: [imaging_color_move] = []) {
         (self.code, self.space, self.tables, self.moves) = (code, space, tables, moves)
         self.body = code == .color_moves ? body.setting(\imaging_color_moves.count, to: UInt32(moves.count)) : body
-    }
-
-    public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
-        self.init(Record.code, in: space, AuthoredRecord(record, members), tables: tables)
     }
 
     package var refusal: RenderingError? {
@@ -93,6 +123,14 @@ public struct ColorStep: Equatable, Sendable {
         let refused =
             isDrawn ? "A table of this step holds rows of unequal length, or more than a step takes" : "The step runs in a program over a texture, and one function draws all steps of an effect"
         return isDrawn && tables.allSatisfy(\.isWhole) ? nil : .refused(.init(.unfit, at: code.function, stating: refused))
+    }
+
+    package var authored: AuthoredRecord {
+        let base = self.body.followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }))
+        let body = moves.isEmpty ? base : base.followed(by: RecordRows(moves))
+        let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
+        let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
+        return AuthoredRecord(imaging_color_step(stride: UInt32(clamping: stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
     }
 
     public func share(_ share: Double) -> Self {
@@ -106,21 +144,12 @@ public struct ColorStep: Equatable, Sendable {
         step.mix.follows = mask
         return step
     }
-
-    package var authored: AuthoredRecord {
-        let base = self.body.followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }))
-        let body = moves.isEmpty ? base : base.followed(by: RecordRows(moves))
-        let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
-        let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
-        return AuthoredRecord(imaging_color_step(stride: UInt32(clamping: stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
-    }
 }
 
 // --- [LIGHT]
 
 extension ColorStep {
     public static func exposure(stops: SIMD3<Float>, _ members: FieldMember<imaging_exposure_stops>...) -> Self { Self(imaging_exposure_stops(stops: .init(stops)), members) }
-
     public static func exposure(stops: Float, _ members: FieldMember<imaging_exposure_stops>...) -> Self { Self(imaging_exposure_stops(stops: .init(SIMD3(repeating: stops))), members) }
 
     public static func primary(
@@ -186,6 +215,11 @@ extension ColorStep {
 // --- [CURVES]
 
 extension ColorStep {
+    public static let thermal: Self = {
+        let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
+        return .gradient(ColorGradient(colors: colors.map { color in PerceptualColor(gamut: .sRGB, encoded: color) }, interpolation: .oklab))
+    }()
+
     public static func curves(
         red: [SIMD3<Float>] = [], green: [SIMD3<Float>] = [], blue: [SIMD3<Float>] = [], master: [SIMD3<Float>] = [], preserveHue: Float = 0, style: imaging_grading_settings = .video,
         _ members: FieldMember<imaging_rgb_curve>...
@@ -226,11 +260,6 @@ extension ColorStep {
             luminance: .luminance, offset: offset, darkest: lightness.lowerBound, lightest: max(lightness.upperBound, lightness.lowerBound.nextUp), colors: .init(), opacity: .init())
         return Self(record, tables: [ColorTable([colors]), ColorTable([colors.map { color in SIMD4(repeating: color.w) }])], members)
     }
-
-    public static let thermal: Self = {
-        let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
-        return .gradient(ColorGradient(colors: colors.map { color in PerceptualColor(gamut: .sRGB, encoded: color) }, interpolation: .oklab))
-    }()
 }
 
 // --- [COLOR]
@@ -294,6 +323,9 @@ extension ColorStep {
 // --- [TONE]
 
 extension ColorStep {
+    public static let gamutCheck = Self(.gamut_check, AuthoredRecord(UInt32.zero))
+    public static let withoutNegatives = Self(.negative_desaturation, AuthoredRecord(UInt32.zero))
+
     public static func display(peak: Float, from source: Float = 1_000, white: Float = 203, black: Float = 0, knee: Float = 0.5, _ members: FieldMember<imaging_eetf>...) -> Self {
         Self(imaging_eetf(source: source, peak: peak, black: black, knee_offset: knee, white: max(white, .ulpOfOne)), members)
     }
@@ -324,9 +356,6 @@ extension ColorStep {
     public static func gamut(from source: Gamut, to target: Gamut, onset: Float = 0.8, peak: Float = 1, inverted: Bool = false, _ members: FieldMember<imaging_gamut_fit>...) -> Self {
         Self(imaging_gamut_fit(source: .init(source), target: .init(target), onset: onset, peak: peak, inverted: inverted ? 1 : 0), members)
     }
-
-    public static let gamutCheck = Self(.gamut_check, AuthoredRecord(UInt32.zero))
-    public static let withoutNegatives = Self(.negative_desaturation, AuthoredRecord(UInt32.zero))
 
     public static func transfer(_ curve: shading_transfer, inverted: Bool = false, in space: imaging_working_space = .light) -> Self {
         Self(imaging_transfer(curve: curve, inverted: inverted ? 1 : 0), in: space)
@@ -375,36 +404,6 @@ extension ColorStep {
 
 // --- [DOCUMENTS]
 
-extension ColorTable: Codable {
-    private enum CodingKeys: CodingKey { case width, texels }
-
-    private static let mostStated = 1_024
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        switch try decoder.singleValueContainer().decodeIfMatching([[SIMD4<Float>]].self) {
-        case let rows?: self.init(rows)
-        case nil:
-            let stated = try decoder.container(keyedBy: CodingKeys.self)
-            let (width, bytes) = (try stated.decode(Int.self, forKey: .width), try stated.decode(Data.self, forKey: .texels))
-            self.init(width: width, bytes: bytes)
-            try RenderingError.require(
-                bytes.count.isMultiple(of: MemoryLayout<SIMD4<Float>>.stride) && isWhole, .malformed, at: "texels", stating: "A table holds 4 numbers a texel, in rows of its width")
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        switch texels.count {
-        case ...Self.mostStated:
-            var stated = encoder.singleValueContainer()
-            try stated.encode(texels.chunks(ofCount: max(width, 1)).map { row in Array(row) })
-        case _:
-            var stated = encoder.container(keyedBy: CodingKeys.self)
-            try stated.encode(width, forKey: .width)
-            try stated.encode(numbers, forKey: .texels)
-        }
-    }
-}
-
 extension ColorStep: Codable {
     private static let records = Dictionary(
         uniqueKeysWithValues: ([
@@ -448,12 +447,11 @@ extension ColorStep: Codable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RECORDS]
-
 extension imaging_affine: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.affine
     public static let storage = measuredStorage
 }
+
 extension imaging_range: ColorStepRecord { public static let code = imaging_color_step_code.range }
 extension imaging_exposure_stops: ColorStepRecord { public static let code = imaging_color_step_code.exposure }
 extension imaging_primary: ColorStepRecord { public static let code = imaging_color_step_code.primary }
@@ -461,19 +459,23 @@ extension imaging_cdl: ColorStepRecord { public static let code = imaging_color_
 extension imaging_wheels: ColorStepRecord { public static let code = imaging_color_step_code.wheels }
 extension imaging_tone: ColorStepRecord { public static let code = imaging_color_step_code.tone }
 extension imaging_rgb_curve: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
+
 extension imaging_hue_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.hue_curve
     public static let storage = measuredStorage
 }
+
 extension imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
 extension imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
 extension imaging_selective_color: ColorStepRecord { public static let code = imaging_color_step_code.selective_color }
 extension imaging_ramp: ColorStepRecord { public static let code = imaging_color_step_code.ramp }
 extension imaging_cube: ColorStepRecord { public static let code = imaging_color_step_code.cube }
+
 extension imaging_channel_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.channel_curve
     public static let storage = measuredStorage
 }
+
 extension imaging_night_sight: ColorStepRecord { public static let code = imaging_color_step_code.night_sight }
 extension imaging_gamut_compression: ColorStepRecord { public static let code = imaging_color_step_code.gamut_compression }
 extension imaging_gamut_fit: ColorStepRecord { public static let code = imaging_color_step_code.gamut_fit }
@@ -489,14 +491,14 @@ extension imaging_color_fill: ColorStepRecord { public static let code = imaging
 extension imaging_screen_key: ColorStepRecord { public static let code = imaging_color_step_code.screen_key }
 extension imaging_threshold_matte: ColorStepRecord { public static let code = imaging_color_step_code.threshold_matte }
 extension imaging_quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
+
 extension imaging_channels: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.channels
     public static let storage = measuredStorage
 }
+
 extension imaging_film: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
-
-// --- [VALUES]
 
 extension imaging_threshold_matte {
     package init(at threshold: Float, softness: Float, foreground: PerceptualColor, background: PerceptualColor) {

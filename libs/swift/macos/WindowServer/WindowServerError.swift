@@ -53,8 +53,6 @@ public import System
 extension WindowServerError {
     public init(_ code: CGError) { self = .windowServer(GraphicsStatus(code)) }
 
-    init(inquiry error: Errno) { self = error == .noSuchProcess ? .noSuchProcess : .system(error) }
-
     public init(_ error: AccessibilityError) {
         self =
             switch error {
@@ -75,23 +73,14 @@ extension WindowServerError {
             }
     }
 
-    package static func check(_ code: CGError) throws(Self) { try require(code == .success, Self(code)) }
+    init(inquiry error: Errno) { self = error == .noSuchProcess ? .noSuchProcess : .system(error) }
 
-    static func checkSubmission(_ code: CGError, awaitingObservation: Bool = false) throws(Self) {
-        try require(code != .cannotComplete || awaitingObservation, .unansweredMayHaveRun)
-        try check(code == .cannotComplete ? .success : code)
-    }
-}
-
-extension WindowServerError {
     public var cause: Self {
         switch self {
         case .accessibilityResponse(.at(_, _, let underlying)): Self(underlying.cause)
         default: self
         }
     }
-
-    var afterSubmission: Self { errors.contains(.unansweredMayHaveRun) ? self : Self.unansweredMayHaveRun.adding([self]) }
 
     package var isUnanswered: Bool {
         switch cause {
@@ -107,5 +96,14 @@ extension WindowServerError {
         case .accessibilityResponse(let error): error.isAbsent
         default: false
         }
+    }
+
+    var afterSubmission: Self { errors.contains(.unansweredMayHaveRun) ? self : Self.unansweredMayHaveRun.adding([self]) }
+
+    package static func check(_ code: CGError) throws(Self) { try require(code == .success, Self(code)) }
+
+    static func checkSubmission(_ code: CGError, awaitingObservation: Bool = false) throws(Self) {
+        try require(code != .cannotComplete || awaitingObservation, .unansweredMayHaveRun)
+        try check(code == .cannotComplete ? .success : code)
     }
 }

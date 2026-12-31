@@ -34,13 +34,6 @@ public struct ImageUpscaler: Sendable {
 
     private static let preparations = SharedTasks<Int, Void, RenderingError>()
 
-    private static var largestTile: SIMD2<Int> {
-        let stated = VTSuperResolutionScalerConfiguration.maximumDimensions.map { size in SIMD2(Int(size.width), Int(size.height)) }
-        return pointwiseMin(stated ?? SIMD2(repeating: 1_920), SIMD2(repeating: 1_920))
-    }
-
-    public static var factors: [Int] { VTSuperResolutionScalerConfiguration.isSupported ? VTSuperResolutionScalerConfiguration.supportedScaleFactors : [] }
-
     public let factor: Int
     public let overlap: Int
     public let limit: Duration
@@ -52,7 +45,12 @@ public struct ImageUpscaler: Sendable {
         self.limit = limit
     }
 
-    // --- [MODEL]
+    public static var factors: [Int] { VTSuperResolutionScalerConfiguration.isSupported ? VTSuperResolutionScalerConfiguration.supportedScaleFactors : [] }
+
+    private static var largestTile: SIMD2<Int> {
+        let stated = VTSuperResolutionScalerConfiguration.maximumDimensions.map { size in SIMD2(Int(size.width), Int(size.height)) }
+        return pointwiseMin(stated ?? SIMD2(repeating: 1_920), SIMD2(repeating: 1_920))
+    }
 
     public var model: Model {
         get throws(RenderingError) {
@@ -65,6 +63,8 @@ public struct ImageUpscaler: Sendable {
             }
         }
     }
+
+    // --- [CONFIGURATION]
 
     @concurrent public func prepare() async throws(RenderingError) {
         try await Self.preparations.value(for: factor) { () async throws(RenderingError) in
@@ -197,20 +197,6 @@ private actor ScalerSession {
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    private func begin(_ configuration: VTSuperResolutionScalerConfiguration) -> Result<Void, RenderingError> {
-        Result { () throws(RenderingError) in
-            let processor = VTFrameProcessor()
-            try RenderingError.bridging(as: RenderingError.renderFailed) { try processor.startSession(configuration: configuration) }
-            started = processor
-        }
-    }
-
-    private func process(_ parameters: VTSuperResolutionScalerParameters, _ answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) {
-        started?.process(parameters: parameters) { @Sendable [self] parameters, error in
-            withExtendedLifetime((self, parameters)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
-        }
-    }
-
     nonisolated func start(_ configuration: VTSuperResolutionScalerConfiguration) async throws(RenderingError) {
         try await schedule.run(on: queue) { [self] () throws(RenderingError) in try assumeIsolated { session in session.begin(configuration) }.get() }
     }
@@ -225,6 +211,20 @@ private actor ScalerSession {
         nonisolated(unsafe) let parameters = try RenderingError.require(asked, or: .unmet(.parameters))
         try await schedule.value { [self] (answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) in
             queue.async { [self] in assumeIsolated { session in unsafe session.process(parameters, answer) } }
+        }
+    }
+
+    private func begin(_ configuration: VTSuperResolutionScalerConfiguration) -> Result<Void, RenderingError> {
+        Result { () throws(RenderingError) in
+            let processor = VTFrameProcessor()
+            try RenderingError.bridging(as: RenderingError.renderFailed) { try processor.startSession(configuration: configuration) }
+            started = processor
+        }
+    }
+
+    private func process(_ parameters: VTSuperResolutionScalerParameters, _ answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) {
+        started?.process(parameters: parameters) { @Sendable [self] parameters, error in
+            withExtendedLifetime((self, parameters)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
         }
     }
 }

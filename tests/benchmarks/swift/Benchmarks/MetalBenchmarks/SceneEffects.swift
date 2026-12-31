@@ -35,12 +35,12 @@ private func smoke(cells: Int, refinement: Int) -> Fluid {
     return Fluid(sources: [SimulationRow(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: cells, across: .open, down: .open), refinement: refinement)
 }
 
-private func ribbons(_ flow: Ribbons.Flow) -> Ribbons {
-    Ribbons(along: flow, count: 2_048, width: .length(5), root: .stated(Color(red: 0.2, green: 0.7, blue: 1)), tip: .stated(Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1)), seed: 3)
-}
-
 private func drifting(_ count: Int, lifetime: Float = 3) -> ParticleSystem {
     ParticleSystem.ambient.with { system in system.sources = [.stream(.ellipse, rate: Float(count) / lifetime, of: .init(life: lifetime...lifetime, radius: 0.0012...0.0034, speed: 0...0.02))] }
+}
+
+private func ribbons(_ flow: Ribbons.Flow) -> Ribbons {
+    Ribbons(along: flow, count: 2_048, width: .length(5), root: .stated(Color(red: 0.2, green: 0.7, blue: 1)), tip: .stated(Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1)), seed: 3)
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -92,8 +92,6 @@ extension Workload {
             }
         }.shows(light: 1e-4...1, detail: 1e-4...3, changed: 0.9...1)
     }
-
-    // --- [SIMULATION]
 
     @ListBuilder<Workload> static var simulation: [Self] {
         Self(Reaction(space: SimulationSpace(cells: Stage.fullHD.y)), "\(Stage.fullHD.y)-cells").shows(moving: [.timed, .counted], light: 0.1...2, detail: 0.1...1.5, changed: 0.3...1)

@@ -31,7 +31,6 @@ public final class RotatingFile: Sendable {
     public init(_ url: URL, policy: Policy = Policy()) { (self.url, self.policy) = (url, policy) }
 
     public var urls: [URL] { (0...policy.backups).reversed().map { index in index == 0 ? url : url.appendingPathExtension(String(index)) } }
-
     public var failure: FileError? { lastFailure.withLock(\.self) }
 
     // --- [WRITING]

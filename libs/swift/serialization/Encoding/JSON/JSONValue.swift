@@ -40,17 +40,6 @@ public import Foundation
 
     public subscript(name: String) -> Self? { fields?[name] }
 
-    private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
-        try DecodingError.require(value.codingPath.count < maximumDepth, .dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels")))
-        return try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
-    }
-
-    package static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
-        func word<Word: FixedWidthInteger & Decodable>(_ type: Word.Type) -> Int128? { (try? value.decode(type)).map { word in Int128(word) } }
-        func integer() -> Self? { (word(Int64.self) ?? word(UInt64.self) ?? word(Int128.self)).map(Self.integer) ?? (try? value.decode(UInt128.self)).map(Self.unsignedInteger) }
-        return try value.decodeIfMatching(Double.self).map { number in (number.rounded(.towardZero) == number ? integer() : nil) ?? .number(number) }
-    }
-
     public func encode(to encoder: any Encoder) throws(any Error) {
         var container = encoder.singleValueContainer()
         switch self {
@@ -72,6 +61,17 @@ public import Foundation
         case .array(let value): try container.encode(value)
         case .object(let value): try container.encode(value)
         }
+    }
+
+    package static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
+        func word<Word: FixedWidthInteger & Decodable>(_ type: Word.Type) -> Int128? { (try? value.decode(type)).map { word in Int128(word) } }
+        func integer() -> Self? { (word(Int64.self) ?? word(UInt64.self) ?? word(Int128.self)).map(Self.integer) ?? (try? value.decode(UInt128.self)).map(Self.unsignedInteger) }
+        return try value.decodeIfMatching(Double.self).map { number in (number.rounded(.towardZero) == number ? integer() : nil) ?? .number(number) }
+    }
+
+    private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
+        try DecodingError.require(value.codingPath.count < maximumDepth, .dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels")))
+        return try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
     }
 }
 

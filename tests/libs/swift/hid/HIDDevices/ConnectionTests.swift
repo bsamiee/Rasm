@@ -10,6 +10,30 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let led = HIDConnection.Element(type: .output, usage: .led(.capsLock), reportID: HIDReportID(rawValue: 2), reportSize: 1)
+private let stranger = HIDConnection.Element(type: .input, usage: .keyboardOrKeypad(.keyboardA), reportSize: 1)
+private let lossy = HIDConnection.Selection(capacity: 1, reportIDs: [HIDReportID.allReports])
+
+private let invalidSelections: [(descriptor: Data, selection: HIDConnection.Selection, error: DeviceError)] = [
+    (keyboardDescriptor, .init(capacity: 0, reportIDs: [HIDReportID.allReports]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1), .unsupportedReport),
+    (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(3...3)]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(0...3)]), .unsupportedReport),
+    (keyboardDescriptor, .init(capacity: 1, elements: [led.id]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, elements: [stranger.id]), .unsupportedReport),
+    (keyboardDescriptor, .init(capacity: 1, unnumbered: true), .unsupportedRoute), (truncatedKeyboard, .init(capacity: 1, reportIDs: [reportIDs(2...2)]), .unsupportedReport)
+]
+
+private let invalidations: [(phase: String, invalidate: @Sendable (DeviceFixture, HIDDiscovery) -> Void, error: DeviceError, log: [String])] = [
+    ("select", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "close"]),
+    ("select", { _, devices in devices.watch.remove(deviceID: 41) }, .closed, ["open", "select", "close"]),
+    ("select", { fixture, _ in HIDDiscovery.exclude(deviceID: 41, registry: fixture.registry).cancel() }, .excluded, ["open", "select", "close"]),
+    ("seize", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "close"]),
+    ("monitor", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "seize", "close"])
+]
+
+private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
+    (DeviceError.openFailed, .openFailed), (DeviceError.ioKit(-536_850_432), .ioKit(-536_850_432)), (HIDDeviceError.busy, .coreHID(.busy)),
+    (HIDDeviceError.exclusiveAccess, .coreHID(.exclusiveAccess)), (HIDDeviceError.notPermitted, .coreHID(.notPermitted)), (HIDDeviceError.unknown(-17), .coreHID(.unknown(-17)))
+]
+
 private final class Recorder: Sendable {
     private let phases = Recorded<String>()
 
@@ -53,30 +77,12 @@ private final class Recorder: Sendable {
     }
 }
 
-private let led = HIDConnection.Element(type: .output, usage: .led(.capsLock), reportID: HIDReportID(rawValue: 2), reportSize: 1)
-private let stranger = HIDConnection.Element(type: .input, usage: .keyboardOrKeypad(.keyboardA), reportSize: 1)
-private let lossy = HIDConnection.Selection(capacity: 1, reportIDs: [HIDReportID.allReports])
-private let invalidSelections: [(descriptor: Data, selection: HIDConnection.Selection, error: DeviceError)] = [
-    (keyboardDescriptor, .init(capacity: 0, reportIDs: [HIDReportID.allReports]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1), .unsupportedReport),
-    (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(3...3)]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(0...3)]), .unsupportedReport),
-    (keyboardDescriptor, .init(capacity: 1, elements: [led.id]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, elements: [stranger.id]), .unsupportedReport),
-    (keyboardDescriptor, .init(capacity: 1, unnumbered: true), .unsupportedRoute), (truncatedKeyboard, .init(capacity: 1, reportIDs: [reportIDs(2...2)]), .unsupportedReport)
-]
-private let invalidations: [(phase: String, invalidate: @Sendable (DeviceFixture, HIDDiscovery) -> Void, error: DeviceError, log: [String])] = [
-    ("select", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "close"]),
-    ("select", { _, devices in devices.watch.remove(deviceID: 41) }, .closed, ["open", "select", "close"]),
-    ("select", { fixture, _ in HIDDiscovery.exclude(deviceID: 41, registry: fixture.registry).cancel() }, .excluded, ["open", "select", "close"]),
-    ("seize", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "close"]),
-    ("monitor", { fixture, _ in fixture.clock.advance(by: .seconds(60)) }, .deadline, ["open", "select", "seize", "close"])
-]
-private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
-    (DeviceError.openFailed, .openFailed), (DeviceError.ioKit(-536_850_432), .ioKit(-536_850_432)), (HIDDeviceError.busy, .coreHID(.busy)),
-    (HIDDeviceError.exclusiveAccess, .coreHID(.exclusiveAccess)), (HIDDeviceError.notPermitted, .coreHID(.notPermitted)), (HIDDeviceError.unknown(-17), .coreHID(.unknown(-17)))
-]
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ConnectionTests {
+
+    // --- [MONITORING]
+
     @Test func aSharedQueryMonitorsWithoutSelectingOrSeizingAndRetiresItsOpening() async throws {
         let (devices, recorder) = (DeviceFixture().discovery(), Recorder())
         let attachment = try devices.attach { _ in recorder.client() }

@@ -5,16 +5,6 @@ internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct CodingDiagnostic: DiagnosticMessage {
-    enum ID: String { case invalidDeclaration, nestedPrivate, missingConfiguration, invalidAttribute, invalidTag, invalidCasing, duplicateTag, duplicateKey, anonymousDefault, unsupportedPattern }
-
-    let id: ID
-    let message: String
-
-    var diagnosticID: MessageID { MessageID(domain: "EncodingMacros", id: id.rawValue) }
-    var severity: DiagnosticSeverity { .error }
-}
-
 struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
     let attribute: AttributeSyntax
     let name: String
@@ -50,6 +40,16 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
         members = try context.active(declaration.memberBlock.members).map(\.decl)
         (self.attribute, name, self.context) = (attribute, type.source, context)
     }
+}
+
+struct CodingDiagnostic: DiagnosticMessage {
+    enum ID: String { case invalidDeclaration, nestedPrivate, missingConfiguration, invalidAttribute, invalidTag, invalidCasing, duplicateTag, duplicateKey, anonymousDefault, unsupportedPattern }
+
+    let id: ID
+    let message: String
+
+    var diagnosticID: MessageID { MessageID(domain: "EncodingMacros", id: id.rawValue) }
+    var severity: DiagnosticSeverity { .error }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,11 +103,13 @@ extension SyntaxProtocol {
     func names(_ name: String, in module: String) -> Bool { [name, "\(module).\(name)", "\(module)::\(name)"].contains(String(source.prefix { $0 != "<" })) }
 }
 
-extension DeclModifierListSyntax {
-    func contains(anyOf keywords: Keyword...) -> Bool { contains { modifier in keywords.contains { modifier.name.tokenKind == .keyword($0) } } }
+// --- [MODIFIERS]
 
+extension DeclModifierListSyntax {
     fileprivate var visibility: TokenSyntax? {
         let levels: [TokenKind] = [.keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private)]
         return first { levels.contains($0.name.tokenKind) }?.name
     }
+
+    func contains(anyOf keywords: Keyword...) -> Bool { contains { modifier in keywords.contains { modifier.name.tokenKind == .keyword($0) } } }
 }

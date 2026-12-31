@@ -25,12 +25,12 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
         public static let attributeNames = Self(rawValue: 1 << 5)
         public static let parameterizedAttributes = Self(rawValue: 1 << 6)
 
-        public let rawValue: UInt8
-
         private static let named: [String: Self] = [
             "actions": .actions, "settableValue": .settableValue, "rowCount": .rowCount, "window": .window, "actionDescriptions": .actionDescriptions, "attributeNames": .attributeNames,
             "parameterizedAttributes": .parameterizedAttributes
         ]
+
+        public let rawValue: UInt8
 
         public init(rawValue: UInt8) { self.rawValue = rawValue }
 
@@ -79,6 +79,7 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
     public var writability: [NSAccessibility.Attribute: Result<Bool, AccessibilityError>] = [:]
     public var counts: [NSAccessibility.Attribute: Result<Int, AccessibilityError>] = [:]
     public var rowCount: Result<Int, AccessibilityError>? = nil
+
     public var settable: Result<Bool, AccessibilityError>? { writability[.value] }
 
     package var failures: [AccessibilityError] {
@@ -124,13 +125,13 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         self.init(id: id, observations: observations, metadata: metadata, unpositioned: referenceFailures, protection: Self.protection(in: observations))
     }
 
+    public init(id: Reference, values: [NSAccessibility.Attribute: AttributeValue<Reference>], metadata: ElementMetadata = .init()) {
+        self.init(id: id, observations: Self.fields(values), metadata: metadata)
+    }
+
     init(id: Reference, observations: [Field], metadata: ElementMetadata, unpositioned: [Int: [AccessibilityError]] = [:], protection: Result<Bool, AccessibilityError>?) {
         (self.id, self.observations, self.metadata, unpositionedReferenceFailures, self.protection) = (id, observations, metadata, unpositioned, protection)
         values = Dictionary(observations.map { ($0.name, $0.observation) }) { first, _ in first }.compactMapValues(\.projected)
-    }
-
-    public init(id: Reference, values: [NSAccessibility.Attribute: AttributeValue<Reference>], metadata: ElementMetadata = .init()) {
-        self.init(id: id, observations: Self.fields(values), metadata: metadata)
     }
 
     // --- [METADATA]
@@ -139,6 +140,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     public var window: CGWindowID? { metadata.window?[case: \.success] }
     public var descriptions: [NSAccessibility.Action: String] { metadata.descriptions?.compactMapValues { $0[case: \.success] } ?? [:] }
     public var settable: Bool? { metadata.settable?[case: \.success] }
+
     public var rows: Int? {
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
         let counted = metadata.counts[collection]?[case: \.success] ?? observations.first { $0.name == collection }?.count
@@ -181,13 +183,13 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         }
     }
 
-    public func text(_ attribute: NSAccessibility.Attribute) -> String? { values.text(attribute) }
-
     package var windowCandidates: (elements: [Reference], failures: [AccessibilityError]) {
         let names: [NSAccessibility.Attribute] = [.windows, .focusedWindow, .mainWindow]
         let slots = names.flatMap { name in observations.first { $0.name == name }?.elementSlots ?? [.failure(.missing)] }
         return (OrderedSet(slots.compactMap { $0[case: \.success] }).elements, slots.compactMap { $0[case: \.failure] })
     }
+
+    public func text(_ attribute: NSAccessibility.Attribute) -> String? { values.text(attribute) }
 
     // --- [REFERENCES]
 
@@ -200,10 +202,6 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         projecting(id: transform(id)) { field in field.projecting(field.observation.map(transform)) }
     }
 
-    fileprivate func projecting<Other: Hashable & Sendable>(id: Other, _ project: (Field) -> ElementSnapshot<Other>.Field) -> ElementSnapshot<Other> {
-        .init(id: id, observations: observations.map(project), metadata: metadata, unpositioned: unpositionedReferenceFailures, protection: protection)
-    }
-
     package func merging(_ patch: [NSAccessibility.Attribute: AttributeValue<Reference>]) -> Self {
         let known = Set(observations.map(\.name))
         let changed = observations.map { field in
@@ -213,6 +211,10 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         let failures = unpositionedReferenceFailures.filter { index, _ in observations.indices.contains(index) && patch[observations[index].name] == nil }
         let added = Self.protection(in: fields.filter { patch[$0.name] != nil })
         return Self(id: id, observations: fields, metadata: metadata, unpositioned: failures, protection: added == .success(true) ? added : protection)
+    }
+
+    fileprivate func projecting<Other: Hashable & Sendable>(id: Other, _ project: (Field) -> ElementSnapshot<Other>.Field) -> ElementSnapshot<Other> {
+        .init(id: id, observations: observations.map(project), metadata: metadata, unpositioned: unpositionedReferenceFailures, protection: protection)
     }
 
     // --- [OBSERVATIONS]
@@ -247,6 +249,30 @@ extension ElementSnapshot where Reference == Element {
 }
 
 extension ElementSnapshot.Field {
+    fileprivate var orderedReferenceErrors: [AccessibilityError] { referenceErrors.sorted { left, right in left.key < right.key }.map(\.value) }
+
+    fileprivate var elementSlots: [Result<Reference, AccessibilityError>] {
+        func slot(_ value: AttributeValue<Reference>, at index: Int = 0) -> Result<Reference, AccessibilityError> { value.reference.mapError { referenceErrors[index] ?? $0 } }
+        let reported = error.map { [Result<Reference, AccessibilityError>.failure($0)] } ?? []
+        return switch observation {
+        case .value(.list(let items)) where name == .windows: reported + items.enumerated().map { index, item in slot(item, at: index) }
+        case .value(let value): reported + [slot(value)]
+        case .refused(.noValue) where name != .windows: reported
+        default: [.failure(error ?? observation.failure ?? .malformed)]
+        }
+    }
+
+    fileprivate var protection: Result<Bool, AccessibilityError> {
+        switch (name, observation, error) {
+        case (.subrole, .value(.text(NSAccessibility.Subrole.secureTextField.rawValue)), _): .success(true)
+        case (.containsProtectedContent, .value(let value), _) where value.flag == true: .success(true)
+        case (_, _, let error?): .failure(error)
+        case (.subrole, .value(.text(let subrole)), nil) where !subrole.isEmpty: .success(false)
+        case (.containsProtectedContent, .value(let value), nil) where value.flag == false: .success(false)
+        case (_, .refused(.noValue), nil), (_, .refused(.attributeUnsupported), nil): .success(false)
+        default: .failure(observation.failure ?? .malformed)
+        }
+    }
 
     // --- [PAGES]
 
@@ -267,35 +293,6 @@ extension ElementSnapshot.Field {
         try (slots == nil ? nil : countError)?.raise()
         try AccessibilityError.require(missing >= 0, .malformed)
         try AccessibilityError.require(!truncated && missing == 0 && (slots == nil || offset == 0), .incomplete(.array))
-    }
-
-    // --- [REFERENCES]
-
-    fileprivate var orderedReferenceErrors: [AccessibilityError] { referenceErrors.sorted { left, right in left.key < right.key }.map(\.value) }
-
-    fileprivate var elementSlots: [Result<Reference, AccessibilityError>] {
-        func slot(_ value: AttributeValue<Reference>, at index: Int = 0) -> Result<Reference, AccessibilityError> { value.reference.mapError { referenceErrors[index] ?? $0 } }
-        let reported = error.map { [Result<Reference, AccessibilityError>.failure($0)] } ?? []
-        return switch observation {
-        case .value(.list(let items)) where name == .windows: reported + items.enumerated().map { index, item in slot(item, at: index) }
-        case .value(let value): reported + [slot(value)]
-        case .refused(.noValue) where name != .windows: reported
-        default: [.failure(error ?? observation.failure ?? .malformed)]
-        }
-    }
-
-    // --- [PROTECTION]
-
-    fileprivate var protection: Result<Bool, AccessibilityError> {
-        switch (name, observation, error) {
-        case (.subrole, .value(.text(NSAccessibility.Subrole.secureTextField.rawValue)), _): .success(true)
-        case (.containsProtectedContent, .value(let value), _) where value.flag == true: .success(true)
-        case (_, _, let error?): .failure(error)
-        case (.subrole, .value(.text(let subrole)), nil) where !subrole.isEmpty: .success(false)
-        case (.containsProtectedContent, .value(let value), nil) where value.flag == false: .success(false)
-        case (_, .refused(.noValue), nil), (_, .refused(.attributeUnsupported), nil): .success(false)
-        default: .failure(observation.failure ?? .malformed)
-        }
     }
 
     // --- [PROJECTIONS]
@@ -322,6 +319,28 @@ extension ElementSnapshot.Field where Reference == AXElementHandle {
         let observation = AttributeObservation(answer: answer, raw: raw, decoding: decoding)
         let count = answer == .success ? raw.flatMap { CFArray.decode($0) }.map(CFArrayGetCount) : nil
         self.init(name: name, observation: observation, count: count, truncated: decoding.hasCutField)
+    }
+}
+
+extension ElementSnapshot<AXElementHandle> {
+    func binding(to root: Element) -> @Sendable (Element) -> Result<ElementSnapshot<Element>, AccessibilityError> {
+        let captured = root.bindings(for: OrderedSet(observations.lazy.flatMap { $0.observation.projected?.references ?? [] }))
+        return { element in
+            Result { () throws(AccessibilityError) in
+                try element.client.requireOpen()
+                let bindings = captured.mapValues { binding in binding.flatMap { target in target == element ? .success(element) : Result(catching: target.receiver).map { _ in target } } }
+                let projected = projecting(id: element) { field in field.binding { bindings[$0] } }
+                try element.receiver()
+                return projected
+            }
+        }
+    }
+}
+
+extension AXUIElement {
+    enum Sampling<Content> {
+        case withheld(Attributes)
+        case disclosed(Attributes, confirmation: Attributes?, Content)
     }
 }
 
@@ -386,30 +405,9 @@ extension Element {
     }
 }
 
-extension ElementSnapshot<AXElementHandle> {
-    func binding(to root: Element) -> @Sendable (Element) -> Result<ElementSnapshot<Element>, AccessibilityError> {
-        let captured = root.bindings(for: OrderedSet(observations.lazy.flatMap { $0.observation.projected?.references ?? [] }))
-        return { element in
-            Result { () throws(AccessibilityError) in
-                try element.client.requireOpen()
-                let bindings = captured.mapValues { binding in binding.flatMap { target in target == element ? .success(element) : Result(catching: target.receiver).map { _ in target } } }
-                let projected = projecting(id: element) { field in field.binding { bindings[$0] } }
-                try element.receiver()
-                return projected
-            }
-        }
-    }
-}
-
 extension AXUIElement {
-    enum Sampling<Content> {
-        case withheld(Attributes)
-        case disclosed(Attributes, confirmation: Attributes?, Content)
-    }
 
     // --- [PROTECTION]
-
-    private func protection(decoding: AttributeDecoding = .init()) -> Attributes { attributes(contentProtectionAttributes.elements, required: Set(contentProtectionAttributes), decoding: decoding) }
 
     package func isTextProtected() throws(AccessibilityError) -> Bool { try protection().isProtected() }
 
@@ -444,6 +442,8 @@ extension AXUIElement {
         }
     }
 
+    private func protection(decoding: AttributeDecoding = .init()) -> Attributes { attributes(contentProtectionAttributes.elements, required: Set(contentProtectionAttributes), decoding: decoding) }
+
     // --- [SNAPSHOTS]
 
     func snapshot(
@@ -473,8 +473,6 @@ extension AXUIElement {
             return (batch.snapshot(of: self, requesting: request, metadata: metadata, confirmation: confirmation), batch[.role] == nil ? nil : .some(batch.snapshotRole))
         }
     }
-
-    // --- [METADATA]
 
     package func snapshotMetadata(
         for request: ElementSnapshotRequest, from batch: Attributes, limit: Int = .max, advertised: [NSAccessibility.Attribute]? = nil, excluding: Set<NSAccessibility.Attribute> = []

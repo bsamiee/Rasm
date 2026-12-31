@@ -12,6 +12,20 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let histories: [(readings: [Permission.Status], gains: [Bool])] = [
+    ([.granted, .granted], [false, false]), ([.notDetermined, .granted, .granted], [false, true, false]), ([.unavailable, .granted], [false, false]),
+    ([.denied, .unavailable, .granted], [false, false, true]), ([.granted, .unavailable, .granted], [false, false, false]), ([.granted, .denied, .granted], [false, false, true])
+]
+
+private let offers: [(status: Permission.Status, isRequestable: Bool, action: PermissionAccess.Action?)] = [
+    (.notDetermined, true, .allow), (.notDetermined, false, .settings), (.denied, true, .settings), (.granted, true, nil), (.restricted, true, nil), (.unavailable, true, nil)
+]
+
+private enum Container: CaseIterable {
+    case form
+    case stack
+}
+
 private struct TriggerStyle: PrimitiveButtonStyle {
     let record: @MainActor (@escaping @MainActor () -> Void) -> Void
 
@@ -21,23 +35,9 @@ private struct TriggerStyle: PrimitiveButtonStyle {
     }
 }
 
-private enum Container: CaseIterable {
-    case form
-    case stack
-}
-
 private func permission(_ id: String, _ status: Permission.Status = .notDetermined, request: (@Sendable () async -> Void)? = {}) -> Permission {
     Permission(id, title: LocalizedStringResource(stringLiteral: id), pane: "Tests", status: { status }, request: request)
 }
-
-private let histories: [(readings: [Permission.Status], gains: [Bool])] = [
-    ([.granted, .granted], [false, false]), ([.notDetermined, .granted, .granted], [false, true, false]), ([.unavailable, .granted], [false, false]),
-    ([.denied, .unavailable, .granted], [false, false, true]), ([.granted, .unavailable, .granted], [false, false, false]), ([.granted, .denied, .granted], [false, false, true])
-]
-
-private let offers: [(status: Permission.Status, isRequestable: Bool, action: PermissionAccess.Action?)] = [
-    (.notDetermined, true, .allow), (.notDetermined, false, .settings), (.denied, true, .settings), (.granted, true, nil), (.restricted, true, nil), (.unavailable, true, nil)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -99,36 +99,6 @@ private let offers: [(status: Permission.Status, isRequestable: Bool, action: Pe
 
     // --- [ROWS]
 
-    @Test(arguments: Container.allCases) @MainActor private func eachRowAsksForItsOwnPermissionInAnyContainer(container: Container) async throws {
-        let (questions, question) = AsyncStream<String>.makeStream()
-        let granted = Recorded<String>()
-        let items = ["camera", "microphone"].map { id in
-            PermissionList.Item(
-                Permission(
-                    id, title: LocalizedStringResource(stringLiteral: id), pane: "Tests", status: { granted.elements.contains(id) ? .granted : .notDetermined },
-                    request: {
-                        granted.append(id)
-                        question.yield(id)
-                    }), symbol: .system("lock"))
-        }
-        let rows = Group {
-            PermissionList(items, forResponsibleProcess: true)
-            Text("Own row")
-        }
-        let mounted = Group {
-            switch container {
-            case .form: Form { rows }
-            case .stack: DividedStack { rows }
-            }
-        }.buttonStyle(TriggerStyle { press in Task { press() } }).environment(\.openURL, OpenURLAction { _ in .discarded })
-        await Offscreen().withWindow(mounted, size: CGSize(width: 420, height: 240)) { _ in
-            var asked = questions.makeAsyncIterator()
-            let first = await asked.next(isolation: #isolation)
-            let second = await asked.next(isolation: #isolation)
-            expectNoDifference(Set([first, second]), ["camera", "microphone"])
-        }
-    }
-
     @Test @MainActor func aLineDividesEachRowFromTheNext() {
         let items = ["camera", "microphone"].map { id in PermissionList.Item(permission(id), symbol: .system("lock")) }
         func height(spacing: CGFloat) -> CGFloat {
@@ -179,5 +149,35 @@ private let offers: [(status: Permission.Status, isRequestable: Bool, action: Pe
             expectNoDifference(asked.elements, ["camera"])
         }
         expectNoDifference(Set(counts.elements), [3])
+    }
+
+    @Test(arguments: Container.allCases) @MainActor private func eachRowAsksForItsOwnPermissionInAnyContainer(container: Container) async throws {
+        let (questions, question) = AsyncStream<String>.makeStream()
+        let granted = Recorded<String>()
+        let items = ["camera", "microphone"].map { id in
+            PermissionList.Item(
+                Permission(
+                    id, title: LocalizedStringResource(stringLiteral: id), pane: "Tests", status: { granted.elements.contains(id) ? .granted : .notDetermined },
+                    request: {
+                        granted.append(id)
+                        question.yield(id)
+                    }), symbol: .system("lock"))
+        }
+        let rows = Group {
+            PermissionList(items, forResponsibleProcess: true)
+            Text("Own row")
+        }
+        let mounted = Group {
+            switch container {
+            case .form: Form { rows }
+            case .stack: DividedStack { rows }
+            }
+        }.buttonStyle(TriggerStyle { press in Task { press() } }).environment(\.openURL, OpenURLAction { _ in .discarded })
+        await Offscreen().withWindow(mounted, size: CGSize(width: 420, height: 240)) { _ in
+            var asked = questions.makeAsyncIterator()
+            let first = await asked.next(isolation: #isolation)
+            let second = await asked.next(isolation: #isolation)
+            expectNoDifference(Set([first, second]), ["camera", "microphone"])
+        }
     }
 }

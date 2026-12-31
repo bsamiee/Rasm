@@ -52,14 +52,12 @@ extension JSONValue {
     }
 
     package static func stated(_ number: Float) -> Self { stated(Double(number.description) ?? Double(number)) }
-
     static func stated(_ lanes: [Self]) -> Self { lanes.count == 1 ? lanes[0] : .array(lanes) }
 
     package var entries: [String: Self]? { self.object }
-
     package var list: [Self]? { self.array }
-
     package var stated: Double? { double ?? self.string.flatMap { text in Double(text) } }
+    package var text: String { self.string ?? (try? JSONEncoder().encode(self)).map { data in String(decoding: data, as: UTF8.self) } ?? "null" }
 
     var whole: Int128? {
         switch self {
@@ -70,8 +68,6 @@ extension JSONValue {
         case .null, .bool, .array, .object: nil
         }
     }
-
-    package var text: String { self.string ?? (try? JSONEncoder().encode(self)).map { data in String(decoding: data, as: UTF8.self) } ?? "null" }
 
     package func stating(_ entries: [String: Self?]) -> Self { .object((self.object ?? [:]).merging(entries.compactMapValues(\.self)) { _, stated in stated }) }
 }

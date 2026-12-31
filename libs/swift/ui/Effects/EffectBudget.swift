@@ -137,17 +137,13 @@ struct EffectPolicy: DynamicProperty {
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.effectTime) var heldTime
 
-    @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
-
-    @MainActor private var windowVisibility: WindowVisibility? { windowObserver?.visibility }
-
     @MainActor var isWindowVisible: Bool { windowVisibility?.isEffectivelyVisible ?? true }
-
     @MainActor var effectiveActivity: RenderActivity { activity.merged(with: activityPolicy.activity(under: load)) }
-
     @MainActor var headroom: Float { Float(windowObserver?.screenHeadroom ?? 1) }
-
     @MainActor var budget: EffectBudget { budget() }
+
+    @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
+    @MainActor private var windowVisibility: WindowVisibility? { windowObserver?.visibility }
 
     @MainActor func budget(isVisible: Bool = true) -> EffectBudget {
         let demand = EffectFrameDemand(renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, motionPolicy: motion, load: load)

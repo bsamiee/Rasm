@@ -10,23 +10,26 @@ internal import Testing
 
 private let commandA = SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_A), modifiers: [.command])
 private let commandB = SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_B), modifiers: [.command])
-private let menu = ObjectIdentifier(NSMenu.self)
 private let inMenus = GlobalHotKey.Options(menu: .appLocalWhileTracking)
+private let menu = ObjectIdentifier(NSMenu.self)
 private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
 
 @MainActor private final class Host {
+    let (removals, removal) = AsyncStream<UInt32>.makeStream()
+
     var installsHandler = true
-    var tracksMenus = true
-    var refused: Set<SystemShortcut> = []
     var keepsRegistrations = false
     var layouts: [KeyboardLayout] = []
     var queue: [NSEvent] = []
-    private(set) var log: [String] = []
-    private(set) var fires: [@MainActor () -> Void] = []
+    var refused: Set<SystemShortcut> = []
+    var tracksMenus = true
+
     private(set) var drain: (@MainActor () -> Void)?
+    private(set) var fires: [@MainActor () -> Void] = []
     private(set) var local: (@MainActor (NSEvent) -> Bool)?
+    private(set) var log: [String] = []
+
     private var ids: [SystemShortcut: UInt32] = [:]
-    let (removals, removal) = AsyncStream<UInt32>.makeStream()
 
     func dispatcher() -> HotKeyDispatcher {
         let operations = HotKeyDispatcher.Operations(
@@ -38,6 +41,8 @@ private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
             }, layouts: { [self] in layouts }, notifications: { AsyncStream { continuation in continuation.finish() } })
         return HotKeyDispatcher(operations: operations)
     }
+
+    @discardableResult func send(_ kind: Int, _ shortcut: SystemShortcut = commandA, to dispatcher: HotKeyDispatcher) -> OSStatus { dispatcher.receive(UInt32(kind), for: ids[shortcut] ?? 0) }
 
     private func install(_ remove: inout (@MainActor () -> Void)?) -> Int32 {
         remove = installsHandler ? { @MainActor in } : nil
@@ -69,8 +74,6 @@ private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
         removal.yield(id)
         return OSStatus(keepsRegistrations ? eventInternalErr : Int(noErr))
     }
-
-    @discardableResult func send(_ kind: Int, _ shortcut: SystemShortcut = commandA, to dispatcher: HotKeyDispatcher) -> OSStatus { dispatcher.receive(UInt32(kind), for: ids[shortcut] ?? 0) }
 }
 
 @MainActor private func hotKey(

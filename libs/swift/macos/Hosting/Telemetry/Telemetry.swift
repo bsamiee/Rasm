@@ -45,7 +45,7 @@ struct Telemetry: Sendable {
     let services: [any Service]
     let reloader: ClosureService
 
-    // --- [BOOTSTRAP]
+    // --- [STARTUP]
 
     static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logging: AppLifecycle.LoggingConfiguration) -> Self {
         let process = ProcessInfo.processInfo
@@ -100,20 +100,6 @@ struct Telemetry: Sendable {
         return Self(services: services.compactMap(\.self), reloader: reloader)
     }
 
-    private static func makeLogFile(identity: AppIdentity, policy: RotatingFile.Policy) -> RotatingFile? {
-        let target = identity.settings.string(forKey: identity.unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
-        switch target {
-        case .stderr: return nil
-        case .file:
-            let positive: (ConfigKey) -> Int? = { key in identity.settings.int(forKey: identity.unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
-            var policy = policy
-            policy.size = positive("log.size").map(UInt.init) ?? policy.size
-            policy.age = positive("log.age").map { seconds in .seconds(seconds) } ?? policy.age
-            policy.backups = positive("log.backups").map { count in UInt16(clamping: count) } ?? policy.backups
-            return RotatingFile(identity.logs.appending(path: "\(ProcessInfo.processInfo.processName).log", directoryHint: .notDirectory), policy: policy)
-        }
-    }
-
     static func makeRecordFactory(
         identity: AppIdentity, filter: LogFilter, consoleLevel: Logging.Logger.Level?, logging: AppLifecycle.LoggingConfiguration
     ) -> (factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler, provider: Logging.Logger.MetadataProvider) {
@@ -155,6 +141,20 @@ struct Telemetry: Sendable {
             }
         }
         return (start(.logs, logs), start(.metrics, metrics), start(.traces, traces))
+    }
+
+    private static func makeLogFile(identity: AppIdentity, policy: RotatingFile.Policy) -> RotatingFile? {
+        let target = identity.settings.string(forKey: identity.unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
+        switch target {
+        case .stderr: return nil
+        case .file:
+            let positive: (ConfigKey) -> Int? = { key in identity.settings.int(forKey: identity.unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
+            var policy = policy
+            policy.size = positive("log.size").map(UInt.init) ?? policy.size
+            policy.age = positive("log.age").map { seconds in .seconds(seconds) } ?? policy.age
+            policy.backups = positive("log.backups").map { count in UInt16(clamping: count) } ?? policy.backups
+            return RotatingFile(identity.logs.appending(path: "\(ProcessInfo.processInfo.processName).log", directoryHint: .notDirectory), policy: policy)
+        }
     }
 
     // --- [CONFIGURATION]

@@ -35,7 +35,6 @@ public struct Server: Service {
         fileprivate let body: Body
 
         public static func value(_ value: (any Encodable & Sendable)?) -> Self { Self(body: .value(value ?? JSONValue.null)) }
-
         public static func stream(_ values: some AsyncSequence<some Encodable & Sendable, some Error> & Sendable) -> Self { stream(batches: values.map { value in [value] }) }
 
         public static func stream(batches: some AsyncSequence<[any Encodable & Sendable], some Error> & Sendable) -> Self {
@@ -74,8 +73,6 @@ public struct Server: Service {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Server.Response {
     fileprivate func encoded(for id: Envelope.ID?, on peer: Peer) async throws(any Error) -> Data? {
         switch (id, body) {
@@ -89,15 +86,6 @@ extension Server.Response {
         }
     }
 
-    private static func acknowledged(_ chunks: some AsyncSequence<Values, any Error> & Sendable, for id: Envelope.ID, on peer: Peer) async throws(any Error) -> Data {
-        try await chunks.forEach { chunk in
-            let (message, acknowledgement) = (try peer.wire.result(id, chunk, isChunk: true), Deferred<Void, Never>())
-            peer.update { $0.stream(message, acknowledgement, for: id) }
-            try await acknowledgement.value()
-        }
-        return try peer.wire.result(id, JSONValue.null)
-    }
-
     private static func whole(_ chunks: some AsyncSequence<Values, any Error> & Sendable, for id: Envelope.ID, over wire: Wire) async throws(any Error) -> Data {
         var remaining = try wire.maxMessageBytes - wire.result(id, Values(values: [])).count
         var values: [any Encodable & Sendable] = []
@@ -108,5 +96,14 @@ extension Server.Response {
             values += chunk.values
         }
         return try wire.result(id, Values(values: values))
+    }
+
+    private static func acknowledged(_ chunks: some AsyncSequence<Values, any Error> & Sendable, for id: Envelope.ID, on peer: Peer) async throws(any Error) -> Data {
+        try await chunks.forEach { chunk in
+            let (message, acknowledgement) = (try peer.wire.result(id, chunk, isChunk: true), Deferred<Void, Never>())
+            peer.update { $0.stream(message, acknowledgement, for: id) }
+            try await acknowledgement.value()
+        }
+        return try peer.wire.result(id, JSONValue.null)
     }
 }

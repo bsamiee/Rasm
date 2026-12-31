@@ -67,6 +67,8 @@ public import Observation
 
         subscript(block id: Int) -> Block? { blockIDs.contains(id) ? blocks[id - blockIDs.lowerBound] : nil }
 
+        // --- [BUFFER]
+
         mutating func append(_ lines: some Sequence<LogLine<ID>>, within capacity: Int, by blockSize: Int) {
             var arrivals = lines.makeIterator()
             while let first = arrivals.next() {
@@ -139,6 +141,7 @@ public import Observation
     private(set) var transcript = Transcript()
     public let capacity: Int
     private let blockSize: Int
+
     @ObservationIgnored private var localeChange: NotificationCenter.ObservationToken?
 
     public init(capacity: Int = 100_000, blockSize: Int? = nil) {
@@ -152,11 +155,6 @@ public import Observation
     public var lines: [LogLine<ID>] { transcript.blocks.flatMap { block in block.lines.map(\.line) } }
     public var selectedLines: [LogLine<ID>] { selectedRows.joined().map(\.line) }
 
-    var selectedRows: [[Row]] {
-        let selected = transcript.selection?.rows ?? 0..<0
-        return transcript.blocks.lazy.filter { $0.numbers.overlaps(selected) }.map { block in block.matches.filter { selected.contains($0.number) } }
-    }
-
     public var query: String {
         get { transcript.pattern.query }
         set {
@@ -164,6 +162,11 @@ public import Observation
             localeChange =
                 newValue.isEmpty ? nil : localeChange ?? NotificationCenter.default.addObserver(of: Locale.self, for: .currentLocaleDidChange) { [weak self] _ in self?.query = self?.query ?? "" }
         }
+    }
+
+    var selectedRows: [[Row]] {
+        let selected = transcript.selection?.rows ?? 0..<0
+        return transcript.blocks.lazy.filter { $0.numbers.overlaps(selected) }.map { block in block.matches.filter { selected.contains($0.number) } }
     }
 
     public func append(_ line: LogLine<ID>) { append(contentsOf: CollectionOfOne(line)) }
@@ -174,12 +177,9 @@ public import Observation
     }
 
     public func removeAll() { transcript.removeAll() }
-
     public func selectAll() { transcript.selectAll() }
-
     public func deselectAll() { transcript.select(nil) }
 
     func select(from anchor: Int, to focus: Int) { transcript.select(Selection(anchor: anchor, focus: focus)) }
-
     func stepSelection(by offset: Int, extending: Bool) -> Int? { transcript.step(by: offset, extending: extending) }
 }

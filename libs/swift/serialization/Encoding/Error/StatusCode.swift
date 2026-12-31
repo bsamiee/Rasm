@@ -11,10 +11,8 @@ public protocol StatusCode: CustomNSError, CustomStringConvertible, Hashable, Se
 
 extension StatusCode {
     public var description: String { name }
-
     public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name] }
 }
 
 extension StatusCode where Code: BinaryInteger { public var errorCode: Int { Int(truncatingIfNeeded: code) } }
-
 extension StatusCode where Code: RawRepresentable, Code.RawValue: BinaryInteger { public var errorCode: Int { Int(truncatingIfNeeded: code.rawValue) } }

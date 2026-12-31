@@ -32,7 +32,6 @@ public struct WindowHistory: Hashable, Codable, Sendable {
     }
 
     public mutating func undo() -> CGRect? { step(from: \.undoStack, to: \.redoStack) }
-
     public mutating func redo() -> CGRect? { step(from: \.redoStack, to: \.undoStack) }
 
     public func initialFrame(in bounds: CGRect) -> CGRect? { initialBounds.isFiniteNonEmpty && bounds.isFiniteNonEmpty ? initialFrame.normalized(in: initialBounds).denormalized(in: bounds) : nil }

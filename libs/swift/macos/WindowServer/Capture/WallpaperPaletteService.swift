@@ -56,14 +56,17 @@ public final class WallpaperPaletteService: Sendable {
 
         var invalidated: Self { State(generation: generation &+ 1) }
 
+        var inspection: Inspection? {
+            let windows = changes.filter { _, change in change > inspected }.map(\.key)
+            return connection.flatMap { connection in windows.isEmpty ? nil : Inspection(windows: windows, latest: latest, generation: generation, connection: connection) }
+        }
+
         private var pruned: Self {
             var next = self
             next.changes = changes.filter { _, change in active > 0 || (!samples.isEmpty && change > inspected) }
             next.connection = next.changes.isEmpty ? nil : connection
             return next
         }
-
-        // --- [WINDOW_CHANGES]
 
         mutating func notice(_ id: CGWindowID, change: WindowServerEvent.Change, on source: ServerConnection) {
             let isTracked =
@@ -80,18 +83,11 @@ public final class WallpaperPaletteService: Sendable {
             self = isSource || (isTracked && !fits) ? invalidated : self
         }
 
-        var inspection: Inspection? {
-            let windows = changes.filter { _, change in change > inspected }.map(\.key)
-            return connection.flatMap { connection in windows.isEmpty ? nil : Inspection(windows: windows, latest: latest, generation: generation, connection: connection) }
-        }
-
         mutating func conclude(_ inspection: Inspection, changed: Bool) {
             let isCurrent = inspection.generation == generation
             inspected = isCurrent ? max(inspected, inspection.latest) : inspected
             self = isCurrent && changed ? invalidated : pruned
         }
-
-        // --- [EXTRACTIONS]
 
         mutating func begin(_ request: Request) throws(WindowServerError) -> UInt64 {
             try WindowServerError.require(generation == request.generation && WallpaperPaletteService.isCurrent(request.configuration) && !Task.isCancelled, .cancelled)
@@ -117,11 +113,6 @@ public final class WallpaperPaletteService: Sendable {
     private let read: @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
     private let readings = SharedTasks<Request, ImagePalette?, WindowServerError>()
     private let state = Mutex(State())
-
-    package init(clock: some Clock<Duration> = ContinuousClock(), read: @escaping @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)) {
-        let start = clock.now
-        (elapsed, self.read) = ({ start.duration(to: clock.now) }, read)
-    }
 
     public convenience init(capture: CaptureService, swatchCount: Int = 5) {
         self.init(read: { display throws(WindowServerError) in
@@ -151,12 +142,12 @@ public final class WallpaperPaletteService: Sendable {
         })
     }
 
-    @MainActor private static func picture(on configuration: Display.Configuration?) -> URL? {
-        let screen = isCurrent(configuration) ? configuration.map(\.id.screen) ?? NSScreen.screens.first : nil
-        return screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
+    package init(clock: some Clock<Duration> = ContinuousClock(), read: @escaping @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)) {
+        let start = clock.now
+        (elapsed, self.read) = ({ start.duration(to: clock.now) }, read)
     }
 
-    private static func isStill(_ file: URL) -> Bool { CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) == 1 }
+    private static func isCurrent(_ configuration: Display.Configuration?) -> Bool { configuration.map { !$0.hasAttachment || $0.isCurrentAttachment } ?? true }
 
     // --- [READING]
 
@@ -179,8 +170,6 @@ public final class WallpaperPaletteService: Sendable {
         }
     }
 
-    private static func isCurrent(_ configuration: Display.Configuration?) -> Bool { configuration.map { !$0.hasAttachment || $0.isCurrentAttachment } ?? true }
-
     private func extract(_ display: Display?, for request: Request, at taken: Duration) async throws(WindowServerError) -> ImagePalette? {
         let start = try state.withLock { held throws(WindowServerError) in try held.begin(request) }
         defer { update { $0.finish(request) } }
@@ -190,7 +179,24 @@ public final class WallpaperPaletteService: Sendable {
         return isPublished == true ? palette : nil
     }
 
+    @MainActor private static func picture(on configuration: Display.Configuration?) -> URL? {
+        let screen = isCurrent(configuration) ? configuration.map(\.id.screen) ?? NSScreen.screens.first : nil
+        return screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
+    }
+
+    private static func isStill(_ file: URL) -> Bool { CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) == 1 }
+
     // --- [INVALIDATION]
+
+    public func invalidate() { update { $0 = $0.invalidated } }
+
+    public func invalidate(for change: WindowServerEvent, on connection: ServerConnection) {
+        switch change {
+        case .activeSpaceChanged: invalidate()
+        case .window(let id, let change): update { $0.notice(id, change: change, on: connection) }
+        case .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: break
+        }
+    }
 
     private func update<Value: Sendable>(_ change: (inout State) -> Value) -> Value {
         let (released, value) = state.withLock { held -> (ServerConnection?, Value) in (held.connection, change(&held)) }
@@ -214,16 +220,6 @@ public final class WallpaperPaletteService: Sendable {
             let changed = inspection.findsWallpaper()
             update { $0.conclude(inspection, changed: changed) }
             return settled(on: configuration, in: generation, use)
-        }
-    }
-
-    public func invalidate() { update { $0 = $0.invalidated } }
-
-    public func invalidate(for change: WindowServerEvent, on connection: ServerConnection) {
-        switch change {
-        case .activeSpaceChanged: invalidate()
-        case .window(let id, let change): update { $0.notice(id, change: change, on: connection) }
-        case .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: break
         }
     }
 }

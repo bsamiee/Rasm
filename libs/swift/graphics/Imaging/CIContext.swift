@@ -24,13 +24,6 @@ extension CGSize {
 }
 
 extension CGRect {
-    func selecting(_ topLeftRegion: CGRect?) -> CGRect {
-        topLeftRegion.map { region in
-            let local = region.hasFinitePixels ? region.intersection(CGRect(origin: .zero, size: size)).integral : .null
-            return local.hasFinitePixels ? CGRect(x: minX + local.minX, y: maxY - local.maxY, width: local.width, height: local.height) : .null
-        } ?? self
-    }
-
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
     package func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
@@ -40,6 +33,13 @@ extension CGRect {
         case (let width?, let height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
         default: throw .unmet(.region)
         }
+    }
+
+    func selecting(_ topLeftRegion: CGRect?) -> CGRect {
+        topLeftRegion.map { region in
+            let local = region.hasFinitePixels ? region.intersection(CGRect(origin: .zero, size: size)).integral : .null
+            return local.hasFinitePixels ? CGRect(x: minX + local.minX, y: maxY - local.maxY, width: local.width, height: local.height) : .null
+        } ?? self
     }
 }
 
@@ -60,6 +60,25 @@ extension CIImage {
 extension CIRenderDestination { func store(in space: CGColorSpace?, alpha: CIRenderDestinationAlphaMode) { (colorSpace, alphaMode, isFlipped) = (space, alpha, true) } }
 
 extension CIContext {
+    package func floatPixels(
+        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
+    ) async throws(RenderingError) -> [SIMD4<Float>] {
+        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in destination.store(in: colorSpace, alpha: alphaMode) }
+    }
+
+    package func cgImage(
+        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory, holding held: Reservation? = nil
+    ) async throws(RenderingError) -> CGImage {
+        let (_, width, height) = try bounds.finitePixelExtent()
+        let bytesPerPixel = try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))
+        let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel), unless: held)
+        return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            defer { extendLifetime(reservation) }
+            let rendered = createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats)
+            return try RenderingError.require(rendered, or: .renderFailed(nil))
+        }
+    }
+
     func rows(upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void) throws(RenderingError) -> Int
     {
         let (region, width, height) = try image.extent.finitePixelExtent()
@@ -92,25 +111,6 @@ extension CIContext {
                     initialized = width * height * count
                 }
             }
-        }
-    }
-
-    package func floatPixels(
-        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
-    ) async throws(RenderingError) -> [SIMD4<Float>] {
-        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in destination.store(in: colorSpace, alpha: alphaMode) }
-    }
-
-    package func cgImage(
-        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory, holding held: Reservation? = nil
-    ) async throws(RenderingError) -> CGImage {
-        let (_, width, height) = try bounds.finitePixelExtent()
-        let bytesPerPixel = try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))
-        let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel), unless: held)
-        return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            defer { extendLifetime(reservation) }
-            let rendered = createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats)
-            return try RenderingError.require(rendered, or: .renderFailed(nil))
         }
     }
 }

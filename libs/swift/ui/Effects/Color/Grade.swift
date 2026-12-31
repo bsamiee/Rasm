@@ -35,8 +35,6 @@ public struct Grade: DrawnEffect {
                 }
         }
 
-        static func == (left: Self, right: Self) -> Bool { left.steps == right.steps }
-
         var draws: [EffectDraw] {
             switch records {
             case .failure(let error): [EffectDraw.unchanged.refused(by: error)]
@@ -44,6 +42,8 @@ public struct Grade: DrawnEffect {
             case .success(let records): records.map { record in EffectDraw(authored: record) }
             }
         }
+
+        static func == (left: Self, right: Self) -> Bool { left.steps == right.steps }
     }
 
     private enum Steps: Equatable, Sendable {

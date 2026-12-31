@@ -4,23 +4,17 @@ public import Foundation
 internal import MemberwiseInit
 public import System
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension FilePath {
     @MemberwiseInit(.public) public struct RenameOptions: OptionSet, Hashable, Sendable {
-        public let rawValue: UInt32
-
-        public static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
-        public static let swap = Self(rawValue: UInt32(RENAME_SWAP))
         public static let exclusive = Self(rawValue: UInt32(RENAME_EXCL))
         public static let noFollowAny = Self(rawValue: UInt32(RENAME_NOFOLLOW_ANY))
         public static let resolveBeneath = Self(rawValue: UInt32(RENAME_RESOLVE_BENEATH))
-    }
+        public static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
+        public static let swap = Self(rawValue: UInt32(RENAME_SWAP))
 
-    package init(capacity: Int = Int(MAXPATHLEN), filling fill: (inout [CChar], Int) -> Int32) throws(Errno) {
-        var name = [CChar](repeating: 0, count: capacity)
-        _ = try fileCall { fill(&name, capacity) }
-        self.init(platformString: name)
+        public let rawValue: UInt32
     }
 
     public init(inode: Inode, fileSystemOf path: FilePath) throws(Errno) {
@@ -29,23 +23,27 @@ extension FilePath {
         try self.init { name, capacity in Int32(clamping: unsafe fsgetpath(&name, capacity, &fileSystem.f_fsid, inode.rawValue)) }
     }
 
+    package init(capacity: Int = Int(MAXPATHLEN), filling fill: (inout [CChar], Int) -> Int32) throws(Errno) {
+        var name = [CChar](repeating: 0, count: capacity)
+        _ = try fileCall { fill(&name, capacity) }
+        self.init(platformString: name)
+    }
+
     public var url: URL { url(isDirectory: false) }
+
+    var ancestors: some Sequence<FilePath> {
+        sequence(first: self) { path in
+            let parent = path.removingLastComponent()
+            return parent == path ? nil : parent
+        }
+    }
 
     func url(isDirectory: Bool) -> URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: isDirectory, relativeTo: nil) } }
 
-    func status(followingLinks: Bool = true, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> Stat? {
-        do throws(Errno) { return try stat(relativeTo: directory, flags: followingLinks ? [] : .symlinkNoFollow) } catch .noSuchFileOrDirectory { return nil }
-    }
-
-    public func setFlags(_ flags: FileFlags) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags.rawValue) } } }
-
-    public func unlink(relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
-        _ = try fileCall { unsafe withPlatformString { path in unsafe unlinkat(directory.rawValue, path, 0) } }
-    }
-
-    func makeDirectory(permissions: FilePermissions) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe mkdir(path, permissions.rawValue) } } }
+    // --- [ENTRIES]
 
     public func removeDirectory() throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe rmdir(path) } } }
+    public func setFlags(_ flags: FileFlags) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags.rawValue) } } }
 
     public func rename(
         to destination: FilePath, relativeTo directory: FileDescriptor = .workingDirectory, destinationRelativeTo destinationDirectory: FileDescriptor? = nil, options: RenameOptions = []
@@ -57,14 +55,17 @@ extension FilePath {
         }
     }
 
-    // --- [LINKS]
-
-    var ancestors: some Sequence<FilePath> {
-        sequence(first: self) { path in
-            let parent = path.removingLastComponent()
-            return parent == path ? nil : parent
-        }
+    public func unlink(relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
+        _ = try fileCall { unsafe withPlatformString { path in unsafe unlinkat(directory.rawValue, path, 0) } }
     }
+
+    func makeDirectory(permissions: FilePermissions) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe mkdir(path, permissions.rawValue) } } }
+
+    func status(followingLinks: Bool = true, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> Stat? {
+        do throws(Errno) { return try stat(relativeTo: directory, flags: followingLinks ? [] : .symlinkNoFollow) } catch .noSuchFileOrDirectory { return nil }
+    }
+
+    // --- [LINKS]
 
     func resolved() throws(Errno) -> FilePath {
         switch unsafe withPlatformString({ path in unsafe realpath(path, nil) }) {

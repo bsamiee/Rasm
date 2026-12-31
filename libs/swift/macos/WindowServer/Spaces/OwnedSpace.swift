@@ -16,27 +16,6 @@ public struct OwnedSpace: ~Copyable, Sendable {
         case native(SpaceRecord.Kind)
     }
 
-    struct Creation: Sendable {
-        let id: SpaceRecord.ID
-        let connection: Int32
-        let backend: skylight_space_backend
-        let kind: Kind
-        let recoveryName: String?
-
-        func isConfirmed() -> Bool {
-            let type = SpaceRecord.directType(of: id, on: connection)?.kind
-            let matches =
-                switch kind {
-                case .managed: type == .desktop || ServerTransport.queryManagedDisplays(on: connection).contains { $0.managedSpaceIDs.contains(id) }
-                case .native(let requested): type == requested
-                case .unmanaged(let level):
-                    SpaceRecord.level(of: id, on: connection, backend: backend) == level && (type == nil || type == .unmanaged)
-                        && (recoveryName == nil || copySkyLightSpaceName(connection: connection, space: id.rawValue, backend: backend) as String? == recoveryName)
-                }
-            return matches && id != 0 && SpaceRecord.presence(of: id, on: connection, backend: backend) == true
-        }
-    }
-
     public final class Persisted: Sendable, Identifiable {
         private enum Removal { case ready, submitted, complete }
 
@@ -78,11 +57,30 @@ public struct OwnedSpace: ~Copyable, Sendable {
         }
     }
 
+    struct Creation: Sendable {
+        let id: SpaceRecord.ID
+        let connection: Int32
+        let backend: skylight_space_backend
+        let kind: Kind
+        let recoveryName: String?
+
+        func isConfirmed() -> Bool {
+            let type = SpaceRecord.directType(of: id, on: connection)?.kind
+            let matches =
+                switch kind {
+                case .managed: type == .desktop || ServerTransport.queryManagedDisplays(on: connection).contains { $0.managedSpaceIDs.contains(id) }
+                case .native(let requested): type == requested
+                case .unmanaged(let level):
+                    SpaceRecord.level(of: id, on: connection, backend: backend) == level && (type == nil || type == .unmanaged)
+                        && (recoveryName == nil || copySkyLightSpaceName(connection: connection, space: id.rawValue, backend: backend) as String? == recoveryName)
+                }
+            return matches && id != 0 && SpaceRecord.presence(of: id, on: connection, backend: backend) == true
+        }
+    }
+
     private var native: skylight_owned_space
     private let reference: Persisted
     let creation: Creation
-    public var id: SpaceRecord.ID { creation.id }
-    public var kind: Kind { creation.kind }
 
     init(on connection: Int32, kind: Kind, values: [String: Any] = [:], recoveryName: String? = nil) throws(WindowServerError) {
         try WindowServerError.checkCancellation()
@@ -100,7 +98,8 @@ public struct OwnedSpace: ~Copyable, Sendable {
         native = owned
     }
 
-    func confirm(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) { try await clock.confirm(within: timeout) { [creation] in creation.isConfirmed() } }
+    public var id: SpaceRecord.ID { creation.id }
+    public var kind: Kind { creation.kind }
 
     public consuming func persist() -> Persisted {
         var held = consume self
@@ -113,6 +112,8 @@ public struct OwnedSpace: ~Copyable, Sendable {
         native.space_id = 0
         try await reference.settleRemoval(within: timeout, clock: clock)
     }
+
+    func confirm(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) { try await clock.confirm(within: timeout) { [creation] in creation.isConfirmed() } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

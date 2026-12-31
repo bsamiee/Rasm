@@ -14,6 +14,18 @@ CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 CF_IMPLICIT_BRIDGING_ENABLED
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { cgs_event_dock_control CF_SWIFT_NAME(kCGSEventDockControl) = 30 };
+
+enum : uint32_t {
+    cg_event_gesture_hid_type CF_SWIFT_NAME(kCGEventGestureHIDType) = 110,
+    cg_event_gesture_swipe_motion CF_SWIFT_NAME(kCGEventGestureSwipeMotion) = 123,
+    cg_event_gesture_phase CF_SWIFT_NAME(kCGEventGesturePhase) = 132
+};
+
+enum : int64_t { iohid_event_type_dock_swipe CF_SWIFT_NAME(kIOHIDEventTypeDockSwipe) = 23 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct CF_BRIDGED_TYPE(id) mt_device* mt_device_ref CF_SWIFT_NAME(MTDevice) CF_SWIFT_SENDABLE;
@@ -49,16 +61,6 @@ typedef struct mt_touch {
     float z_density;
 } mt_touch;
 
-enum : uint32_t { cgs_event_dock_control CF_SWIFT_NAME(kCGSEventDockControl) = 30 };
-
-enum : uint32_t {
-    cg_event_gesture_hid_type CF_SWIFT_NAME(kCGEventGestureHIDType) = 110,
-    cg_event_gesture_swipe_motion CF_SWIFT_NAME(kCGEventGestureSwipeMotion) = 123,
-    cg_event_gesture_phase CF_SWIFT_NAME(kCGEventGesturePhase) = 132
-};
-
-enum : int64_t { iohid_event_type_dock_swipe CF_SWIFT_NAME(kIOHIDEventTypeDockSwipe) = 23 };
-
 static_assert(sizeof(mt_touch) == 96);
 static_assert(offsetof(mt_touch, path_index) == 16 && offsetof(mt_touch, state) == 20 && offsetof(mt_touch, finger_id) == 24 && offsetof(mt_touch, normalized) == 32);
 static_assert(offsetof(mt_touch, z_total) == 48 && offsetof(mt_touch, force) == 52 && offsetof(mt_touch, angle) == 56);
@@ -87,21 +89,23 @@ SPI_WEAK_IMPORT(bool, mt_device_is_built_in, MTDeviceIsBuiltIn, mt_device_ref de
 SPI_WEAK_IMPORT(bool, mt_device_supports_force, MTDeviceSupportsForce, mt_device_ref device) SPI_PROPERTY(MTDevice, supportsForce);
 SPI_WEAK_IMPORT(io_service_t, mt_device_get_service, MTDeviceGetService, mt_device_ref device) SPI_PROPERTY(MTDevice, service);
 
-[[gnu::nothrow]] CF_SWIFT_NAME(MTDevice.canReadService()) static inline bool mt_device_can_read_service(void) { return &mt_device_get_service != nullptr; }
-
 [[gnu::nothrow]] CF_SWIFT_NAME(MTDevice.canList()) static inline bool mt_device_can_list(void) {
     return &mt_device_create_list != nullptr && &mt_device_get_device_id != nullptr && &mt_device_is_built_in != nullptr && &mt_device_supports_force != nullptr;
 }
 
 [[gnu::nothrow]] CF_SWIFT_NAME(MTDevice.canOpen()) static inline bool mt_device_can_open(void) { return &mt_device_create_from_device_id != nullptr; }
 
+[[gnu::nothrow]] CF_SWIFT_NAME(MTDevice.canReadService()) static inline bool mt_device_can_read_service(void) { return &mt_device_get_service != nullptr; }
+
 // --- [STREAMING]
 
 SPI_WEAK_IMPORT(int32_t, mt_device_start, MTDeviceStart, mt_device_ref device, int32_t mode) CF_SWIFT_NAME(MTDevice.start(self:mode:));
 SPI_WEAK_IMPORT(int32_t, mt_device_stop, MTDeviceStop, mt_device_ref device) CF_SWIFT_NAME(MTDevice.stop(self:));
 SPI_WEAK_IMPORT(bool, mt_device_is_running, MTDeviceIsRunning, mt_device_ref device) SPI_PROPERTY(MTDevice, isRunning);
+
 SPI_WEAK_IMPORT(bool, mt_register_contact_frame_callback_with_refcon, MTRegisterContactFrameCallbackWithRefcon, mt_device_ref device, mt_contact_frame_callback callback, void* _Nullable refcon)
 CF_SWIFT_NAME(MTDevice.register(self:_:context:));
+
 SPI_WEAK_IMPORT(bool, mt_unregister_contact_frame_callback, MTUnregisterContactFrameCallback, mt_device_ref device, mt_contact_frame_callback callback) CF_SWIFT_NAME(MTDevice.unregister(self:_:));
 
 [[gnu::nothrow]] CF_SWIFT_NAME(MTDevice.canStream()) static inline bool mt_device_can_stream(void) {
@@ -113,8 +117,10 @@ SPI_WEAK_IMPORT(bool, mt_unregister_contact_frame_callback, MTUnregisterContactF
 
 SPI_WEAK_IMPORT(CF_RETURNS_RETAINED mt_actuator_ref _Nullable, mt_actuator_create_from_device_id, MTActuatorCreateFromDeviceID, uint64_t device_id) CF_SWIFT_NAME(MTActuator.init(deviceID:));
 SPI_WEAK_IMPORT(int32_t, mt_actuator_open, MTActuatorOpen, mt_actuator_ref actuator) CF_SWIFT_NAME(MTActuator.open(self:));
+
 SPI_WEAK_IMPORT(int32_t, mt_actuator_actuate, MTActuatorActuate, mt_actuator_ref actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration)
 CF_SWIFT_NAME(MTActuator.actuate(self:_:flags:intensity:duration:));
+
 SPI_WEAK_IMPORT(int32_t, mt_actuator_close, MTActuatorClose, mt_actuator_ref actuator) CF_SWIFT_NAME(MTActuator.close(self:));
 
 [[gnu::nothrow]] CF_SWIFT_NAME(MTActuator.isAvailable()) static inline bool mt_actuator_is_available(void) {

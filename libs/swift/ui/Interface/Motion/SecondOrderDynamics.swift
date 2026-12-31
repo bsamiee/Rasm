@@ -57,8 +57,6 @@ extension SecondOrderDynamics.State {
 extension SecondOrderDynamics.State: Equatable where Value: Equatable {}
 extension SecondOrderDynamics.State: Sendable where Value: Sendable {}
 
-private struct DynamicsState<Value: VectorArithmetic>: AnimationStateKey { static var defaultValue: SecondOrderDynamics.State<Value> { .init() } }
-
 extension SecondOrderDynamics: CustomAnimation {
     public func animate<Value: VectorArithmetic>(value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Value? {
         let state = sample(target: value, at: time, from: context.state[DynamicsState<Value>.self])
@@ -80,6 +78,8 @@ extension SecondOrderDynamics: CustomAnimation {
         return continued != nil
     }
 }
+
+private struct DynamicsState<Value: VectorArithmetic>: AnimationStateKey { static var defaultValue: SecondOrderDynamics.State<Value> { .init() } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

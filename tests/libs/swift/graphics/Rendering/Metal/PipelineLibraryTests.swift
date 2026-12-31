@@ -10,12 +10,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct GrownInk: BitwiseCopyable {
-    let red: Float
-    let green: Float
-    let seed: UInt32
-}
-
 private let shaders = """
     #include <metal_stdlib>
 
@@ -26,6 +20,12 @@ private let shaders = """
     vertex float4 covering(uint corner [[vertex_id]]) { return float4(corner == 1 ? 3 : -1, corner == 2 ? 3 : -1, 0, 1); }
     fragment float4 white() { return float4(1); }
     """
+
+private struct GrownInk: BitwiseCopyable {
+    let red: Float
+    let green: Float
+    let seed: UInt32
+}
 
 private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
     let made = ["doubled", "halved"]
@@ -52,6 +52,9 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct PipelineLibraryTests {
+
+    // --- [REQUIREMENTS]
+
     @Test func aRecordGrownByOneFieldIsRefusedBeforeItsShaderReadsIt() async throws {
         let device = try GPU.current.device
         let source = """

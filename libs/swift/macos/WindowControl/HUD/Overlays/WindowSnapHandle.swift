@@ -13,22 +13,6 @@ public import SwiftUI
     func dismiss(animated: Bool)
 }
 
-public final class PlainSnapPreview: SnapPreview {
-    private var panel: SurfacePanel<PlainSnapPreviewView>?
-
-    public init() {}
-
-    public func show(_: EdgeSnap, at frame: CGRect, for _: NSWindow?, cursor _: CGPoint, displays _: [Display]) {
-        var profile = PanelProfile.hud
-        profile.level = .floating
-        let panel = self.panel ?? SurfacePanel(profile: profile, content: { PlainSnapPreviewView() })
-        self.panel = panel
-        panel.show(at: .frame(frame))
-    }
-
-    public func dismiss(animated: Bool) { panel?.dismiss(animated: animated) }
-}
-
 public final class WindowSnapHandle: NSView {
     @MainActor private final class Move {
         weak var window: NSWindow?
@@ -105,6 +89,7 @@ public final class WindowSnapHandle: NSView {
             }
         }
     }
+
     public var preview: any SnapPreview {
         didSet {
             switch move {
@@ -115,6 +100,7 @@ public final class WindowSnapHandle: NSView {
             }
         }
     }
+
     public var previewOrigin: (@MainActor () -> CGPoint)?
     public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
@@ -164,6 +150,15 @@ public final class WindowSnapHandle: NSView {
         }
     }
 
+    public override func mouseDragged(with event: NSEvent) { _ = dragSession.receive(event) }
+
+    public override func mouseUp(with event: NSEvent) { _ = dragSession.receive(event) }
+
+    public override func mouseCancelled(with event: NSEvent) {
+        cancelActiveDrag()
+        super.mouseCancelled(with: event)
+    }
+
     private func capture(_ moving: Move, with event: NSEvent) -> Bool {
         let current = { [weak self, weak moving] in moving.flatMap { moving in self?.move === moving ? moving : nil } }
         moving.observe { [weak self] in
@@ -184,15 +179,6 @@ public final class WindowSnapHandle: NSView {
         case .some, nil: ()
         }
         return isCaptured
-    }
-
-    public override func mouseDragged(with event: NSEvent) { _ = dragSession.receive(event) }
-
-    public override func mouseUp(with event: NSEvent) { _ = dragSession.receive(event) }
-
-    public override func mouseCancelled(with event: NSEvent) {
-        cancelActiveDrag()
-        super.mouseCancelled(with: event)
     }
 
     // --- [SNAPPING]
@@ -247,14 +233,6 @@ public final class WindowSnapHandle: NSView {
     }
 }
 
-private struct PlainSnapPreviewView: View {
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.wash(.selected), in: theme.surfaceShape(.panel)).hairlineBorder(theme.colors[.accent], in: theme.surfaceShape(.panel))
-    }
-}
-
 public struct WindowSnapHandleView: NSViewRepresentable {
     private let policy: EdgeSnap.Policy
     private let preview: (any SnapPreview)?
@@ -273,6 +251,30 @@ public struct WindowSnapHandleView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ view: WindowSnapHandle, coordinator _: ()) { view.cancelActiveDrag() }
+}
+
+public final class PlainSnapPreview: SnapPreview {
+    private var panel: SurfacePanel<PlainSnapPreviewView>?
+
+    public init() {}
+
+    public func show(_: EdgeSnap, at frame: CGRect, for _: NSWindow?, cursor _: CGPoint, displays _: [Display]) {
+        var profile = PanelProfile.hud
+        profile.level = .floating
+        let panel = self.panel ?? SurfacePanel(profile: profile, content: { PlainSnapPreviewView() })
+        self.panel = panel
+        panel.show(at: .frame(frame))
+    }
+
+    public func dismiss(animated: Bool) { panel?.dismiss(animated: animated) }
+}
+
+private struct PlainSnapPreviewView: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.wash(.selected), in: theme.surfaceShape(.panel)).hairlineBorder(theme.colors[.accent], in: theme.surfaceShape(.panel))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

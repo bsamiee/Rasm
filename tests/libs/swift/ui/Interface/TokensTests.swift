@@ -33,6 +33,11 @@ private func configuredScheme(_ edit: (inout SolvedColorScheme.Configuration) ->
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TokensTests {
+    private static let black = AdaptiveColor(uniform: .black)
+    private static let white = AdaptiveColor(uniform: .white)
+
+    // --- [TYPOGRAPHY]
+
     @Test(arguments: [
         #"{"scale":1.0,"extra":"invalid"}"#, #"{"scale":0.849}"#, #"{"scale":3.001}"#, #"{"styles":{"body":{"face":{"unknown":{}}}}}"#, #"{"styles":{"body":{"face":{}}}}"#,
         #"{"styles":{"body":{"weight":450}}}"#, #"{"styles":{"body":{"size":12}}}"#
@@ -60,6 +65,19 @@ struct TokensTests {
         ] as [(String, Typography.Role, Font)]) func aFaceTheMachineLacksOrThatCannotAlignCodeIsPassedOver(face: String, role: Typography.Role, font: Font)
     { expectNoDifference(Typography(styles: [role: .init(face: .custom(postScriptName: face))]).font(for: role), font) }
 
+    @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
+        scale: Double, role: Typography.Role, size: CGFloat
+    ) throws {
+        let typography = Typography(scale: try textScale(scale))
+        #expect(abs(typography.font(for: role).resolve(in: EnvironmentValues().fontResolutionContext).pointSize - size) < 0.5)
+    }
+
+    @Test(arguments: [(1.1, .regular, .regular), (1.2, .regular, .large), (2, .small, .small)] as [(Double, ControlSize, ControlSize)]) func controlsGrowWithLargeTextUnlessTheirSizeWasChosen(
+        scale: Double, size: ControlSize, expected: ControlSize
+    ) throws { expectNoDifference(Typography(scale: try textScale(scale)).controlSize(for: size), expected) }
+
+    // --- [METRICS]
+
     @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"radii":{"card":-1}}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: Data(json.utf8)) }
     }
@@ -82,17 +100,6 @@ struct TokensTests {
         expectNoDifference(theme.elevation.shadows, Elevation().shadows.merging([.modal: []]) { _, own in own })
     }
 
-    @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
-        scale: Double, role: Typography.Role, size: CGFloat
-    ) throws {
-        let typography = Typography(scale: try textScale(scale))
-        #expect(abs(typography.font(for: role).resolve(in: EnvironmentValues().fontResolutionContext).pointSize - size) < 0.5)
-    }
-
-    @Test(arguments: [(1.1, .regular, .regular), (1.2, .regular, .large), (2, .small, .small)] as [(Double, ControlSize, ControlSize)]) func controlsGrowWithLargeTextUnlessTheirSizeWasChosen(
-        scale: Double, size: ControlSize, expected: ControlSize
-    ) throws { expectNoDifference(Typography(scale: try textScale(scale)).controlSize(for: size), expected) }
-
     // --- [PALETTE]
 
     @Test(arguments: [ColorScheme.light, .dark], [(SolvedColorScheme.Role.hover, 2.0), (.pressed, 4.0)]) func aFillUnderThePointerIsSeenOnEverySurface(
@@ -106,14 +113,6 @@ struct TokensTests {
     }
 
     // --- [GROUNDS]
-
-    private static let halfWhite = AdaptiveColor(uniform: PerceptualColor(gamut: .sRGB, linear: .one, alpha: 0.5))
-    private static let black = AdaptiveColor(uniform: .black)
-    private static let white = AdaptiveColor(uniform: .white)
-
-    private static func translucent() throws -> Palette { Palette(.init(standardScheme: try configuredScheme { configuration in configuration.seeds.dark = .black }, overrides: [.canvas: halfWhite])) }
-
-    private static func level(_ color: PerceptualColor) -> Double { (color.linear(.sRGB).x * 1e4).rounded() / 1e4 }
 
     @Test func aTranslucentCanvasIsPaintedOnceUnderEveryTokenThatStandsOnIt() throws {
         var palette = try Self.translucent()
@@ -156,6 +155,11 @@ struct TokensTests {
         palette[.panel] = AdaptiveColor(uniform: gray)
         expectNoDifference(palette.resolved(for: .light)[.panel], gray)
     }
+
+    private static let halfWhite = AdaptiveColor(uniform: PerceptualColor(gamut: .sRGB, linear: .one, alpha: 0.5))
+
+    private static func translucent() throws -> Palette { Palette(.init(standardScheme: try configuredScheme { configuration in configuration.seeds.dark = .black }, overrides: [.canvas: halfWhite])) }
+    private static func level(_ color: PerceptualColor) -> Double { (color.linear(.sRGB).x * 1e4).rounded() / 1e4 }
 
     // --- [WASHES]
 
@@ -274,8 +278,6 @@ struct TokensTests {
 
     // --- [REPLACEMENTS]
 
-    private static let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
-
     @Test func aStatedInkThatCannotBeReadIsReportedWithTheOneDrawn() throws {
         var palette = Palette.default
         palette.overrides = [.secondary: AdaptiveColor(uniform: Self.pale), .primary: Self.black]
@@ -307,6 +309,8 @@ struct TokensTests {
         #expect(colors.resolved(for: .dark)[mark].deltaE(to: ink) < PerceptualColor.jnd)
         expectNoDifference(colors.resolved(for: .light)[mark], Palette.default.resolved(for: .light)[.success])
     }
+
+    private static let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
 
     // --- [CONTRAST]
 

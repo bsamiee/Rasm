@@ -20,10 +20,7 @@ public struct SystemSymbol: Hashable, Sendable {
     }
 
     public var spokenName: String? { image?.accessibilityDescription }
-
     public var isAvailable: Bool { Self.availability.value(forKey: name) { NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil } }
-
-    private var variableImage: NSImage? { variableValue.flatMap { value in NSImage(systemSymbolName: name, variableValue: value, accessibilityDescription: nil) } }
 
     var image: NSImage? { variableImage ?? (isAvailable ? NSImage(systemSymbolName: name, accessibilityDescription: nil) : nil) }
 
@@ -34,6 +31,8 @@ public struct SystemSymbol: Hashable, Sendable {
         case nil: fallback.map { (Image($0), false) } ?? (Image(systemName: "questionmark.square.dashed"), true)
         }
     }
+
+    private var variableImage: NSImage? { variableValue.flatMap { value in NSImage(systemSymbolName: name, variableValue: value, accessibilityDescription: nil) } }
 }
 
 public enum Artwork: Equatable, Sendable {

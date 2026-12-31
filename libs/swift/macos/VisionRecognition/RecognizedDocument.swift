@@ -7,6 +7,10 @@ public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+package protocol NamedCase: Encodable {}
+
+extension NamedCase { package var wireName: String { String(describing: self) } }
+
 public struct RecognizedDocument: Encodable, Equatable, Sendable {
     public struct Text: Encodable, Equatable, Sendable {
         public struct DetectedData: Encodable, Equatable, Sendable {
@@ -100,7 +104,28 @@ extension RecognizedDocument.List.Step {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RecognizeDocumentsRequest {
+    @concurrent public func documents(in source: RecognitionSource, orientation: CGImagePropertyOrientation? = nil, detectsData: Bool = true) async throws(RecognitionError) -> [RecognizedDocument] {
+        var request = self
+        request.textRecognitionOptions.maximumCandidateCount = RecognizedTextObservation.candidateCount(textRecognitionOptions.maximumCandidateCount)
+        return try await source.perform(request, orientation: orientation).documents(detectsData: detectsData)
+    }
+}
+
+extension RecognitionSource.Output where Request == RecognizeDocumentsRequest {
+    @concurrent public func documents(detectsData: Bool = true) async throws(RecognitionError) -> [RecognizedDocument] {
+        try project(candidates: request.textRecognitionOptions.maximumCandidateCount, detectsData: detectsData) { observation, projection in try projection.document(observation.document) }
+    }
+}
+
+extension DocumentObservation.Container.Table { package var cellRows: [[Cell]] { rows.enumerated().map { index, row in row.filter { $0.rowRange.lowerBound == index }.uniqued(on: \.columnRange) } } }
+
 extension TextProjection {
+
+    // --- [ASSEMBLY]
+
     func document(_ container: DocumentObservation.Container, along path: [(content: DocumentObservation.Container, step: RecognizedDocument.List.Step)] = []) throws(any Error) -> RecognizedDocument {
         try Task.checkCancellation()
         let lists = container.lists
@@ -177,38 +202,12 @@ extension TextProjection {
     }
 }
 
-package protocol NamedCase: Encodable {}
-
-extension NamedCase { package var wireName: String { String(describing: self) } }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension RecognizeDocumentsRequest {
-    @concurrent public func documents(in source: RecognitionSource, orientation: CGImagePropertyOrientation? = nil, detectsData: Bool = true) async throws(RecognitionError) -> [RecognizedDocument] {
-        var request = self
-        request.textRecognitionOptions.maximumCandidateCount = RecognizedTextObservation.candidateCount(textRecognitionOptions.maximumCandidateCount)
-        return try await source.perform(request, orientation: orientation).documents(detectsData: detectsData)
-    }
-}
-
-extension RecognitionSource.Output where Request == RecognizeDocumentsRequest {
-    @concurrent public func documents(detectsData: Bool = true) async throws(RecognitionError) -> [RecognizedDocument] {
-        try project(candidates: request.textRecognitionOptions.maximumCandidateCount, detectsData: detectsData) { observation, projection in try projection.document(observation.document) }
-    }
-}
-
-extension DocumentObservation.Container.Table { package var cellRows: [[Cell]] { rows.enumerated().map { index, row in row.filter { $0.rowRange.lowerBound == index }.uniqued(on: \.columnRange) } } }
-
-extension BarcodeSymbology: NamedCase {}
-
 extension BarcodeObservation.CompositeType: NamedCase {}
-
-extension DocumentObservation.Container.Text.Alignment: NamedCase {}
-
+extension BarcodeSymbology: NamedCase {}
 extension DocumentObservation.Container.List.Marker: NamedCase {}
+extension DocumentObservation.Container.Text.Alignment: NamedCase {}
 
 extension KeyedEncodingContainer {
     mutating func encode(_ value: some NamedCase, forKey key: Key) throws(any Error) { try encode(value.wireName, forKey: key) }
-
     mutating func encodeIfPresent(_ value: (some NamedCase)?, forKey key: Key) throws(any Error) { try encodeIfPresent(value?.wireName, forKey: key) }
 }

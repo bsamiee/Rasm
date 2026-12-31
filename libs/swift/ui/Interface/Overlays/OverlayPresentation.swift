@@ -7,12 +7,6 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor @Observable final class OverlayContent {
-    private(set) var view: @MainActor () -> AnyView = { AnyView(EmptyView()) }
-
-    func update<Content: View>(_ content: @escaping @MainActor () -> Content) { view = { AnyView(content()) } }
-}
-
 extension Overlay {
     @MainActor @Observable public final class Presentation: Identifiable {
         public nonisolated let id: Tagged<Presentation, UUID> = Tagged()
@@ -24,6 +18,7 @@ extension Overlay {
 
         let content = OverlayContent()
         let origin: CGPoint?
+
         @ObservationIgnored private(set) weak var controller: OverlayController?
         @ObservationIgnored private(set) var confirmation: Task<Void, any Error>?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
@@ -38,10 +33,11 @@ extension Overlay {
             (self.overlay, self.controller, self.wording, self.onEnd, origin) = (overlay, controller, wording, onEnd, controller.pressOrigin)
         }
 
+        var announces: Bool { overlay.announcement != nil || wording != nil }
+
         // --- [WAITING]
 
         public func isPresented() async -> Bool { await shown.outcome()?.get() ?? false }
-
         public func ended() async -> EndReason? { await end.outcome()?.get() }
 
         // --- [CONTROL]
@@ -56,28 +52,17 @@ extension Overlay {
         }
 
         public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.dismiss(id, reason: reason, animated: animated) }
-
         public func dismissUnlessReplaced() { controller?.dismissUnlessReplaced(id) }
-
         public func holdReading(_ isHeld: Bool) { hold(byCaller: isHeld, readers: readers) }
+        public func renew() { controller?.renew(id) }
 
         func holdReading(_ isHeld: Bool, by source: UUID) { hold(byCaller: isHeldByCaller, readers: isHeld ? readers.union([source]) : readers.subtracting([source])) }
-
-        private func hold(byCaller isHeld: Bool, readers next: Set<UUID>) {
-            (isHeldByCaller, readers) = (isHeld, next)
-            controller?.holdReading(isHeld || !next.isEmpty, of: id)
-        }
-
         func holdAutomaticTimeout(_ isHeld: Bool) { controller?.holdAutomaticTimeout(isHeld, of: id) }
-
-        var announces: Bool { overlay.announcement != nil || wording != nil }
 
         func takeAnnouncement(in locale: Locale) -> AttributedString? {
             let wording = wording.take()
             return overlay.announcement ?? wording?(locale)
         }
-
-        public func renew() { controller?.renew(id) }
 
         func withdraw(animated: Bool) { controller?.withdraw(id, animated: animated) }
 
@@ -109,6 +94,11 @@ extension Overlay {
             case .queued, .presenting, .presented, .confirmingClose: ()
             }
         }
+
+        private func hold(byCaller isHeld: Bool, readers next: Set<UUID>) {
+            (isHeldByCaller, readers) = (isHeld, next)
+            controller?.holdReading(isHeld || !next.isEmpty, of: id)
+        }
     }
 
     @MainActor public struct Reply<Output: Sendable> {
@@ -134,6 +124,12 @@ extension Overlay {
             }
         }
     }
+}
+
+@MainActor @Observable final class OverlayContent {
+    private(set) var view: @MainActor () -> AnyView = { AnyView(EmptyView()) }
+
+    func update<Content: View>(_ content: @escaping @MainActor () -> Content) { view = { AnyView(content()) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

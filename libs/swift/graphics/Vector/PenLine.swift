@@ -17,6 +17,10 @@ extension VectorPenLine {
         try made { arena, _, storage, size, refusal in unsafe vector_paths_fit(hand, hand.count, arena.value(smoothing), storage, size, refusal) }[0]
     }
 
+    public static func drawn(_ paths: [VectorPath], by hand: vector_hand) throws(RenderingError) -> [Self] {
+        try made(from: [paths]) { arena, paths, storage, size, refusal in unsafe vector_paths_draw_by_hand(paths, arena.value(hand), storage, size, refusal) }
+    }
+
     public func sampling(every spacing: Float, _ field: (SIMD2<Float>) -> SIMD4<Float>) throws(RenderingError) -> Self {
         let steps = samples.adjacentPairs().map { from, to in spacing > 0 ? max(1, ((Double(to.distance) - Double(from.distance)) / Double(spacing)).rounded(.up)) : 1 }
         try RenderingError.require(steps.reduce(1, +) <= Double(vector_curve_limit), .parameters)
@@ -34,10 +38,6 @@ extension VectorPenLine {
             }
         }
         return Self(path: path, samples: rows + samples.suffix(1).map(read))
-    }
-
-    public static func drawn(_ paths: [VectorPath], by hand: vector_hand) throws(RenderingError) -> [Self] {
-        try made(from: [paths]) { arena, paths, storage, size, refusal in unsafe vector_paths_draw_by_hand(paths, arena.value(hand), storage, size, refusal) }
     }
 
     @safe static func made(

@@ -10,6 +10,11 @@ public protocol CaseResource: Sendable {
     static func provide(_ request: Request, to body: @Sendable (Self) async throws -> Void) async throws
 }
 
+extension CaseResource {
+    public static var current: Self { get throws { try #require(held, "No trait of this case provides \(Self.self)", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) } }
+    static var held: Self? { CaseScope.resources[ObjectIdentifier(Self.self)]?() as? Self }
+}
+
 @MemberwiseInit(.public) public struct Scoped<Resource: CaseResource>: TestTrait, SuiteTrait, TestScoping {
     @Init(.public, label: "_") private let request: Resource.Request
 
@@ -28,12 +33,6 @@ public protocol CaseResource: Sendable {
 private enum CaseScope { @TaskLocal static var resources: [ObjectIdentifier: @Sendable () -> (any CaseResource)?] = [:] }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CaseResource {
-    static var held: Self? { CaseScope.resources[ObjectIdentifier(Self.self)]?() as? Self }
-
-    public static var current: Self { get throws { try #require(held, "No trait of this case provides \(Self.self)", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) } }
-}
 
 extension Result {
     func get(after cleanup: () async throws -> Void) async throws -> Success {

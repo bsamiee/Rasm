@@ -19,14 +19,14 @@ public enum CommandShortcut: Hashable, Sendable {
     case keyboard(KeyboardShortcut)
     case physical(PhysicalShortcut)
 
-    public static func key(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> Self { .keyboard(KeyboardShortcut(key, modifiers: modifiers)) }
-
     var chord: Self {
         switch self {
         case .keyboard(let shortcut): .key(shortcut.key, modifiers: shortcut.modifiers)
         case .physical: self
         }
     }
+
+    public static func key(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> Self { .keyboard(KeyboardShortcut(key, modifiers: modifiers)) }
 }
 
 @dynamicMemberLookup public struct Command: Identifiable, Sendable {
@@ -64,18 +64,11 @@ public enum CommandShortcut: Hashable, Sendable {
             title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, alternate: alternate, isEnabled: isEnabled, recordsRecent: recordsRecent)
     }
 
+    public var canPerform: Bool { presentation.isEnabled && action != nil }
+
     public subscript<Value>(dynamicMember path: WritableKeyPath<Presentation, Value>) -> Value {
         get { presentation[keyPath: path] }
         set { presentation[keyPath: path] = newValue }
-    }
-
-    public var canPerform: Bool { presentation.isEnabled && action != nil }
-
-    private static func completing(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> @MainActor @Sendable () async throws(any Error) -> Bool {
-        { () async throws(any Error) in
-            try await action()
-            return true
-        }
     }
 
     public func performing(isEnabled: Bool? = nil, _ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { answering(isEnabled: isEnabled, Self.completing(action)) }
@@ -93,12 +86,19 @@ public enum CommandShortcut: Hashable, Sendable {
         return command
     }
 
-    func isDeclared(as other: Self) -> Bool { id == other.id && presentation == other.presentation && target == other.target && (action == nil) == (other.action == nil) }
-
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
         switch (action, presentation.isEnabled && !Task.isCancelled) {
         case (let action?, true): try await action()
         default: false
+        }
+    }
+
+    func isDeclared(as other: Self) -> Bool { id == other.id && presentation == other.presentation && target == other.target && (action == nil) == (other.action == nil) }
+
+    private static func completing(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> @MainActor @Sendable () async throws(any Error) -> Bool {
+        { () async throws(any Error) in
+            try await action()
+            return true
         }
     }
 }
@@ -132,24 +132,6 @@ public struct CommandSection: Sendable {
     public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, scope: CommandScope = CommandScope(), @CommandBuilder commands: () -> [Command]) {
         (self.title, self.placement, self.scope, self.commands) = (title, placement, scope, commands())
     }
-}
-
-@resultBuilder public enum CommandBuilder: Sendable {
-    public static func buildBlock(_ commands: [Command]...) -> [Command] { buildArray(commands) }
-
-    public static func buildExpression(_ command: Command) -> [Command] { [command] }
-
-    public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
-
-    public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
-
-    public static func buildEither(first: [Command]) -> [Command] { first }
-
-    public static func buildEither(second: [Command]) -> [Command] { second }
-
-    public static func buildArray(_ commands: [[Command]]) -> [Command] { commands.flatMap(\.self) }
-
-    public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
 }
 
 public struct ShortcutCollision: Hashable, Sendable {
@@ -247,6 +229,8 @@ final class CommandInventory: Sendable {
         return (scope, matcher, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
     }
 
+    func recording(_ id: Command.ID, in recent: [Command.ID], limit: Int) -> [Command.ID] { Array(recentIDs(chain(CollectionOfOne(id), recent), limit: limit)) }
+
     private func ranked(_ matcher: SearchMatcher, among owners: [Command.ID: Int], locale: Locale) -> [(owner: Int, commands: [Command])] {
         let index = searchIndexes.value(forKey: locale) { SearchIndex(commands.ids, locale: locale) { id in commands[id: id]?.candidate(in: locale) } }
         let found = index.ranked(matcher) { owners[$0] != nil } ?? []
@@ -256,12 +240,11 @@ final class CommandInventory: Sendable {
     private func recentIDs(_ ids: some Sequence<Command.ID>, limit: Int) -> OrderedSet<Command.ID> {
         OrderedSet(ids.lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
     }
-
-    func recording(_ id: Command.ID, in recent: [Command.ID], limit: Int) -> [Command.ID] { Array(recentIDs(chain(CollectionOfOne(id), recent), limit: limit)) }
 }
 
 @MainActor @Observable final class RecentCommands {
     private(set) var ids: [Command.ID]
+
     @ObservationIgnored private let store: (key: String, defaults: UserDefaults)?
 
     init(key: String?, in defaults: UserDefaults) {
@@ -278,6 +261,17 @@ final class CommandInventory: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+@resultBuilder public enum CommandBuilder: Sendable {
+    public static func buildBlock(_ commands: [Command]...) -> [Command] { buildArray(commands) }
+    public static func buildExpression(_ command: Command) -> [Command] { [command] }
+    public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
+    public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
+    public static func buildEither(first: [Command]) -> [Command] { first }
+    public static func buildEither(second: [Command]) -> [Command] { second }
+    public static func buildArray(_ commands: [[Command]]) -> [Command] { commands.flatMap(\.self) }
+    public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
+}
 
 extension Array {
     func groupedByFirst(matching isAlike: (Element, Element) -> Bool) -> [[Element]] {

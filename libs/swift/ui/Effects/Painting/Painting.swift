@@ -28,14 +28,6 @@ internal import ShadingLayout
     public var motion: PictureMotion? = nil
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    public static func illuminated(along drawing: Drawing, width: Double = 0.3) -> Self {
-        var gold = imaging_paint_step.gilded
-        (gold.medium, gold.drawing) = (2, 1)
-        let painting = ImagePainting(
-            sheet: .hotPressed, media: [.gouache, .illumination], steps: [.washed, gold], light: .init(toward: .init(x: -0.35, y: -0.2, z: 1), ambient: 0.5, spread: 0.08, polarized: 0, behind: 0))
-        return Self(painting: painting, width: width, drawings: [drawing])
-    }
-
     public var drivers: EffectDriver {
         let strokes: [FieldPicture?] = drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }
         return [pictures.values.drivers, strokes.compactMap(\.self).drivers, motion.map { motion in motion.drivers.union(.clock) } ?? []]
@@ -47,6 +39,14 @@ internal import ShadingLayout
             .count(drawings.count, within: 0...Int(imaging_paint_limit.drawings.rawValue), at: "drawings")
         ]
         return counts.compactMap(\.self)
+    }
+
+    public static func illuminated(along drawing: Drawing, width: Double = 0.3) -> Self {
+        var gold = imaging_paint_step.gilded
+        (gold.medium, gold.drawing) = (2, 1)
+        let painting = ImagePainting(
+            sheet: .hotPressed, media: [.gouache, .illumination], steps: [.washed, gold], light: .init(toward: .init(x: -0.35, y: -0.2, z: 1), ambient: 0.5, spread: 0.08, polarized: 0, behind: 0))
+        return Self(painting: painting, width: width, drawings: [drawing])
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { unsafe excess + painting.refusals + imaging_paint_work.refusals(of: depth, at: \.depth) }

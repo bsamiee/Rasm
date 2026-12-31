@@ -45,9 +45,15 @@ package final class SubmissionWaits: Sendable {
 
     package var isEmpty: Bool { state.withLock(\.waits.isEmpty) }
 
-    package func blocks(_ error: RenderingError) -> Bool { state.withLock { held in held.waits.values.contains { wait in wait.refusal == error } } }
-
     // --- [LOOKUPS]
+
+    package func value<Value: Sendable>(for key: some Hashable & Sendable, _ find: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        try value(Lookup(key, as: Value.self), requiring: .requiredInput, find)
+    }
+
+    func value<Value: Sendable>(
+        _ lookup: Lookup, requiring requirement: RenderingError.Requirement, _ find: @escaping @Sendable () async throws(RenderingError) -> Value
+    ) throws(RenderingError) -> Value { try RenderingError.require(ready(lookup, requiring: requirement, find), or: .unmet(requirement)) }
 
     func ready<Value: Sendable>(_ lookup: Lookup, requiring requirement: RenderingError.Requirement?, _ find: @escaping @Sendable () async throws(RenderingError) -> Value) -> Value? {
         state.withLock { held in
@@ -58,15 +64,9 @@ package final class SubmissionWaits: Sendable {
         }
     }
 
-    package func value<Value: Sendable>(for key: some Hashable & Sendable, _ find: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        try value(Lookup(key, as: Value.self), requiring: .requiredInput, find)
-    }
-
-    func value<Value: Sendable>(
-        _ lookup: Lookup, requiring requirement: RenderingError.Requirement, _ find: @escaping @Sendable () async throws(RenderingError) -> Value
-    ) throws(RenderingError) -> Value { try RenderingError.require(ready(lookup, requiring: requirement, find), or: .unmet(requirement)) }
-
     // --- [ATTEMPTS]
+
+    package func blocks(_ error: RenderingError) -> Bool { state.withLock { held in held.waits.values.contains { wait in wait.refusal == error } } }
 
     package func collecting<Value>(_ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         try Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }.get()

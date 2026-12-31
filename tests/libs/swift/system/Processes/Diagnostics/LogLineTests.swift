@@ -11,6 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private enum Departure: CaseIterable { case returned, thrown, cancelled }
+
 private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Never> & Sendable, until awaited: Set<String>) async throws -> [LogLine] {
     var (awaited, read) = (awaited, [LogLine]())
     _ = try await reads.first { line in
@@ -21,8 +23,6 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
     }
     return read
 }
-
-private enum Departure: CaseIterable { case returned, thrown, cancelled }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -35,27 +35,21 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
         current = folder.appending(component: "server.log")
     }
 
-    // --- [FOLLOWING]
-
     private func append(_ writes: [Data], beforeClosing work: () async throws -> Void = {}) async throws {
         let writer = OwnedFileDescriptor(try FileDescriptor.open(current.localPath, .writeOnly, options: [.append, .closeOnExec]))
         try writes.forEach { bytes in _ = try writer.descriptor.writeAll(bytes) }
         try await work()
     }
 
-    @Test func followReadsWhatWasWrittenSinceTheCallOnceAcrossARename() async throws {
-        try Data("before the call\n".utf8).write(to: current)
-        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*")) { reads in
-            try await append([Data("before the rename\n".utf8)]) {
-                let renamed = OwnedFileDescriptor(try FileDescriptor.open(current.localPath, .writeOnly, options: [.append, .closeOnExec]))
-                try FileManager.default.moveItem(at: current, to: folder.appending(component: "server.log.1"))
-                _ = try renamed.descriptor.writeAll(Data("after the rename\n".utf8))
-            }
-            try Data("to the new file\n".utf8).write(to: current)
-            let read = try await lines(of: reads, until: ["after the rename", "to the new file"])
-            expectNoDifference(read.map(\.text).sorted(), ["after the rename", "before the rename", "to the new file"])
-        }
+    private func write(_ text: String, to name: String, modified: TimeInterval) throws -> URL {
+        let file = folder.appending(components: name, "process.log")
+        try file.deletingLastPathComponent().createDirectory()
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: file.path(percentEncoded: false))
+        return file
     }
+
+    // --- [FOLLOWING]
 
     @Test func followReadsWhatAnOpenDescriptorWrites() async throws {
         try Data().write(to: current)
@@ -93,31 +87,6 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
         }
     }
 
-    @Test func followReadsEachLineOnceWhenMoreFilesChangeThanItKeepsOpen() async throws {
-        try await LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1) { updates in
-            var reads = updates.makeAsyncIterator()
-            try Data("first\nheld ".utf8).write(to: current)
-            let first = try await reads.next(isolation: #isolation)?.get().text
-            try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
-            let other = try await reads.next(isolation: #isolation)?.get().text
-            try await append([Data("over\nlast\n".utf8)])
-            let resumed = try await reads.next(isolation: #isolation)?.get().text
-            let last = try await reads.next(isolation: #isolation)?.get().text
-            expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
-        }
-    }
-
-    @Test func followReadsTheLastLinesOfADeletedFile() async throws {
-        try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
-            var reads = updates.makeAsyncIterator()
-            try Data("first\n".utf8).write(to: current)
-            let first = try await reads.next(isolation: #isolation)?.get().text
-            try await append([Data("last\n".utf8)]) { try FileManager.default.removeItem(at: current) }
-            let last = try await reads.next(isolation: #isolation)?.get().text
-            expectNoDifference([first, last], ["first", "last"])
-        }
-    }
-
     @Test(arguments: [5, 100 << 10]) func aLineWithoutAnEndIsReadInPiecesOfTheStatedSize(size: Int) async throws {
         let source = LogLine.Folder(url: folder)
         try await LogLine.follow(in: source, maxLineBytes: size) { reads in
@@ -133,6 +102,36 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
         }
     }
 
+    @Test func followReadsWhatWasWrittenSinceTheCallOnceAcrossARename() async throws {
+        try Data("before the call\n".utf8).write(to: current)
+        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*")) { reads in
+            try await append([Data("before the rename\n".utf8)]) {
+                let renamed = OwnedFileDescriptor(try FileDescriptor.open(current.localPath, .writeOnly, options: [.append, .closeOnExec]))
+                try FileManager.default.moveItem(at: current, to: folder.appending(component: "server.log.1"))
+                _ = try renamed.descriptor.writeAll(Data("after the rename\n".utf8))
+            }
+            try Data("to the new file\n".utf8).write(to: current)
+            let read = try await lines(of: reads, until: ["after the rename", "to the new file"])
+            expectNoDifference(read.map(\.text).sorted(), ["after the rename", "before the rename", "to the new file"])
+        }
+    }
+
+    @Test func followReadsAFileOnceUnderEachOfItsNames() async throws {
+        try await LogLine.follow(in: LogLine.Folder(url: folder)) { reads in
+            try Data("first\n".utf8).write(to: current)
+            let first = try await lines(of: reads, until: ["first"])
+            try await append([Data("next\n".utf8)]) {
+                let renamed = folder.appending(component: "renamed.log")
+                try FileManager.default.moveItem(at: current, to: renamed)
+                try FileManager.default.linkItem(at: renamed, to: folder.appending(component: "alias.log"))
+            }
+            let next = try await lines(of: reads, until: ["next"])
+            try Data("end\n".utf8).write(to: folder.appending(component: "end.log"))
+            let end = try await lines(of: reads, until: ["end"])
+            expectNoDifference((first + next + end).map(\.text), ["first", "next", "end"])
+        }
+    }
+
     @Test func followReadsTheLinesOfAFolderMovedIn() async throws {
         let (root, staged) = (folder.appending(component: "logs"), folder.appending(component: "staged"))
         try root.createDirectory()
@@ -141,6 +140,47 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
             try FileManager.default.moveItem(at: staged, to: root.appending(component: "nested"))
             let read = try await lines(of: reads, until: ["moved"])
             expectNoDifference(read.map(\.file), [root.appending(components: "nested", "moved.log")])
+        }
+    }
+
+    @Test func aShrinkRemovesThePrefixBeforeMoreBytesArrive() async throws {
+        try Data().write(to: current)
+        try await LogLine.follow(in: .init(url: folder)) { updates in
+            var iterator = updates.makeAsyncIterator()
+            try await append([Data("first\nstale ".utf8)])
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "first")
+            let writer = try FileHandle(forWritingTo: current)
+            try writer.truncate(atOffset: 0)
+            try writer.write(contentsOf: Data("x\n".utf8))
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "x")
+            try writer.write(contentsOf: Data("next\n".utf8))
+            try writer.close()
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "next")
+        }
+    }
+
+    @Test func followReadsTheLastLinesOfADeletedFile() async throws {
+        try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
+            var reads = updates.makeAsyncIterator()
+            try Data("first\n".utf8).write(to: current)
+            let first = try await reads.next(isolation: #isolation)?.get().text
+            try await append([Data("last\n".utf8)]) { try FileManager.default.removeItem(at: current) }
+            let last = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference([first, last], ["first", "last"])
+        }
+    }
+
+    @Test func followReadsEachLineOnceWhenMoreFilesChangeThanItKeepsOpen() async throws {
+        try await LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1) { updates in
+            var reads = updates.makeAsyncIterator()
+            try Data("first\nheld ".utf8).write(to: current)
+            let first = try await reads.next(isolation: #isolation)?.get().text
+            try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
+            let other = try await reads.next(isolation: #isolation)?.get().text
+            try await append([Data("over\nlast\n".utf8)])
+            let resumed = try await reads.next(isolation: #isolation)?.get().text
+            let last = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
         }
     }
 
@@ -167,38 +207,6 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
             var texts = [first, other]
             while texts.last != "last", let line = await reads.next(isolation: #isolation) { texts += [line[case: \.success]?.text].filter { text in text != nil } }
             expectNoDifference(texts, ["first", "other", "held over", "last"])
-        }
-    }
-
-    @Test func followReadsAFileOnceUnderEachOfItsNames() async throws {
-        try await LogLine.follow(in: LogLine.Folder(url: folder)) { reads in
-            try Data("first\n".utf8).write(to: current)
-            let first = try await lines(of: reads, until: ["first"])
-            try await append([Data("next\n".utf8)]) {
-                let renamed = folder.appending(component: "renamed.log")
-                try FileManager.default.moveItem(at: current, to: renamed)
-                try FileManager.default.linkItem(at: renamed, to: folder.appending(component: "alias.log"))
-            }
-            let next = try await lines(of: reads, until: ["next"])
-            try Data("end\n".utf8).write(to: folder.appending(component: "end.log"))
-            let end = try await lines(of: reads, until: ["end"])
-            expectNoDifference((first + next + end).map(\.text), ["first", "next", "end"])
-        }
-    }
-
-    @Test func aShrinkRemovesThePrefixBeforeMoreBytesArrive() async throws {
-        try Data().write(to: current)
-        try await LogLine.follow(in: .init(url: folder)) { updates in
-            var iterator = updates.makeAsyncIterator()
-            try await append([Data("first\nstale ".utf8)])
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "first")
-            let writer = try FileHandle(forWritingTo: current)
-            try writer.truncate(atOffset: 0)
-            try writer.write(contentsOf: Data("x\n".utf8))
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "x")
-            try writer.write(contentsOf: Data("next\n".utf8))
-            try writer.close()
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "next")
         }
     }
 
@@ -251,14 +259,6 @@ private enum Departure: CaseIterable { case returned, thrown, cancelled }
         try Data((stamped.joined(separator: "\n") + "\nunstamped\n").utf8).write(to: current)
         let since = try Date("2025-01-01T00:00:02Z", strategy: .iso8601)
         expectNoDifference(LogLine.newest(in: [LogLine.Folder(url: folder)], since: since, limit: 10).lines.map(\.text), ["unstamped", stamped[2], stamped[1]])
-    }
-
-    private func write(_ text: String, to name: String, modified: TimeInterval) throws -> URL {
-        let file = folder.appending(components: name, "process.log")
-        try file.deletingLastPathComponent().createDirectory()
-        try Data(text.utf8).write(to: file)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: file.path(percentEncoded: false))
-        return file
     }
 
     @Test(arguments: [0, 2, 4, 6, Int.max]) func newestRanksAcrossFoldersAndKeepsTheirOrderForEqualDates(limit: Int) throws {

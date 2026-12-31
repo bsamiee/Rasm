@@ -24,6 +24,7 @@ private struct EditedProbe<Value: Equatable>: View {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct NumericScaleTests {
+
     // --- [BOUNDS]
 
     @Test(

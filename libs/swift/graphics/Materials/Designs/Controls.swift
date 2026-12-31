@@ -77,6 +77,17 @@ extension MaterialDesign {
         private let index: Int
         private let isField: Bool
 
+        @unsafe fileprivate init?(_ node: material_node, at index: Int, isField: Bool, of graph: MaterialGraph) {
+            switch unsafe graph.storage.stage(String(cString: node.stage)) {
+            case nil: return nil
+            case let stage?:
+                (self.stage, self.graph, self.index, self.isField) = (stage, graph, index, isField)
+                place = unsafe node.place.map { place in unsafe String(cString: place) } ?? ""
+                entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe Entry(entry) }
+                (before, second) = unsafe (node.before == 0 ? nil : Int(node.before) - 1, node.second == 0 ? nil : Int(node.second) - 1)
+            }
+        }
+
         public var id: String { "\(isField) \(index)" }
         public var name: String? { entries.first { entry in entry.place.isEmpty }?.name }
         public var preset: String? { entries.first { entry in entry.place.isEmpty }?.preset }
@@ -112,17 +123,23 @@ extension MaterialDesign {
             }.first
             return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row, default: nil] } } ?? []
         }
+    }
+}
 
-        @unsafe fileprivate init?(_ node: material_node, at index: Int, isField: Bool, of graph: MaterialGraph) {
-            switch unsafe graph.storage.stage(String(cString: node.stage)) {
-            case nil: return nil
-            case let stage?:
-                (self.stage, self.graph, self.index, self.isField) = (stage, graph, index, isField)
-                place = unsafe node.place.map { place in unsafe String(cString: place) } ?? ""
-                entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe Entry(entry) }
-                (before, second) = unsafe (node.before == 0 ? nil : Int(node.before) - 1, node.second == 0 ? nil : Int(node.second) - 1)
-            }
-        }
+extension MaterialDesign.Entry {
+    @unsafe init(_ entry: material_entry) {
+        place = unsafe String(cString: entry.place)
+        name = unsafe entry.name.map { text in unsafe String(cString: text) }
+        preset = unsafe entry.base.map { text in unsafe String(cString: text) }
+        source = unsafe entry.source.map { text in unsafe String(cString: text) }
+    }
+}
+
+extension MaterialDesign.Following {
+    @unsafe fileprivate init(_ control: field_control, from first: Int, isHeld: Bool) {
+        (field, lanes) = unsafe (Int(control.field) - 1, first..<(first + Int(control.lanes)))
+        (lane, reach, response) = unsafe (control.lane, control.reach, FieldResponse(control.response))
+        self.isHeld = isHeld
     }
 }
 
@@ -147,6 +164,9 @@ enum MaterialGraph: Sendable {
         }
     }
 
+    var seed: UInt32 { reading { graph in unsafe graph.seed } }
+    var weathered: Range<Int> { reading { graph in unsafe (graph.formed == 0 ? graph.count : graph.formed)..<graph.count } }
+
     @safe func reading<Value>(_ read: (material_graph) -> Value) -> Value {
         defer { extendLifetime(self) }
         switch self {
@@ -166,14 +186,6 @@ enum MaterialGraph: Sendable {
             return unsafe nodes.enumerated().compactMap { index, node in unsafe MaterialDesign.Step(node, at: index, isField: areFields, of: self) }
         }
     }
-
-    var seed: UInt32 { reading { graph in unsafe graph.seed } }
-    var weathered: Range<Int> { reading { graph in unsafe (graph.formed == 0 ? graph.count : graph.formed)..<graph.count } }
-}
-
-extension MaterialLibrary.Preset {
-    public var controls: [MaterialDesign.Control] { MaterialGraph.preset(self).steps(areFields: false).first?.controls ?? [] }
-    public var fields: [MaterialDesign.Step] { MaterialGraph.preset(self).steps(areFields: true) }
 }
 
 @safe private struct NodeReading {
@@ -273,24 +285,12 @@ extension MaterialLibrary.Preset {
     }
 }
 
-extension MaterialDesign.Following {
-    @unsafe fileprivate init(_ control: field_control, from first: Int, isHeld: Bool) {
-        (field, lanes) = unsafe (Int(control.field) - 1, first..<(first + Int(control.lanes)))
-        (lane, reach, response) = unsafe (control.lane, control.reach, FieldResponse(control.response))
-        self.isHeld = isHeld
-    }
-}
-
-extension MaterialDesign.Entry {
-    @unsafe init(_ entry: material_entry) {
-        place = unsafe String(cString: entry.place)
-        name = unsafe entry.name.map { text in unsafe String(cString: text) }
-        preset = unsafe entry.base.map { text in unsafe String(cString: text) }
-        source = unsafe entry.source.map { text in unsafe String(cString: text) }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialLibrary.Preset {
+    public var controls: [MaterialDesign.Control] { MaterialGraph.preset(self).steps(areFields: false).first?.controls ?? [] }
+    public var fields: [MaterialDesign.Step] { MaterialGraph.preset(self).steps(areFields: true) }
+}
 
 extension material_graph {
     @unsafe func images(holding held: [String: FieldPicture], relativeTo directory: URL?) -> [MaterialDesign.Image] {

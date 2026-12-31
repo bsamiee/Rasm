@@ -22,11 +22,16 @@ extension HIDPP {
         public var group: UInt8? { reading.feature.revision >= 1 ? reading[6] : nil }
         public var mask: UInt8? { reading.feature.revision >= 1 ? reading[7] : nil }
         public var isVirtual: Bool { flags & 0x80 != 0 }
+
         fileprivate var capabilities: UInt16 {
             let extended: UInt8 = additionalFlags ?? 0
             return UInt16(extended) << 8 | UInt16(flags)
         }
+
         fileprivate var supportsRemap: Bool { reading.feature.revision >= 1 && flags & 0x10 != 0 }
+
+        static func pressed(in report: HIDReport) -> [UInt16] { [4, 6, 8, 10].map { offset in report.word(at: offset) }.filter { id in id != 0 } }
+        static func analytics(in report: HIDReport) -> [Analytics] { stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) } }
 
         fileprivate func matches(_ other: Self) -> Bool {
             reading.feature == other.reading.feature && index == other.index && reading.bytes(0..<8) == other.reading.bytes(0..<8) && additionalFlags == other.additionalFlags
@@ -41,10 +46,6 @@ extension HIDPP {
                 return target.id == id ? 0 : target.id
             }
         }
-
-        static func pressed(in report: HIDReport) -> [UInt16] { [4, 6, 8, 10].map { offset in report.word(at: offset) }.filter { id in id != 0 } }
-
-        static func analytics(in report: HIDReport) -> [Analytics] { stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) } }
     }
 
     public struct Reporting: Switchable {
@@ -99,19 +100,21 @@ extension HIDPP {
         public var forcedXY: Bool? { value(.forcedXY) }
         public var analytics: Bool? { value(.analytics) }
         public var rawWheel: Bool? { value(.rawWheel) }
+
         public var remappedTo: UInt16? {
             let id = control.supportsRemap && reading.width > 7 ? reading.word(3) : 0
             return id == 0 ? nil : id
         }
+
         var reads: [Command] { [Command(feature: reading.feature, function: 2, arguments: control.id.bytesBE)] }
         var setter: Command { Command(feature: reading.feature, function: 3, arguments: control.id.bytesBE) }
+
+        func value(_ field: Field) -> Bool? { if case .control(let id, let setting) = field, id == control.id { value(setting) } else { nil } }
 
         private func value(_ setting: Setting) -> Bool? {
             let (offset, shift, capability) = setting.layout
             return control.capabilities & capability == 0 ? nil : reading[ifPresent: offset].map { $0 >> shift & 1 != 0 }
         }
-
-        func value(_ field: Field) -> Bool? { if case .control(let id, let setting) = field, id == control.id { value(setting) } else { nil } }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.reporting(control) }
 

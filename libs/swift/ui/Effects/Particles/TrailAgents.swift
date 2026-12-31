@@ -45,8 +45,6 @@ internal import ShadingLayout
         }
     }
 
-    // --- [STEPS]
-
     public func field(_: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try SimulationSpace(cells: cells, across: .periodic, down: .periodic).grid(in: frame)
         let (size, extent) = (SIMD2(grid.cells.x, grid.cells.y), frame.bounds.size.extent)

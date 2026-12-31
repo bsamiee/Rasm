@@ -61,6 +61,8 @@ final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
 
     override var isFlipped: Bool { true }
 
+    // --- [HOSTING]
+
     override func layout() {
         super.layout()
         overlay.setContentsRectNeedsUpdate()
@@ -146,7 +148,9 @@ private struct ImageInteractionOverlay: NSViewRepresentable {
 private struct ImageInteractionModifier: ViewModifier {
     @Environment(\.canvasRotation) private var rotation
     @Environment(\.isEnabled) private var isEnabled
+
     @State private var analyzed: (key: ImageAnalysisKey, analysis: ImageAnalysis)?
+
     let interactions: ImageInteractions?
     let request: ThumbnailRequest?
     let placement: CGRect?

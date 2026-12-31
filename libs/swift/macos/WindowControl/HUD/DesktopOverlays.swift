@@ -115,11 +115,12 @@ extension StripWorkspace {
 }
 
 extension DesktopState {
-    func command(boundTo event: DesktopEvent) -> WindowCommand? {
-        event[case: \.input]?.keyPress(in: bindings, windows: windows).flatMap { link, target in
-            let progress = target.flatMap { window in managed[window.id]?.cycle } ?? .init()
-            return CommandSelection(link.command, shiftHeld: link.trigger.modifiers.contains(.shift), cycling: .resumeCurrent, origin: link.sequenceOriginID, from: progress)?.command
-        }
+    var overlays: DesktopOverlays { interactionOverlays(retaining: workspaceOverlays) }
+
+    private var workspaceOverlays: DesktopOverlays {
+        let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in !isParked(window.id) && !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil }
+        let navigation = displays.lazy.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
+        return DesktopOverlays(border: border, navigation: Dictionary(navigation) { first, _ in first })
     }
 
     func interactionOverlays(retaining shown: @autoclosure () -> DesktopOverlays) -> DesktopOverlays {
@@ -138,11 +139,10 @@ extension DesktopState {
         } ?? DesktopOverlays()
     }
 
-    var overlays: DesktopOverlays { interactionOverlays(retaining: workspaceOverlays) }
-
-    private var workspaceOverlays: DesktopOverlays {
-        let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in !isParked(window.id) && !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil }
-        let navigation = displays.lazy.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
-        return DesktopOverlays(border: border, navigation: Dictionary(navigation) { first, _ in first })
+    func command(boundTo event: DesktopEvent) -> WindowCommand? {
+        event[case: \.input]?.keyPress(in: bindings, windows: windows).flatMap { link, target in
+            let progress = target.flatMap { window in managed[window.id]?.cycle } ?? .init()
+            return CommandSelection(link.command, shiftHeld: link.trigger.modifiers.contains(.shift), cycling: .resumeCurrent, origin: link.sequenceOriginID, from: progress)?.command
+        }
     }
 }

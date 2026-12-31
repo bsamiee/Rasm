@@ -42,6 +42,16 @@ internal import simd
     }
 }
 
+extension VoiceActivity.State {
+    fileprivate var mix: SIMD3<Double> {
+        switch self {
+        case .listening: SIMD3(1, 0, 0)
+        case .thinking: SIMD3(0, 1, 0)
+        case .speaking: SIMD3(0, 0, 1)
+        }
+    }
+}
+
 @DefaultedCodable @MemberwiseInit(.public) public struct VoiceOrb: SurfaceEffect, ComputeEffect {
     public var activity: VoiceActivity
     public var listening: EffectColor = .stated(.cyan)
@@ -67,6 +77,19 @@ internal import simd
     }
 }
 
+extension VoiceOrb {
+    public var authoredColors: [EffectColor] { [listening, thinking, speaking, ribbon] + (skin.map { skin in [skin.color].compactMap(\.self) + lighting.colors } ?? []) }
+    public var drivers: EffectDriver { skin == nil ? [] : lighting.drivers }
+
+    public func passes(in frame: EffectFrame) -> [EffectPass] { [.draws(parts(in: frame).flatMap { part in part.draws(in: frame) })] }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts(in: frame).flatMap { part in part.refusals(in: frame) } }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try ImageEffectChain(parts(in: frame)).encode(textures, in: frame, into: &graph)
+    }
+}
+
 private struct OrbFluid: DrawnEffect, UnkeptEffect {
     let orb: VoiceOrb
 
@@ -83,28 +106,5 @@ private struct OrbFluid: DrawnEffect, UnkeptEffect {
                 (fluid.bands, fluid.level) = (packed_float3(bands), Float(activity.level))
                 (fluid.agitation, fluid.phase) = (mix.y, Float(simd_fract(activity.phase)))
             })
-    }
-}
-
-extension VoiceActivity.State {
-    fileprivate var mix: SIMD3<Double> {
-        switch self {
-        case .listening: SIMD3(1, 0, 0)
-        case .thinking: SIMD3(0, 1, 0)
-        case .speaking: SIMD3(0, 0, 1)
-        }
-    }
-}
-
-extension VoiceOrb {
-    public var authoredColors: [EffectColor] { [listening, thinking, speaking, ribbon] + (skin.map { skin in [skin.color].compactMap(\.self) + lighting.colors } ?? []) }
-    public var drivers: EffectDriver { skin == nil ? [] : lighting.drivers }
-
-    public func passes(in frame: EffectFrame) -> [EffectPass] { [.draws(parts(in: frame).flatMap { part in part.draws(in: frame) })] }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts(in: frame).flatMap { part in part.refusals(in: frame) } }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try ImageEffectChain(parts(in: frame)).encode(textures, in: frame, into: &graph)
     }
 }

@@ -6,42 +6,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SilenceWatch: Equatable {
-    let limit: Int
-    private(set) var restarts = 0
-
-    init(limit: Int = 5) { self.limit = limit }
-
-    mutating func needsRestart(after readings: Int, isVisible: Bool) -> Bool {
-        let needsRestart = readings == 0 && isVisible && restarts < limit
-        restarts = readings > 0 ? 0 : restarts + (needsRestart ? 1 : 0)
-        return needsRestart
-    }
-}
-
-private final class LuminanceReports: NSObject, CABackdropLayerDelegate, Sendable {
-    private let continuation: AsyncStream<Double>.Continuation
-    private let readings = Mutex<Int?>(nil)
-
-    init(_ continuation: AsyncStream<Double>.Continuation) { self.continuation = continuation }
-
-    func backdropLayer(_: CABackdropLayer, didChangeLuma luminance: Double) {
-        let active =
-            luminance.isFinite
-            && readings.withLock { count in
-                count = count.map { $0 + 1 }
-                return count != nil
-            }
-        (active ? continuation : nil)?.yield(luminance)
-    }
-
-    func track(_ enabled: Bool) { readings.withLock { $0 = enabled ? 0 : nil } }
-
-    func takeReadings() -> Int { readings.withLock { count in exchange(&count, with: count.map { _ in 0 }) ?? 0 } }
-
-    func finish() { continuation.finish() }
-}
-
 public final class BackdropLuminanceView: NSView {
     public let values: AsyncStream<Double>
     private let silenceTimeout: Duration
@@ -137,4 +101,38 @@ public final class BackdropLuminanceView: NSView {
             CATransaction.flush()
         }
     }
+}
+
+struct SilenceWatch: Equatable {
+    let limit: Int
+    private(set) var restarts = 0
+
+    init(limit: Int = 5) { self.limit = limit }
+
+    mutating func needsRestart(after readings: Int, isVisible: Bool) -> Bool {
+        let needsRestart = readings == 0 && isVisible && restarts < limit
+        restarts = readings > 0 ? 0 : restarts + (needsRestart ? 1 : 0)
+        return needsRestart
+    }
+}
+
+private final class LuminanceReports: NSObject, CABackdropLayerDelegate, Sendable {
+    private let continuation: AsyncStream<Double>.Continuation
+    private let readings = Mutex<Int?>(nil)
+
+    init(_ continuation: AsyncStream<Double>.Continuation) { self.continuation = continuation }
+
+    func backdropLayer(_: CABackdropLayer, didChangeLuma luminance: Double) {
+        let active =
+            luminance.isFinite
+            && readings.withLock { count in
+                count = count.map { $0 + 1 }
+                return count != nil
+            }
+        (active ? continuation : nil)?.yield(luminance)
+    }
+
+    func track(_ enabled: Bool) { readings.withLock { $0 = enabled ? 0 : nil } }
+    func takeReadings() -> Int { readings.withLock { count in exchange(&count, with: count.map { _ in 0 }) ?? 0 } }
+    func finish() { continuation.finish() }
 }

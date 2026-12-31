@@ -64,13 +64,6 @@ enum ComputeCommand: Sendable {
     case dispatch(any MTLComputePipelineState, ReflectedArguments, Launch)
     case transfer(Transfer, [PassResourceUsage])
 
-    var usages: [PassResourceUsage] {
-        switch self {
-        case .dispatch(_, let bindings, let launch): bindings.usages + launch.arguments
-        case .transfer(_, let usages): usages
-        }
-    }
-
     init(
         _ pipeline: any MTLComputePipelineState, request: ComputeRequest?, records: ReflectedRecords, arguments: [Pass.Binding: Pass.Argument], grid stated: Pass.Grid?, pass: Pass,
         device: any MTLDevice
@@ -88,6 +81,13 @@ enum ComputeCommand: Sendable {
         let usages = try transfer.usages()
         try RenderingError.require(usages.allSatisfy { usage in usage.resource.owningDevice === device }, .sameDevice)
         self = .transfer(transfer, usages)
+    }
+
+    var usages: [PassResourceUsage] {
+        switch self {
+        case .dispatch(_, let bindings, let launch): bindings.usages + launch.arguments
+        case .transfer(_, let usages): usages
+        }
     }
 
     func encode(into scope: inout ComputePassScope, in frame: inout FrameSlot) throws(RenderingError) {
@@ -122,6 +122,29 @@ extension ReflectedArguments {
 }
 
 extension Pass.Grid {
+    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
+        let (most, limit) = (pipeline.maxTotalThreadsPerThreadgroup, pipeline.device.maxThreadsPerThreadgroup)
+        let width = min(pipeline.threadExecutionWidth, most, limit.width)
+        let required = pipeline.requiredThreadsPerThreadgroup.nonempty
+        let row = MTLSize(width: min(most, limit.width) / width * width, height: 1, depth: 1)
+        let (stated, isCountable): (MTLSize?, (MTLSize) -> Bool) =
+            switch self {
+            case .threads(let threads, let stated):
+                (
+                    stated ?? required ?? MTLSize(width: width, height: min(max(threads.height, 1), most / width, limit.height), depth: 1),
+                    { _ in threads.isCountable() && required.map(threads.isDivisible(by:)) ?? true }
+                )
+            case .threadgroups(let groups, let stated): (stated ?? required ?? row, groups.isCountable(by:))
+            case .cooperative(let groups, let simdgroups):
+                ((1...(row.width / width)).contains(simdgroups) ? MTLSize(width: simdgroups * pipeline.threadExecutionWidth, height: 1, depth: 1) : nil, groups.isCountable(by:))
+            case .indirectThreadgroups(_, _, let stated): (stated ?? required ?? row, { _ in true })
+            case .indirect: (nil, { _ in false })
+            }
+        let group = try RenderingError.require(stated, or: .unmet(.parameters))
+        try RenderingError.require(isCountable(group) && group.fits(most, within: limit) && required.map { size in size.sides == group.sides } ?? true, .parameters)
+        return group
+    }
+
     fileprivate static func persistent(on pipeline: any MTLComputePipelineState) throws(RenderingError) -> Self {
         let group = try Self.threadgroups(.one).threadsPerThreadgroup(of: pipeline)
         return .threadgroups(MTLSize(width: pipeline.recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup: group), height: 1, depth: 1), threadsPerThreadgroup: group)
@@ -148,29 +171,6 @@ extension Pass.Grid {
         case .indirectThreadgroups(let buffer, let offset, _): return try indirect(MTLDispatchThreadgroupsIndirectArguments.self, buffer, offset, group: group())
         }
     }
-
-    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
-        let (most, limit) = (pipeline.maxTotalThreadsPerThreadgroup, pipeline.device.maxThreadsPerThreadgroup)
-        let width = min(pipeline.threadExecutionWidth, most, limit.width)
-        let required = pipeline.requiredThreadsPerThreadgroup.nonempty
-        let row = MTLSize(width: min(most, limit.width) / width * width, height: 1, depth: 1)
-        let (stated, isCountable): (MTLSize?, (MTLSize) -> Bool) =
-            switch self {
-            case .threads(let threads, let stated):
-                (
-                    stated ?? required ?? MTLSize(width: width, height: min(max(threads.height, 1), most / width, limit.height), depth: 1),
-                    { _ in threads.isCountable() && required.map(threads.isDivisible(by:)) ?? true }
-                )
-            case .threadgroups(let groups, let stated): (stated ?? required ?? row, groups.isCountable(by:))
-            case .cooperative(let groups, let simdgroups):
-                ((1...(row.width / width)).contains(simdgroups) ? MTLSize(width: simdgroups * pipeline.threadExecutionWidth, height: 1, depth: 1) : nil, groups.isCountable(by:))
-            case .indirectThreadgroups(_, _, let stated): (stated ?? required ?? row, { _ in true })
-            case .indirect: (nil, { _ in false })
-            }
-        let group = try RenderingError.require(stated, or: .unmet(.parameters))
-        try RenderingError.require(isCountable(group) && group.fits(most, within: limit) && required.map { size in size.sides == group.sides } ?? true, .parameters)
-        return group
-    }
 }
 
 extension MTLSize {
@@ -183,8 +183,6 @@ extension MTLSize {
     var nonempty: Self? { all(sides .> .zero) ? self : nil }
 
     func isCountable(by group: Self = .one) -> Bool { all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides) }
-
     func isDivisible(by group: Self) -> Bool { sides % group.sides == .zero }
-
     func fits(_ total: Int, within limit: Self) -> Bool { all(sides .> .zero) && all(sides .<= limit.sides) && width <= total / height / depth }
 }

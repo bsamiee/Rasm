@@ -7,17 +7,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct TrackpadTouchInput: Equatable, Sendable {
-    let id: Int
-    let normalizedPosition: CGPoint
-    let deviceSize: CGSize
-    var deviceID: Int? = nil
-    var isBegan: Bool = false
-    var isTouching: Bool = true
-    var isResting: Bool = false
-    var isEndedOrCancelled: Bool = false
-}
-
 @MemberwiseInit(.public) public struct TrackpadContact: Equatable, Sendable {
     public let id: Int
     public let normalizedPosition: CGPoint
@@ -33,6 +22,22 @@ struct TrackpadTouchInput: Equatable, Sendable {
     public var deviceID: Int? = nil
 
     public var centroidDisplacement: CGFloat { hypot(centroid.x - origin.x, centroid.y - origin.y) }
+}
+
+public enum TrackpadTermination: Equatable, Sendable {
+    case ended(TrackpadFrame)
+    case cancelled(TrackpadFrame)
+}
+
+struct TrackpadTouchInput: Equatable, Sendable {
+    let id: Int
+    let normalizedPosition: CGPoint
+    let deviceSize: CGSize
+    var deviceID: Int? = nil
+    var isBegan: Bool = false
+    var isTouching: Bool = true
+    var isResting: Bool = false
+    var isEndedOrCancelled: Bool = false
 }
 
 struct TrackpadTouchReducer: Equatable, Sendable {
@@ -59,6 +64,8 @@ struct TrackpadTouchReducer: Equatable, Sendable {
         }
     }
 
+    mutating func reset() { current = nil }
+
     private func frame(for touches: some Collection<TrackpadTouchInput>) -> TrackpadFrame? {
         touches.first.map { first in
             let size = first.deviceSize
@@ -77,13 +84,6 @@ struct TrackpadTouchReducer: Equatable, Sendable {
             return TrackpadFrame(deviceSize: size, contacts: contacts, centroid: centroid, origin: origin, deviceID: first.deviceID)
         }
     }
-
-    mutating func reset() { current = nil }
-}
-
-public enum TrackpadTermination: Equatable, Sendable {
-    case ended(TrackpadFrame)
-    case cancelled(TrackpadFrame)
 }
 
 private struct TrackpadIdentity: Hashable {
@@ -131,6 +131,14 @@ private struct TrackpadIdentity: Hashable {
         }
     }
 
+    func cancel() {
+        let frame = reducer.current
+        lastEvent = nil
+        touchIDs.removeAll()
+        reducer.reset()
+        frame.map { publish(nil, termination: .cancelled($0)) }
+    }
+
     private func makeInput(for touch: NSTouch) -> TrackpadTouchInput {
         let identity = TrackpadIdentity(value: touch.identity)
         let touchID = internID(for: identity, in: &touchIDs)
@@ -150,14 +158,6 @@ private struct TrackpadIdentity: Hashable {
                 table[identity] = assigned
                 return assigned
             }()
-    }
-
-    func cancel() {
-        let frame = reducer.current
-        lastEvent = nil
-        touchIDs.removeAll()
-        reducer.reset()
-        frame.map { publish(nil, termination: .cancelled($0)) }
     }
 
     private func publish(_ frame: TrackpadFrame?, termination: TrackpadTermination?) {

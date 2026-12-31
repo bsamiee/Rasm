@@ -13,6 +13,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONFIGURATION]
+
 public enum RadialMenuPart: Equatable, Sendable {
     case ring
     case slot(Int, isLit: Bool)
@@ -76,18 +78,6 @@ public enum RadialMenuPart: Equatable, Sendable {
         return value
     }
 
-    func canvasSize(for metrics: RadialMetrics, sectors: [RadialSector], appearance: OverlayAppearance = .standard, pixelLength: CGFloat) -> CGSize {
-        let reach = max(CGFloat(metrics.outerRadius), sectors.map { sector in CGFloat(sector.band.upperBound) }.max() ?? 0)
-        let ring = effect_layer_region.ring(center: .zero, radii: 0...reach)
-        let steps = (1..<metrics.visibleSteps + 1).flatMap { index in [RadialMenuPart.step(index - 1), .tick(index)] }
-        let slots = sectors.flatMap { sector in [RadialMenuPart.slot(sector.id, isLit: false), .slot(sector.id, isLit: true)] }
-        let waves = metrics.visibleSteps > 0 ? [RadialMenuPart.waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: .zero)] : []
-        let layers = ([.ring, .pointer, .cover, .hub, .center] + slots + steps + waves).flatMap { part in appearance.menu(part, self) }
-        let thrown: CGFloat = layers.map { layer in RegionGroup(ring, layer: layer).spread() }.max() ?? 0
-        let diameter = 2 * (reach + thrown + 2 * pixelLength)
-        return CGSize(width: max(diameter, size.width), height: max(diameter, size.height))
-    }
-
     public func defaultLayers(of part: RadialMenuPart) -> [LayerBody] {
         let light = lighting ?? OverlayLighting()
         let width = borderWidth ?? 1
@@ -115,7 +105,21 @@ public enum RadialMenuPart: Equatable, Sendable {
         case .center: [LayerBody(surface: nil, styles: [.fill(.theme(.accent))])]
         }
     }
+
+    func canvasSize(for metrics: RadialMetrics, sectors: [RadialSector], appearance: OverlayAppearance = .standard, pixelLength: CGFloat) -> CGSize {
+        let reach = max(CGFloat(metrics.outerRadius), sectors.map { sector in CGFloat(sector.band.upperBound) }.max() ?? 0)
+        let ring = effect_layer_region.ring(center: .zero, radii: 0...reach)
+        let steps = (1..<metrics.visibleSteps + 1).flatMap { index in [RadialMenuPart.step(index - 1), .tick(index)] }
+        let slots = sectors.flatMap { sector in [RadialMenuPart.slot(sector.id, isLit: false), .slot(sector.id, isLit: true)] }
+        let waves = metrics.visibleSteps > 0 ? [RadialMenuPart.waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: .zero)] : []
+        let layers = ([.ring, .pointer, .cover, .hub, .center] + slots + steps + waves).flatMap { part in appearance.menu(part, self) }
+        let thrown: CGFloat = layers.map { layer in RegionGroup(ring, layer: layer).spread() }.max() ?? 0
+        let diameter = 2 * (reach + thrown + 2 * pixelLength)
+        return CGSize(width: max(diameter, size.width), height: max(diameter, size.height))
+    }
 }
+
+// --- [CONTROLLER]
 
 @MainActor final class RadialMenuOverlayController {
     private var configuration: RadialMenuConfiguration
@@ -210,7 +214,9 @@ public enum RadialMenuPart: Equatable, Sendable {
 
 private struct ObservedRadialMenu: View {
     @Environment(\.themeAccent) private var inheritedAccent
+
     @State private var entered: UUID?
+
     let model: RadialMenuModel
 
     var body: some View {
@@ -221,21 +227,7 @@ private struct ObservedRadialMenu: View {
     }
 }
 
-enum RadialIcon: Equatable {
-    case symbol(String)
-    case region(CGRect)
-
-    init(_ command: WindowCommand?) {
-        self =
-            switch command {
-            case .place(.frame(.region(let rect), _)): .region(rect)
-            case .place(.grid(let cell)): .region(cell.region)
-            case .paired(let primary, _): Self(primary)
-            case let command?: .symbol(command.symbol)
-            case nil: .symbol("macwindow")
-            }
-    }
-}
+// --- [VIEW]
 
 @MemberwiseInit(.public) public struct RadialMenuOverlay: View {
     struct Content {
@@ -355,6 +347,22 @@ enum RadialIcon: Equatable {
                 context.stroke(outline, with: .foreground, lineWidth: stroke)
             }.frame(width: side, height: side * configuration.glyphScaleRatio)
         }
+    }
+}
+
+enum RadialIcon: Equatable {
+    case symbol(String)
+    case region(CGRect)
+
+    init(_ command: WindowCommand?) {
+        self =
+            switch command {
+            case .place(.frame(.region(let rect), _)): .region(rect)
+            case .place(.grid(let cell)): .region(cell.region)
+            case .paired(let primary, _): Self(primary)
+            case let command?: .symbol(command.symbol)
+            case nil: .symbol("macwindow")
+            }
     }
 }
 

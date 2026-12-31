@@ -11,6 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private enum Departure: CaseIterable { case drained, unread, stopped, cancelled }
+
 private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDescriptor(try FileDescriptor.open(path, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)) }
 
 private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, Errno> {
@@ -18,11 +20,12 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     return await Result { () async throws(Errno) in try await iterator.next() }
 }
 
-private enum Departure: CaseIterable { case drained, unread, stopped, cancelled }
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct FileDescriptorTests {
+
+    // --- [LOCKING]
+
     @Test func aLockIsRefusedWhileAnotherDescriptorHoldsIt() throws {
         let path = try TemporaryFolder.current.path.appending("lock")
         let holder = try open(path)
@@ -77,6 +80,23 @@ private enum Departure: CaseIterable { case drained, unread, stopped, cancelled 
         #expect(try String(contentsOf: path.url, encoding: .utf8) == "24")
     }
 
+    @Test func anAlreadyCancelledWaiterLeavesAFreeLockFree() async throws {
+        let path = try TemporaryFolder.current.path.appending("cancelled")
+        let waiter = try open(path)
+        defer { extendLifetime(waiter) }
+        let descriptor = waiter.descriptor
+        await #expect(throws: Errno.canceled) {
+            try await Task {
+                Task.cancelCurrent()
+                try await descriptor.lock(.exclusive)
+            }.value
+        }
+        let other = try open(path)
+        #expect(try other.descriptor.tryLock(.exclusive))
+    }
+
+    // --- [CONTENT]
+
     @Test(
         arguments: [(2, 3, .success("cde")), (4, 9, .success("e")), (5, 1, .success("")), (0, 0, .success("")), (0, -1, .failure(.invalidArgument)), (-1, 1, .failure(.invalidArgument))]
             as [(Int64, Int, Result<String, Errno>)]) func readsWhatTheRangeHoldsAndRefusesANegativeOne(offset: Int64, length: Int, text: Result<String, Errno>) throws
@@ -99,6 +119,20 @@ private enum Departure: CaseIterable { case drained, unread, stopped, cancelled 
         #expect(try file.descriptor.extendedAttribute("user.long") == nil)
     }
 
+    @Test(arguments: [FileDescriptor.Flush.full, .barrier]) func aFlushItsDeviceLacksFallsBackToASynchronization(flush: FileDescriptor.Flush) throws {
+        let device = try open("/dev/null")
+        defer { extendLifetime(device) }
+        try FileDescriptor.synchronize([device.descriptor], flush)
+    }
+
+    @Test func aFlushRefusedForAnotherReasonIsAFailure() throws {
+        let pipe = try OwnedPipe()
+        defer { pipe.close() }
+        #expect(throws: Errno.badFileDescriptor) { try FileDescriptor.synchronize([pipe.writer], .full) }
+    }
+
+    // --- [CALLS]
+
     @Test(arguments: [(true, EINTR, 3, .success(7)), (false, EINTR, 1, .failure(.interrupted)), (true, EIO, 1, .failure(.ioError))] as [(Bool, CInt, Int, Result<Int, Errno>)])
     func anInterruptedCallAloneRunsAgainOnRequest(retries: Bool, code: CInt, calls: Int, expected: Result<Int, Errno>) {
         var made = 0
@@ -113,21 +147,6 @@ private enum Departure: CaseIterable { case drained, unread, stopped, cancelled 
         #expect(made == calls)
     }
 
-    @Test func anAlreadyCancelledWaiterLeavesAFreeLockFree() async throws {
-        let path = try TemporaryFolder.current.path.appending("cancelled")
-        let waiter = try open(path)
-        defer { extendLifetime(waiter) }
-        let descriptor = waiter.descriptor
-        await #expect(throws: Errno.canceled) {
-            try await Task {
-                Task.cancelCurrent()
-                try await descriptor.lock(.exclusive)
-            }.value
-        }
-        let other = try open(path)
-        #expect(try other.descriptor.tryLock(.exclusive))
-    }
-
     @Test(arguments: [true, false]) func suppressingTheBrokenPipeSignalOnADuplicateOutlivesIt(socket: Bool) async {
         await #expect(processExitsWith: .success) { [socket] in
             var ends: [CInt] = [-1, -1]
@@ -139,18 +158,6 @@ private enum Departure: CaseIterable { case drained, unread, stopped, cancelled 
             try reader.close()
             #expect(throws: Errno.brokenPipe) { try writer.writeAll([UInt8(7)]) }
         }
-    }
-
-    @Test(arguments: [FileDescriptor.Flush.full, .barrier]) func aFlushItsDeviceLacksFallsBackToASynchronization(flush: FileDescriptor.Flush) throws {
-        let device = try open("/dev/null")
-        defer { extendLifetime(device) }
-        try FileDescriptor.synchronize([device.descriptor], flush)
-    }
-
-    @Test func aFlushRefusedForAnotherReasonIsAFailure() throws {
-        let pipe = try OwnedPipe()
-        defer { pipe.close() }
-        #expect(throws: Errno.badFileDescriptor) { try FileDescriptor.synchronize([pipe.writer], .full) }
     }
 
     // --- [DEMAND]

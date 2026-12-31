@@ -11,6 +11,8 @@ public import Rendering
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_gain_map {
+    package var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
+
     public static func spanning(stops: ClosedRange<Float>, gamma: Float = 1, offset: Float = 1 / 64, luminance: SIMD3<Float> = .zero) -> Self {
         let lanes: (Float) -> packed_float3 = { value in .init(SIMD3(repeating: value)) }
         return Self(
@@ -26,8 +28,6 @@ extension imaging_gain_map {
         let sign: Float = reversed ? -1 : 1
         return [("GainMapMin", \.least, sign), ("GainMapMax", \.greatest, sign), ("Gamma", \.gamma, 1), ("BaseOffset", \.standard_offset, 1), ("AlternateOffset", \.alternate_offset, 1)]
     }
-
-    package var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
 
     fileprivate func metadata(headroom: (base: Float, alternate: Float)) -> CGImageMetadata? {
         func tag(_ name: String, _ value: Float) -> String { "<HDRToneMap:\(name)>\(value)</HDRToneMap:\(name)>" }

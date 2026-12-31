@@ -50,11 +50,9 @@ struct MetricKitReports: Service {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Logging.Logger.MetadataValue {
-    fileprivate static func shown(_ value: (some CustomStringConvertible)?) -> Self? { value.map { value in "\(value, privacy: .public)" } }
-
     fileprivate static func interval(_ time: DateInterval) -> Self { "\(time.start.formatted(.iso8601), privacy: .public)/\(time.end.formatted(.iso8601), privacy: .public)" }
-
     fileprivate static func milliseconds(_ duration: Measurement<UnitDuration>?) -> Self? { duration.map { duration in .stringConvertible(duration.converted(to: .milliseconds).value) } }
+    fileprivate static func shown(_ value: (some CustomStringConvertible)?) -> Self? { value.map { value in "\(value, privacy: .public)" } }
 }
 
 extension DiagnosticReport {

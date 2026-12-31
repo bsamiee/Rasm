@@ -63,112 +63,45 @@ public struct CrashReport: Encodable, Hashable, Sendable {
     public internal(set) var lastExceptionBacktrace: [StackFrame]?
 }
 
-private enum AnalyticsReport {
-    struct Header: Decodable {
-        enum CodingKeys: String, CodingKey {
-            case bugType = "bug_type"
-            case bundleID
-        }
-
-        let bugType: String
-        let bundleID: String?
-    }
-
-    struct Body: Decodable {
-        struct Launch: Decodable {
-            let range: Range<Duration>
-
-            var date: Date { Date(timeIntervalSince1970: range.lowerBound / .seconds(1)) }
-
-            init(from decoder: any Decoder) throws(any Error) { try self.init(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) }
-
-            init(_ text: String, at path: [any CodingKey]) throws(DecodingError) {
-                let fraction = text.drop { character in character != "." }.dropFirst().prefix(while: \.isNumber)
-                let width: Duration = fraction.reduce(Duration.seconds(1)) { width, _ in width / 10 }
-                let whole: Date? = text.replacing(".\(fraction)", with: "").wholeMatch(of: Date.ISO8601FormatStyle(dateTimeSeparator: .space))?.output
-                switch (whole, Int("0\(fraction)")) {
-                case (let whole?, let count?):
-                    let start = Duration.seconds(whole.timeIntervalSince1970) + width * count
-                    range = start..<start + width
-                case (nil, _), (_, nil): throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no timestamp"))
-                }
-            }
-        }
-
-        struct Simulation: Decodable {
-            let value: Bool
-
-            init(from decoder: any Decoder) throws(any Error) {
-                let field = try decoder.singleValueContainer()
-                let flag = try field.decodeIfMatching(Bool.self) ?? field.decodeIfMatching(Int.self).map { $0 > 0 } ?? Bool(field.decode(String.self))
-                value =
-                    switch flag {
-                    case let value?: value
-                    case nil: throw DecodingError.dataCorruptedError(in: field, debugDescription: "Expected a Boolean simulation flag")
-                    }
-            }
-        }
-
-        struct Frame: Decodable {
-            let imageIndex: Int
-            let imageOffset: UInt64
-            let symbol: String?
-            let symbolLocation: UInt64?
-        }
-
-        struct Thread: Decodable {
-            let triggered: Bool?
-            let frames: [Frame]?
-        }
-
-        struct Image: Decodable { let name: String? }
-
-        let pid: pid_t
-        let captureTime: Date
-        let isSimulated: Simulation?
-        let procName: String?
-        let procPath: String?
-        let procLaunch: Launch?
-        let coalitionName: String?
-        let bundleInfo: [String: String]?
-        let exception: CrashReport.Exception?
-        let termination: CrashReport.Termination?
-        let asi: [String: [String]]?
-        let vmRegionInfo: String?
-        let threads: [Thread]?
-        let lastExceptionBacktrace: [Frame]?
-        let usedImages: [Image]?
-
-        func stack(_ frames: [Frame]) -> [StackFrame] {
-            frames.map { frame in
-                StackFrame(
-                    image: usedImages.flatMap { images in images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil }, imageOffset: frame.imageOffset, symbol: frame.symbol,
-                    symbolLocation: frame.symbolLocation)
-            }
-        }
-    }
-}
-
-private enum TextField: String, CodingKey {
-    case command = "Command"
-    case path = "Path"
-    case identifier = "Identifier"
-    case event = "Event"
-    case pid = "PID"
-    case dateTime = "Date/Time"
-}
-
 extension CrashReport {
+    private static let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try AnalyticsReport.Body.Launch(from: decoder).date })
 
     // --- [DECODING]
-
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try AnalyticsReport.Body.Launch(from: decoder).date })
 
     public init?(contentsOf file: URL) throws(FileError) {
         switch try Self.decoded(from: file) {
         case let report?: self = report
         case nil: return nil
         }
+    }
+
+    private init?(_ header: AnalyticsReport.Header, _ body: AnalyticsReport.Body, from file: URL) throws(any Error) {
+        let identifiers = Set([header.bundleID, body.bundleInfo?[kCFBundleIdentifierKey as String]].compactMap(\.self))
+        switch (body.isSimulated?.value, identifiers.count) {
+        case (true?, _): return nil
+        case (_, 2...): throw DecodingError.dataCorrupted(.init(codingPath: [AnalyticsReport.Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
+        case (_, _):
+            self.init(
+                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch?.date, launchRange: body.procLaunch?.range, name: body.procName, executable: body.procPath,
+                coalition: body.coalitionName, bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination, applicationSpecificInformation: body.asi,
+                virtualMemoryRegionInfo: body.vmRegionInfo, faultingThread: body.threads?.first { thread in thread.triggered == true }?.frames.map(body.stack),
+                lastExceptionBacktrace: body.lastExceptionBacktrace.map(body.stack))
+        }
+    }
+
+    private init(_ kind: Kind, text: String, from file: URL) throws(any Error) {
+        let lines = text.matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
+        let fields = Dictionary(lines.compactMap { line in TextField(rawValue: String(line.output.1)).map { field in (field, String(line.output.2)) } }) { first, _ in first }
+        func value<Value>(_ field: TextField, _ read: (String) throws(any Error) -> Value?) throws(any Error) -> Value {
+            switch try fields[field].map({ text in (text, try read(text)) }) {
+            case (_, let value?)?: value
+            case (let text, nil)?: throw DecodingError.dataCorrupted(.init(codingPath: [field], debugDescription: "\(text) cannot be read"))
+            case nil: throw DecodingError.keyNotFound(field, .init(codingPath: [], debugDescription: "Missing \(field.rawValue)"))
+            }
+        }
+        try self.init(
+            url: file, kind: kind, date: value(.dateTime) { text in try AnalyticsReport.Body.Launch(text, at: [TextField.dateTime]).date }, pid: value(.pid) { text in pid_t(text) },
+            name: fields[.command], executable: fields[.path], bundleIdentifier: fields[.identifier], event: fields[.event])
     }
 
     private static func decoded(from file: URL, matching revision: Stat.Revision? = nil) throws(FileError) -> Self? {
@@ -201,35 +134,6 @@ extension CrashReport {
             case (.hang, _), (.diag, false), (.spin, _): return try Self(kind, text: String(decoding: data, as: UTF8.self), from: file)
             }
         }.flatMap(\.self)
-    }
-
-    private init?(_ header: AnalyticsReport.Header, _ body: AnalyticsReport.Body, from file: URL) throws(any Error) {
-        let identifiers = Set([header.bundleID, body.bundleInfo?[kCFBundleIdentifierKey as String]].compactMap(\.self))
-        switch (body.isSimulated?.value, identifiers.count) {
-        case (true?, _): return nil
-        case (_, 2...): throw DecodingError.dataCorrupted(.init(codingPath: [AnalyticsReport.Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
-        case (_, _):
-            self.init(
-                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch?.date, launchRange: body.procLaunch?.range, name: body.procName, executable: body.procPath,
-                coalition: body.coalitionName, bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination, applicationSpecificInformation: body.asi,
-                virtualMemoryRegionInfo: body.vmRegionInfo, faultingThread: body.threads?.first { thread in thread.triggered == true }?.frames.map(body.stack),
-                lastExceptionBacktrace: body.lastExceptionBacktrace.map(body.stack))
-        }
-    }
-
-    private init(_ kind: Kind, text: String, from file: URL) throws(any Error) {
-        let lines = text.matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
-        let fields = Dictionary(lines.compactMap { line in TextField(rawValue: String(line.output.1)).map { field in (field, String(line.output.2)) } }) { first, _ in first }
-        func value<Value>(_ field: TextField, _ read: (String) throws(any Error) -> Value?) throws(any Error) -> Value {
-            switch try fields[field].map({ text in (text, try read(text)) }) {
-            case (_, let value?)?: value
-            case (let text, nil)?: throw DecodingError.dataCorrupted(.init(codingPath: [field], debugDescription: "\(text) cannot be read"))
-            case nil: throw DecodingError.keyNotFound(field, .init(codingPath: [], debugDescription: "Missing \(field.rawValue)"))
-            }
-        }
-        try self.init(
-            url: file, kind: kind, date: value(.dateTime) { text in try AnalyticsReport.Body.Launch(text, at: [TextField.dateTime]).date }, pid: value(.pid) { text in pid_t(text) },
-            name: fields[.command], executable: fields[.path], bundleIdentifier: fields[.identifier], event: fields[.event])
     }
 
     // --- [MATCHING]
@@ -307,6 +211,101 @@ extension CrashReport {
             return report
         }
     }
+}
+
+private enum AnalyticsReport {
+    struct Header: Decodable {
+        enum CodingKeys: String, CodingKey {
+            case bugType = "bug_type"
+            case bundleID
+        }
+
+        let bugType: String
+        let bundleID: String?
+    }
+
+    struct Body: Decodable {
+        struct Launch: Decodable {
+            let range: Range<Duration>
+
+            init(from decoder: any Decoder) throws(any Error) { try self.init(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) }
+
+            init(_ text: String, at path: [any CodingKey]) throws(DecodingError) {
+                let fraction = text.drop { character in character != "." }.dropFirst().prefix(while: \.isNumber)
+                let width: Duration = fraction.reduce(Duration.seconds(1)) { width, _ in width / 10 }
+                let whole: Date? = text.replacing(".\(fraction)", with: "").wholeMatch(of: Date.ISO8601FormatStyle(dateTimeSeparator: .space))?.output
+                switch (whole, Int("0\(fraction)")) {
+                case (let whole?, let count?):
+                    let start = Duration.seconds(whole.timeIntervalSince1970) + width * count
+                    range = start..<start + width
+                case (nil, _), (_, nil): throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no timestamp"))
+                }
+            }
+
+            var date: Date { Date(timeIntervalSince1970: range.lowerBound / .seconds(1)) }
+        }
+
+        struct Simulation: Decodable {
+            let value: Bool
+
+            init(from decoder: any Decoder) throws(any Error) {
+                let field = try decoder.singleValueContainer()
+                let flag = try field.decodeIfMatching(Bool.self) ?? field.decodeIfMatching(Int.self).map { $0 > 0 } ?? Bool(field.decode(String.self))
+                value =
+                    switch flag {
+                    case let value?: value
+                    case nil: throw DecodingError.dataCorruptedError(in: field, debugDescription: "Expected a Boolean simulation flag")
+                    }
+            }
+        }
+
+        struct Frame: Decodable {
+            let imageIndex: Int
+            let imageOffset: UInt64
+            let symbol: String?
+            let symbolLocation: UInt64?
+        }
+
+        struct Thread: Decodable {
+            let triggered: Bool?
+            let frames: [Frame]?
+        }
+
+        struct Image: Decodable { let name: String? }
+
+        let pid: pid_t
+        let captureTime: Date
+        let isSimulated: Simulation?
+        let procName: String?
+        let procPath: String?
+        let procLaunch: Launch?
+        let coalitionName: String?
+        let bundleInfo: [String: String]?
+        let exception: CrashReport.Exception?
+        let termination: CrashReport.Termination?
+        let asi: [String: [String]]?
+        let vmRegionInfo: String?
+        let threads: [Thread]?
+        let lastExceptionBacktrace: [Frame]?
+        let usedImages: [Image]?
+
+        func stack(_ frames: [Frame]) -> [StackFrame] {
+            frames.map { frame in
+                StackFrame(
+                    image: usedImages.flatMap { images in images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil }, imageOffset: frame.imageOffset, symbol: frame.symbol,
+                    symbolLocation: frame.symbolLocation)
+            }
+        }
+    }
+}
+
+private enum TextField: String, CodingKey {
+    case command = "Command"
+    case path = "Path"
+    case identifier = "Identifier"
+    case event = "Event"
+    case pid = "PID"
+    case dateTime = "Date/Time"
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

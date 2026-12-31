@@ -16,8 +16,6 @@ package final class AttributeDecoding {
         (self.arrayLimit, self.depthLimit, self.itemLimit, remaining) = (max(0, arrayLimit), max(0, depthLimit ?? 128), items, items)
     }
 
-    private func cut(_ isCut: Bool) { (hasCutField, truncated) = (hasCutField || isCut, truncated || isCut) }
-
     func beginField() { (remaining, hasCutField) = (itemLimit, false) }
 
     func admitsPage() -> Bool {
@@ -46,4 +44,6 @@ package final class AttributeDecoding {
         cut(admitted < count)
         return admitted
     }
+
+    private func cut(_ isCut: Bool) { (hasCutField, truncated) = (hasCutField || isCut, truncated || isCut) }
 }

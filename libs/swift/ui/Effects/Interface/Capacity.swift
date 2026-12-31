@@ -43,23 +43,12 @@ struct Capacity: Sendable {
     }
 
     private static let made = Mutex(BoundedCache<Key, Capacity>(costLimit: 1 << 25) { key, held in (cost: key.rows.count + held.cells.count * MemoryLayout<Cell>.stride, pinned: false) })
+
     private static let passed = Mutex(
         BoundedCache<ComputeEffectSession.Identity, Passage>(costLimit: 1 << 24) { _, held in (cost: 2 * held.arrivals.count * MemoryLayout<Double>.stride, pinned: false) })
 
     private let cells: [Cell]
     private let size: SIMD2<Double>
-
-    static func measured(of edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) throws(RenderingError) -> Self {
-        let key = Key(edge, in: frame, isRound: isRound)
-        return try made.value(forKey: key) { () throws(RenderingError) in try Self(of: edge, by: key) }
-    }
-
-    static func passage(over edge: LayerEdge, in frame: EffectFrame, along course: some Hashable & Sendable, by order: (SIMD2<Double>) -> Double) throws(RenderingError) -> Passage {
-        try passed.value(forKey: .init(Key(edge, in: frame), course)) { () throws(RenderingError) in
-            let cells = try measured(of: edge, in: frame).cells.map { cell in (at: order(cell.place), amount: cell.amount) }.sorted { left, right in left.at < right.at }
-            return Passage(arrivals: cells.map(\.at), volumes: Array(cells.reductions(0) { held, cell in held + cell.amount }.dropFirst()))
-        }
-    }
 
     private init(of edge: LayerEdge, by key: Key) throws(RenderingError) {
         let silhouette = edge.silhouette(over: key.size)
@@ -78,6 +67,18 @@ struct Capacity: Sendable {
             return (samples, cell)
         }
         (cells, size) = try extent.isEmpty || extent.isInfinite ? ([], .zero) : filled()
+    }
+
+    static func measured(of edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) throws(RenderingError) -> Self {
+        let key = Key(edge, in: frame, isRound: isRound)
+        return try made.value(forKey: key) { () throws(RenderingError) in try Self(of: edge, by: key) }
+    }
+
+    static func passage(over edge: LayerEdge, in frame: EffectFrame, along course: some Hashable & Sendable, by order: (SIMD2<Double>) -> Double) throws(RenderingError) -> Passage {
+        try passed.value(forKey: .init(Key(edge, in: frame), course)) { () throws(RenderingError) in
+            let cells = try measured(of: edge, in: frame).cells.map { cell in (at: order(cell.place), amount: cell.amount) }.sorted { left, right in left.at < right.at }
+            return Passage(arrivals: cells.map(\.at), volumes: Array(cells.reductions(0) { held, cell in held + cell.amount }.dropFirst()))
+        }
     }
 
     func surface(holding share: Double, falling down: SIMD2<Double>) -> effect_level_surface {

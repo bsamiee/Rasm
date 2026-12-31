@@ -6,6 +6,8 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 extension Binding where Value: Sendable {
     init(storing value: Value) {
         let state = Mutex(value)

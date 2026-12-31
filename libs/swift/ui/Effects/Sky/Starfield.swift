@@ -20,14 +20,14 @@ internal import simd
         public var place: UnitPoint? = nil
         public var shape: effect_cluster = .open
 
-        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: effect_cluster = .globular) -> Self {
-            Self(places: Scatter(spacing: 16 * max(1, radius), size: Varying(radius), density: 1, evenness: 1), members: members, place: place, shape: shape)
-        }
-
         fileprivate var scatter: Scatter {
             var scatter = places
             scatter.brightness.value += log2(max(members, 0))
             return scatter
+        }
+
+        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: effect_cluster = .globular) -> Self {
+            Self(places: Scatter(spacing: 16 * max(1, radius), size: Varying(radius), density: 1, evenness: 1), members: members, place: place, shape: shape)
         }
 
         fileprivate func record(in size: CGSize, at time: Double) -> shading_scatter_settings {
@@ -39,13 +39,13 @@ internal import simd
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Instrument: Equatable, Sendable {
-        @Init(label: "_") public var look: imaging_diffraction
-        @Init(label: "across") public var field: Angle
-        public var resolution: Int = 256
-
         public static let refractor = Self(.refractor, across: .degrees(0.2))
         public static let newtonian = Self(.newtonian, across: .degrees(0.3))
         public static let hubble = Self(.hubble, across: .degrees(0.04))
+
+        @Init(label: "_") public var look: imaging_diffraction
+        @Init(label: "across") public var field: Angle
+        public var resolution: Int = 256
 
         fileprivate func spread(for textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> [any MTLTexture] {
             let side = max(resolution, 16)
@@ -135,14 +135,30 @@ internal import simd
     public var dimming: Double = 0
 
     public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle.stops != 0 && twinkle.perSecond != 0) ? .clock : []) }
-
-    private var stellarColors: [EffectColor] { palette.isEmpty ? [.white] : palette }
-
-    private var gasColor: EffectColor { (nebula ?? Nebula()).color }
-
     public var authoredColors: [EffectColor] { stellarColors + [gasColor] }
 
-    // --- [DRAWING]
+    private var stellarColors: [EffectColor] { palette.isEmpty ? [.white] : palette }
+    private var gasColor: EffectColor { (nebula ?? Nebula()).color }
+
+    public func draw(in frame: EffectFrame) -> EffectDraw { draw(in: frame, through: []) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let spread = try instrument.map { instrument throws(RenderingError) in try instrument.spread(for: textures, in: frame, into: &graph) } ?? []
+        try encode([draw(in: frame, through: spread)], textures, in: frame, into: &graph)
+    }
+
+    private func draw(in frame: EffectFrame, through spread: [any MTLTexture]) -> EffectDraw {
+        let colors = colors(in: frame.context)
+        let placed = placement(in: frame.bounds.size)
+        let field = Pass.attach(record(placed, in: frame, colors: colors.count), [(\.spread.instrument, spread.first), (\.spread.reach, spread.last)])
+        var asked = field
+        asked.crowding = stars.density.follows == nil ? field.crowding : 0
+        asked.spread.instrument.handle = instrument == nil ? 0 : 1
+        let refusal = frame.refusal(of: asked, by: unsafe effect_star_field_fits)
+        return EffectDraw(
+            field, members: members(of: field, stars: placed, in: frame), palette: colors, reach: .zero, reads: spread, dithers: true,
+            refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil), refusals: instrument?.look.refusals ?? [])
+    }
 
     private func colors(in context: EffectContext) -> [EffectContext.ResolvedColor] {
         let stated = stellarColors.map { color in color.resolved(in: context) }
@@ -155,6 +171,22 @@ internal import simd
             return stated[lower].mixed(with: stated[min(lower + 1, stated.count - 1)], share: place - Float(lower))
         }
         return ramp + [gasColor.resolved(in: context)]
+    }
+
+    private func placement(in size: CGSize) -> Scatter {
+        expectedCount.map { count in
+            let aspect = Double(max(size.width, size.height) / max(min(size.width, size.height), .leastNormalMagnitude))
+            let strata = (4 - exp2(2 - 2 * Double(stars.effectiveLevels))) / 3
+            let layers = Int(shading_scatter_settings.held(Double(max(stars.layers, 1)), at: \.layers))
+            let recession = max(1, stars.recession)
+            let depth = (0..<layers).reduce(0.0) { total, _ in 1 + total * recession * recession }
+            let held = shading_scatter_settings.held(stars.density.value, at: \.density) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
+            let share = Double(max(0, count)) / held
+            var fitted = stars
+            fitted.density.value *= share.isFinite ? min(share, 1) : 1
+            fitted.spacing /= share.isFinite ? max(share, 1).squareRoot() : 1
+            return fitted
+        } ?? stars
     }
 
     private func record(_ placed: Scatter, in frame: EffectFrame, colors: Int) -> effect_star_field {
@@ -211,42 +243,6 @@ internal import simd
         let parts: [[FieldMember<effect_star_field>]] = [placed, clustered, field.gas > 0 && cover > 0 ? shining : [], field.dust > 0 ? dimmed : []]
         return Array(parts.joined())
     }
-
-    public func draw(in frame: EffectFrame) -> EffectDraw { draw(in: frame, through: []) }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let spread = try instrument.map { instrument throws(RenderingError) in try instrument.spread(for: textures, in: frame, into: &graph) } ?? []
-        try encode([draw(in: frame, through: spread)], textures, in: frame, into: &graph)
-    }
-
-    private func draw(in frame: EffectFrame, through spread: [any MTLTexture]) -> EffectDraw {
-        let colors = colors(in: frame.context)
-        let placed = placement(in: frame.bounds.size)
-        let field = Pass.attach(record(placed, in: frame, colors: colors.count), [(\.spread.instrument, spread.first), (\.spread.reach, spread.last)])
-        var asked = field
-        asked.crowding = stars.density.follows == nil ? field.crowding : 0
-        asked.spread.instrument.handle = instrument == nil ? 0 : 1
-        let refusal = frame.refusal(of: asked, by: unsafe effect_star_field_fits)
-        return EffectDraw(
-            field, members: members(of: field, stars: placed, in: frame), palette: colors, reach: .zero, reads: spread, dithers: true,
-            refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil), refusals: instrument?.look.refusals ?? [])
-    }
-
-    private func placement(in size: CGSize) -> Scatter {
-        expectedCount.map { count in
-            let aspect = Double(max(size.width, size.height) / max(min(size.width, size.height), .leastNormalMagnitude))
-            let strata = (4 - exp2(2 - 2 * Double(stars.effectiveLevels))) / 3
-            let layers = Int(shading_scatter_settings.held(Double(max(stars.layers, 1)), at: \.layers))
-            let recession = max(1, stars.recession)
-            let depth = (0..<layers).reduce(0.0) { total, _ in 1 + total * recession * recession }
-            let held = shading_scatter_settings.held(stars.density.value, at: \.density) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
-            let share = Double(max(0, count)) / held
-            var fitted = stars
-            fitted.density.value *= share.isFinite ? min(share, 1) : 1
-            fitted.spacing /= share.isFinite ? max(share, 1).squareRoot() : 1
-            return fitted
-        } ?? stars
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -265,9 +261,11 @@ extension SurfaceEffect where Self == Starfield {
     public static var starCluster: Self {
         Self(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3))
     }
+
     public static var starFlight: Self { Self(flight: 0.7, shutter: 0.08) }
     public static var nakedEye: Self { Self(stars: .magnitudes(-1.5...6.5), expectedCount: 1350, halo: Starfield.Halo(share: 0.1, radius: 0.0016), view: .degrees(60)) }
     public static var deepField: Self { Self(stars: .magnitudes(-2...8, slope: 0.34), expectedCount: 7_000, instrument: .hubble, view: .degrees(0.1)) }
+
     public static var globularCluster: Self {
         Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: Starfield.Halo(share: 0.08), view: .degrees(0.3))
     }

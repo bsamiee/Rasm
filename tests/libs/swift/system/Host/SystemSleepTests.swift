@@ -82,6 +82,7 @@ private struct Assertions: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct SystemSleepTests {
+
     // --- [POWER_CHANGES]
 
     @Test(arguments: [(SystemSleep.Acknowledgment.automatic, 2), (.manual, 0)]) func sleepWaitsForTheReaderThatAskedToAnswerAlone(

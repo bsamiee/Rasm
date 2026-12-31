@@ -27,18 +27,9 @@ internal import Synchronization
 
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
-
-    private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
-
     public var authoredColors: [EffectColor] { [joints] }
 
-    private func placed(in grout: SIMD4<Float>, over frame: EffectFrame) -> imaging_mosaic {
-        var placed = work
-        placed.size = max(frame.share(of: block) ?? work.size, frame.pixelShare)
-        (placed.setting.joint, placed.setting.bevel) = (frame.share(of: joint) ?? work.setting.joint, frame.share(of: bevel) ?? work.setting.bevel)
-        (placed.setting.grout, placed.setting.covering) = (.init(x: grout.x, y: grout.y, z: grout.z), grout.w)
-        return placed
-    }
+    private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let grout = joints.resolved(in: frame.context)
@@ -71,6 +62,14 @@ internal import Synchronization
                 return set.plan(of: input, led: led, reading: own ?? laid.mapValues { _ in input }, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
+    }
+
+    private func placed(in grout: SIMD4<Float>, over frame: EffectFrame) -> imaging_mosaic {
+        var placed = work
+        placed.size = max(frame.share(of: block) ?? work.size, frame.pixelShare)
+        (placed.setting.joint, placed.setting.bevel) = (frame.share(of: joint) ?? work.setting.joint, frame.share(of: bevel) ?? work.setting.bevel)
+        (placed.setting.grout, placed.setting.covering) = (.init(x: grout.x, y: grout.y, z: grout.z), grout.w)
+        return placed
     }
 }
 
@@ -118,6 +117,7 @@ internal import Synchronization
         }
 
         private static let widest = 1 << 14
+
         private static let known = Mutex(
             BoundedCache<Self, Drawn?>(capacity: 16, costLimit: 128 << 20) { _, drawn in (drawn.map { drawn in drawn.image.bytesPerRow * drawn.image.height } ?? 0, false) })
 
@@ -138,28 +138,7 @@ internal import Synchronization
 
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
-
     public var authoredColors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
-
-    private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
-
-    private func sheet(over frame: EffectFrame) -> Sheet {
-        let aspect = page.held.aspect
-        let pixels = size(over: frame) * max(1, aspect) / frame.pixelShare
-        let level = pixels.isNormal && pixels > 0 ? min(max(log2(pixels).rounded(.up), 5), 8) : 5
-        return Sheet(glyphs: glyphs, side: 1 << Int(level), aspect: aspect)
-    }
-
-    private func placed(in inks: [EffectContext.ResolvedColor], space: PixelColorSpace, side: Int, count: Int, weights: Int, over frame: EffectFrame) -> imaging_glyph_page {
-        var placed = page
-        let (textInk, paperInk) = (inks[0].straight(in: space), inks[1].straight(in: space))
-        (placed.text, placed.inking) = (.init(x: textInk.x, y: textInk.y, z: textInk.z), textInk.w)
-        (placed.paper, placed.covering) = (.init(x: paperInk.x, y: paperInk.y, z: paperInk.z), paperInk.w)
-        (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .text)
-        (placed.side, placed.count, placed.weights) = (UInt32(side), UInt32(count), UInt32(weights))
-        placed.letters = glyphs.reading.isEmpty ? page.letters : UInt32(glyphs.reading.count)
-        return placed
-    }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (inks, sheet) = (authoredColors.map { color in color.resolved(in: frame.context) }, sheet(over: frame))
@@ -212,9 +191,27 @@ internal import Synchronization
             }
         }
     }
-}
 
-// --- [DOCUMENTS]
+    private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
+
+    private func sheet(over frame: EffectFrame) -> Sheet {
+        let aspect = page.held.aspect
+        let pixels = size(over: frame) * max(1, aspect) / frame.pixelShare
+        let level = pixels.isNormal && pixels > 0 ? min(max(log2(pixels).rounded(.up), 5), 8) : 5
+        return Sheet(glyphs: glyphs, side: 1 << Int(level), aspect: aspect)
+    }
+
+    private func placed(in inks: [EffectContext.ResolvedColor], space: PixelColorSpace, side: Int, count: Int, weights: Int, over frame: EffectFrame) -> imaging_glyph_page {
+        var placed = page
+        let (textInk, paperInk) = (inks[0].straight(in: space), inks[1].straight(in: space))
+        (placed.text, placed.inking) = (.init(x: textInk.x, y: textInk.y, z: textInk.z), textInk.w)
+        (placed.paper, placed.covering) = (.init(x: paperInk.x, y: paperInk.y, z: paperInk.z), paperInk.w)
+        (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .text)
+        (placed.side, placed.count, placed.weights) = (UInt32(side), UInt32(count), UInt32(weights))
+        placed.letters = glyphs.reading.isEmpty ? page.letters : UInt32(glyphs.reading.count)
+        return placed
+    }
+}
 
 extension GlyphMosaic.Glyphs: Codable {
     private enum CodingKeys: CodingKey { case text, fonts, reading, shapes }
@@ -258,9 +255,16 @@ extension GlyphMosaic.Glyphs {
     }
 }
 
-// --- [GLYPHS]
-
 extension GlyphMosaic.Sheet {
+    private var faces: [CTFont] {
+        let size = CGFloat(side)
+        return switch glyphs {
+        case .text(_, let fonts, _) where fonts.isEmpty: [CTFont(.userFixedPitch, size: 0.9 * size)]
+        case .text(_, let fonts, _): fonts.map { name in CTFont(name as CFString, size: (glyphs.reading.isEmpty ? 0.9 : 0.75) * size) }
+        case .shapes: []
+        }
+    }
+
     fileprivate func draw() -> Drawn? {
         let (faces, reading, room) = (faces, glyphs.reading, Self.widest / side)
         let (count, overflows) = glyphs.characters.multipliedReportingOverflow(by: max(faces.count, 1))
@@ -277,15 +281,6 @@ extension GlyphMosaic.Sheet {
         let inks = tiles.map { tile in UInt32(tile.ink) }
         let rows = reading.isEmpty ? RecordRows() : RecordRows(reading.map(UInt32.init) + inks + inks.sorted())
         return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights, reading: rows) }
-    }
-
-    private var faces: [CTFont] {
-        let size = CGFloat(side)
-        return switch glyphs {
-        case .text(_, let fonts, _) where fonts.isEmpty: [CTFont(.userFixedPitch, size: 0.9 * size)]
-        case .text(_, let fonts, _): fonts.map { name in CTFont(name as CFString, size: (glyphs.reading.isEmpty ? 0.9 : 0.75) * size) }
-        case .shapes: []
-        }
     }
 
     private func tiles(in faces: [CTFont]) -> [Tile?] {

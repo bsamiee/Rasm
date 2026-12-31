@@ -55,6 +55,19 @@ internal import simd
         }
     }
 
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        switch fault ?? (image == nil ? .unmet(.requiredInput) : nil) {
+        case let fault?: EffectDraw.unchanged.refused(by: fault)
+        case nil: EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: image?.holding(.data))
+        }
+    }
+
+    public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
+        try fault?.raise()
+        let (base, alternate) = isHDRBase ? (hdr, standard) : (standard, hdr)
+        try graph.encode(record(in: gamut).plan(of: base, with: alternate, into: gain))
+    }
+
     private func record(in gamut: Gamut = .sRGB, applied weight: Float? = nil) -> imaging_gain_map {
         let direction: Float = isHDRBase ? -1 : 1
         func lanes(_ value: SIMD3<Float>) -> packed_float3 { .init(channels == .rgb || weight != nil ? value : SIMD3(repeating: value.x)) }
@@ -67,18 +80,5 @@ internal import simd
         let (low, high) = (log2(headroom.lowerBound), log2(headroom.upperBound))
         let share = simd_clamp((log2(max(display, headroom.lowerBound)) - low) / (high - low), 0, 1)
         return isHDRBase ? 1 - share : share
-    }
-
-    public func draw(in frame: EffectFrame) -> EffectDraw {
-        switch fault ?? (image == nil ? .unmet(.requiredInput) : nil) {
-        case let fault?: EffectDraw.unchanged.refused(by: fault)
-        case nil: EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: image?.holding(.data))
-        }
-    }
-
-    public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        try fault?.raise()
-        let (base, alternate) = isHDRBase ? (hdr, standard) : (standard, hdr)
-        try graph.encode(record(in: gamut).plan(of: base, with: alternate, into: gain))
     }
 }

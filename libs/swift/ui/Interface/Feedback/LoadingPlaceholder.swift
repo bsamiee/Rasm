@@ -14,15 +14,10 @@ private struct LoadingPlaceholder: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.motionPolicy) private var motionPolicy
+
     @State private var frame = CGRect.zero
 
     let isActive: Bool
-
-    func body(content: Content) -> some View {
-        content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(isActive).overlay { isActive && motionPolicy.permitsMotion ? sweep : nil }.background {
-            isActive ? Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
-        }
-    }
 
     private var sweep: some View {
         let windowWidth = windowObserver?.frame.width ?? frame.maxX
@@ -42,6 +37,12 @@ private struct LoadingPlaceholder: ViewModifier {
         } action: { shown in
             frame = shown
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    func body(content: Content) -> some View {
+        content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(isActive).overlay { isActive && motionPolicy.permitsMotion ? sweep : nil }.background {
+            isActive ? Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
+        }
     }
 }
 

@@ -49,17 +49,6 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         }
     }
 
-    consuming func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
-        let areas: [CGRect] =
-            switch node {
-            case .stack: []
-            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
-            }
-        self.bounds = bounds
-        children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
-        return self
-    }
-
     var all: some Sequence<Self> {
         sequence(state: [self]) { pending in
             pending.popLast().map { placement in
@@ -85,24 +74,22 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         return children.adjacentPairs().lazy.compactMap { before, after in axis.map { axis in Pair(axis: axis, before: before, after: after) } }
     }
 
-    private func contact(with id: WindowID) -> Contact? {
+    var balanced: TilingNode<WindowID> {
         switch node {
-        case .stack: return members.contains(id) ? Contact(frame: bounds) : nil
-        case .container(let container):
-            let held: (index: Int, contact: Contact)? = children.indexed().firstNonNil { index, child in child.contact(with: id).map { contact in (index, contact) } }
-            return held.map { index, inner -> Contact in
-                let visible = children.indices.filter { child in !children[child].bounds.isEmpty }
-                let edges = inner.edges.filter { edge in
-                    let outermost = edge.sign > 0 ? visible.last : visible.first
-                    return index == outermost || !container.arrangement.steps(toward: edge, includingTabs: false)
-                }
-                let own = pairs.enumerated().compactMap { first, pair -> Border? in
-                    let side = first == index ? pair.axis.edges.far : pair.axis.edges.near
-                    return (index - 1...index).contains(first) && inner.edges.contains(side) ? Border(side: side, pair: pair) : nil
-                }
-                return Contact(frame: inner.frame, edges: edges, borders: own + inner.borders)
-            }
+        case .stack: node
+        case .container(let container): container.rebuilt { index, _ in .init(children[index].balanced, weight: children[index].minimum[keyPath: container.arrangement.axis.length]) }
         }
+    }
+
+    consuming func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
+        let areas: [CGRect] =
+            switch node {
+            case .stack: []
+            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
+            }
+        self.bounds = bounds
+        children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
+        return self
     }
 
     func candidates(at point: CGPoint?, bordering window: WindowID, touching edge: Direction?, windowFrame: CGRect?, tolerance: Double) -> [Candidate] {
@@ -128,10 +115,23 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         }
     }
 
-    var balanced: TilingNode<WindowID> {
+    private func contact(with id: WindowID) -> Contact? {
         switch node {
-        case .stack: node
-        case .container(let container): container.rebuilt { index, _ in .init(children[index].balanced, weight: children[index].minimum[keyPath: container.arrangement.axis.length]) }
+        case .stack: return members.contains(id) ? Contact(frame: bounds) : nil
+        case .container(let container):
+            let held: (index: Int, contact: Contact)? = children.indexed().firstNonNil { index, child in child.contact(with: id).map { contact in (index, contact) } }
+            return held.map { index, inner -> Contact in
+                let visible = children.indices.filter { child in !children[child].bounds.isEmpty }
+                let edges = inner.edges.filter { edge in
+                    let outermost = edge.sign > 0 ? visible.last : visible.first
+                    return index == outermost || !container.arrangement.steps(toward: edge, includingTabs: false)
+                }
+                let own = pairs.enumerated().compactMap { first, pair -> Border? in
+                    let side = first == index ? pair.axis.edges.far : pair.axis.edges.near
+                    return (index - 1...index).contains(first) && inner.edges.contains(side) ? Border(side: side, pair: pair) : nil
+                }
+                return Contact(frame: inner.frame, edges: edges, borders: own + inner.borders)
+            }
         }
     }
 }

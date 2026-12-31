@@ -8,13 +8,16 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
 private let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
 private let miniaturized = WindowState(windowNumber: 1, isMiniaturized: true, isOccluded: false)
+private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct ObservationTests {
+
+    // --- [CHROME]
+
     @Test func visibleScreenHeightExcludesWindowChrome() {
         let state = WindowState(
             frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562), screenFrame: CGRect(x: -1440, y: 0, width: 1440, height: 900),
@@ -44,6 +47,26 @@ private let miniaturized = WindowState(windowNumber: 1, isMiniaturized: true, is
         withExtendedLifetime(WindowObservation(observer) { event, _ in events.append(event) }) { observer.receive(.moved, state: visible) }
         observer.receive(.resized, state: visible)
         expectNoDifference(events, [.moved])
+    }
+
+    @Test func aReaderOfOneFactIsNotToldOfAnother() {
+        let state = WindowState(windowNumber: 1, frame: CGRect(x: 0, y: 0, width: 800, height: 600), isVisible: true, isOccluded: false)
+        let observer = WindowObserver(state: state)
+        let told = Mutex(0)
+        withObservationTracking {
+            _ = observer.isOccluded
+        } onChange: {
+            told.withLock { $0 += 1 }
+        }
+        var moved = state
+        moved.frame.origin.x = 40
+        observer.receive(.moved, state: moved)
+        let afterMove = told.withLock(\.self)
+        moved.isOccluded = true
+        observer.receive(.changedOcclusion, state: moved)
+        let afterCover = told.withLock(\.self)
+        expectNoDifference([afterMove, afterCover], [0, 1])
+        expectNoDifference(observer.frame, moved.frame)
     }
 
     // --- [INTERRUPTIONS]
@@ -83,25 +106,5 @@ private let miniaturized = WindowState(windowNumber: 1, isMiniaturized: true, is
         observer.receive(.changedOcclusion, state: visible)
         expectNoDifference(observer.state, visible)
         expectNoDifference(gate.activity, .active)
-    }
-
-    @Test func aReaderOfOneFactIsNotToldOfAnother() {
-        let state = WindowState(windowNumber: 1, frame: CGRect(x: 0, y: 0, width: 800, height: 600), isVisible: true, isOccluded: false)
-        let observer = WindowObserver(state: state)
-        let told = Mutex(0)
-        withObservationTracking {
-            _ = observer.isOccluded
-        } onChange: {
-            told.withLock { $0 += 1 }
-        }
-        var moved = state
-        moved.frame.origin.x = 40
-        observer.receive(.moved, state: moved)
-        let afterMove = told.withLock(\.self)
-        moved.isOccluded = true
-        observer.receive(.changedOcclusion, state: moved)
-        let afterCover = told.withLock(\.self)
-        expectNoDifference([afterMove, afterCover], [0, 1])
-        expectNoDifference(observer.frame, moved.frame)
     }
 }

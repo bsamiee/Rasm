@@ -25,6 +25,7 @@ public struct SteelSeries: Sendable {
 
         public var rawValue: UInt8 { report[1] }
         public var charging: Bool { rawValue & 0x80 != 0 }
+
         public var percentage: UInt8? {
             switch rawValue & 0x7F {
             case let step where (1...21).contains(step): (step - 1) * 5
@@ -39,15 +40,15 @@ public struct SteelSeries: Sendable {
         let input: Int
         let output: Int
 
+        init(_ descriptor: HIDConnection.Descriptor) {
+            isWireless = descriptor.productID.map(receivers.contains) == true
+            (input, output) = (descriptor.wireLength(.input, id: nil) ?? 0, descriptor.wireLength(.output, id: nil) ?? 0)
+        }
+
         static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
             let isListed = descriptor.vendorID == 0x1038 && descriptor.productID.map((cables + receivers).contains) == true
             let session = Self(descriptor)
             return isListed && descriptor.usbInterfaceNumber == 3 && descriptor.supports(usage) && session.input >= 2 && session.output >= 2
-        }
-
-        init(_ descriptor: HIDConnection.Descriptor) {
-            isWireless = descriptor.productID.map(receivers.contains) == true
-            (input, output) = (descriptor.wireLength(.input, id: nil) ?? 0, descriptor.wireLength(.output, id: nil) ?? 0)
         }
 
         func request(_ command: UInt8, _ arguments: UInt8...) -> HIDReport { HIDReport(.output, id: nil, length: output, payload: [isWireless ? command | 0x40 : command] + arguments) }
@@ -65,12 +66,14 @@ public struct SteelSeries: Sendable {
 
     private static let cables: [UInt32] = [0x183A, 0x187A]
     private static let receivers: [UInt32] = [0x1838, 0x1878]
-    private static var usage: HIDUsage { HIDUsage(page: 0xFFC0, usage: nil) }
-    public static var collections: [HIDDiscovery.ReportCollection] { (cables + receivers).map { .init(vendorID: 0x1038, productID: $0, usage: usage) } }
 
     public let target: HIDConnection.Target
     let session: Session
     let connection: HIDConnection
+
+    public static var collections: [HIDDiscovery.ReportCollection] { (cables + receivers).map { .init(vendorID: 0x1038, productID: $0, usage: usage) } }
+    private static var usage: HIDUsage { HIDUsage(page: 0xFFC0, usage: nil) }
+
     public var wireless: Bool { session.isWireless }
 
     public func battery(layout: Battery.Layout = .steps, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {

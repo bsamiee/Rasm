@@ -15,19 +15,6 @@ internal import os
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor struct HotKeyClient {
-    var reservedShortcuts: @MainActor () throws(KeyboardError) -> Set<SystemShortcut>
-    var runLoopMode: @MainActor () -> RunLoop.Mode
-    var symbolicHotKeys: @MainActor () throws(WindowControlError) -> [UInt32: SystemShortcut]
-    var isSymbolicHotKeyEnabled: @MainActor (UInt32) throws(WindowControlError) -> Bool
-    var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(WindowControlError) -> Void
-    var keyMappings: @MainActor (Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]?
-    var replaceKeyMappings: @MainActor ([HIDUsage: UserKeyMappings.Change], Bool, () throws(KeyboardError) -> Void) throws(KeyboardError) -> Void
-    var register:
-        @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKey.Phase) -> Void) throws(KeyboardError) -> (
-            availability: @MainActor () -> GlobalHotKey.Availability, cancel: @MainActor () -> Void
-        )
-    var retryUnavailable: @MainActor () -> Void = {}
-
     static let carbon = Self(
         reservedShortcuts: { () throws(KeyboardError) in try SystemShortcut.reserved }, runLoopMode: { RunLoop.current.currentMode ?? .default },
         symbolicHotKeys: { () throws(WindowControlError) in
@@ -41,6 +28,21 @@ internal import os
             let registration = try GlobalHotKey(.shortcut(shortcut), handler: handler)
             return ({ registration.availability }, { registration.cancel() })
         }, retryUnavailable: { GlobalHotKey.retryUnavailable() })
+
+    var reservedShortcuts: @MainActor () throws(KeyboardError) -> Set<SystemShortcut>
+    var runLoopMode: @MainActor () -> RunLoop.Mode
+    var symbolicHotKeys: @MainActor () throws(WindowControlError) -> [UInt32: SystemShortcut]
+    var isSymbolicHotKeyEnabled: @MainActor (UInt32) throws(WindowControlError) -> Bool
+    var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(WindowControlError) -> Void
+    var keyMappings: @MainActor (Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]?
+    var replaceKeyMappings: @MainActor ([HIDUsage: UserKeyMappings.Change], Bool, () throws(KeyboardError) -> Void) throws(KeyboardError) -> Void
+
+    var register:
+        @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKey.Phase) -> Void) throws(KeyboardError) -> (
+            availability: @MainActor () -> GlobalHotKey.Availability, cancel: @MainActor () -> Void
+        )
+
+    var retryUnavailable: @MainActor () -> Void = {}
 }
 
 @MainActor final class HotkeyRegistrar {

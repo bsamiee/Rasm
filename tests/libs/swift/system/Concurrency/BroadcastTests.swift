@@ -20,6 +20,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct BroadcastTests {
+
+    // --- [DELIVERY]
+
     @Test func deliversToEachSubscriberAndEndsLateSubscribers() async {
         let broadcast = Broadcast<Int>()
         let first = broadcast.stream()

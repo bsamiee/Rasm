@@ -35,9 +35,11 @@ public struct InstanceEvent: Encodable, Sendable {
         case started(identifier: String?, name: String?, url: URL?)
         case opened(container: Int, kind: Container.Kind, title: String?, text: [String], buttons: [Answer])
         case closed(container: Int, kind: Container.Kind, title: String?, front: String?)
+
         case prompting(
             container: Int, kind: Container.Kind, title: String?, text: [String], answers: [Answer], default: Int?, cancel: Int?, close: Int?, secure: Answer?,
             activation: ApplicationSession.ActivationState?)
+
         case consenting(granted: Bool?)
         case focused(control: Int, kind: Control.Kind)
         case value(control: Int, kind: Control.Kind, value: AttributeValue<Int>)

@@ -10,8 +10,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BackdropTests {
-    // --- [MATERIAL]
-
     @Test func aBackdropKeepsTheSystemsNormalizingFilterAndItsOwnUntilOneIsRefused() throws {
         let sampled = CABackdropLayer()
         sampled.filters = ["sdrNormalize", "gaussianBlur", "colorSaturate"].compactMap { type in CAFilter(type: type) }
@@ -31,8 +29,6 @@ struct BackdropTests {
     @Test(arguments: [(4, 1), (8, 1), (16, 0.25), (64, 0.125)] as [(Double, Double)]) func aSmallRadiusIsBlurredFromASharpCapture(radius: Double, scale: Double) {
         expectNoDifference(Backdrop(blurRadius: radius).captureScale, scale)
     }
-
-    // --- [FADE]
 
     @Test(arguments: [false, true]) func aBlurFallsFromTheTopOfItsSideWithTheCubeOfTheDistance(isMirrored: Bool) throws {
         let backdrop = Backdrop(fade: EdgeInsets(top: 0, leading: 20, bottom: 127, trailing: 0))
@@ -55,8 +51,6 @@ struct BackdropTests {
         #expect(shown[2][1] !== shown[0][1])
     }
 
-    // --- [WITHIN_WINDOW]
-
     @Test func everyBackdropUnderALayerSamplesItsOwnWindow() {
         let (root, near, card, deep) = (CALayer(), CABackdropLayer(), CALayer(), CABackdropLayer())
         (root.sublayers, card.sublayers) = ([near, card], [deep])
@@ -64,8 +58,6 @@ struct BackdropTests {
         root.keepBackdropsWithinWindow()
         expectNoDifference([near.windowServerAware, deep.windowServerAware], [false, false])
     }
-
-    // --- [LUMINANCE]
 
     @Test func aSilentLayerIsPutInAgainFiveTimesInARowAndACoveredOneNever() {
         var silence = SilenceWatch()

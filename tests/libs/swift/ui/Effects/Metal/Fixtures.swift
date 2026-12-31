@@ -27,6 +27,16 @@ extension ComputeEffect {
             try encode(textures, in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
         }
     }
+
+    func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
+        let source = try GPU.current.device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 1, 1) }
+        let extent = SIMD2(Float(width), Float(height))
+        let positions = try await drawn(over: source, as: .rgba16, context: EffectContext(time: time, destination: .extendedLinearSRGB)).map { texel in
+            texel.z > 0 ? SIMD2<Float>(texel.lowHalf) / Float(texel.z) * extent : .zero
+        }
+        try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+        return positions
+    }
 }
 
 extension RenderedTransition {
@@ -37,20 +47,6 @@ extension RenderedTransition {
         try await source.device.drawn(texels, source.width, source.height) { output, graph throws(RenderingError) in
             try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
         }
-    }
-}
-
-// --- [POSITIONS]
-
-extension ComputeEffect {
-    func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
-        let source = try GPU.current.device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 1, 1) }
-        let extent = SIMD2(Float(width), Float(height))
-        let positions = try await drawn(over: source, as: .rgba16, context: EffectContext(time: time, destination: .extendedLinearSRGB)).map { texel in
-            texel.z > 0 ? SIMD2<Float>(texel.lowHalf) / Float(texel.z) * extent : .zero
-        }
-        try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
-        return positions
     }
 }
 

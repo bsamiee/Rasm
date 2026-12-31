@@ -3,44 +3,6 @@ internal import NaturalLanguage
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct LetterSet: OptionSet, Sendable {
-    let rawValue: UInt64
-
-    init(rawValue: UInt64) { self.rawValue = rawValue }
-
-    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 &<< (character.asciiValue ?? 0) } }
-}
-
-struct FoldedCandidate: Sendable {
-    struct Field: Sendable {
-        let text: String
-        let starts: [String.Index]
-    }
-
-    let source: String
-    let title: Field
-    let keywords: [Field]
-    let subtitle: Field?
-    let titleLetters: LetterSet
-}
-
-struct TracedText {
-    let folded: String
-    let origins: [Range<String.Index>]
-
-    func sources(of ranges: RangeSet<String.Index>) -> [Range<String.Index>] {
-        let scalars = folded.unicodeScalars
-        var (cursor, offset) = (scalars.startIndex, origins.startIndex)
-        let sources = ranges.ranges.reduce(into: RangeSet<String.Index>()) { sources, range in
-            let first = offset + scalars.distance(from: cursor, to: range.lowerBound)
-            let end = first + scalars.distance(from: range.lowerBound, to: range.upperBound)
-            origins[first..<end].forEach { sources.insert(contentsOf: $0) }
-            (cursor, offset) = (range.upperBound, end)
-        }
-        return Array(sources.ranges)
-    }
-}
-
 struct TextFolding: Equatable, Sendable {
     let options: String.CompareOptions
     let locale: Locale
@@ -96,6 +58,43 @@ struct TextFolding: Equatable, Sendable {
     }
 }
 
+struct TracedText {
+    let folded: String
+    let origins: [Range<String.Index>]
+
+    func sources(of ranges: RangeSet<String.Index>) -> [Range<String.Index>] {
+        let scalars = folded.unicodeScalars
+        var (cursor, offset) = (scalars.startIndex, origins.startIndex)
+        let sources = ranges.ranges.reduce(into: RangeSet<String.Index>()) { sources, range in
+            let first = offset + scalars.distance(from: cursor, to: range.lowerBound)
+            let end = first + scalars.distance(from: range.lowerBound, to: range.upperBound)
+            origins[first..<end].forEach { sources.insert(contentsOf: $0) }
+            (cursor, offset) = (range.upperBound, end)
+        }
+        return Array(sources.ranges)
+    }
+}
+
+struct FoldedCandidate: Sendable {
+    struct Field: Sendable {
+        let text: String
+        let starts: [String.Index]
+    }
+
+    let source: String
+    let title: Field
+    let keywords: [Field]
+    let subtitle: Field?
+    let titleLetters: LetterSet
+}
+
+struct LetterSet: OptionSet, Sendable {
+    let rawValue: UInt64
+
+    init(rawValue: UInt64) { self.rawValue = rawValue }
+    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 &<< (character.asciiValue ?? 0) } }
+}
+
 final class WordBreaker {
     private let ideographs: NLLanguage?
     private lazy var guessing = NLTokenizer(unit: .word)
@@ -123,28 +122,6 @@ final class WordBreaker {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Unicode.Scalar.Properties {
-    fileprivate var isUnread: Bool {
-        generalCategory == .format || isVariationSelector || (10...35).contains(canonicalCombiningClass.rawValue)
-            || (Unicode.CanonicalCombiningClass.attachedBelowLeft ... .iotaSubscript).contains(canonicalCombiningClass)
-    }
-}
-
-extension StringProtocol { fileprivate var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) } }
-
-extension Character {
-    var isWordPart: Bool { isLetter || isNumber }
-
-    fileprivate var isIdeographic: Bool { unicodeScalars.contains(where: \.properties.isIdeographic) }
-}
-
-extension NLTokenizer {
-    fileprivate convenience init(language: NLLanguage) {
-        self.init(unit: .word)
-        setLanguage(language)
-    }
-}
-
 extension Locale {
     package var fixedForSearch: Locale { self == .autoupdatingCurrent ? .current : self }
 
@@ -154,5 +131,27 @@ extension Locale {
         case .hanTraditional: .traditionalChinese
         default: language.languageCode.map { NLLanguage(rawValue: $0.identifier) }
         }
+    }
+}
+
+extension Character {
+    var isWordPart: Bool { isLetter || isNumber }
+
+    fileprivate var isIdeographic: Bool { unicodeScalars.contains(where: \.properties.isIdeographic) }
+}
+
+extension StringProtocol { fileprivate var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) } }
+
+extension Unicode.Scalar.Properties {
+    fileprivate var isUnread: Bool {
+        generalCategory == .format || isVariationSelector || (10...35).contains(canonicalCombiningClass.rawValue)
+            || (Unicode.CanonicalCombiningClass.attachedBelowLeft ... .iotaSubscript).contains(canonicalCombiningClass)
+    }
+}
+
+extension NLTokenizer {
+    fileprivate convenience init(language: NLLanguage) {
+        self.init(unit: .word)
+        setLanguage(language)
     }
 }

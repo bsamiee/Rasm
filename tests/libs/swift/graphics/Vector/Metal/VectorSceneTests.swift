@@ -45,6 +45,13 @@ private func repainted(_ first: [VectorNode], as second: [VectorNode], in view: 
     return (crop, try pages.map { page in try page.raster(.rgba16) })
 }
 
+private func queried() async throws -> (scene: VectorScene.Prepared, ring: FrameRing) {
+    let ring = try FrameRing(device: GPU.current.device)
+    let nodes = [tile(x: 0, y: 0, width: 20, height: 16, .one, id: 1), tile(x: 10, y: 2, width: 12, height: 12, .one, id: 2), tile(x: 8, y: 4, width: 8, height: 8, .one, id: 3)]
+    let library = try PipelineLibrary(device: ring.device, bundle: VectorScene.shaders)
+    return (try await filling(nodes, width: 64, height: 16).prepared(on: ring, using: library), ring)
+}
+
 private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIMD4<Float16>>, sourceLocation: SourceLocation = #Testing::sourceLocation) {
     expectNoDifference(pages.map { page in page.snapped(to: expected, within: 0.002) }, pages.map { _ in expected }, line: UInt(sourceLocation.line), column: UInt(sourceLocation.column))
 }
@@ -52,6 +59,9 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct VectorSceneTests {
+
+    // --- [DRAWING]
+
     @Test func aSceneIsPreparedOnceAndAnyRingDrawsIt() async throws {
         let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, bundle: VectorScene.shaders)
@@ -160,13 +170,6 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
     }
 
     // --- [QUERIES]
-
-    private func queried() async throws -> (scene: VectorScene.Prepared, ring: FrameRing) {
-        let ring = try FrameRing(device: GPU.current.device)
-        let nodes = [tile(x: 0, y: 0, width: 20, height: 16, .one, id: 1), tile(x: 10, y: 2, width: 12, height: 12, .one, id: 2), tile(x: 8, y: 4, width: 8, height: 8, .one, id: 3)]
-        let library = try PipelineLibrary(device: ring.device, bundle: VectorScene.shaders)
-        return (try await filling(nodes, width: 64, height: 16).prepared(on: ring, using: library), ring)
-    }
 
     @Test(arguments: [(1, [[], [1], [3]]), (2, [[], [1], [3, 2]]), (4, [[], [1], [3, 2, 1]])] as [(Int, [[UInt32]])]) func eachPointFindsTheNodesOverItFrontFirst(
         most: Int, names: [[UInt32]]

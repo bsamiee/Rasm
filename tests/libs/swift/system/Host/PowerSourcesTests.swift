@@ -44,6 +44,7 @@ private func read(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct PowerSourcesTests {
+
     // --- [SOURCES]
 
     @Test(

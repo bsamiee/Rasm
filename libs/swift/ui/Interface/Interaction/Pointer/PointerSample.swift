@@ -102,6 +102,7 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     var perform: @MainActor (PointerSample) -> Void = { _ in }
 
     @Environment(\.layoutDirection) private var direction
+
     @State private var sampler = PointerSampler()
 
     func body(content: Content) -> some View {

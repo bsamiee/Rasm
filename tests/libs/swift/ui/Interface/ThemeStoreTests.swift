@@ -33,9 +33,6 @@ private func id(_ number: UInt8) -> UUID { UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ThemeDocumentTests {
-
-    // --- [DOCUMENTS]
-
     @Test func aThemeTakesWhatItLeavesOutFromItsNearestParent() throws {
         let root = ThemeDocument(name: "Root", id: id(1), metrics: MetricsOverride(density: .compact, itemSpacing: 6, contentPadding: 9, radii: [.card: 4, .panel: 8]))
         let branch = ThemeDocument(name: "Branch", id: id(2), parent: root.id, metrics: MetricsOverride(contentPadding: 14, radii: [.panel: 0]))

@@ -2,7 +2,9 @@
 
 package protocol KeyedDecodingAdapter: KeyedDecodingContainerProtocol {
     associatedtype BaseKey: CodingKey = Key
+
     var base: KeyedDecodingContainer<BaseKey> { get }
+
     func prepareKey(_ key: Key) throws(any Error) -> BaseKey
 }
 
@@ -19,6 +21,7 @@ extension KeyedDecodingAdapter {
     }
 
     package func nestedUnkeyedContainer(forKey key: Key) throws(any Error) -> any UnkeyedDecodingContainer { try base.nestedUnkeyedContainer(forKey: prepareKey(key)) }
+
     package func superDecoder() throws(any Error) -> any Decoder { try base.superDecoder() }
     package func superDecoder(forKey key: Key) throws(any Error) -> any Decoder { try base.superDecoder(forKey: prepareKey(key)) }
 }

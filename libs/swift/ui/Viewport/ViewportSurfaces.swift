@@ -51,6 +51,7 @@ internal import simd
     public var identities: (any MTLTexture)? = nil
     public var tint: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
+
     public var camera: ViewportCamera
     public var cuts: [ViewportPlane] = []
 }
@@ -65,18 +66,6 @@ extension ViewportSurfaces {
             try RenderingError.requireMatchingExtent([points.paired].compactMap(\.self), points.texture)
             return try camera.views(over: points.texture.extent)
         }
-    }
-
-    func reading() -> [Pass.Plan.Role: Pass.Plan.Resource?] { reading([viewport_surface_role: (any MTLTexture)?]()) }
-
-    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
-        let beside: [viewport_surface_role: (any MTLTexture)?] = [.normals: normals, .identities: identities]
-        let surface = points.bound(viewport_surface_role.positions, .depths).merging(beside.compactMapValues(\.self)) { points, _ in points }
-        return Pass.Plan.Role.numbered(surface).merging(Pass.Plan.Role.numbered(own.compactMapValues(\.self))) { surface, _ in surface }.mapValues { texture in .texture(texture) }
-    }
-
-    func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [Pass.Plan.Role: Pass.Plan.Resource] {
-        Pass.Plan.Role.numbered(results).mapValues { texture in .texture(texture) }
     }
 
     public func withDepths(@ListBuilder<Pass> _ draw: @escaping @Sendable (Self, any MTLTexture) throws(RenderingError) -> [Pass]) throws(RenderingError) -> [Pass] {
@@ -97,6 +86,18 @@ extension ViewportSurfaces {
         surfaces.points = points
         return surfaces
     }
+
+    func reading() -> [Pass.Plan.Role: Pass.Plan.Resource?] { reading([viewport_surface_role: (any MTLTexture)?]()) }
+
+    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
+        let beside: [viewport_surface_role: (any MTLTexture)?] = [.normals: normals, .identities: identities]
+        let surface = points.bound(viewport_surface_role.positions, .depths).merging(beside.compactMapValues(\.self)) { points, _ in points }
+        return Pass.Plan.Role.numbered(surface).merging(Pass.Plan.Role.numbered(own.compactMapValues(\.self))) { surface, _ in surface }.mapValues { texture in .texture(texture) }
+    }
+
+    func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [Pass.Plan.Role: Pass.Plan.Resource] {
+        Pass.Plan.Role.numbered(results).mapValues { texture in .texture(texture) }
+    }
 }
 
 // --- [MEASUREMENTS]
@@ -109,6 +110,18 @@ extension ViewportSurfaces {
 
     public func measured(_ reading: Reading, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         try measured(reading, hiding: reading.scene?.bound(.scene, .scene_depths) ?? [:], into: values)
+    }
+
+    public func colored(
+        by reading: Reading, in colors: ColorScale, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil, into picture: any MTLTexture,
+        resolving context: EffectContext = .idle
+    ) -> [Pass] {
+        [
+            .transient(.plane(.rg32Float, over: picture.extent), label: "Viewport.Measure") { values throws(RenderingError) in
+                Pass.plan(try measured(reading, into: values))
+                try colors.pass(values, covering: .y, lit: light, around: labels, into: picture, resolving: context)
+            }
+        ]
     }
 
     func measured(_ stated: Reading, hiding scenes: [viewport_measure_role: any MTLTexture], into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
@@ -129,18 +142,6 @@ extension ViewportSurfaces {
             viewport_measure_plan, reading: reading(scenes), writing: writing([viewport_measure_role.picture: values]), library: EffectLibrary.planLibrary,
             reaching: lamps.flatMap { lamp in lamp.reaching }
         ) { arena in unsafe viewport_measuring(measure: record, lamps: arena.buffer(lamps.map { lamp in lamp.record })) }
-    }
-
-    public func colored(
-        by reading: Reading, in colors: ColorScale, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil, into picture: any MTLTexture,
-        resolving context: EffectContext = .idle
-    ) -> [Pass] {
-        [
-            .transient(.plane(.rg32Float, over: picture.extent), label: "Viewport.Measure") { values throws(RenderingError) in
-                Pass.plan(try measured(reading, into: values))
-                try colors.pass(values, covering: .y, lit: light, around: labels, into: picture, resolving: context)
-            }
-        ]
     }
 }
 

@@ -6,17 +6,51 @@ public import Rendering
 
 public protocol UnkeptEffect: Effect {}
 
+extension UnkeptEffect {
+    public init(from _: any Decoder) throws(any Error) {
+        throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) is made in code alone"))
+    }
+
+    public func encode(to _: any Encoder) throws(any Error) {
+        throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) holds code or a texture of its own, so no design states it"))
+    }
+}
+
+protocol WrappedEffect: Effect {
+    associatedtype Base: Effect
+
+    var name: String? { get set }
+    var base: Base { get }
+    var layer: EffectLayer { get }
+}
+
+extension WrappedEffect {
+    fileprivate static func read(from decoder: any Decoder) throws(any Error) -> Self {
+        let stated = try JSONValue(from: decoder)
+        switch try stated.effect(by: DesignParts.effects(decoder.userInfo)) as? Self {
+        case let effect?: return effect.with { effect in effect.name = stated["name"]?.words }
+        case nil: throw RenderingError.refused(.init(.unfit, at: stated["effect"]?.text, stating: "\(stated["effect"]?.text ?? "Nothing") is no \(String(describing: Self.self)) in this build"))
+        }
+    }
+
+    fileprivate func write(to encoder: any Encoder) throws(any Error) { try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder) }
+}
+
 public struct UnreadEffect: WarpStep {
     public let refusal: RenderingError.Refusal
     fileprivate let stated: JSONValue
 
     public func maps(in _: EffectFrame) -> [WarpMap] { [] }
-
     public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
-
     public func passes(in _: EffectFrame) -> [EffectPass] { [] }
-
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [refusal] }
+}
+
+extension UnreadEffect: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self.init(refusal: .init(.unknown, stating: "This effect was kept as it was stated"), stated: try JSONValue(from: decoder)) }
+    fileprivate init(_ stated: JSONValue, for error: RenderingError) { self.init(refusal: error.refusal ?? .init(.malformed, stating: "\(error)"), stated: stated) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
 }
 
 struct EffectNumber: Equatable, Sendable {
@@ -26,10 +60,28 @@ struct EffectNumber: Equatable, Sendable {
     var refusal: RenderingError.Refusal? = nil
 
     var name: String { "\(record).\(path)" }
-
     var absent: RenderingError { .refused(refusal ?? .init(.unknown, at: "number", stating: "This effect draws nothing with one number named \(name)")) }
 
     func member(of layout: RecordLayout) -> AuthoredRecord.Member? { refusal == nil ? layout.member(at: path, following: following) : nil }
+}
+
+extension EffectNumber {
+    init<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following, storage: RecordStorage<Record>?) {
+        let layout = storage?.layout ?? RecordLayout(of: Record.self)
+        let part = FieldMember.varying(member, following: following, storage: storage).part
+        self.init(record: String(describing: Record.self), path: layout.path(of: part) ?? "", following: following, refusal: part.refusal)
+    }
+
+    fileprivate init(_ stated: JSONValue, by parts: DesignParts, at place: String) throws(RenderingError) {
+        let named = stated["number"]?.words?.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false) ?? []
+        try RenderingError.require(named.count == 2 && named.allSatisfy { part in !part.isEmpty }, .malformed, at: "\(place).number", stating: "A follower names its number as record.member")
+        self.init(record: String(named[0]), path: String(named[1]), following: try Following(stated, by: parts, at: place))
+    }
+
+    fileprivate func stated(after limits: Int, by parts: DesignParts) throws(RenderingError) -> JSONValue {
+        try RenderingError.require(none: [refusal].compactMap(\.self))
+        return .object(try following.stated(by: parts)).stating(["number": .string(name), "after": limits > 0 ? .integer(Int128(limits)) : nil])
+    }
 }
 
 enum EffectLayer {
@@ -59,63 +111,6 @@ enum EffectLayer {
         case (.number, nil): effect
         }
     }
-}
-
-protocol WrappedEffect: Effect {
-    associatedtype Base: Effect
-
-    var name: String? { get set }
-    var base: Base { get }
-    var layer: EffectLayer { get }
-}
-
-extension EffectNumber {
-    init<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following, storage: RecordStorage<Record>?) {
-        let layout = storage?.layout ?? RecordLayout(of: Record.self)
-        let part = FieldMember.varying(member, following: following, storage: storage).part
-        self.init(record: String(describing: Record.self), path: layout.path(of: part) ?? "", following: following, refusal: part.refusal)
-    }
-
-    fileprivate init(_ stated: JSONValue, by parts: DesignParts, at place: String) throws(RenderingError) {
-        let named = stated["number"]?.words?.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false) ?? []
-        try RenderingError.require(named.count == 2 && named.allSatisfy { part in !part.isEmpty }, .malformed, at: "\(place).number", stating: "A follower names its number as record.member")
-        self.init(record: String(named[0]), path: String(named[1]), following: try Following(stated, by: parts, at: place))
-    }
-
-    fileprivate func stated(after limits: Int, by parts: DesignParts) throws(RenderingError) -> JSONValue {
-        try RenderingError.require(none: [refusal].compactMap(\.self))
-        return .object(try following.stated(by: parts)).stating(["number": .string(name), "after": limits > 0 ? .integer(Int128(limits)) : nil])
-    }
-}
-
-extension UnkeptEffect {
-    public init(from _: any Decoder) throws(any Error) {
-        throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) is made in code alone"))
-    }
-
-    public func encode(to _: any Encoder) throws(any Error) {
-        throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) holds code or a texture of its own, so no design states it"))
-    }
-}
-
-extension UnreadEffect: Codable {
-    public init(from decoder: any Decoder) throws(any Error) { self.init(refusal: .init(.unknown, stating: "This effect was kept as it was stated"), stated: try JSONValue(from: decoder)) }
-
-    public func encode(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
-
-    fileprivate init(_ stated: JSONValue, for error: RenderingError) { self.init(refusal: error.refusal ?? .init(.malformed, stating: "\(error)"), stated: stated) }
-}
-
-extension WrappedEffect {
-    fileprivate static func read(from decoder: any Decoder) throws(any Error) -> Self {
-        let stated = try JSONValue(from: decoder)
-        switch try stated.effect(by: DesignParts.effects(decoder.userInfo)) as? Self {
-        case let effect?: return effect.with { effect in effect.name = stated["name"]?.words }
-        case nil: throw RenderingError.refused(.init(.unfit, at: stated["effect"]?.text, stating: "\(stated["effect"]?.text ?? "Nothing") is no \(String(describing: Self.self)) in this build"))
-        }
-    }
-
-    fileprivate func write(to encoder: any Encoder) throws(any Error) { try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

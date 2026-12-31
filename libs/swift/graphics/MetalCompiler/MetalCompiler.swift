@@ -90,11 +90,13 @@ private func prerequisites(in report: String) -> [[String]] {
         let sdk = try await toolchain.run("xcrun", ["--sdk", "macosx", "--show-sdk-build-version"])
         let version = try await toolchain.metal(["--version"]).prefix { character in character != "\n" }
         let identity = [sdk, String(version), settings["MACOSX_DEPLOYMENT_TARGET"] ?? "", target] + compiling
+
         let store =
             settings["METAL_AIR_CACHE_DIR"]
             ?? String(unsafeUninitializedCapacity: Int(PATH_MAX)) { bytes in
                 unsafe bytes.withMemoryRebound(to: CChar.self) { path in unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, path.baseAddress, path.count) } - 1
             }
+
         let cache = URL(filePath: store, directoryHint: .isDirectory).appending(path: "metal-air/\(fingerprint(identity.map { part in Data(part.utf8) }))", directoryHint: .isDirectory)
         let (layout, lockfile) = (cache.appending(component: "layout.metal"), cache.appending(component: "lock"))
         try cache.createDirectory()
@@ -106,6 +108,7 @@ private func prerequisites(in report: String) -> [[String]] {
         try await toolchain.run("cmake", groups[1] + ["-Dinterface_output:STRING=\(interface)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", script])
         let sources = units + [interface]
         let dependencies = try await prerequisites(in: toolchain.metal(flags + ["-MM"] + sources))
+
         let objects = try await Array(zip(sources, dependencies)).concurrentMap(maxConcurrent: 1) { source, files async throws(any Error) in
             try await toolchain.product(of: [source], with: compiling + ["-fdebug-prefix-map=\(client)=/^checkout/", "-c"]) { () throws(any Error) in
                 let contents = try files.map { file throws(any Error) in try Data(contentsOf: URL(filePath: file, relativeTo: URL(filePath: client))) }
@@ -113,11 +116,12 @@ private func prerequisites(in report: String) -> [[String]] {
             }
         }
 
-        // --- [LIBRARY]
+        // --- [OUTPUT]
 
         let library = try await toolchain.product(of: objects.map { object in try object.localPath.string }, with: flags.prefix(2) + recording) {
             cache.appending(component: fingerprint(objects.map { object in Data(object.lastPathComponent.utf8) })).appendingPathExtension("metallib")
         }
+
         let kept = Set((objects + [library, layout, lockfile]).map(\.lastPathComponent))
         try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { file in !kept.contains(file.lastPathComponent) }.forEach(FileManager.default.removeItem(at:))
         try await toolchain.run("cmake", ["-E", "copy_if_different", library.localPath.string, output])

@@ -19,12 +19,6 @@ private struct GltfSlot {
         case packed([String])
     }
 
-    let place: GltfPlace
-    let texture: String
-    let picture: String
-    let lanes: ClosedRange<Int>
-    var factor: Factor? = .scalar
-
     static let all: [Self] = [
         .init(place: .metallicRoughness, texture: "baseColor", picture: "basecolor", lanes: 0...3, factor: .color),
         .init(place: .metallicRoughness, texture: "metallicRoughness", picture: "orm", lanes: 1...2, factor: .packed(["roughness", "metallic"])),
@@ -45,6 +39,12 @@ private struct GltfSlot {
         .init(place: .extension("anisotropy"), texture: "anisotropy", picture: "anisotropy", lanes: 0...2, factor: nil),
         .init(place: .extension("retroreflection"), texture: "retroreflection", picture: "retroreflection", lanes: 0...0)
     ]
+
+    let place: GltfPlace
+    let texture: String
+    let picture: String
+    let lanes: ClosedRange<Int>
+    var factor: Factor? = .scalar
 }
 
 private struct GltfBuffer {
@@ -102,36 +102,10 @@ private struct GltfAsset {
 
     // --- [MATERIAL]
 
-    private func isUsed(_ slot: GltfSlot) -> Bool {
-        switch slot.place {
-        case .extension("volume"): isSolid
-        case .extension("specular"): pictures["specular"].map { picture in picture.isColorful || picture.color != .one } ?? false
-        case .extension, .material, .metallicRoughness: true
-        }
-    }
-
     private var fields: [GltfPlace: [String: JSONValue]] {
         let slots = GltfSlot.all.filter(isUsed).compactMap { slot in pictures[slot.picture].map { picture in [slot.place: fields(of: slot, from: picture)] } }
         let stated: [[GltfPlace: [String: JSONValue]]] = slots + [special, volume, light]
         return stated.reduce([:]) { held, next in held.merging(next) { one, other in one.merging(other) { _, latest in latest } } }
-    }
-
-    private func fields(of slot: GltfSlot, from picture: MeasuredPicture) -> [String: JSONValue] {
-        let map: [String: JSONValue] =
-            picture.isMap && slot.lanes.contains(where: picture.needsTexture)
-            ? order.firstIndex(of: slot.picture).map { index in ["\(slot.texture)Texture": .object(["index": .integer(Int128(index))])] } ?? [:] : [:]
-        switch slot.factor {
-        case nil: return map
-        case .scalar?: return map.merging(["\(slot.texture)Factor": JSONValue(picture.factor(slot.lanes.lowerBound))]) { one, _ in one }
-        case .packed(let names)?:
-            let factors = zip(names, slot.lanes).map { name, lane in ("\(name)Factor", JSONValue(picture.factor(lane))) }
-            return map.merging(factors) { one, _ in one }
-        case .color?:
-            let held = picture.isColorful ? SIMD3(picture.scale.x, picture.scale.y, picture.scale.z) : picture.color
-            let shown = picture.picture.colors == .peak ? held : simd_min(held, .one)
-            let lanes: [Float] = [shown.x, shown.y, shown.z] + (slot.lanes.contains(3) ? [picture.factor(3)] : [])
-            return map.merging(["\(slot.texture)Factor": .array(lanes.map(JSONValue.init))]) { one, _ in one }
-        }
     }
 
     private var light: [GltfPlace: [String: JSONValue]] {
@@ -188,6 +162,32 @@ private struct GltfAsset {
             "extras": .object(extras.merging(relief) { _, value in value })
         ]
         return (.object(own.merging(fields[.material] ?? [:]) { one, _ in one }), extensions.keys.sorted())
+    }
+
+    private func isUsed(_ slot: GltfSlot) -> Bool {
+        switch slot.place {
+        case .extension("volume"): isSolid
+        case .extension("specular"): pictures["specular"].map { picture in picture.isColorful || picture.color != .one } ?? false
+        case .extension, .material, .metallicRoughness: true
+        }
+    }
+
+    private func fields(of slot: GltfSlot, from picture: MeasuredPicture) -> [String: JSONValue] {
+        let map: [String: JSONValue] =
+            picture.isMap && slot.lanes.contains(where: picture.needsTexture)
+            ? order.firstIndex(of: slot.picture).map { index in ["\(slot.texture)Texture": .object(["index": .integer(Int128(index))])] } ?? [:] : [:]
+        switch slot.factor {
+        case nil: return map
+        case .scalar?: return map.merging(["\(slot.texture)Factor": JSONValue(picture.factor(slot.lanes.lowerBound))]) { one, _ in one }
+        case .packed(let names)?:
+            let factors = zip(names, slot.lanes).map { name, lane in ("\(name)Factor", JSONValue(picture.factor(lane))) }
+            return map.merging(factors) { one, _ in one }
+        case .color?:
+            let held = picture.isColorful ? SIMD3(picture.scale.x, picture.scale.y, picture.scale.z) : picture.color
+            let shown = picture.picture.colors == .peak ? held : simd_min(held, .one)
+            let lanes: [Float] = [shown.x, shown.y, shown.z] + (slot.lanes.contains(3) ? [picture.factor(3)] : [])
+            return map.merging(["\(slot.texture)Factor": .array(lanes.map(JSONValue.init))]) { one, _ in one }
+        }
     }
 
     // --- [GEOMETRY]
@@ -285,8 +285,6 @@ private struct GltfAsset {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double(value)) } }
-
-// --- [PICTURES]
 
 extension ExchangePicture {
     fileprivate static func gltf(facing index: Float) -> [Self] {

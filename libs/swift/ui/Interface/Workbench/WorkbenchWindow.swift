@@ -33,6 +33,7 @@ private let logger = Logger(label: "Interface.Workbench")
     }
 
     private(set) var closing: Set<ID> = []
+
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var opened: [ID: Opened] = [:]
     @ObservationIgnored private var panels: [ID: WorkbenchPaneDescriptor] = [:]
@@ -86,22 +87,6 @@ private let logger = Logger(label: "Interface.Workbench")
         }
     }
 
-    private func withdraw(_ id: ID) -> Request? {
-        closing.remove(id)
-        return requests.removeValue(forKey: id)
-    }
-
-    private func settle(_ occurrence: Occurrence, token: UUID, isPermitted: Bool, _ closing: Closing) -> Bool {
-        let answered = requests[occurrence.id]?.token == token ? withdraw(occurrence.id) : nil
-        switch answered.flatMap({ _ in isPermitted ? panel(of: occurrence) : nil }) {
-        case let panel? where !panel.isPinned:
-            opened[occurrence.id] = nil
-            closing.commit(occurrence.id)
-            return true
-        case .some, nil: return false
-        }
-    }
-
     @discardableResult func close(_ id: ID, _ closing: Closing) async -> Bool {
         let task = requestClose(id, closing)
         return await withTaskCancellationHandler {
@@ -121,6 +106,22 @@ private let logger = Logger(label: "Interface.Workbench")
     }
 
     func close(_ ids: [ID], _ closing: Closing) async { _ = await ids.compactMap(occurrence).async.allSatisfy { @MainActor occurrence in await self.closes(occurrence, closing) } }
+
+    private func withdraw(_ id: ID) -> Request? {
+        closing.remove(id)
+        return requests.removeValue(forKey: id)
+    }
+
+    private func settle(_ occurrence: Occurrence, token: UUID, isPermitted: Bool, _ closing: Closing) -> Bool {
+        let answered = requests[occurrence.id]?.token == token ? withdraw(occurrence.id) : nil
+        switch answered.flatMap({ _ in isPermitted ? panel(of: occurrence) : nil }) {
+        case let panel? where !panel.isPinned:
+            opened[occurrence.id] = nil
+            closing.commit(occurrence.id)
+            return true
+        case .some, nil: return false
+        }
+    }
 
     private func closes(_ occurrence: Occurrence, _ closing: Closing) async -> Bool {
         switch panel(of: occurrence) {

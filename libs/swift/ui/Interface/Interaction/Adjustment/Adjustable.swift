@@ -60,6 +60,7 @@ struct Adjusting: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.motionPolicy) private var motionPolicy
+
     @State private var size: CGSize = .zero
     @State private var hand: Hand?
     @State private var awaited: (press: Press, deadline: SuspendingClock.Instant)?
@@ -91,7 +92,6 @@ struct Adjusting: ViewModifier {
     // --- [OWNERSHIP]
 
     private func matches(_ press: Press) -> Bool { isAvailable && press.revision == session.revision && !session.isActive && Edit.matches(press.values, session.value) }
-
     private func matches(_ grip: Grip) -> Bool { isAvailable && grip.session.isCurrent(for: session) }
 
     private func reconcile(from old: Subject, to new: Subject) {
@@ -169,7 +169,7 @@ struct Adjusting: ViewModifier {
         adjustment.move(grip.hold, by: sample.delta, modifiers: sample.modifiers, values: grip.session.value)
     }
 
-    // --- [CLICK]
+    // --- [ACTIVATION]
 
     private func click(_: Contact) {
         switch hand.take() {
@@ -319,6 +319,7 @@ struct AdjustableElement: View {
 
 private struct AdjustableModifier: ViewModifier {
     @Edited var value: SIMD2<Double>
+
     let parts: [AdjustableAxis]
     let pointer: AdjustmentPointer
     let feedback: AdjustmentFeedback

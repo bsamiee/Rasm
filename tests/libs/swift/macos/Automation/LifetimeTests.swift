@@ -26,14 +26,14 @@ extension InstanceState.Termination.Report {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Report = .completed(nil)) -> InstanceState { .exited(termination: .init(exit: exit, report: report)) }
-
 private let lifetimes: [(exit: Result<ProcessExit, Errno>?, states: [InstanceState], elapsed: Duration)] = [
     (.success(.exited(.exited(0), detail: [])), [ended(.exited(.exited(0), detail: []))], .zero),
     (.success(.exited(.signaled(SIGSEGV), detail: [])), [ended(.exited(.signaled(SIGSEGV), detail: []), .pending), ended(.exited(.signaled(SIGSEGV), detail: []))], .milliseconds(1_750)),
     (.success(.statusWithheld(detail: [.memory])), [ended(.statusWithheld(detail: [.memory]), .pending), ended(.statusWithheld(detail: [.memory]))], .milliseconds(1_750)),
     (nil, [ended(.unobserved(nil), .pending), ended(.unobserved(nil))], .milliseconds(2_000)), (.failure(.noSuchProcess), [.failed(failure: .system(.noSuchProcess))], .zero)
 ]
+
+private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Report = .completed(nil)) -> InstanceState { .exited(termination: .init(exit: exit, report: report)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

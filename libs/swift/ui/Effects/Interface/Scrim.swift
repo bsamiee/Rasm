@@ -35,6 +35,7 @@ internal import simd
         case .content, .level: outline.drivers
         }
     }
+
     public var authoredColors: [EffectColor] { [text, color].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {

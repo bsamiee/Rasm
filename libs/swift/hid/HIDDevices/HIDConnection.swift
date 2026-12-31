@@ -69,6 +69,11 @@ public final class HIDConnection: Identifiable, Sendable {
     private let released = Deferred<Void, DeviceError>()
     private let closed = Deferred<Void, DeviceError>()
 
+    fileprivate init(_ attachment: HIDDiscovery.Attachment, watch: HIDDiscovery.Watch) {
+        (self.attachment, self.watch, queue) = (attachment, watch, RequestQueue(watch))
+        state = Mutex(State(endpoint: Target(endpoint: id)))
+    }
+
     public var descriptor: Descriptor { state.withLock(\.descriptor) }
     public var elements: [Element] { state.withLock(\.elements) }
     public var lastAccessChange: Event? { state.withLock(\.capture.lastAccessChange) }
@@ -76,11 +81,6 @@ public final class HIDConnection: Identifiable, Sendable {
     package var acceptsInput: Bool { (try? confirm()) != nil && state.withLock { $0.capture.selection != nil } }
 
     fileprivate var draining: DeviceError { .closePending { [released] () async throws(DeviceError) in try await released.value() } }
-
-    fileprivate init(_ attachment: HIDDiscovery.Attachment, watch: HIDDiscovery.Watch) {
-        (self.attachment, self.watch, queue) = (attachment, watch, RequestQueue(watch))
-        state = Mutex(State(endpoint: Target(endpoint: id)))
-    }
 
     func confirm(restoring: Bool = false) throws(DeviceError) {
         _ = try watch.presence(of: attachment)

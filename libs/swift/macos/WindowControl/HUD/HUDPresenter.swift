@@ -17,57 +17,6 @@ internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class GlassVariantPanel: SurfacePanelWindow {
-    @MainActor private struct Glass {
-        let view: NSGlassEffectView
-        let original: Int?
-
-        func show(_ variant: Int?) {
-            switch variant ?? original {
-            case view.overlayVariant, nil: ()
-            case let variant?: view.applyVariant(variant)
-            }
-            view.needsDisplay = true
-        }
-    }
-
-    private let glassVariant: @MainActor () -> Int?
-    private var glass: Glass?
-
-    init(glassVariant: @escaping @MainActor () -> Int?) {
-        self.glassVariant = glassVariant
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    }
-
-    override func glassChanged(to view: NSGlassEffectView?) {
-        switch glass {
-        case let held? where held.view === view: ()
-        case let former:
-            former?.show(nil)
-            glass = view.map { view in Glass(view: view, original: view.overlayVariant) }
-        }
-        refreshGlass()
-    }
-
-    func refreshGlass() {
-        contentView?.needsDisplay = true
-        glass?.show(glassVariant())
-    }
-}
-
-final class ActiveGlassPanel: GlassVariantPanel {
-    private let forcesActiveAppearance: @MainActor () -> Bool
-
-    init(glassVariant: @escaping @MainActor () -> Int?, forcesActiveAppearance: @escaping @MainActor () -> Bool = { false }) {
-        self.forcesActiveAppearance = forcesActiveAppearance
-        super.init(glassVariant: glassVariant)
-    }
-
-    static var isSupported: Bool { NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus)) }
-
-    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { forcesActiveAppearance() }
-}
-
 @MainActor final class HUDPresenter {
     private struct Placed<Value: Equatable>: Equatable {
         let value: Value
@@ -101,6 +50,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private let appearance: OverlayAppearance
     private let requestingScreenCapture: Bool
     private let logger = Logger(subsystem: "WindowControl", category: "HUD")
+
     private var settings: WindowSettings.Overlays
     private var shown = Layers()
     private var request: UInt64 = 0
@@ -109,6 +59,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var latestSwitcherSession: UInt64?
     private var notice: Notice?
     private var menuSample: MenuBarClearance?
+
     private lazy var lockScreen = LockScreenPanels(clock: clock) { [weak self] in self?.placeNotice() }
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, appearance: appearance, host: host) { [send] input in send(.input(.radial(input))) }
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, appearance: appearance, host: host)
@@ -116,9 +67,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
     private lazy var thumbnails = SwitcherThumbnails(clock: clock)
     private lazy var zoneEditor: SurfacePanel<EditorPanel<ZoneEditorModel, ZoneLayoutEditorView>> = panel(Self.editorProfile, cancelling: .interactionCancelled)
+
     private lazy var workspaceCapture: SurfacePanel<EditorPanel<DesktopCaptureEditorModel<WindowSnapshot.ID>, DesktopCaptureEditorView<WindowSnapshot.ID>>> = panel(
         Self.editorProfile, cancelling: .interactionCancelled)
+
     private lazy var toast: SurfacePanel<FlashToast> = panel(.hud)
+
     private lazy var notchToast: SurfacePanel<FlashToast> = {
         var profile = PanelProfile.notch
         (profile.keyFocus, profile.ignoresMouseEvents, profile.prefersMouseMovedEvents, profile.dismissal) = (.never, true, false, .manual)
@@ -129,6 +83,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     nonisolated init(
         clock: any Clock<Duration>, settings: WindowSettings.Overlays, appearance: OverlayAppearance = .standard, requestingScreenCapture: Bool = true, send: @escaping @Sendable (DesktopEvent) -> Void
     ) { (self.clock, self.settings, self.appearance, self.requestingScreenCapture, self.send) = (clock, settings, appearance, requestingScreenCapture, send) }
+
+    private static var editorProfile: PanelProfile {
+        var profile = PanelProfile.launcher
+        profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false)
+        return profile
+    }
 
     private var host: PanelHost {
         var host = PanelHost.live
@@ -147,12 +107,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
             dismiss(window)
         }
         return host
-    }
-
-    private static var editorProfile: PanelProfile {
-        var profile = PanelProfile.launcher
-        profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false)
-        return profile
     }
 
     private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content> {
@@ -174,8 +128,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    func menuExtents(in desktop: DesktopState) -> [Desktop.Display.ID: CGSize] { radial.extents(of: desktop.policy, on: desktop.displays) }
-
     func shutdown() {
         request &+= 1
         latestSwitcherSession = nil
@@ -190,20 +142,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [PRESENTATION]
 
-    private func layers(of overlays: DesktopOverlays, in desktop: DesktopState) -> Layers {
-        Layers(
-            panel: overlays.panel.map { panel in
-                let display =
-                    switch panel {
-                    case .radial(let menu): menu.display
-                    case .switcher(let state): state.displayID.flatMap(desktop.display(id:)) ?? desktop.activeDisplay
-                    case .zoneEditor(let edit): edit.display
-                    case .capture: desktop.activeDisplay
-                    }
-                return Placed(value: panel, display: display)
-            }, preview: overlays.preview.map { preview in Placed(value: preview, display: desktop.display(id: preview.displayID)) },
-            border: overlays.border.map { window in Placed(value: window, display: desktop.display(for: window)) }, navigation: overlays.navigation)
-    }
+    func menuExtents(in desktop: DesktopState) -> [Desktop.Display.ID: CGSize] { radial.extents(of: desktop.policy, on: desktop.displays) }
 
     func show(_ overlays: DesktopOverlays, in desktop: DesktopState, on connection: ServerConnection, accent: (Desktop.Display) async -> PerceptualColor?) async {
         request &+= 1
@@ -236,6 +175,21 @@ final class ActiveGlassPanel: GlassVariantPanel {
             redrawn.forEach { update in update.present(update.display.flatMap { display in tints[display.uuid] }) }
         case nil: ()
         }
+    }
+
+    private func layers(of overlays: DesktopOverlays, in desktop: DesktopState) -> Layers {
+        Layers(
+            panel: overlays.panel.map { panel in
+                let display =
+                    switch panel {
+                    case .radial(let menu): menu.display
+                    case .switcher(let state): state.displayID.flatMap(desktop.display(id:)) ?? desktop.activeDisplay
+                    case .zoneEditor(let edit): edit.display
+                    case .capture: desktop.activeDisplay
+                    }
+                return Placed(value: panel, display: display)
+            }, preview: overlays.preview.map { preview in Placed(value: preview, display: desktop.display(id: preview.displayID)) },
+            border: overlays.border.map { window in Placed(value: window, display: desktop.display(for: window)) }, navigation: overlays.navigation)
     }
 
     private func tints(on displays: [Desktop.Display], during turn: UInt64, by accent: (Desktop.Display) async -> PerceptualColor?) async -> [UUID: PerceptualColor]? {
@@ -402,6 +356,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
+    func announce(_ text: String) {
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     private func placeNotice() {
         switch notice {
         case let notice?:
@@ -435,10 +393,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
             )
     }
 
-    func announce(_ text: String) {
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-    }
-
     private func dismissNotice(animated: Bool = false) {
         switch notice.take() {
         case let previous?:
@@ -447,6 +401,57 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case nil: ()
         }
     }
+}
+
+class GlassVariantPanel: SurfacePanelWindow {
+    @MainActor private struct Glass {
+        let view: NSGlassEffectView
+        let original: Int?
+
+        func show(_ variant: Int?) {
+            switch variant ?? original {
+            case view.overlayVariant, nil: ()
+            case let variant?: view.applyVariant(variant)
+            }
+            view.needsDisplay = true
+        }
+    }
+
+    private let glassVariant: @MainActor () -> Int?
+    private var glass: Glass?
+
+    init(glassVariant: @escaping @MainActor () -> Int?) {
+        self.glassVariant = glassVariant
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    }
+
+    override func glassChanged(to view: NSGlassEffectView?) {
+        switch glass {
+        case let held? where held.view === view: ()
+        case let former:
+            former?.show(nil)
+            glass = view.map { view in Glass(view: view, original: view.overlayVariant) }
+        }
+        refreshGlass()
+    }
+
+    func refreshGlass() {
+        contentView?.needsDisplay = true
+        glass?.show(glassVariant())
+    }
+}
+
+final class ActiveGlassPanel: GlassVariantPanel {
+    private let forcesActiveAppearance: @MainActor () -> Bool
+
+    init(glassVariant: @escaping @MainActor () -> Int?, forcesActiveAppearance: @escaping @MainActor () -> Bool = { false }) {
+        self.forcesActiveAppearance = forcesActiveAppearance
+        super.init(glassVariant: glassVariant)
+    }
+
+    static var isSupported: Bool { NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus)) }
+
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { forcesActiveAppearance() }
 }
 
 private struct FlashToast: View {
@@ -475,28 +480,6 @@ struct Draft<Model: Equatable> {
 }
 
 private struct EditorPanel<Model: Equatable, Editor: View>: View {
-    let source: Model
-    let title: LocalizedStringResource
-    let accent: AdaptiveColor?
-    var canSave: (Model) -> Bool = { _ in true }
-    let save: (Model) -> Void
-    let cancel: () -> Void
-    let editor: (Binding<Model>) -> Editor
-    private var showing = UUID()
-
-    init(
-        source: Model, title: LocalizedStringResource, accent: AdaptiveColor?, canSave: @escaping (Model) -> Bool = { _ in true }, save: @escaping (Model) -> Void, cancel: @escaping () -> Void,
-        editor: @escaping (Binding<Model>) -> Editor
-    ) { (self.source, self.title, self.accent, self.canSave, self.save, self.cancel, self.editor) = (source, title, accent, canSave, save, cancel, editor) }
-
-    func opening(_ id: UUID) -> Self {
-        var panel = self
-        panel.showing = id
-        return panel
-    }
-
-    var body: some View { Editing(panel: self).environment(\.themeAccent, accent).id(showing) }
-
     private struct Editing: View {
         let panel: EditorPanel
 
@@ -512,5 +495,27 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
                 }
             }
         }
+    }
+
+    let source: Model
+    let title: LocalizedStringResource
+    let accent: AdaptiveColor?
+    var canSave: (Model) -> Bool = { _ in true }
+    let save: (Model) -> Void
+    let cancel: () -> Void
+    let editor: (Binding<Model>) -> Editor
+    private var showing = UUID()
+
+    init(
+        source: Model, title: LocalizedStringResource, accent: AdaptiveColor?, canSave: @escaping (Model) -> Bool = { _ in true }, save: @escaping (Model) -> Void, cancel: @escaping () -> Void,
+        editor: @escaping (Binding<Model>) -> Editor
+    ) { (self.source, self.title, self.accent, self.canSave, self.save, self.cancel, self.editor) = (source, title, accent, canSave, save, cancel, editor) }
+
+    var body: some View { Editing(panel: self).environment(\.themeAccent, accent).id(showing) }
+
+    func opening(_ id: UUID) -> Self {
+        var panel = self
+        panel.showing = id
+        return panel
     }
 }

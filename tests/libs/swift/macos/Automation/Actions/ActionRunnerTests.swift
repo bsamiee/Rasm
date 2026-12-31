@@ -64,8 +64,6 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
         expectNoDifference(result.outcomes, [.success(.init(proof: .delivered, popUps: [.init(window: 7, closed: true), .init(window: 8, closed: false)]))])
     }
 
-    // --- [INTERRUPTIONS]
-
     @Test(arguments: [(true, .success(.exit)), (false, .success(.delivered))] as [(Bool, Result<ActionStep.StepOutcome.Proof, AutomationError>)]) func anExitDuringAStepOutranksItsAnswer(
         exits: Bool, outcome: Result<ActionStep.StepOutcome.Proof, AutomationError>
     ) async {

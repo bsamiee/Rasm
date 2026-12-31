@@ -45,13 +45,9 @@ extension ProcessInfo {
     // --- [HARDWARE]
 
     public var modelIdentifier: String { get throws(HostError) { try Sysctl("hw.product").string() } }
-
     public var architecture: String { get throws(HostError) { try Sysctl("hw.machine").string() } }
-
     public var chipBrand: String { get throws(HostError) { try Sysctl("machdep.cpu.brand_string").string() } }
-
     public var isVirtualMachine: Bool { get throws(HostError) { try Sysctl("kern.hv_vmm_present").value(as: Int32.self) != 0 } }
-
     public var performanceLevels: [PerformanceLevel] { get throws(HostError) { try PerformanceLevel.all { name in Sysctl(name) } } }
 
     public var serialNumber: String {
@@ -64,13 +60,6 @@ extension ProcessInfo {
 
     public var isClamshellClosed: Bool? {
         get throws(HostError) { try registryProperty(kAppleClamshellStateKey, of: "IOPMrootDomain").map { state throws(HostError) in try HostQuery.registry(kAppleClamshellStateKey).decode(state) } }
-    }
-
-    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? {
-        switch RegistryEntry(matching: service) {
-        case let entry?: entry[key]
-        case nil: throw .absent(.registry(key))
-        }
     }
 
     public var hardwareUUID: UUID { get throws(HostError) { try hostUUID(waiting: nil) } }
@@ -92,12 +81,17 @@ extension ProcessInfo {
         return UUID(uuid: try HostError.catching(query(&wait)) { code in .system(.hostUUID, code) })
     }
 
+    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? {
+        switch RegistryEntry(matching: service) {
+        case let entry?: entry[key]
+        case nil: throw .absent(.registry(key))
+        }
+    }
+
     // --- [SYSTEM]
 
     public var nodeName: String { get throws(HostError) { try Sysctl("kern.hostname").string() } }
-
     public var operatingSystemProductVersion: String { get throws(HostError) { try Sysctl("kern.osproductversion").string() } }
-
     public var operatingSystemBuild: String { get throws(HostError) { try Sysctl("kern.osversion").string() } }
 
     public var bootSessionUUID: UUID {

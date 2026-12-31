@@ -88,22 +88,6 @@ extension OpenEXR {
         }
     }
 
-    // --- [BLOCKS]
-
-    private func block(_ lines: Range<Int>, of planes: [Plane], in values: [[SIMD4<Float>]], from origin: Int) throws(RenderingError) -> Data {
-        var samples: [Float] = []
-        samples.reserveCapacity(lines.count * planes.count * width)
-        lines.forEach { line in
-            let row = ((line - origin) * width)..<((line - origin + 1) * width)
-            planes.forEach { plane in samples.append(contentsOf: values[plane.layer][row].lazy.map { texel in texel[plane.lane] }) }
-        }
-        let packed = try compression == .uncompressed ? nil : samples.packed()
-        let kept = packed ?? samples.withUnsafeBytes { bytes in unsafe Data(bytes) }
-        return Int32(lines.lowerBound).stored + Int32(kept.count).stored + kept
-    }
-
-    // --- [HEADER]
-
     private func header(of planes: [Plane]) throws(RenderingError) -> Data {
         func words(_ numbers: [Int32]) -> Data { Data(numbers.map(\.stored).joined()) }
         let kind = words([2, 0, 1, 1])
@@ -121,6 +105,18 @@ extension OpenEXR {
         let hasLongNames = lists.joined().contains { name in name.utf8.count > 31 }
         let parts = rows.flatMap { row -> [Data] in [row.name.terminated, row.type.terminated, Int32(row.value.count).stored, row.value] }
         return Data(([words([20_000_630, hasLongNames ? 0x402 : 2])] + parts + [Data([0])]).joined())
+    }
+
+    private func block(_ lines: Range<Int>, of planes: [Plane], in values: [[SIMD4<Float>]], from origin: Int) throws(RenderingError) -> Data {
+        var samples: [Float] = []
+        samples.reserveCapacity(lines.count * planes.count * width)
+        lines.forEach { line in
+            let row = ((line - origin) * width)..<((line - origin + 1) * width)
+            planes.forEach { plane in samples.append(contentsOf: values[plane.layer][row].lazy.map { texel in texel[plane.lane] }) }
+        }
+        let packed = try compression == .uncompressed ? nil : samples.packed()
+        let kept = packed ?? samples.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        return Int32(lines.lowerBound).stored + Int32(kept.count).stored + kept
     }
 }
 

@@ -33,6 +33,7 @@ public import SwiftUI
         let moves = shimmersPerSecond != 0 || lamps.contains { lamp in (lamp.look ?? look).elements.contains { element in element.shimmer != 0 } }
         return lamps.reduce(moves ? .clock : []) { held, lamp in held.union(lamp.position.drivers) }
     }
+
     public var authoredColors: [EffectColor] { lamps.map(\.tint) }
 
     private var groups: [(look: ImageFlare, lamps: ArraySlice<Lamp>)] { lamps.chunked { one, next in one.look == next.look }.map { lamps in (lamps.first?.look ?? look, lamps) } }
@@ -71,6 +72,8 @@ public import SwiftUI
         }
     }
 
+    // --- [VIEWS]
+
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let flares = flares(in: frame)
         let starts = flares.reductions(0) { (start: Int, look: ImageFlare) in start + look.elements.count }
@@ -86,13 +89,6 @@ public import SwiftUI
     }
 
     // --- [TEXTURES]
-
-    private func traced(in frame: EffectFrame) throws(RenderingError) -> [ImageFlare] {
-        try excess?.raise()
-        let flares = flares(in: frame, per: frame.pixelSize, from: frame.margin.lowHalf).map(\.held)
-        let isTraced = flares.contains { flare in flare.readsTextures || frame.survey != nil && flare.lamps.contains { lamp in lamp.measured > 0 } }
-        return isTraced ? flares : []
-    }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let flares = try traced(in: frame)
@@ -125,6 +121,13 @@ public import SwiftUI
             }
             return kept + drawn
         }
+    }
+
+    private func traced(in frame: EffectFrame) throws(RenderingError) -> [ImageFlare] {
+        try excess?.raise()
+        let flares = flares(in: frame, per: frame.pixelSize, from: frame.margin.lowHalf).map(\.held)
+        let isTraced = flares.contains { flare in flare.readsTextures || frame.survey != nil && flare.lamps.contains { lamp in lamp.measured > 0 } }
+        return isTraced ? flares : []
     }
 }
 

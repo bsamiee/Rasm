@@ -126,8 +126,6 @@ extension LogEntry {
             }
     }
 
-    private static func written(since date: Date) -> NSPredicate { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), date]) }
-
     static func newest<Page: Sequence<Self>>(
         _ limit: Int, since earliest: Date, until latest: Date, over span: Duration, _ read: (Date, Date?) throws(any Error) -> Page
     ) throws(ProcessError) -> [Self] {
@@ -147,6 +145,8 @@ extension LogEntry {
             return found
         }
     }
+
+    private static func written(since date: Date) -> NSPredicate { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), date]) }
 
     // --- [STREAM]
 
@@ -203,32 +203,21 @@ extension LogEntry {
     }
 }
 
-extension LogEntry.Update {
-    private static let decoder = JSONDecoder()
-
-    init?(streamed line: String) throws(any Error) {
-        switch line.utf8.first {
-        case UInt8(ascii: "{")?: self = .entry(try Self.decoder.decode(LogEntry.self, from: Data(line.utf8)))
-        case UInt8(ascii: "=")?: self = .dropped
-        case _: return nil
-        }
-    }
-}
-
-extension LogEntry.Filter {
-    var streamedLevel: String {
-        switch self {
-        case .notable: LogEntry.Level.debug.rawValue
-        case .matching(let levels, _): [LogEntry.Level.debug, .info].first(where: levels.contains)?.rawValue ?? "default"
-        }
-    }
-}
-
 extension LogEntry.Source {
     fileprivate var instance: ProcessInstance? {
         switch self {
         case .process(let instance): instance
         case .executable, .subsystem: nil
+        }
+    }
+
+    private var executable: URL? {
+        get throws(ProcessError) {
+            switch self {
+            case .process(let instance): do { return try instance.executable().url } catch .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
+            case .executable(let url): return try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
+            case .subsystem: return nil
+            }
         }
     }
 
@@ -258,13 +247,14 @@ extension LogEntry.Source {
         return NSCompoundPredicate(andPredicateWithSubpredicates: [NSPredicate(format: "type == logEvent"), own] + wanted)
     }
 
-    private var executable: URL? {
-        get throws(ProcessError) {
-            switch self {
-            case .process(let instance): do { return try instance.executable().url } catch .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
-            case .executable(let url): return try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
-            case .subsystem: return nil
+    fileprivate func store(since earliest: Date) throws(ProcessError) -> (store: OSLogStore, floor: Date) {
+        switch self {
+        case .process(let instance):
+            let store = try instance.read(mapping: ProcessError.system) { () throws(ProcessError) in
+                try ProcessError.catching { try instance.pid == getpid() ? OSLogStore(scope: .currentProcessIdentifier) : OSLogStore.local() }
             }
+            return (store, max(earliest, instance.startDate))
+        case .executable, .subsystem: return (try ProcessError.catching { try OSLogStore.local() }, earliest)
         }
     }
 
@@ -281,15 +271,25 @@ extension LogEntry.Source {
         let sender = NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root.hasSuffix("/") ? root : root + "/")
         return [sender] + [bundle?.bundleIdentifier].compacted().map(subsystem)
     }
+}
 
-    fileprivate func store(since earliest: Date) throws(ProcessError) -> (store: OSLogStore, floor: Date) {
+extension LogEntry.Filter {
+    var streamedLevel: String {
         switch self {
-        case .process(let instance):
-            let store = try instance.read(mapping: ProcessError.system) { () throws(ProcessError) in
-                try ProcessError.catching { try instance.pid == getpid() ? OSLogStore(scope: .currentProcessIdentifier) : OSLogStore.local() }
-            }
-            return (store, max(earliest, instance.startDate))
-        case .executable, .subsystem: return (try ProcessError.catching { try OSLogStore.local() }, earliest)
+        case .notable: LogEntry.Level.debug.rawValue
+        case .matching(let levels, _): [LogEntry.Level.debug, .info].first(where: levels.contains)?.rawValue ?? "default"
+        }
+    }
+}
+
+extension LogEntry.Update {
+    private static let decoder = JSONDecoder()
+
+    init?(streamed line: String) throws(any Error) {
+        switch line.utf8.first {
+        case UInt8(ascii: "{")?: self = .entry(try Self.decoder.decode(LogEntry.self, from: Data(line.utf8)))
+        case UInt8(ascii: "=")?: self = .dropped
+        case _: return nil
         }
     }
 }

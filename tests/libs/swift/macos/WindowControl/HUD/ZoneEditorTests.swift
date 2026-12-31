@@ -12,14 +12,17 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ZoneEditorTests {
-    private static let size = CGSize(width: 1_000, height: 500)
-
-    private static func canvas(_ origins: [CGPoint], selection: Set<Int> = []) -> ZoneEditorModel {
-        let zones = origins.map { origin in CGRect(origin: origin, size: CGSize(width: 100, height: 100)) }
-        return ZoneEditorModel(layout: ZoneLayout(name: "Canvas", kind: .canvas(CanvasZoneModel(referenceSize: size, zones: zones))), referenceSize: size, selection: selection)
+    enum Digit {
+        case untouched
+        case chosen(Int?)
     }
 
-    private static func origins(_ model: ZoneEditorModel) -> [CGPoint] { zones(model).map(\.origin) }
+    private static let size = CGSize(width: 1_000, height: 500)
+    private static let halves = ZoneEditorModel(layout: ZoneLayout(name: "Halves", kind: .columns(count: 2), spacing: 0), referenceSize: size)
+
+    private static func zones(_ model: ZoneEditorModel) -> [CGRect] { model.layout.resolved(in: CGRect(origin: .zero, size: size)).rects }
+
+    // --- [CANVAS]
 
     @Test(arguments: [([], 0, [200, 400], []), ([0, 2], 0, [200], []), ([1, 2], 0, [200, 400], [0, 1]), ([0, 1, 2], 0, [0, 200, 400], [0, 1, 2])] as [(Set<Int>, Int, [CGFloat], Set<Int>)])
     func removingAZoneTakesTheSelectionItBelongsToAndLeavesOne(selection: Set<Int>, zone: Int, kept: [CGFloat], selected: Set<Int>) {
@@ -36,43 +39,23 @@ struct ZoneEditorTests {
         expectNoDifference(Self.origins(editor.applying(try #require(editor.moving(0, toward: direction, by: 1)))), [expected, CGPoint(x: 300, y: 10)])
     }
 
-    @Test func aSecondCaptureNeverShowsTheDraftOfTheFirst() {
-        let captures = ["Morning", "Evening"].map { name in DesktopCaptureEditorModel<WindowSnapshot.ID>(name: name, displays: [], windows: []) }
-        var draft = Draft<DesktopCaptureEditorModel<WindowSnapshot.ID>>()
-        draft[of: captures[0]].name = "Renamed"
-        expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
+    @Test(arguments: [
+        (CGRect(x: 50, y: 60, width: 300, height: 200), CGRect(x: 50, y: 60, width: 300, height: 200)), (CGRect(x: 950, y: 450, width: 10, height: 10), CGRect(x: 950, y: 450, width: 40, height: 40)),
+        (CGRect(x: 990, y: 490, width: 10, height: 10), CGRect(x: 960, y: 460, width: 40, height: 40))
+    ]) func aZoneDrawnOnACanvasStaysOnItAndLargeEnoughToHold(drawn: CGRect, zone: CGRect) {
+        var editor = Self.canvas([.zero])
+        editor.metrics.minimumZoneSize = CGSize(width: 40, height: 40)
+        expectNoDifference(Self.zones(editor.applying(.add(drawn))).last, zone)
     }
 
-    enum Digit {
-        case untouched
-        case chosen(Int?)
+    private static func canvas(_ origins: [CGPoint], selection: Set<Int> = []) -> ZoneEditorModel {
+        let zones = origins.map { origin in CGRect(origin: origin, size: CGSize(width: 100, height: 100)) }
+        return ZoneEditorModel(layout: ZoneLayout(name: "Canvas", kind: .canvas(CanvasZoneModel(referenceSize: size, zones: zones))), referenceSize: size, selection: selection)
     }
 
-    @Test(arguments: [(.untouched, true, [nil, 3]), (.chosen(3), true, [3, nil]), (.untouched, false, [3, nil]), (.chosen(nil), false, [nil, nil])] as [(Digit, Bool, [Int?])])
-    func applyingAnEditorMovesADigitOnlyWhenOneWasChosen(digit: Digit, isClaimed: Bool, digits: [Int?]) throws {
-        let edited = ZoneLayout(name: "Edited", kind: .columns(count: 2), quickHotkey: 3)
-        let other = ZoneLayout(name: "Other", kind: .rows(count: 2), quickHotkey: isClaimed ? 3 : nil)
-        var state = DesktopFixtures.makeState()
-        state.run(.zones(.assign(layout: edited, surface: DesktopFixtures.surface)))
-        state.run(.zones(.edit(surface: DesktopFixtures.surface)))
-        let opening = try #require(state.interactionMode[case: \.zoneEditing])
-        state.zones = state.zones.registering(other)
-        var draft = ZoneEditorModel(layout: edited, referenceSize: Self.size)
-        draft.name = "Renamed"
-        switch digit {
-        case .chosen(let digit): draft.quickHotkey = digit
-        case .untouched: ()
-        }
-        _ = state.reduce(.zonesEdited(opening, draft: draft))
-        expectNoDifference(state.zones.layouts[edited.id]?.name, "Renamed")
-        expectNoDifference([edited, other].map { layout in state.zones.layouts[layout.id]?.quickHotkey }, digits)
-    }
+    private static func origins(_ model: ZoneEditorModel) -> [CGPoint] { zones(model).map(\.origin) }
 
     // --- [GRID]
-
-    private static let halves = ZoneEditorModel(layout: ZoneLayout(name: "Halves", kind: .columns(count: 2), spacing: 0), referenceSize: size)
-
-    private static func zones(_ model: ZoneEditorModel) -> [CGRect] { model.layout.resolved(in: CGRect(origin: .zero, size: size)).rects }
 
     @Test(
         arguments: [
@@ -104,14 +87,32 @@ struct ZoneEditorTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    // --- [CANVAS]
+    // --- [DRAFTS]
 
-    @Test(arguments: [
-        (CGRect(x: 50, y: 60, width: 300, height: 200), CGRect(x: 50, y: 60, width: 300, height: 200)), (CGRect(x: 950, y: 450, width: 10, height: 10), CGRect(x: 950, y: 450, width: 40, height: 40)),
-        (CGRect(x: 990, y: 490, width: 10, height: 10), CGRect(x: 960, y: 460, width: 40, height: 40))
-    ]) func aZoneDrawnOnACanvasStaysOnItAndLargeEnoughToHold(drawn: CGRect, zone: CGRect) {
-        var editor = Self.canvas([.zero])
-        editor.metrics.minimumZoneSize = CGSize(width: 40, height: 40)
-        expectNoDifference(Self.zones(editor.applying(.add(drawn))).last, zone)
+    @Test func aSecondCaptureNeverShowsTheDraftOfTheFirst() {
+        let captures = ["Morning", "Evening"].map { name in DesktopCaptureEditorModel<WindowSnapshot.ID>(name: name, displays: [], windows: []) }
+        var draft = Draft<DesktopCaptureEditorModel<WindowSnapshot.ID>>()
+        draft[of: captures[0]].name = "Renamed"
+        expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
+    }
+
+    @Test(arguments: [(.untouched, true, [nil, 3]), (.chosen(3), true, [3, nil]), (.untouched, false, [3, nil]), (.chosen(nil), false, [nil, nil])] as [(Digit, Bool, [Int?])])
+    func applyingAnEditorMovesADigitOnlyWhenOneWasChosen(digit: Digit, isClaimed: Bool, digits: [Int?]) throws {
+        let edited = ZoneLayout(name: "Edited", kind: .columns(count: 2), quickHotkey: 3)
+        let other = ZoneLayout(name: "Other", kind: .rows(count: 2), quickHotkey: isClaimed ? 3 : nil)
+        var state = DesktopFixtures.makeState()
+        state.run(.zones(.assign(layout: edited, surface: DesktopFixtures.surface)))
+        state.run(.zones(.edit(surface: DesktopFixtures.surface)))
+        let opening = try #require(state.interactionMode[case: \.zoneEditing])
+        state.zones = state.zones.registering(other)
+        var draft = ZoneEditorModel(layout: edited, referenceSize: Self.size)
+        draft.name = "Renamed"
+        switch digit {
+        case .chosen(let digit): draft.quickHotkey = digit
+        case .untouched: ()
+        }
+        _ = state.reduce(.zonesEdited(opening, draft: draft))
+        expectNoDifference(state.zones.layouts[edited.id]?.name, "Renamed")
+        expectNoDifference([edited, other].map { layout in state.zones.layouts[layout.id]?.quickHotkey }, digits)
     }
 }

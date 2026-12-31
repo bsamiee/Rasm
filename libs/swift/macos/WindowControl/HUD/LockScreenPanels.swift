@@ -21,6 +21,7 @@ internal import os
     private let sessionChanged: @MainActor () -> Void
     private let logger = Logger(subsystem: "WindowControl", category: "LockScreen")
     private let windows = NSHashTable<GlassVariantPanel>.weakObjects()
+
     private var space: (level: Int32, owner: Owner)?
     private var session: LoginSession?
     private var isSaverActive = false
@@ -32,14 +33,11 @@ internal import os
     isolated deinit { retire() }
 
     var isActive: Bool { space != nil }
-
     var panels: [GlassVariantPanel] { windows.allObjects }
 
     private var visibleIDs: [CGWindowID] { panels.filter(\.isVisible).compactMap { window in CGWindowID(exactly: window.windowNumber) } }
 
-    func destination(chosen id: Display.ID?, among displays: [Display]) -> Display? {
-        isActive ? session.flatMap { session in displays.display(chosen: id, during: session) } ?? id.flatMap { id in displays[id: id] } : id.flatMap { id in displays[id: id] }
-    }
+    private func report(_ work: () throws(WindowServerError) -> Void) { do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") } }
 
     // --- [OWNERSHIP]
 
@@ -70,12 +68,6 @@ internal import os
         try await next?(owner, joined.union(arriving))
     }
 
-    func retire() {
-        observation.take()?.cancel()
-        exchange(&bindings, with: [:]).values.forEach { binding in binding.cancel() }
-        (space, session) = (nil, nil)
-    }
-
     private func observe() -> Task<Void, Never> {
         Task { [weak self, logger] in
             async let savers: Void = LoginSession.screenSaverChanges().forEach { isActive in await self?.follow(saver: isActive) }
@@ -100,9 +92,17 @@ internal import os
         }
     }
 
-    private func report(_ work: () throws(WindowServerError) -> Void) { do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") } }
+    func retire() {
+        observation.take()?.cancel()
+        exchange(&bindings, with: [:]).values.forEach { binding in binding.cancel() }
+        (space, session) = (nil, nil)
+    }
 
     // --- [PANELS]
+
+    func destination(chosen id: Display.ID?, among displays: [Display]) -> Display? {
+        isActive ? session.flatMap { session in displays.display(chosen: id, during: session) } ?? id.flatMap { id in displays[id: id] } : id.flatMap { id in displays[id: id] }
+    }
 
     func manage(_ window: GlassVariantPanel) { windows.add(window) }
 

@@ -36,45 +36,6 @@ extension PassScope where Self: ~Copyable {
     }
 }
 
-struct PassRecording: ~Copyable {
-    var residency: RecordingResidency
-    let renderer: Renderer?
-    private let fence: any MTLFence
-    private let attachments: [StorageIdentity.Region]
-    private(set) var queue: BarrierTracker
-    private(set) var accesses: BarrierTracker.Accesses
-    private(set) var failure: RenderingError?
-    private var commands = BarrierTracker()
-    private var command = BarrierTracker.Accesses()
-
-    init(residency: consuming RecordingResidency, renderer: Renderer?, queue: BarrierTracker, fence: any MTLFence, accesses: BarrierTracker.Accesses, attachments: [StorageIdentity.Region]) {
-        self.residency = residency
-        (self.renderer, self.queue, self.fence, self.accesses, self.attachments) = (renderer, queue, fence, accesses, attachments)
-    }
-
-    mutating func prepare<Scope: PassScope & ~Copyable>(_ usages: [PassResourceUsage], in encoder: any MTL4CommandEncoder, for _: Scope.Type) throws(RenderingError) {
-        do throws(RenderingError) {
-            try PassResourceUsage.validate(usages, stages: Scope.stages)
-            try RenderingError.require(!StorageIdentity.overlaps(usages.flatMap(\.storageRegions), attachments), .disjointStorage)
-            command.replace(with: usages)
-            let earlier = commands.barriers(for: command)
-            try RenderingError.require(Scope.awaitableStages.isSuperset(of: earlier.producers), .encoderStages(Scope.awaitableStages))
-            usages.forEach { usage in
-                residency.retain(usage.resource)
-                queue.mapPages(of: usage.resource)
-            }
-            queue.barriers(for: accesses.include(command)).encode(in: encoder, at: .queue, fence: fence)
-            earlier.encode(in: encoder, at: .encoder, fence: fence)
-            commands.record(command)
-        } catch {
-            fail(error)
-            throw error
-        }
-    }
-
-    mutating func fail(_ error: RenderingError) { failure = failure ?? error }
-}
-
 protocol RecordingScope: PassScope, ~Copyable { var recording: PassRecording { get set } }
 
 extension RecordingScope where Self: ~Copyable {
@@ -114,8 +75,6 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
 
     // --- [COMMANDS]
 
-    mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) { try recording.prepare(usages, in: encoder, for: Self.self) }
-
     public mutating func draw(_ draw: Pass.Draw, usages: [PassResourceUsage] = []) throws(RenderingError) {
         try prepareDraw(try draw.usages() + usages)
         draw.encode(in: encoder)
@@ -139,6 +98,8 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             scope.encoder.writeTimestamp(granularity: granularity, after: stage, counterHeap: counterHeap, index: index)
         }
     }
+
+    mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) { try recording.prepare(usages, in: encoder, for: Self.self) }
 }
 
 public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
@@ -170,11 +131,6 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
 
     // --- [COMMANDS]
 
-    mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
-        try recording.prepare(usages, in: encoder, for: Self.self)
-        command(&self)
-    }
-
     public mutating func copy(from source: any MTLBuffer, sourceOffset: Int, to target: any MTLBuffer, destinationOffset: Int, size: Int) {
         perform(.buffer(source, from: sourceOffset, to: target, at: destinationOffset, size: size))
     }
@@ -190,17 +146,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     public mutating func copy(from source: TensorSlice, to target: TensorSlice) { perform(.tensor(source, to: target)) }
-
     public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) { perform(.fill(buffer, range: range, value: value)) }
-
-    private mutating func perform(_ transfer: Transfer) { attempt { scope throws(RenderingError) in try scope.perform(transfer, accessing: transfer.usages()) } }
-
-    mutating func perform(_ transfer: Transfer, accessing usages: [PassResourceUsage]) throws(RenderingError) {
-        switch usages.first {
-        case nil: ()
-        case .some: try record(accessing: usages) { scope in transfer.encode(in: scope.encoder) }
-        }
-    }
 
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
         try record(accessing: [buffer.usage(of: range, stages: .dispatch)] + usages) { scope in scope.encoder.executeCommands(buffer: buffer, range: range) }
@@ -212,6 +158,20 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
             scope.encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
         }
     }
+
+    mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
+        try recording.prepare(usages, in: encoder, for: Self.self)
+        command(&self)
+    }
+
+    mutating func perform(_ transfer: Transfer, accessing usages: [PassResourceUsage]) throws(RenderingError) {
+        switch usages.first {
+        case nil: ()
+        case .some: try record(accessing: usages) { scope in transfer.encode(in: scope.encoder) }
+        }
+    }
+
+    private mutating func perform(_ transfer: Transfer) { attempt { scope throws(RenderingError) in try scope.perform(transfer, accessing: transfer.usages()) } }
 
     // --- [TIMESTAMPS]
 
@@ -266,6 +226,45 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
         recording.residency.retain(heap)
         encoder.dispatchNetwork(intermediatesHeap: heap)
     }
+}
+
+struct PassRecording: ~Copyable {
+    var residency: RecordingResidency
+    let renderer: Renderer?
+    private let fence: any MTLFence
+    private let attachments: [StorageIdentity.Region]
+    private(set) var queue: BarrierTracker
+    private(set) var accesses: BarrierTracker.Accesses
+    private(set) var failure: RenderingError?
+    private var commands = BarrierTracker()
+    private var command = BarrierTracker.Accesses()
+
+    init(residency: consuming RecordingResidency, renderer: Renderer?, queue: BarrierTracker, fence: any MTLFence, accesses: BarrierTracker.Accesses, attachments: [StorageIdentity.Region]) {
+        self.residency = residency
+        (self.renderer, self.queue, self.fence, self.accesses, self.attachments) = (renderer, queue, fence, accesses, attachments)
+    }
+
+    mutating func prepare<Scope: PassScope & ~Copyable>(_ usages: [PassResourceUsage], in encoder: any MTL4CommandEncoder, for _: Scope.Type) throws(RenderingError) {
+        do throws(RenderingError) {
+            try PassResourceUsage.validate(usages, stages: Scope.stages)
+            try RenderingError.require(!StorageIdentity.overlaps(usages.flatMap(\.storageRegions), attachments), .disjointStorage)
+            command.replace(with: usages)
+            let earlier = commands.barriers(for: command)
+            try RenderingError.require(Scope.awaitableStages.isSuperset(of: earlier.producers), .encoderStages(Scope.awaitableStages))
+            usages.forEach { usage in
+                residency.retain(usage.resource)
+                queue.mapPages(of: usage.resource)
+            }
+            queue.barriers(for: accesses.include(command)).encode(in: encoder, at: .queue, fence: fence)
+            earlier.encode(in: encoder, at: .encoder, fence: fence)
+            commands.record(command)
+        } catch {
+            fail(error)
+            throw error
+        }
+    }
+
+    mutating func fail(_ error: RenderingError) { failure = failure ?? error }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

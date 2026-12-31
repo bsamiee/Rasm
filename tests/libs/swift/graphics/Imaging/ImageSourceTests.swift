@@ -12,17 +12,17 @@ internal import UniformTypeIdentifiers
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let quarters = Raster<SIMD4<UInt8>>(width: 64, height: 32) { x, y in
+    let level: UInt8 = (x < 32 ? 0 : 85) + (y < 16 ? 0 : 170)
+    return SIMD4(level, level, level, 255)
+}
+
 private func file(widths: [Int]) throws -> ImageSource {
     let bytes = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(bytes, UTType.tiff.identifier as CFString, widths.count, nil))
     try widths.forEach { width in try CGImageDestinationAddImage(destination, CGImage.drawn(width: width, height: 4), nil) }
     try #require(CGImageDestinationFinalize(destination))
     return .data(bytes as Data)
-}
-
-private let quarters = Raster<SIMD4<UInt8>>(width: 64, height: 32) { x, y in
-    let level: UInt8 = (x < 32 ? 0 : 85) + (y < 16 ? 0 : 170)
-    return SIMD4(level, level, level, 255)
 }
 
 private func levels(of image: CGImage) throws -> [UInt8] {
@@ -83,16 +83,6 @@ struct ImageSourceTests {
         expectNoDifference(try [photo, photo.prefix(photo.count / 2)].map { bytes in try ImageSource.data(Data(bytes)).properties().isComplete }, [true, false])
     }
 
-    @Test(arguments: [(nil, 0), ("+03:30", -12_600)] as [(String?, TimeInterval)]) func thePhotoSaysWhenItWasTaken(offset: String?, shift: TimeInterval) throws {
-        let bytes = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil))
-        var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: "2026:03:21 12:00:00"]
-        exif[kCGImagePropertyExifOffsetTimeOriginal] = offset
-        try CGImageDestinationAddImage(destination, quarters.image(), [kCGImagePropertyExifDictionary: exif] as CFDictionary)
-        try #require(CGImageDestinationFinalize(destination))
-        expectNoDifference(try ImageSource.data(bytes as Data).properties(assuming: .gmt).captured, Date(timeIntervalSince1970: 1_774_094_400 + shift))
-    }
-
     @Test(arguments: [Data(), Data([0, 1, 2, 3])]) func bytesOfNoPictureAreMalformed(bytes: Data) {
         #expect(throws: RenderingError.refused(.init(.malformed, stating: "The data cannot be read as a picture"))) { try ImageSource.data(bytes).properties() }
     }
@@ -132,6 +122,16 @@ struct ImageSourceTests {
     }
 
     // --- [METADATA]
+
+    @Test(arguments: [(nil, 0), ("+03:30", -12_600)] as [(String?, TimeInterval)]) func thePhotoSaysWhenItWasTaken(offset: String?, shift: TimeInterval) throws {
+        let bytes = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil))
+        var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: "2026:03:21 12:00:00"]
+        exif[kCGImagePropertyExifOffsetTimeOriginal] = offset
+        try CGImageDestinationAddImage(destination, quarters.image(), [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+        expectNoDifference(try ImageSource.data(bytes as Data).properties(assuming: .gmt).captured, Date(timeIntervalSince1970: 1_774_094_400 + shift))
+    }
 
     @Test(.temporaryFolder) func rewritingTagsLeavesThePixelsAsTheyWereStored() async throws {
         let original = try ImageSource.data(quarters.image().encoded(as: .init(type: .jpeg, metadata: .replace(.ofBridge(at: "52,30N")))))

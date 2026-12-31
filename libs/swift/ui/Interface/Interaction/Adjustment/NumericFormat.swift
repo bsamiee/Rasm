@@ -6,9 +6,30 @@ public protocol NumericFormatStyle: FormatStyle, RegexComponent where FormatInpu
     func precision(_ precision: NumberFormatStyleConfiguration.Precision) -> Self
 }
 
-extension FloatingPointFormatStyle<Double>: NumericFormatStyle {}
-extension FloatingPointFormatStyle<Double>.Percent: NumericFormatStyle {}
-extension FloatingPointFormatStyle<Double>.Currency: NumericFormatStyle {}
+extension NumericFormatStyle {
+    func number(in text: String, locale: Locale) -> Double? {
+        let (style, plain) = (self.locale(locale), FloatingPointFormatStyle<Double>(locale: locale))
+        let one = style.format(1).firstMatch(of: plain)?.output ?? 1
+        let result = Calculation.result(of: text) { rest in
+            let bytes = rest.utf8.prefix(Calculation.longestNumber)
+            let nested = bytes.dropFirst().firstIndex(of: UInt8(ascii: "(")) ?? bytes.endIndex
+            let start = String(decoding: bytes[..<nested], as: UTF8.self)
+            let digits = start.contains(where: \.isNumber) ? start : ""
+            let read = digits.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? digits.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
+            return read.map { value, end in (value: value, end: rest.utf8.index(rest.startIndex, offsetBy: start.utf8.distance(from: start.startIndex, to: end))) }
+        }
+        return result.map { $0 / one }.flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    func text(_ value: Double, on scale: NumericScale, locale: Locale) -> String {
+        let style = self.locale(locale)
+        let value = scale.clamp(value)
+        let text = style.format(value)
+        let neighbors = [-1, 1].map { scale.advance(value, by: $0) }
+        let overlaps = neighbors.contains { $0 != value && style.format($0) == text }
+        return overlaps ? style.precision(.fractionLength(0...scale.fractionDigits(around: value))).format(value) : text
+    }
+}
 
 private struct Calculation {
     private struct Group {
@@ -57,27 +78,6 @@ private struct Calculation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NumericFormatStyle {
-    func number(in text: String, locale: Locale) -> Double? {
-        let (style, plain) = (self.locale(locale), FloatingPointFormatStyle<Double>(locale: locale))
-        let one = style.format(1).firstMatch(of: plain)?.output ?? 1
-        let result = Calculation.result(of: text) { rest in
-            let bytes = rest.utf8.prefix(Calculation.longestNumber)
-            let nested = bytes.dropFirst().firstIndex(of: UInt8(ascii: "(")) ?? bytes.endIndex
-            let start = String(decoding: bytes[..<nested], as: UTF8.self)
-            let digits = start.contains(where: \.isNumber) ? start : ""
-            let read = digits.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? digits.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
-            return read.map { value, end in (value: value, end: rest.utf8.index(rest.startIndex, offsetBy: start.utf8.distance(from: start.startIndex, to: end))) }
-        }
-        return result.map { $0 / one }.flatMap { $0.isFinite ? $0 : nil }
-    }
-
-    func text(_ value: Double, on scale: NumericScale, locale: Locale) -> String {
-        let style = self.locale(locale)
-        let value = scale.clamp(value)
-        let text = style.format(value)
-        let neighbors = [-1, 1].map { scale.advance(value, by: $0) }
-        let overlaps = neighbors.contains { $0 != value && style.format($0) == text }
-        return overlaps ? style.precision(.fractionLength(0...scale.fractionDigits(around: value))).format(value) : text
-    }
-}
+extension FloatingPointFormatStyle<Double>: NumericFormatStyle {}
+extension FloatingPointFormatStyle<Double>.Percent: NumericFormatStyle {}
+extension FloatingPointFormatStyle<Double>.Currency: NumericFormatStyle {}

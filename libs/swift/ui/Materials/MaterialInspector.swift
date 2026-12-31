@@ -15,6 +15,7 @@ internal import UniformTypeIdentifiers
 struct MaterialInspector: View {
     @State private var linking: MaterialScope.Link?
     @State private var isLinking = false
+
     let design: MaterialDesign
     let editing: MaterialEditing
 
@@ -50,6 +51,36 @@ private struct MaterialScope {
     let editing: MaterialEditing
     let link: (Link) -> Void
 }
+
+private struct MaterialSource<Content: View>: View {
+    let title: String
+    let field: Int?
+    let lane: field_lane
+    let place: String
+    let scope: MaterialScope
+    let assign: (_ name: String?) -> MaterialDesign.Edit
+
+    @ContentBuilder let content: () -> Content
+
+    var body: some View {
+        let (editing, fields) = (scope.editing, scope.fields)
+        let chosen = editing.binding(field, at: place) { next in assign(next.flatMap { next in fields[next].name }) }
+        DisclosureGroup {
+            Picker(LocalizedStringResource("Field", bundle: .module), selection: chosen) {
+                Text(verbatim: "–").tag(Int?.none)
+                ForEach(fields.enumerated().filter { index, step in step.name != nil || index == field }, id: \.offset) { index, step in
+                    Text(verbatim: step.name ?? "\(index + 1)").tag(Int?.some(index))
+                }
+            }
+            MaterialChoice(LocalizedStringResource("Lane", bundle: .module), selection: editing.binding(lane, at: place) { lane in .source(place, lane: lane) })
+            content()
+        } label: {
+            Text(verbatim: title)
+        }
+    }
+}
+
+// --- [CONTROLS]
 
 private struct MaterialPart: View {
     let title: String
@@ -93,6 +124,7 @@ private struct MaterialPart: View {
 
 private struct MaterialDrawingRows: View {
     @State private var chosen: Int?
+
     let drawing: MaterialDesign.Drawing
     let editing: MaterialEditing
 
@@ -145,9 +177,7 @@ private struct MaterialDrawingRows: View {
     }
 
     private func restoring(_ edit: MaterialDesign.Edit) -> some View { Button(LocalizedStringResource("Back to preset", bundle: .module)) { editing.commit([edit], at: drawing.place) } }
-
     private func count(_ value: Int, _ edit: @escaping (Int) -> MaterialDesign.Edit) -> Binding<Int> { editing.binding(value, at: drawing.place, edit) }
-
     private func settle(_ isEditing: Bool) { editing.settle(isEditing) }
 }
 
@@ -160,6 +190,12 @@ private struct MaterialControlRow: View {
     private var place: String { control.place }
     private var title: String { control.parameter.title }
     private var part: MaterialLibrary.Stage? { control.parameter.part.flatMap { part in scope.design.library.stages[part] } }
+    private var lanes: Range<Int> { 0..<max(1, control.parameter.lanes) }
+
+    private var starts: [Double] {
+        let (usual, limits) = (control.parameter.listed.usual.lowerBound, control.parameter.listed.limits)
+        return Array(repeating: usual.isFinite ? usual : min(max(0, limits.lowerBound), limits.upperBound), count: lanes.count)
+    }
 
     var body: some View {
         switch control.value {
@@ -199,15 +235,6 @@ private struct MaterialControlRow: View {
             }
         }
     }
-
-    private var lanes: Range<Int> { 0..<max(1, control.parameter.lanes) }
-
-    private var starts: [Double] {
-        let (usual, limits) = (control.parameter.listed.usual.lowerBound, control.parameter.listed.limits)
-        return Array(repeating: usual.isFinite ? usual : min(max(0, limits.lowerBound), limits.upperBound), count: lanes.count)
-    }
-
-    // --- [CHOICES]
 
     @ContentBuilder private func choice(_ bits: Int64) -> some View {
         let isCombined = control.parameter.flags.contains(.combined)
@@ -282,8 +309,11 @@ private struct MaterialControlRow: View {
 
 private struct MaterialWord: View {
     @State private var draft = ""
+
     @FocusState private var isFocused: Bool
+
     let title: String
+
     @Binding var word: String
 
     var body: some View {
@@ -320,12 +350,12 @@ private struct MaterialNumbers: View {
         MaterialFollowers(control: control, numbers: numbers, scope: scope)
     }
 
-    private func replacing(_ changed: [Int: Double]) -> [Double] { numbers.enumerated().map { lane, number in changed[lane] ?? number } }
-
     private func setting(_ changed: [Int: Double]) -> [MaterialDesign.Edit] {
         let isWhole = numbers.count == 1 || control.following.contains { held in held.lanes.count > 1 }
         return isWhole ? [.set(control.place, replacing(changed))] : changed.sorted { one, other in one.key < other.key }.map { lane, number in .set("\(control.place)[\(lane)]", number) }
     }
+
+    private func replacing(_ changed: [Int: Double]) -> [Double] { numbers.enumerated().map { lane, number in changed[lane] ?? number } }
 }
 
 private struct MaterialFollowers: View {
@@ -350,20 +380,6 @@ private struct MaterialFollowers: View {
         ForEach(control.following, id: \.lanes) { held in follower(held, at: place(of: held.lanes), over: Array(numbers[held.lanes])) }
     }
 
-    @ContentBuilder private func follower(_ held: MaterialDesign.Following, at place: String, over numbers: [Double]) -> some View {
-        Button(held.isHeld ? LocalizedStringResource("Resume following", bundle: .module) : LocalizedStringResource("Stop following", bundle: .module)) {
-            editing.commit([held.isHeld ? .resume(place) : .set(place, numbers)], at: place)
-        }
-        MaterialSource(title: scope.fields.dropFirst(held.field).first?.name ?? "\(held.field + 1)", field: held.field, lane: held.lane, place: place, scope: scope) { name in
-            name.map { name in .follow(place, name, lane: held.lane, reach: held.reach, response: held.response) } ?? .set(place, numbers)
-        } content: {
-            MaterialChoice(LocalizedStringResource("Read", bundle: .module), selection: editing.binding(held.reach, at: place) { reach in .source(place, reach: reach) })
-            MaterialResponse(held.response, at: place, of: control.parameter, over: held.lanes, falling: numbers, editing: editing)
-        }
-    }
-
-    private func place(of lanes: Range<Int>) -> String { lanes.count == numbers.count ? control.place : "\(control.place)[\(lanes.lowerBound)]" }
-
     private func sources(for lanes: Range<Int>) -> some View {
         let (parameter, place) = (control.parameter.listed, place(of: lanes))
         let ends = [parameter.usual.lowerBound, parameter.usual.upperBound].filter(\.isFinite).map { end in lanes.map { _ in end } }
@@ -378,10 +394,25 @@ private struct MaterialFollowers: View {
             }
         }
     }
+
+    @ContentBuilder private func follower(_ held: MaterialDesign.Following, at place: String, over numbers: [Double]) -> some View {
+        Button(held.isHeld ? LocalizedStringResource("Resume following", bundle: .module) : LocalizedStringResource("Stop following", bundle: .module)) {
+            editing.commit([held.isHeld ? .resume(place) : .set(place, numbers)], at: place)
+        }
+        MaterialSource(title: scope.fields.dropFirst(held.field).first?.name ?? "\(held.field + 1)", field: held.field, lane: held.lane, place: place, scope: scope) { name in
+            name.map { name in .follow(place, name, lane: held.lane, reach: held.reach, response: held.response) } ?? .set(place, numbers)
+        } content: {
+            MaterialChoice(LocalizedStringResource("Read", bundle: .module), selection: editing.binding(held.reach, at: place) { reach in .source(place, reach: reach) })
+            MaterialResponse(held.response, at: place, of: control.parameter, over: held.lanes, falling: numbers, editing: editing)
+        }
+    }
+
+    private func place(of lanes: Range<Int>) -> String { lanes.count == numbers.count ? control.place : "\(control.place)[\(lanes.lowerBound)]" }
 }
 
 private struct MaterialWell: View {
     @Environment(\.self) private var environment
+
     let title: String
     let numbers: [Double]
     let isFixed: Bool
@@ -397,33 +428,6 @@ private struct MaterialWell: View {
                 change(Dictionary(uniqueKeysWithValues: lanes.map { lane, light in (lane, Double(light)) }))
             })
         ColorPicker(selection: color, supportsOpacity: false) { Text(verbatim: title) }.disabled(isFixed)
-    }
-}
-
-private struct MaterialSource<Content: View>: View {
-    let title: String
-    let field: Int?
-    let lane: field_lane
-    let place: String
-    let scope: MaterialScope
-    let assign: (_ name: String?) -> MaterialDesign.Edit
-    @ContentBuilder let content: () -> Content
-
-    var body: some View {
-        let (editing, fields) = (scope.editing, scope.fields)
-        let chosen = editing.binding(field, at: place) { next in assign(next.flatMap { next in fields[next].name }) }
-        DisclosureGroup {
-            Picker(LocalizedStringResource("Field", bundle: .module), selection: chosen) {
-                Text(verbatim: "–").tag(Int?.none)
-                ForEach(fields.enumerated().filter { index, step in step.name != nil || index == field }, id: \.offset) { index, step in
-                    Text(verbatim: step.name ?? "\(index + 1)").tag(Int?.some(index))
-                }
-            }
-            MaterialChoice(LocalizedStringResource("Lane", bundle: .module), selection: editing.binding(lane, at: place) { lane in .source(place, lane: lane) })
-            content()
-        } label: {
-            Text(verbatim: title)
-        }
     }
 }
 

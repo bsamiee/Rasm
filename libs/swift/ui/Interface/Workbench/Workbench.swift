@@ -45,6 +45,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     }
 
     @Binding private var layout: WorkbenchLayout<Pane>
+
     private let panes: [Pane]
     private let content: @MainActor (Pane) -> Content
     private var canSplit: @MainActor (Pane, Edge) -> Bool = { _, _ in true }
@@ -231,12 +232,11 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 
     // --- [LAYOUT]
 
+    private var closing: WorkbenchWindow<Pane, Pane>.Closing { .init(overlays: overlays) { pane in commit(layout.tree.removing(pane)) } }
+
     private func commit(_ tree: SplitTree<Pane>, activating pane: Pane? = nil) { $layout.commit(layout.replacingTree(tree.retaining(Set(panes).contains), activating: pane)) }
-
     private func activate(_ pane: Pane?) { $layout.commit(layout.replacingTree(layout.tree, activating: pane)) }
-
     private func reveal(_ pane: Pane) { commit(layout.tree.revealing(pane, beside: layout.activePane, allows: canSplit), activating: pane) }
-
     private func animated(_ change: () -> Void) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy), change) }
 
     private func restore(_ step: (inout History<SplitTree<Pane>>) -> Bool) {
@@ -268,8 +268,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         case nil: ()
         }
     }
-
-    private var closing: WorkbenchWindow<Pane, Pane>.Closing { .init(overlays: overlays) { pane in commit(layout.tree.removing(pane)) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

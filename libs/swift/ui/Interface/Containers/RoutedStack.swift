@@ -80,6 +80,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     @ObservationIgnored private(set) lazy var root = NavigationPage(in: self)
     @ObservationIgnored fileprivate private(set) var owner: UUID?
     @ObservationIgnored fileprivate var restoration = Restoration.pending
+
     private let presents: @MainActor (Route) -> Bool
 
     public init(_ plan: NavigationPlan<Route> = NavigationPlan(), presents: @escaping @MainActor (Route) -> Bool = { _ in false }) {
@@ -198,6 +199,29 @@ extension NavigationRoutes: NavigationStackModel {
     }
 }
 
+extension NavigationRoutes where Route: Codable {
+    fileprivate func synchronize(with saved: Binding<Data?>, admitting: @MainActor (Route) -> Bool) throws(any Error) {
+        switch restoration {
+        case .pending:
+            let restored = Result { try saved.wrappedValue.map { data in try JSONDecoder().decode(NavigationPlan<Route>.self, from: data).keeping(admitting) } }
+            switch (restoration, restored) {
+            case (.pending, .success(let plan)):
+                let opened = plan.map { open($0) }
+                restoration = .settled
+                try opened?.get()
+            case (.pending, .failure(let failure)):
+                restoration = .settled
+                throw failure
+            case (.settled, _), (.live, _): ()
+            }
+        case .live:
+            restoration = .settled
+            saved.wrappedValue = try JSONEncoder().encode(plan)
+        case .settled: ()
+        }
+    }
+}
+
 public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: View>: View {
     private let routes: NavigationRoutes<Route>
     private let root: Root
@@ -206,6 +230,7 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
     private let allowsSwipeNavigation: Bool
 
     @Environment(\.navigationPage) private var parent
+
     @State private var mount = NavigationMount()
 
     public init(
@@ -276,29 +301,6 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NavigationRoutes where Route: Codable {
-    fileprivate func synchronize(with saved: Binding<Data?>, admitting: @MainActor (Route) -> Bool) throws(any Error) {
-        switch restoration {
-        case .pending:
-            let restored = Result { try saved.wrappedValue.map { data in try JSONDecoder().decode(NavigationPlan<Route>.self, from: data).keeping(admitting) } }
-            switch (restoration, restored) {
-            case (.pending, .success(let plan)):
-                let opened = plan.map { open($0) }
-                restoration = .settled
-                try opened?.get()
-            case (.pending, .failure(let failure)):
-                restoration = .settled
-                throw failure
-            case (.settled, _), (.live, _): ()
-            }
-        case .live:
-            restoration = .settled
-            saved.wrappedValue = try JSONEncoder().encode(plan)
-        case .settled: ()
-        }
-    }
-}
 
 extension View {
     public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, from saved: Binding<Data?>, admitting: @escaping @MainActor (Route) -> Bool = { _ in true }) -> some View {

@@ -39,6 +39,17 @@ struct HUDCanvasLayout: Layout {
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
+        subviews.forEach { subview in
+            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
+            let intersection = bounds.intersection(candidate)
+            let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
+            let target = visible.clamped(to: bounds, minSize: minimum)
+            subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
+        }
+    }
+
     private func idealScale(for subviews: Subviews, within reference: CGRect) -> CGFloat {
         let minimum = minimumTileEdge / min(reference.width, reference.height)
         return min(
@@ -49,17 +60,6 @@ struct HUDCanvasLayout: Layout {
                 let size = visible.isFiniteNonEmpty ? visible.size : reference.size
                 return max(scale, ideal.width / size.width, ideal.height / size.height)
             })
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
-        subviews.forEach { subview in
-            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
-            let intersection = bounds.intersection(candidate)
-            let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
-            let target = visible.clamped(to: bounds, minSize: minimum)
-            subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
-        }
     }
 }
 

@@ -9,7 +9,9 @@ public struct CanvasZoomControls: View {
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.canvasExtent) private var inheritedExtent
+
     @Binding private var viewport: CanvasViewport
+
     private let bounds: CGRect?
     private let requestedExtent: CanvasExtent?
 
@@ -20,8 +22,12 @@ public struct CanvasZoomControls: View {
     }
 
     private var extent: CanvasExtent { requestedExtent ?? inheritedExtent }
-
     private var destination: CanvasViewport { viewport.destination ?? viewport }
+
+    private var level: Text {
+        let format: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0))
+        return Text(Double(viewport.scale), format: format).monospacedDigit()
+    }
 
     public var body: some View {
         let bounds = bounds ?? viewport.bounds
@@ -58,10 +64,5 @@ public struct CanvasZoomControls: View {
         let controls = action.controls
         let target = action.applying(to: destination, in: bounds, within: extent, step: canvasStyle.zoomStepFactor)
         return Button(controls.title, systemImage: controls.symbol) { viewport = viewport.flying(to: target) }.disabled(target == destination)
-    }
-
-    private var level: Text {
-        let format: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0))
-        return Text(Double(viewport.scale), format: format).monospacedDigit()
     }
 }

@@ -20,6 +20,7 @@ public struct Disk: Equatable, Identifiable, Sendable {
         public let uuid: UUID?
         public let kind: String?
         public let type: String?
+
         public let isMountable: Bool?
         public let isNetwork: Bool?
     }
@@ -32,12 +33,15 @@ public struct Disk: Equatable, Identifiable, Sendable {
         public let type: String?
         public let content: String?
         public let icon: [String: String]?
+
         public let size: Int?
         public let blockSize: Int?
+
         public let deviceNode: String?
         public let unit: Int?
         public let major: Int?
         public let minor: Int?
+
         public let isWhole: Bool?
         public let isLeaf: Bool?
         public let isWritable: Bool?
@@ -52,11 +56,13 @@ public struct Disk: Equatable, Identifiable, Sendable {
         public let model: String?
         public let revision: String?
         public let guid: Data?
+
         public let path: String?
         public let busName: String?
         public let busPath: String?
         public let transport: String?
         public let unit: Int?
+
         public let isInternal: Bool?
         public let isTargetDiskModeLocked: Bool?
     }
@@ -99,8 +105,6 @@ public struct Disk: Equatable, Identifiable, Sendable {
             appearanceDate = fields.read(kDADiskDescriptionAppearanceTimeKey, at: \Disk.appearanceDate) { seconds in (seconds as? Double).map(Date.init(timeIntervalSinceReferenceDate:)) }
         }
     }
-
-    // --- [IDENTITY]
 
     private var evidence: [PartialKeyPath<Disk>: AnyHashable] {
         let facts: [PartialKeyPath<Disk>: AnyHashable?] = [

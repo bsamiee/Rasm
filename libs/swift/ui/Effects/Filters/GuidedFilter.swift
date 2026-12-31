@@ -18,20 +18,6 @@ internal import SwiftUI
 
     public var drivers: EffectDriver { guide?.drivers ?? [] }
 
-    func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float>) throws(RenderingError) -> imaging_guided_filter? {
-        let texels = frame.pixels(radius)
-        func whole(_ number: Double, _ least: Double, at place: String) throws(RenderingError) -> Int {
-            let most = 0x1p14
-            try RenderingError.require((least...most).contains(number), .refused(.init(number, outside: least...most, at: place, titled: "The \(place) of a guided filter in texels")))
-            return Int(number)
-        }
-        return try texels <= 0
-            ? nil
-            : imaging_guided_filter(
-                radius: whole(max(texels.rounded(), 1), 1, at: "radius"), tolerance: tolerance, reduction: whole(Double(reduction), 0, at: "reduction"), color: color, black: black,
-                averagesRedAlone: isScalar, luminance: luminance)
-    }
-
     public func draw(in frame: EffectFrame) -> EffectDraw {
         switch Result(catching: { () throws(RenderingError) in try filter(in: frame, luminance: frame.context.luminance) }) {
         case .success(nil): return .unchanged
@@ -50,5 +36,19 @@ internal import SwiftUI
             let guide = try graph.texture(laying: guide, atAnySize: true, over: textures, in: frame)
             try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(filter.plan(of: input, guide: guide, into: output))] }
         }
+    }
+
+    func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float>) throws(RenderingError) -> imaging_guided_filter? {
+        let texels = frame.pixels(radius)
+        func whole(_ number: Double, _ least: Double, at place: String) throws(RenderingError) -> Int {
+            let most = 0x1p14
+            try RenderingError.require((least...most).contains(number), .refused(.init(number, outside: least...most, at: place, titled: "The \(place) of a guided filter in texels")))
+            return Int(number)
+        }
+        return try texels <= 0
+            ? nil
+            : imaging_guided_filter(
+                radius: whole(max(texels.rounded(), 1), 1, at: "radius"), tolerance: tolerance, reduction: whole(Double(reduction), 0, at: "reduction"), color: color, black: black,
+                averagesRedAlone: isScalar, luminance: luminance)
     }
 }

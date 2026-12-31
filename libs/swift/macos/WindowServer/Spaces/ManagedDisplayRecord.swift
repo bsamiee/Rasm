@@ -12,24 +12,6 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SpaceLayout: Equatable, Sendable {
-    case separate
-    case shared(primary: UUID?)
-
-    package func display(for target: NativeSpaceTarget, on displayUUID: UUID?, in displays: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
-        let candidates: [ManagedDisplayRecord] =
-            switch (self, displayUUID, target) {
-            case (.shared(let primary?), _, _) where displays.contains(where: { $0.displayUUID == primary }): displays.filter { $0.displayUUID == primary }
-            case (.separate, let uuid?, _): displays.filter { $0.displayUUID == uuid }
-            case (.separate, nil, .spaceID(let id)): displays.filter { $0.spaces[id: id] != nil }
-            case (.shared, _, _), (.separate, nil, _): displays
-            }
-        let display = try WindowServerError.require(candidates.first, or: .absent)
-        try WindowServerError.require(candidates.count == 1, .refused)
-        return display
-    }
-}
-
 @MemberwiseInit(.public) public struct ManagedDisplayRecord: Hashable, Sendable {
     @CasePathable @dynamicMemberLookup public enum Activation: Hashable, Sendable {
         case current(SpaceRecord.ID)
@@ -54,8 +36,8 @@ public enum SpaceLayout: Equatable, Sendable {
     }
 
     public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
-
     public var managedSpaceIDs: [SpaceRecord.ID] { Array(spaces.lazy.filter { $0.kind == .desktop && $0.id != 0 }.map(\.id)) }
+    fileprivate var needsRecovery: Bool { spaces.isEmpty || activation == .unavailable || spaces.contains { $0.type == nil } }
 
     package func spaceID(for target: NativeSpaceTarget, from source: SpaceRecord.ID? = nil) -> SpaceRecord.ID? {
         switch target {
@@ -71,8 +53,6 @@ public enum SpaceLayout: Equatable, Sendable {
         return index.flatMap { index in spaces.indices.contains(index) ? spaceID(for: .spaceID(spaces[index].id)) : nil }
     }
 
-    fileprivate var needsRecovery: Bool { spaces.isEmpty || activation == .unavailable || spaces.contains { $0.type == nil } }
-
     fileprivate func recovering(from description: Self) -> Self {
         let rows = description.spaces.map { row in spaces[id: row.id] ?? row }
         return Self(displayUUID: displayUUID, spaces: IdentifiedArray(rows + spaces.elements) { first, _ in first }, activation: activation == .unavailable ? description.activation : activation).typed
@@ -86,6 +66,24 @@ public enum SpaceLayout: Equatable, Sendable {
             return space
         }
         return Self(displayUUID: displayUUID, spaces: IdentifiedArray(uniqueElements: rows), activation: activation)
+    }
+}
+
+public enum SpaceLayout: Equatable, Sendable {
+    case separate
+    case shared(primary: UUID?)
+
+    package func display(for target: NativeSpaceTarget, on displayUUID: UUID?, in displays: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
+        let candidates: [ManagedDisplayRecord] =
+            switch (self, displayUUID, target) {
+            case (.shared(let primary?), _, _) where displays.contains(where: { $0.displayUUID == primary }): displays.filter { $0.displayUUID == primary }
+            case (.separate, let uuid?, _): displays.filter { $0.displayUUID == uuid }
+            case (.separate, nil, .spaceID(let id)): displays.filter { $0.spaces[id: id] != nil }
+            case (.shared, _, _), (.separate, nil, _): displays
+            }
+        let display = try WindowServerError.require(candidates.first, or: .absent)
+        try WindowServerError.require(candidates.count == 1, .refused)
+        return display
     }
 }
 
@@ -115,8 +113,6 @@ public enum NativeSpaceTarget: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SPACE_ACTIVATION]
-
 extension ServerConnection {
     @MainActor public var spaceLayout: SpaceLayout { transport.spaceLayout() }
 
@@ -133,6 +129,14 @@ extension ServerConnection {
         let layout = await spaceLayout
         let resolved = try destination(of: target, on: displayUUID, layout: layout)
         return try await resolved.changed ? perform(resolved, in: layout, settlingWithin: timeout, clock: clock) : resolved
+    }
+
+    public func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
+        try withQueryConnection { query throws(WindowServerError) in
+            let ids = Array(spaceIDs.uniqued())
+            try transport.spacesForChange(Set(ids), on: query)
+            try transport.submitVisibility(visible, for: ids, on: sharedConnectionID)
+        }
     }
 
     private func perform(_ change: NativeSpaceSwitch, in layout: SpaceLayout, settlingWithin timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) -> NativeSpaceSwitch {
@@ -154,14 +158,6 @@ extension ServerConnection {
         case (.unavailable, _): throw .unanswered
         }
     }
-
-    public func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
-        try withQueryConnection { query throws(WindowServerError) in
-            let ids = Array(spaceIDs.uniqued())
-            try transport.spacesForChange(Set(ids), on: query)
-            try transport.submitVisibility(visible, for: ids, on: sharedConnectionID)
-        }
-    }
 }
 
 extension ServerTransport {
@@ -170,8 +166,6 @@ extension ServerTransport {
         try WindowServerError.require(!ids.contains(0), .refused)
         try WindowServerError.checkSubmission(ids.isEmpty ? .success : setSpacesVisible(connection, ids, visible))
     }
-
-    // --- [DISPLAY_ENUMERATION]
 
     static func queryManagedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
         let listed = iteratedDisplays(on: connection)

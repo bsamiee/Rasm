@@ -87,16 +87,6 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
         configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(maximumFramesPerSecond))
     }
 
-    func resolved(_ configuration: MetalSurfaceConfiguration, budget: EffectBudget, isFocused: Bool, enlarges: Bool) -> MetalSurfaceConfiguration {
-        configuration.with { shown in
-            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
-            shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
-            shown.toneMapping = shown.dynamicRangePreference == .standard || referenceHeadroom > 0 || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
-            shown.upscaling = enlarges ? configuration.upscaling : .compositor
-            shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
-        }
-    }
-
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
         let requested = configuration.pixels
         let pixels = resolvedPixels(for: requested, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
@@ -111,6 +101,16 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
             supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, standard ? .standardDynamicRange : nil, substitution,
             configuration.preferredFrameRateRange.maximum > Float(maximumFramesPerSecond) ? .clampedFrameRate(maximumHz: maximumFramesPerSecond) : nil
         ].compactMap(\.self)
+    }
+
+    func resolved(_ configuration: MetalSurfaceConfiguration, budget: EffectBudget, isFocused: Bool, enlarges: Bool) -> MetalSurfaceConfiguration {
+        configuration.with { shown in
+            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
+            shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
+            shown.toneMapping = shown.dynamicRangePreference == .standard || referenceHeadroom > 0 || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
+            shown.upscaling = enlarges ? configuration.upscaling : .compositor
+            shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
+        }
     }
 }
 

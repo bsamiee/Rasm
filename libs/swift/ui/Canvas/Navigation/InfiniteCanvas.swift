@@ -9,44 +9,18 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum CanvasFocus: Hashable { case canvas }
-
-struct CanvasHost {
-    let projection: CanvasProjection
-    let focus: FocusState<CanvasFocus?>.Binding
-    let reservedKeys: Set<KeyEquivalent>
-    let reservedModifiers: EventModifiers
-}
-
-private struct CanvasRegionContent<Content: View>: View {
-    let region: CanvasRegion
-    let content: (CanvasRegion) -> Content
-
-    var body: some View { content(region) }
-}
-
-private struct CanvasContentLayer<Content: View>: View {
-    let live: CanvasViewport
-    let projection: CanvasProjection
-    let layoutDirection: LayoutDirection
-    let content: (CanvasRegion) -> Content
-
-    var body: some View {
-        let viewport = projection.displayed(live)
-        CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: viewport.region, content: content).environment(\.layoutDirection, layoutDirection) }.environment(
-            \.canvasScale, viewport.scale
-        ).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) { _, viewport in projection.stand(at: viewport) }
-    }
-}
-
 public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Binding private var viewport: CanvasViewport
+
     @GestureState private var touchOwner: CanvasGesture.Source?
     @GestureState private var transformOwner: CanvasGesture.Source?
+
     @FocusState private var ownFocus: CanvasFocus?
+
     @State private var ownProjection = CanvasProjection()
     @State private var motion: CanvasMotion?
     @State private var displaced: Set<CanvasGesture.Source> = []
+
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -83,37 +57,16 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         self.background = background
     }
 
-    func hosted(by host: CanvasHost) -> Self {
-        var hosted = self
-        hosted.host = host
-        return hosted
-    }
-
     private var focus: FocusState<CanvasFocus?>.Binding { host?.focus ?? $ownFocus }
-
     private var projection: CanvasProjection { host?.projection ?? ownProjection }
-
     private var enabledNavigation: CanvasNavigation { isEnabled ? navigation : [] }
-
     private var keyTarget: CanvasFocus? { enabledNavigation.contains(.keyboard) ? .canvas : nil }
-
     private var animates: Bool { motionPolicy == .system && !renderActivity.isPaused }
 
     private var navigator: CanvasNavigator {
         CanvasNavigator(
             viewport: viewport, motion: motion, displaced: displaced, time: CACurrentMediaTime(), extent: extent, navigation: enabledNavigation, snapping: snapping, style: canvasStyle,
             spring: animates ? theme.motion.snappy : nil)
-    }
-
-    @discardableResult private func take(_ next: CanvasNavigator?, reporting report: (() -> Void)? = nil) -> Bool {
-        switch next {
-        case let next?:
-            (motion, displaced) = (next.motion, next.displaced)
-            $viewport.commit(next.viewport)
-            report?()
-            return true
-        case nil: return false
-        }
     }
 
     // --- [PRESENTATION]
@@ -157,6 +110,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }).onDisappear { take(navigator.cancelled) }
     }
 
+    func hosted(by host: CanvasHost) -> Self {
+        var hosted = self
+        hosted.host = host
+        return hosted
+    }
+
     private func exposed(_ live: CanvasViewport, offering available: [CanvasZoomAction]) -> some View {
         let focused = Color.clear.focusable(keyTarget != nil, interactions: .edit).focused(focus, equals: .canvas).onKeyPress { press in handleKey(press) }
         let drawn = spoken(focused, at: live.scale, offering: available).overlay { background(live).environment(\.surfaceFrame, projection.frame(of: live)) }
@@ -181,8 +140,18 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func admits(_ contact: Contact) -> Bool { host?.reservedModifiers.isDisjoint(with: contact.modifiers) != false }
-
     private func resize(to size: CGSize) { $viewport.commit(viewport.resized(to: size, backingScale: displayScale, within: extent)) }
+
+    @discardableResult private func take(_ next: CanvasNavigator?, reporting report: (() -> Void)? = nil) -> Bool {
+        switch next {
+        case let next?:
+            (motion, displaced) = (next.motion, next.displaced)
+            $viewport.commit(next.viewport)
+            report?()
+            return true
+        case nil: return false
+        }
+    }
 
     // --- [GESTURES]
 
@@ -278,6 +247,36 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let current = navigator
         let world = anchor.applying(projection.displayed(current.live).viewportToWorld)
         return take(current.magnifying(at: anchor, onto: subject?(world)), reporting: onNavigation)
+    }
+}
+
+enum CanvasFocus: Hashable { case canvas }
+
+struct CanvasHost {
+    let projection: CanvasProjection
+    let focus: FocusState<CanvasFocus?>.Binding
+    let reservedKeys: Set<KeyEquivalent>
+    let reservedModifiers: EventModifiers
+}
+
+private struct CanvasRegionContent<Content: View>: View {
+    let region: CanvasRegion
+    let content: (CanvasRegion) -> Content
+
+    var body: some View { content(region) }
+}
+
+private struct CanvasContentLayer<Content: View>: View {
+    let live: CanvasViewport
+    let projection: CanvasProjection
+    let layoutDirection: LayoutDirection
+    let content: (CanvasRegion) -> Content
+
+    var body: some View {
+        let viewport = projection.displayed(live)
+        CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: viewport.region, content: content).environment(\.layoutDirection, layoutDirection) }.environment(
+            \.canvasScale, viewport.scale
+        ).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) { _, viewport in projection.stand(at: viewport) }
     }
 }
 

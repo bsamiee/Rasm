@@ -8,6 +8,7 @@ extension HIDPP {
     public struct Hosts: Sendable {
         public struct Information: Sendable {
             public let reading: Reading
+
             public var flags: UInt8 { reading[0] }
             public var descriptors: UInt8 { reading[1] }
             public var count: UInt8 { reading[2] }
@@ -19,6 +20,7 @@ extension HIDPP {
         public let announcements: Result<UInt8, DeviceError>?
         public let information: Result<Information, DeviceError>
         public let hosts: [Host]
+
         public var count: UInt8 { reading[0] }
         public var current: UInt8 { reading[1] }
         public var flags: UInt8 { reading[2] }
@@ -27,6 +29,7 @@ extension HIDPP {
     public struct Host: HIDConnection.Observation {
         public struct Details: Sendable {
             public let reading: Reading
+
             public var status: UInt8 { reading[1] }
             public var bus: UInt8 { reading[2] }
             public var pageCount: UInt8 { reading[3] }
@@ -37,6 +40,7 @@ extension HIDPP {
 
         public struct Page: Sendable {
             public let reading: Reading
+
             public var index: UInt8 { reading[1] & 15 }
             public var bus: UInt8 { reading[1] >> 4 }
             public var body: Data { reading.bytes(2..<16) }
@@ -44,6 +48,7 @@ extension HIDPP {
 
         public struct OS: Sendable {
             public let reading: Reading
+
             public var kind: UInt8 { reading[1] }
             public var major: UInt8 { reading[2] }
             public var minor: UInt16 { reading.word(3) }

@@ -25,23 +25,6 @@ internal import ShadingLayout
         return [.clock, laid, amount.drivers, scene.drivers, storm.drivers]
     }
 
-    private func record(under storm: shading_weather_storm, at time: Double) -> effect_ground_weather_scene {
-        var record = effect_ground_weather_scene()
-        (record.storm, record.time, record.ground, record.light, record.level, record.steps) = (storm, time, ground, light, level, steps)
-        (record.surroundings, record.encoding) = (scene.environment, shading_color_encoding())
-        return record
-    }
-
-    private func plan(
-        size: SIMD2<Int>, raining share: Double, in frame: EffectFrame, under shelter: shading_camera_view = shading_camera_view(), reading: [effect_ground_weather_role: Pass.Plan.Resource?],
-        writing: [effect_ground_weather_role: Pass.Plan.Resource] = [:]
-    ) throws(RenderingError) -> Pass.Plan {
-        let views = try scene.views(of: size, in: frame)
-        var record = record(under: try storm.record(raining: share), at: frame.context.time).held
-        (record.view, record.whole, record.shelter) = (views.seen, views.whole, shelter)
-        return unsafe Pass.Plan(effect_ground_weather_plan, record, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary)
-    }
-
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)
         let given: [effect_ground_weather_role: Bool] = [
@@ -76,5 +59,22 @@ internal import ShadingLayout
             writing: .pictures([.picture: target, .settled: settled]))
         try graph.encode(plan)
         try textures.present(target, as: encoding, in: frame, into: &graph)
+    }
+
+    private func plan(
+        size: SIMD2<Int>, raining share: Double, in frame: EffectFrame, under shelter: shading_camera_view = shading_camera_view(), reading: [effect_ground_weather_role: Pass.Plan.Resource?],
+        writing: [effect_ground_weather_role: Pass.Plan.Resource] = [:]
+    ) throws(RenderingError) -> Pass.Plan {
+        let views = try scene.views(of: size, in: frame)
+        var record = record(under: try storm.record(raining: share), at: frame.context.time).held
+        (record.view, record.whole, record.shelter) = (views.seen, views.whole, shelter)
+        return unsafe Pass.Plan(effect_ground_weather_plan, record, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary)
+    }
+
+    private func record(under storm: shading_weather_storm, at time: Double) -> effect_ground_weather_scene {
+        var record = effect_ground_weather_scene()
+        (record.storm, record.time, record.ground, record.light, record.level, record.steps) = (storm, time, ground, light, level, steps)
+        (record.surroundings, record.encoding) = (scene.environment, shading_color_encoding())
+        return record
     }
 }

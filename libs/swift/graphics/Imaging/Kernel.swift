@@ -33,14 +33,13 @@ extension Pass.Plan {
 }
 
 extension Dictionary where Value == (any MTLTexture)? { var resources: [Key: Pass.Plan.Resource] { compactMapValues { texture in texture.map { .texture($0) } } } }
-
 extension Dictionary where Value == any MTLTexture { var resources: [Key: Pass.Plan.Resource] { mapValues { texture in .texture(texture) } } }
 
 @unsafe func listed<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
 
 extension RawRepresentable<UInt32> where Self: Hashable {
-    func binding<Value>(_ values: some Sequence<Value>) -> [Self: Value] {
-        Dictionary(uniqueKeysWithValues: zip(rawValue...UInt32.max, values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
+    package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
+        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
     }
 
     func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
@@ -50,8 +49,8 @@ extension RawRepresentable<UInt32> where Self: Hashable {
         return bound
     }
 
-    package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
-        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
+    func binding<Value>(_ values: some Sequence<Value>) -> [Self: Value] {
+        Dictionary(uniqueKeysWithValues: zip(rawValue...UInt32.max, values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
     }
 }
 

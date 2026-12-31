@@ -5,6 +5,65 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@Animatable @MemberwiseInit(.public) public struct NotchIslandShape: Shape, Equatable, Sendable {
+    public var topCornerRadius: CGFloat = SurfaceStyle.Notch().concaveTopCornerRadius
+    public var bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius
+
+    public func path(in rect: CGRect) -> Path {
+        let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
+        return switch topCornerRadius {
+        case _ where !rect.isFiniteNonEmpty: Path()
+        case ..<0: concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
+        default: convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
+        }
+    }
+
+    private func concaveNotchPath(in rect: CGRect, flareRadius: CGFloat, bottomRadius: CGFloat) -> Path {
+        var path = Path()
+        let wallLeft = rect.minX + flareRadius
+        let wallRight = rect.maxX - flareRadius
+        let floorRadius = min(bottomRadius, (wallRight - wallLeft) * 0.5)
+
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: wallLeft, y: rect.minY + flareRadius), control: CGPoint(x: wallLeft, y: rect.minY))
+        path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - floorRadius))
+        path.addQuadCurve(to: CGPoint(x: wallLeft + floorRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
+        path.addLine(to: CGPoint(x: wallRight - floorRadius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - floorRadius), control: CGPoint(x: wallRight, y: rect.maxY))
+        path.addLine(to: CGPoint(x: wallRight, y: rect.minY + flareRadius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: wallRight, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+
+    private func convexIslandPath(in rect: CGRect, topRadius: CGFloat, bottomRadius: CGFloat) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + topRadius, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - topRadius, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + topRadius), control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRadius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - bottomRadius), control: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topRadius))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + topRadius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+extension NotchIslandShape { public var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed } }
+
+public struct NotchFadeMask: View {
+    public init() {}
+
+    public var body: some View {
+        LinearGradient(
+            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .black.opacity(0.65), location: 0.90), .init(color: .clear, location: 1)], startPoint: .top,
+            endPoint: .bottom)
+    }
+}
+
 struct NotchIsland<Content: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
@@ -118,66 +177,7 @@ private struct NotchShadow: View {
     }
 }
 
-@Animatable @MemberwiseInit(.public) public struct NotchIslandShape: Shape, Equatable, Sendable {
-    public var topCornerRadius: CGFloat = SurfaceStyle.Notch().concaveTopCornerRadius
-    public var bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius
-
-    public func path(in rect: CGRect) -> Path {
-        let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
-        return switch topCornerRadius {
-        case _ where !rect.isFiniteNonEmpty: Path()
-        case ..<0: concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
-        default: convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
-        }
-    }
-
-    private func concaveNotchPath(in rect: CGRect, flareRadius: CGFloat, bottomRadius: CGFloat) -> Path {
-        var path = Path()
-        let wallLeft = rect.minX + flareRadius
-        let wallRight = rect.maxX - flareRadius
-        let floorRadius = min(bottomRadius, (wallRight - wallLeft) * 0.5)
-
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: wallLeft, y: rect.minY + flareRadius), control: CGPoint(x: wallLeft, y: rect.minY))
-        path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - floorRadius))
-        path.addQuadCurve(to: CGPoint(x: wallLeft + floorRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
-        path.addLine(to: CGPoint(x: wallRight - floorRadius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - floorRadius), control: CGPoint(x: wallRight, y: rect.maxY))
-        path.addLine(to: CGPoint(x: wallRight, y: rect.minY + flareRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: wallRight, y: rect.minY))
-        path.closeSubpath()
-        return path
-    }
-
-    private func convexIslandPath(in rect: CGRect, topRadius: CGFloat, bottomRadius: CGFloat) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + topRadius, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - topRadius, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + topRadius), control: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - bottomRadius), control: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + topRadius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-        path.closeSubpath()
-        return path
-    }
-}
-
-public struct NotchFadeMask: View {
-    public init() {}
-
-    public var body: some View {
-        LinearGradient(
-            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .black.opacity(0.65), location: 0.90), .init(color: .clear, location: 1)], startPoint: .top,
-            endPoint: .bottom)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NotchIslandShape { public var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed } }
 
 extension View {
     public func notchFadeMask() -> some View { mask { NotchFadeMask() } }

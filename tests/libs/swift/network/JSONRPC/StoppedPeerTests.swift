@@ -20,6 +20,18 @@ internal import Testing
 private let (callLimit, timeout) = (Duration.seconds(5), Duration.seconds(60))
 
 private struct StoppedPeer: CustomTestStringConvertible, Sendable {
+    static let all = [
+        Self(testDescription: "answers nothing", transport: { silent { _ in } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
+        Self(testDescription: "reads nothing", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
+        Self(
+            testDescription: "reads nothing for the timeout of the connection", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [timeout],
+            requestLimit: timeout + callLimit, ending: .timedOut(timeout)),
+        Self(testDescription: "never ends its message", transport: { child("while :; do printf xxxxxxxxxxxxxxxx; done") }, ending: .overflow(limit: 1 << 12)),
+        Self(
+            testDescription: "ends its output and stays", transport: { child("trap '' TERM; echo held >&2; exec >&-; while :; do sleep 1; done") },
+            ending: .exited(.signaled(9), standardError: "held\n"))
+    ]
+
     let testDescription: String
     let transport: @Sendable () -> Transport
     var passing: [Duration] = []
@@ -34,18 +46,6 @@ private struct StoppedPeer: CustomTestStringConvertible, Sendable {
     }
 
     static func silent(write: @escaping @Sendable (Data) async throws -> Void) -> Transport { .messages(AsyncStream<Data>.makeStream().stream, write: write) }
-
-    static let all = [
-        Self(testDescription: "answers nothing", transport: { silent { _ in } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
-        Self(testDescription: "reads nothing", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
-        Self(
-            testDescription: "reads nothing for the timeout of the connection", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [timeout],
-            requestLimit: timeout + callLimit, ending: .timedOut(timeout)),
-        Self(testDescription: "never ends its message", transport: { child("while :; do printf xxxxxxxxxxxxxxxx; done") }, ending: .overflow(limit: 1 << 12)),
-        Self(
-            testDescription: "ends its output and stays", transport: { child("trap '' TERM; echo held >&2; exec >&-; while :; do sleep 1; done") },
-            ending: .exited(.signaled(9), standardError: "held\n"))
-    ]
 }
 
 private enum Request: Decodable, Sendable {

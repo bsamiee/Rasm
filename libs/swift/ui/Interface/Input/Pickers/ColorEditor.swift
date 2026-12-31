@@ -71,7 +71,9 @@ public struct ColorEditor: View {
 
 private struct SelectionPanel: View {
     let title: Text
+
     @Edited var selection: SwiftUI.Color
+
     let options: ColorOptions
 
     @Environment(\.self) private var environment
@@ -81,10 +83,13 @@ private struct SelectionPanel: View {
 
 public struct ColorField: View {
     private let title: LocalizedStringResource
+
     @Edited private var color: PerceptualColor
+
     private let options: ColorOptions
 
     @Environment(\.theme) private var theme
+
     @State private var opening: EditSession<PerceptualColor>?
 
     public init(_ title: LocalizedStringResource, color: some EditSource<PerceptualColor>, options: ColorOptions = .init()) { (self.title, _color, self.options) = (title, Edited(color), options) }
@@ -115,6 +120,7 @@ public struct ColorField: View {
 
 private struct HexField: View {
     @Binding var color: PerceptualColor
+
     let options: ColorOptions
     let gamut: Gamut
 
@@ -150,7 +156,9 @@ struct ColorPanel: View {
     }
 
     let title: Text
+
     @Edited var color: PerceptualColor
+
     let options: ColorOptions
 
     @Environment(\.theme) private var theme
@@ -160,6 +168,7 @@ struct ColorPanel: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
+
     @State private var preferredGamut: Gamut?
     @State private var retainedHue: Double?
     @State private var request: UUID?
@@ -169,8 +178,6 @@ struct ColorPanel: View {
     private var gamut: Gamut { preferredGamut.flatMap { options.gamuts.contains($0) ? $0 : nil } ?? options.gamuts.first ?? .displayP3 }
     private var fallbackHue: Double { retainedHue ?? theme.colors.accent.color(for: appearance).oklch.hue ?? hueAxis.scale.range.lowerBound }
     private var hueAxis: AdjustableAxis { .angle(Text(.hue)) }
-
-    private func select(_ next: PerceptualColor) { $color.set(options.admitted(next, in: gamut)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
@@ -195,10 +202,6 @@ struct ColorPanel: View {
         { request = nil }.onChange(of: isEnabled) { request = nil }.onDisappear { request = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
-    private func receive(_ color: SwiftUI.Color?) { color.map { color in select(PerceptualColor(resolved: color.resolvedHDR(in: environment))) } }
-
-    // --- [HEADER]
-
     private var header: some View {
         HStack(spacing: theme.spacing.xs) {
             let selection = Binding(get: { color.swiftUIColor }, set: { @MainActor picked, transaction in withTransaction(transaction) { receive(picked) } })
@@ -222,17 +225,6 @@ struct ColorPanel: View {
             }
         }
     }
-
-    private func contrastBadge(_ ratio: Double, against backdrop: PerceptualColor) -> some View {
-        let shown = Text("\(ratio, format: .number.precision(.fractionLength(2)).locale(locale)):1", bundle: .module)
-        let requirements = [(name: "WCAG 2.1", minimum: Contrast(wcag21: options.contrast.wcag21)), (name: "APCA", minimum: Contrast(apca: options.contrast.apca))]
-        let failed = requirements.filter { !color.meets($0.minimum, against: [backdrop]) }.map(\.name)
-        let verdict = failed.isEmpty ? Text("Contrast \(shown), enough", bundle: .module) : Text("Contrast \(shown), too low", bundle: .module)
-        return Badge(shown.monospacedDigit(), tone: failed.isEmpty ? .success : .warning, leading: { Image(systemName: failed.isEmpty ? "checkmark" : "exclamationmark.triangle") })
-            .accessibilityElement(children: .ignore).accessibilityLabel(verdict).accessibilityValue(Text(verbatim: failed.formatted(.list(type: .and).locale(locale))))
-    }
-
-    // --- [PLANE]
 
     private var planeParts: [AdjustableAxis] {
         [
@@ -271,8 +263,6 @@ struct ColorPanel: View {
         ) { colors in receive(colors.last) }.pointerStyle(isEnabled ? .rectSelection : nil)
     }
 
-    // --- [HUE]
-
     private var hues: [SwiftUI.Color] {
         let scale = hueAxis.scale
         let intervals = max(theme.colorEditor.hueDivisions, 3)
@@ -290,6 +280,18 @@ struct ColorPanel: View {
                 let chroma = max(base.chroma, theme.colorEditor.leastHueChroma)
                 return options.admitted(PerceptualColor(oklch: .init(lightness: base.lightness, chroma: chroma, hue: hue.x, alpha: current.alpha), headroom: current.headroom), in: gamut)
             })
+    }
+
+    private func select(_ next: PerceptualColor) { $color.set(options.admitted(next, in: gamut)) }
+    private func receive(_ color: SwiftUI.Color?) { color.map { color in select(PerceptualColor(resolved: color.resolvedHDR(in: environment))) } }
+
+    private func contrastBadge(_ ratio: Double, against backdrop: PerceptualColor) -> some View {
+        let shown = Text("\(ratio, format: .number.precision(.fractionLength(2)).locale(locale)):1", bundle: .module)
+        let requirements = [(name: "WCAG 2.1", minimum: Contrast(wcag21: options.contrast.wcag21)), (name: "APCA", minimum: Contrast(apca: options.contrast.apca))]
+        let failed = requirements.filter { !color.meets($0.minimum, against: [backdrop]) }.map(\.name)
+        let verdict = failed.isEmpty ? Text("Contrast \(shown), enough", bundle: .module) : Text("Contrast \(shown), too low", bundle: .module)
+        return Badge(shown.monospacedDigit(), tone: failed.isEmpty ? .success : .warning, leading: { Image(systemName: failed.isEmpty ? "checkmark" : "exclamationmark.triangle") })
+            .accessibilityElement(children: .ignore).accessibilityLabel(verdict).accessibilityValue(Text(verbatim: failed.formatted(.list(type: .and).locale(locale))))
     }
 }
 

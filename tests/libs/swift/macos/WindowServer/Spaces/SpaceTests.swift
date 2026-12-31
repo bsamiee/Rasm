@@ -19,6 +19,23 @@ internal import Testing
 private let (left, right) = (UUID(), UUID())
 private let window = WindowRecord(id: 77, ownerPID: 50, bounds: CGRect(x: 100, y: 100, width: 800, height: 600), ownerConnection: 8)
 
+private let codes: [(source: SpaceRecord.TypeCode.Source, code: UInt32, kind: String, requested: UInt32?)] = [
+    (.iterator, 0, "desktop", 0), (.iterator, 4, "fullscreen", 1), (.iterator, 1, "unknown", nil), (.dictionary, 1, "unknown", nil), (.direct, 1, "fullscreen", 1), (.direct, 4, "tiled", 4),
+    (.iterator, 42, "unknown", nil), (.direct, 42, "unknown", 42), (.direct, .max, "unknown", .max)
+]
+
+private let switches: [(layout: SpaceLayout, target: NativeSpaceTarget, display: UUID?, outcome: Result<SpaceRecord.ID, WindowServerError>, submitted: [Desktops.Switch])] = [
+    (.separate, .next, nil, .failure(.refused), []), (.separate, .next, right, .success(202), [.init(display: right, space: 202)]),
+    (.separate, .space(2), right, .success(203), [.init(display: right, space: 203)]), (.separate, .space(3), right, .failure(.refused), []), (.separate, .previous, right, .failure(.refused), []),
+    (.separate, .spaceID(102), nil, .success(102), [.init(display: left, space: 102)]), (.separate, .spaceID(201), right, .success(201), []),
+    (.shared(primary: left), .next, right, .success(102), [.init(display: nil, space: 102)]), (.shared(primary: nil), .next, right, .failure(.refused), [])
+]
+
+private let transfers: [(observed: [SpaceRecord.ID], owner: Int32, outcome: Result<[SpaceRecord.ID], WindowServerError>, isMoved: Bool)] = [
+    ([2], 8, .success([3]), true), ([3], 8, .success([3]), false), ([4], 8, .failure(.refused), false), ([2, 4], 8, .failure(.refused), false), ([], 8, .failure(.refused), false),
+    ([2], 9, .failure(.absent), false)
+]
+
 final class Desktops: Sendable {
     struct State: Sendable {
         var current: [UUID: SpaceRecord.ID] = [left: 101, right: 201]
@@ -96,23 +113,6 @@ extension WindowSelection {
         }
     }
 }
-
-private let codes: [(source: SpaceRecord.TypeCode.Source, code: UInt32, kind: String, requested: UInt32?)] = [
-    (.iterator, 0, "desktop", 0), (.iterator, 4, "fullscreen", 1), (.iterator, 1, "unknown", nil), (.dictionary, 1, "unknown", nil), (.direct, 1, "fullscreen", 1), (.direct, 4, "tiled", 4),
-    (.iterator, 42, "unknown", nil), (.direct, 42, "unknown", 42), (.direct, .max, "unknown", .max)
-]
-
-private let switches: [(layout: SpaceLayout, target: NativeSpaceTarget, display: UUID?, outcome: Result<SpaceRecord.ID, WindowServerError>, submitted: [Desktops.Switch])] = [
-    (.separate, .next, nil, .failure(.refused), []), (.separate, .next, right, .success(202), [.init(display: right, space: 202)]),
-    (.separate, .space(2), right, .success(203), [.init(display: right, space: 203)]), (.separate, .space(3), right, .failure(.refused), []), (.separate, .previous, right, .failure(.refused), []),
-    (.separate, .spaceID(102), nil, .success(102), [.init(display: left, space: 102)]), (.separate, .spaceID(201), right, .success(201), []),
-    (.shared(primary: left), .next, right, .success(102), [.init(display: nil, space: 102)]), (.shared(primary: nil), .next, right, .failure(.refused), [])
-]
-
-private let transfers: [(observed: [SpaceRecord.ID], owner: Int32, outcome: Result<[SpaceRecord.ID], WindowServerError>, isMoved: Bool)] = [
-    ([2], 8, .success([3]), true), ([3], 8, .success([3]), false), ([4], 8, .failure(.refused), false), ([2, 4], 8, .failure(.refused), false), ([], 8, .failure(.refused), false),
-    ([2], 9, .failure(.absent), false)
-]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

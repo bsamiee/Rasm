@@ -26,9 +26,9 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    private var followed: [Field] { [bed, raised, inflow, pressure, sea, walls, movement].compactMap(\.self) }
-
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
+
+    private var followed: [Field] { [bed, raised, inflow, pressure, sea, walls, movement].compactMap(\.self) }
 
     public func hash(into hasher: inout Hasher) {
         water.hash(into: &hasher)

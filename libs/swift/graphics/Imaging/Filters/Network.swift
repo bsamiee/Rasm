@@ -27,6 +27,21 @@ extension ImageNetwork {
         try first.resources(following: textures, limit: Int(imaging_neural_pictures))
     }
 
+    private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) throws(RenderingError) -> Pass.Plan {
+        try requireStated(grading: grade != nil)
+        let (shapes, weights) = (layers.map(\.shape), layers.flatMap(\.weights))
+        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
+            @unsafe func plan(_ layers: UnsafePointer<imaging_neural_layer>, _ values: UnsafePointer<Float>, _ grading: UnsafePointer<imaging_neural_grade>?) -> Int {
+                var network = unsafe imaging_neural_network(layers: layers, layer_count: shapes.count, weights: values, weight_count: weights.count, grade: grading)
+                return unsafe imaging_neural_plan(&network, request, storage, size, refusal)
+            }
+            return switch grade {
+            case var grade?: unsafe plan(shapes, weights, &grade)
+            case nil: unsafe plan(shapes, weights, nil)
+            }
+        }
+    }
+
     private func requireStated(grading isGraded: Bool) throws(RenderingError) {
         let (pictures, before) = (Int(imaging_neural_pictures), [0] + layers.map { layer in Int(layer.shape.targets) })
         let most = UInt64.bitWidth - Int(imaging_neural_role.weights.rawValue)
@@ -44,37 +59,22 @@ extension ImageNetwork {
         let last = Int(layers[layers.count - 1].shape.targets)
         try RenderingError.require(!isGraded || last >= 4 && last.isMultiple(of: 2), .unfit, at: "layers", stating: "A grade reads an even number of at least 4 pictures from the last layer")
     }
-
-    private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) throws(RenderingError) -> Pass.Plan {
-        try requireStated(grading: grade != nil)
-        let (shapes, weights) = (layers.map(\.shape), layers.flatMap(\.weights))
-        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
-            @unsafe func plan(_ layers: UnsafePointer<imaging_neural_layer>, _ values: UnsafePointer<Float>, _ grading: UnsafePointer<imaging_neural_grade>?) -> Int {
-                var network = unsafe imaging_neural_network(layers: layers, layer_count: shapes.count, weights: values, weight_count: weights.count, grade: grading)
-                return unsafe imaging_neural_plan(&network, request, storage, size, refusal)
-            }
-            return switch grade {
-            case var grade?: unsafe plan(shapes, weights, &grade)
-            case nil: unsafe plan(shapes, weights, nil)
-            }
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_neural_layer {
+    public var weighingNeighborhood: Self {
+        var weighing = self
+        (weighing.weighs, weighing.targets) = (1, 1)
+        return weighing
+    }
+
     public static func products(
         of guides: Int, into targets: Int, width: Int = 32, hidden: Int, side: Int = 3, negativeSlope slope: Float = 0, spacing: Float = 1, narrowing: Float = 0, widening: Float = 0, kept: Float = 0
     ) -> Self {
         Self(
             guides: UInt32(clamping: guides), targets: UInt32(clamping: targets), weighs: 0, width: UInt32(clamping: width), hidden: UInt32(clamping: hidden), side: UInt32(clamping: side),
             slope: slope, spacing: spacing, narrowing: narrowing, widening: widening, kept: kept)
-    }
-
-    public var weighingNeighborhood: Self {
-        var weighing = self
-        (weighing.weighs, weighing.targets) = (1, 1)
-        return weighing
     }
 }

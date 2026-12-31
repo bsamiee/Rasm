@@ -4,9 +4,9 @@ Keep a chain of effects as a document, change it, send it and draw it again.
 
 ## [01]-[POSTER]
 
-`Design` holds one JSON document. Every effect, mask, field, layer and grade is written into it by the names its shader and C headers use, so another language reads the same document.
+`Design` holds one JSON document. It writes every effect, mask, field, layer, and grade under the names its shader and C headers use, so another language reads the same document.
 
-This poster takes twelve effects. Its mask, painted by hand, drives a grade, the dirt of a glare and a warp. Its clip drives the density of the stars. Its title and seal share a lamp, and `Halo` comes from another package:
+Hand-painted masks drive a grade, glare dirt, and warp, and a clip drives star density. Title and seal share a lamp, and `Halo` comes from another package:
 
 ```swift
 struct Poster: Codable {
@@ -39,7 +39,7 @@ func look(painted: CGImage, clip: ClipDecoder) throws(RenderingError) -> EffectC
 }
 ```
 
-Colors that follow the appearance need an environment to be written in. Capture it once with the colors of the chain, and write the design inside its scope:
+Colors following the appearance need an environment when written. Capture the environment once with the chain's colors, and write the design inside its scope:
 
 ```swift
 let effects = try look(painted: painted, clip: clip)
@@ -63,7 +63,7 @@ Text given as `id` names an effect in the document. Shortened, the document read
 }
 ```
 
-Colors of the theme are stated by role, as in `{ "theme": "accent" }`. Limits and followers sit beside the effect they enclose, from the inside out, and `after` counts the limits inside a follower:
+Theme colors state a role, as in `{ "theme": "accent" }`. Limits and followers sit beside the effect they enclose, from the inside out, and `after` counts the limits inside a follower:
 
 ```json
 {
@@ -75,7 +75,7 @@ Colors of the theme are stated by role, as in `{ "theme": "accent" }`. Limits an
 
 ### [01.1]-[EDIT]
 
-Places name one value by the keys that lead to it, with an effect by its name or its number (`effects[7]`). `Design` is a value, so an undo stack is a list of designs:
+Places name one value by the keys leading to it, identifying an effect by name or index (`effects[7]`). `Design` is a value, so an undo stack is a list of designs:
 
 ```swift
 var history = [design]
@@ -91,13 +91,13 @@ history.removeLast(min(40, history.count - 1))
 
 ### [01.2]-[SEND]
 
-`write` saves pictures held in memory as OpenEXR beside the document. `gatheringFiles` also copies the clips and pictures it names into that folder:
+`write` saves pictures held in memory as OpenEXR beside the document. `gatheringFiles` also copies the clips and pictures the document names into that folder:
 
 ```swift
 let saved = try await history[history.count - 1].write(to: folder.appending(component: "poster.json"), gatheringFiles: true, using: queue)
 ```
 
-`openingClips` opens the clips a document names. Effects this build lacks draw nothing, stay in the document as they were stated and answer why:
+`openingClips` opens the clips a document names. Effects this build lacks draw nothing, stay in the document as stated, and report why:
 
 ```swift
 let received = try Design(contentsOf: url)
@@ -106,7 +106,7 @@ let poster = try received.value(Poster.self, knowing: custom + clips)
 let reasons = poster.effects.refusals(in: EffectFrame(size: size)).map(\.description)
 ```
 
-An entry this build cannot read is an `UnreadEffect`. It keeps the whole entry, its name and wrappers included, writes it back unchanged and leaves the effects beside it drawable. `refusals` also names a missing clip, and a number outside its range, which draws at its limit and stays in the document as it was stated.
+Entries this build cannot read decode as `UnreadEffect`. Each keeps the whole entry, its name and wrappers included, writes it back unchanged and leaves effects beside it drawable. `refusals` also names missing clips, and numbers outside their range, which draw at their limit and stay in the document as stated.
 
 Some effects draw from textures alone, such as a glyph page that follows a form or a grade in more than one draw. A view passes them through a surface, and `EffectDraw.inline(in:)` answers `.unsupported` with the reason.
 
@@ -136,7 +136,7 @@ let cloud = Noise(changesPerSecond: 2, period: 4)
 let background = NoiseField(noise: cloud)
 ```
 
-The pattern returns to its starting point at four seconds. End the clip just before that frame so the first frame plays once per loop. A period of zero lets the pattern evolve without a loop. `drift` moves the field through space independently, so an arbitrary drift can leave a visible jump at the cut.
+Patterns return to their starting point at four seconds. End the clip just before that frame so the first frame plays once per loop. Zero period lets the pattern evolve without a loop. `drift` moves the field through space independently, so an arbitrary drift can leave a visible jump at the cut.
 
 ## [02]-[OWN_EFFECTS]
 
@@ -180,7 +180,7 @@ public struct Halo: DrawnEffect {
 }
 ```
 
-The shader file holds the same record and one function. The macros make its entries for a view and for a texture:
+Shader files hold the same record and one function. Macros generate entries for a view and a texture:
 
 ```metal
 #include "view.h"
@@ -201,6 +201,7 @@ INSTANTIATE_EFFECT(HaloRecord);
 INSTANTIATE_VIEW(HaloRecord);
 ```
 
-- For a field that controls a number, pass `Varying.members(at:storage:)` to `EffectDraw` as `members:`. For a table of values after the record, pass `RecordRows(rows)` as `payload:`
-- `DesignCatalog` in `knowing:` gives a type a name of its own (`["halo": Halo.self]`), which stays when the type is renamed or moved
-- `UnkeptEffect` marks an effect made of code or of a prepared texture, and a design that holds one refuses it by name
+Extension points:
+- Controlling fields pass `Varying.members(at:storage:)` to `EffectDraw` as `members:`, and trailing tables pass `RecordRows(rows)` as `payload:`
+- `DesignCatalog` in `knowing:` gives a type a name of its own (`["halo": Halo.self]`), which stays when renamed or moved
+- `UnkeptEffect` marks an effect made of code or of a prepared texture, and a design holding one refuses it by name

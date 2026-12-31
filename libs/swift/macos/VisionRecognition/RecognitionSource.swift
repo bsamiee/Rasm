@@ -22,21 +22,6 @@ public enum RecognitionSource: Sendable {
     case file(URL)
 }
 
-extension RecognitionSource.Output where Request: TextRecognitionRequest {
-    var space: ImageSpace { ImageSpace(size: imageSize, region: request.regionOfInterest) }
-
-    func project<Observation, Value>(candidates: Int, detectsData: Bool = false, _ transform: (Observation, TextProjection) throws(any Error) -> Value) throws(RecognitionError) -> [Value]
-    where Request.Result == [Observation] {
-        let projection = TextProjection(space: space, candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData, tokenizer: NLTokenizer(unit: .word))
-        return try RecognitionError.catching {
-            try Task.checkCancellation()
-            let values = try observations.map { try transform($0, projection) }
-            try Task.checkCancellation()
-            return values
-        }
-    }
-}
-
 extension RecognitionSource {
     @concurrent public func perform<each Request: VisionRequest>(
         _ request: repeat each Request, orientation: CGImagePropertyOrientation? = nil
@@ -61,6 +46,15 @@ extension RecognitionSource {
         }
     }
 
+    static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(RecognitionError) -> (image: CGImage, orientation: CGImagePropertyOrientation) {
+        let source = try RecognitionError.require(source, or: .decodeFailed(nil))
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        try RecognitionError.require((0..<CGImageSourceGetCount(source)).contains(index), .decodeFailed(CGImageSourceGetStatus(source)))
+        let image = try RecognitionError.require(CGImageSourceCreateImageAtIndex(source, index, nil), or: .decodeFailed(CGImageSourceGetStatusAtIndex(source, index)))
+        func embedded() -> UInt32? { (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32 }
+        return (image, orientation ?? embedded().flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
+    }
+
     private func input(
         orientation stated: CGImagePropertyOrientation?
     ) throws(RecognitionError) -> (handler: ImageRequestHandler, size: CGSize, orientation: CGImagePropertyOrientation, image: CGImage?) {
@@ -76,20 +70,31 @@ extension RecognitionSource {
         case .file(let file): try still(Self.primaryImage(in: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: stated))
         }
     }
+}
 
-    static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(RecognitionError) -> (image: CGImage, orientation: CGImagePropertyOrientation) {
-        let source = try RecognitionError.require(source, or: .decodeFailed(nil))
-        let index = CGImageSourceGetPrimaryImageIndex(source)
-        try RecognitionError.require((0..<CGImageSourceGetCount(source)).contains(index), .decodeFailed(CGImageSourceGetStatus(source)))
-        let image = try RecognitionError.require(CGImageSourceCreateImageAtIndex(source, index, nil), or: .decodeFailed(CGImageSourceGetStatusAtIndex(source, index)))
-        func embedded() -> UInt32? { (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32 }
-        return (image, orientation ?? embedded().flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
+extension RecognitionSource.Output where Request: TextRecognitionRequest {
+    var space: ImageSpace { ImageSpace(size: imageSize, region: request.regionOfInterest) }
+
+    func project<Observation, Value>(candidates: Int, detectsData: Bool = false, _ transform: (Observation, TextProjection) throws(any Error) -> Value) throws(RecognitionError) -> [Value]
+    where Request.Result == [Observation] {
+        let projection = TextProjection(space: space, candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData, tokenizer: NLTokenizer(unit: .word))
+        return try RecognitionError.catching {
+            try Task.checkCancellation()
+            let values = try observations.map { try transform($0, projection) }
+            try Task.checkCancellation()
+            return values
+        }
     }
 }
 
 struct ImageSpace {
     let size: CGSize
     let region: NormalizedRect
+
+    func bounds(_ content: some BoundingRegionProviding) -> CGRect? {
+        let rect = content.boundingRegion.boundingBox.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
+        return rect.minX.isFinite && rect.minY.isFinite && rect.width.isFinite && rect.height.isFinite ? rect : nil
+    }
 
     func quad(_ box: some QuadrilateralProviding) -> RecognitionQuad? {
         func point(_ corner: NormalizedPoint) -> CGPoint? {
@@ -101,14 +106,15 @@ struct ImageSpace {
         case (_, _, _, _): nil
         }
     }
-
-    func bounds(_ content: some BoundingRegionProviding) -> CGRect? {
-        let rect = content.boundingRegion.boundingBox.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
-        return rect.minX.isFinite && rect.minY.isFinite && rect.width.isFinite && rect.height.isFinite ? rect : nil
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension VisionRequest {
+    @concurrent public func observations(in source: RecognitionSource, orientation: CGImagePropertyOrientation? = nil) async throws(RecognitionError) -> Result where Result: Sendable {
+        try await source.perform(self, orientation: orientation).observations
+    }
+}
 
 extension CGSize {
     fileprivate func oriented(_ orientation: CGImagePropertyOrientation) -> Self {
@@ -116,11 +122,5 @@ extension CGSize {
         case .left, .leftMirrored, .right, .rightMirrored: Self(width: height, height: width)
         case .up, .upMirrored, .down, .downMirrored: self
         }
-    }
-}
-
-extension VisionRequest {
-    @concurrent public func observations(in source: RecognitionSource, orientation: CGImagePropertyOrientation? = nil) async throws(RecognitionError) -> Result where Result: Sendable {
-        try await source.perform(self, orientation: orientation).observations
     }
 }

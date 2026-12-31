@@ -18,6 +18,11 @@ private func blackSurface(side: Int = 256, format: OSType = kCVPixelFormatType_3
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct FlashDimmingTests {
+    private func dim(_ frame: IOSurfaceRef, into target: IOSurfaceRef) throws {
+        var flashes = FlashDimming()
+        _ = try flashes.dim(frame, into: target, shownAt: 0)
+    }
+
     @Test func leavesAStillPictureUndimmed() throws {
         let (picture, target) = try (blackSurface(), blackSurface())
         var flashes = FlashDimming()
@@ -30,10 +35,5 @@ private func blackSurface(side: Int = 256, format: OSType = kCVPixelFormatType_3
         #expect(throws: RenderingError.unmet(.matchingExtent)) { try dim(picture, into: blackSurface(side: 128)) }
         #expect(throws: RenderingError.unmet(.parameters)) { try dim(picture, into: blackSurface(format: kCVPixelFormatType_32RGBA)) }
         #expect(throws: RenderingError.unmet(.disjointStorage)) { try dim(picture, into: picture) }
-    }
-
-    private func dim(_ frame: IOSurfaceRef, into target: IOSurfaceRef) throws {
-        var flashes = FlashDimming()
-        _ = try flashes.dim(frame, into: target, shownAt: 0)
     }
 }

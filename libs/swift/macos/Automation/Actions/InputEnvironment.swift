@@ -14,30 +14,22 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
-    struct HeldContact: Sendable {
-        let contact: InputContact
-        let stroke: Stroke?
-        let modifiers: Set<Modifier>
-        let target: ElementReference?
-        let host: CGWindowID
-        let clickState: Int64
-        let route: InputRoute
-        let window: WindowRecord
-        let receiver: ProcessInstance
-        let release: InputRoute.Release
-
-        func matches(_ windows: [CGWindowID]) -> Bool { windows.isEmpty || windows.contains(host) || windows.contains(window.id) }
-
-        func lifted(by input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> Self {
-            try AutomationError.require(allowed.contains(route.kind), .undelivered(routes: []))
-            try AutomationError.require(matches(windows) && (!input.contact.isKeyboard || target == nil || target == self.target), .refused)
-            return self
-        }
-    }
-}
-
-extension ActionStep {
     final class InputEnvironment<Timing: Clock<Duration>>: Sendable {
+        struct Host: Sendable {
+            let displays: [Display]
+            let doubleClick: Duration
+            let keyRepeat: (delay: Duration, interval: Duration)?
+            let keyboard: (primary: KeyboardLayout?, layouts: [KeyboardLayout])?
+
+            @MainActor init(reading layout: KeyboardLayout.Source?, displays: Bool) {
+                let (delay, interval) = (Duration.seconds(NSEvent.keyRepeatDelay), Duration.seconds(NSEvent.keyRepeatInterval))
+                self.displays = displays ? Display.screens() : []
+                doubleClick = .seconds(NSEvent.doubleClickInterval)
+                keyRepeat = delay > .zero && interval > .zero ? (delay, interval) : nil
+                keyboard = layout.map { layout in KeyboardLayout.candidates(from: layout) }
+            }
+        }
+
         let policy: ActionPolicy
         let clock: Timing
         let held = Mutex<OrderedDictionary<InputContact, HeldContact>>([:])
@@ -80,22 +72,7 @@ extension ActionStep {
             return contacts.values.reversed().flatMap { contact in contact.release.post() }
         }
 
-        // --- [TIMELINE]
-
-        struct Host: Sendable {
-            let displays: [Display]
-            let doubleClick: Duration
-            let keyRepeat: (delay: Duration, interval: Duration)?
-            let keyboard: (primary: KeyboardLayout?, layouts: [KeyboardLayout])?
-
-            @MainActor init(reading layout: KeyboardLayout.Source?, displays: Bool) {
-                let (delay, interval) = (Duration.seconds(NSEvent.keyRepeatDelay), Duration.seconds(NSEvent.keyRepeatInterval))
-                self.displays = displays ? Display.screens() : []
-                doubleClick = .seconds(NSEvent.doubleClickInterval)
-                keyRepeat = delay > .zero && interval > .zero ? (delay, interval) : nil
-                keyboard = layout.map { layout in KeyboardLayout.candidates(from: layout) }
-            }
-        }
+        // --- [PLANNING]
 
         func timeline(for inputs: [Input<Sample>], clickState: Int64, releasing held: HeldContact?) async throws(AutomationError) -> sending InputTimeline {
             _ = try await AutomationError.catching { try await LoginSession.require(clock: clock) }
@@ -158,6 +135,29 @@ extension ActionStep {
         private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {
             let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
             return try AutomationError.require(shown.compactMap(\.refreshInterval).max(), or: shown.isEmpty ? .outsideDisplays : .absent)
+        }
+    }
+}
+
+extension ActionStep {
+    struct HeldContact: Sendable {
+        let contact: InputContact
+        let stroke: Stroke?
+        let modifiers: Set<Modifier>
+        let target: ElementReference?
+        let host: CGWindowID
+        let clickState: Int64
+        let route: InputRoute
+        let window: WindowRecord
+        let receiver: ProcessInstance
+        let release: InputRoute.Release
+
+        func matches(_ windows: [CGWindowID]) -> Bool { windows.isEmpty || windows.contains(host) || windows.contains(window.id) }
+
+        func lifted(by input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> Self {
+            try AutomationError.require(allowed.contains(route.kind), .undelivered(routes: []))
+            try AutomationError.require(matches(windows) && (!input.contact.isKeyboard || target == nil || target == self.target), .refused)
+            return self
         }
     }
 }

@@ -44,6 +44,7 @@ public final class Renderer: Sendable {
     public let device: any MTLDevice
     let fieldDistributions = FieldDistributions()
     let fieldUploads = FieldUploads()
+
     private let configuration: FrameRing.Configuration
     private let access: GPUAccess
     private let ring: Mutex<FrameRing>
@@ -92,7 +93,6 @@ public final class Renderer: Sendable {
     public func pipelineLibrary(bundle: ShaderBundle? = nil) throws(RenderingError) -> PipelineLibrary { try open(bundle ?? .rendering).library }
 
     package func pipelineLibrary(for request: ComputeRequest, in source: Pass.Library) throws(RenderingError) -> PipelineLibrary { try owner(of: request.requiredFunctions, in: source) }
-
     package func pipelineLibrary(for request: RenderRequest, in source: Pass.Library) throws(RenderingError) -> PipelineLibrary { try owner(of: request.requiredFunctions, in: source) }
 
     func prepared(_ request: ComputeRequest, in source: Pass.Library) throws(RenderingError) -> (any MTLComputePipelineState, ReflectedRecords, ComputeRequest?) {

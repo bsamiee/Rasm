@@ -22,51 +22,6 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct DesktopInputAvailability: Equatable, Sendable {
-    public let admitsHeldSwitcher: Bool
-    public let trackpadCount: Int
-    public let shortcuts: BindingStore<SystemShortcut>
-    public let registrations: [SystemShortcut: GlobalHotKey.Availability]
-    public let shortcutError: WindowControlError?
-    public let eventTapError: WindowControlError?
-    public let trackpadError: WindowControlError?
-    public let permissions: [Permission: Permission.Status]
-}
-
-struct DesktopPublication {
-    let changes = Broadcast<DesktopSnapshot>()
-    private var cached: DesktopSnapshot?
-    private var delivered: DesktopSnapshot?
-    private var depth = 0
-
-    var isNested: Bool { depth > 0 }
-
-    mutating func snapshot(of state: DesktopState) -> DesktopSnapshot {
-        let value = cached ?? DesktopSnapshot(state)
-        cached = value
-        return value
-    }
-
-    mutating func stream(of state: DesktopState) -> AsyncStream<DesktopSnapshot> {
-        let opening = snapshot(of: state)
-        deliver([opening])
-        return changes.stream(initial: [opening], bufferingPolicy: .bufferingNewest(1))
-    }
-
-    mutating func publish(_ state: DesktopState) {
-        cached = changes.hasSubscribers && depth == 0 ? DesktopSnapshot(state) : nil
-        deliver([cached].compactMap(\.self))
-    }
-
-    private mutating func deliver(_ snapshots: [DesktopSnapshot]) {
-        let changed = snapshots.filter { snapshot in snapshot != delivered }
-        delivered = changed.last ?? delivered
-        changed.forEach(changes.yield)
-    }
-
-    mutating func nest(_ step: Int) { depth += step }
-}
-
 public actor WindowController: Service {
     nonisolated let ownPID = ProcessInfo.processInfo.processIdentifier
 
@@ -77,6 +32,7 @@ public actor WindowController: Service {
             publication.publish(state)
         }
     }
+
     let identity = UUID()
     let stateDirectory: FilePath?
     let recovery: (executable: FilePath, arguments: [String])?
@@ -102,8 +58,6 @@ public actor WindowController: Service {
     var shown = DesktopOverlays()
     private(set) var ready: Deferred<Void, WindowControlError>?
     private var unread: WindowSettingsFile?
-
-    public static var defaultDirectory: URL { .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) }
 
     public init(
         directory: URL = defaultDirectory, scheme: String? = nil, recovery: (executable: URL, arguments: [String])? = nil, defaults: WindowSettings = .default,
@@ -132,25 +86,16 @@ public actor WindowController: Service {
         hud = HUDPresenter(clock: clock, settings: initial.settings.overlays, appearance: appearance, requestingScreenCapture: permissions.contains(.screenCapture), send: feedback.yield)
     }
 
+    public static var defaultDirectory: URL { .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) }
+
     public var snapshot: DesktopSnapshot { publication.snapshot(of: state) }
-
     public var settings: WindowSettings { state.settings }
-
     public var inputAvailability: DesktopInputAvailability { inputs.availability(of: state.bindings) }
 
     public func snapshots() -> AsyncStream<DesktopSnapshot> { publication.stream(of: state) }
-
     public func workspacePlacements() -> AsyncStream<WorkspacePlacementProgress> { placements.stream(initial: [state.pendingWorkspacePlacement?.progress].compactMap(\.self)) }
 
     // --- [LIFECYCLE]
-
-    func withDesktop<Value>(_ operation: () async throws(WindowControlError) -> Value) async throws(WindowControlError) -> Value {
-        try await lock.withLock { () async throws(WindowControlError) in
-            try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
-            try WindowControlError.checkCancellation()
-            return try await operation()
-        }
-    }
 
     public func run() async throws(WindowControlError) {
         try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
@@ -204,10 +149,18 @@ public actor WindowController: Service {
         }
     }
 
-    static func systemOverrides(in directory: FilePath) -> FilePath { directory.appending("system-overrides.json") }
-
     @MainActor public static func restoreSystemKeys(directory: URL = defaultDirectory) throws(WindowControlError) {
         try HotkeyRegistrar(broadcast: Broadcast(), journal: systemOverrides(in: FilePath(directory.path(percentEncoded: false)))).restore()?.raise()
+    }
+
+    static func systemOverrides(in directory: FilePath) -> FilePath { directory.appending("system-overrides.json") }
+
+    func withDesktop<Value>(_ operation: () async throws(WindowControlError) -> Value) async throws(WindowControlError) -> Value {
+        try await lock.withLock { () async throws(WindowControlError) in
+            try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
+            try WindowControlError.checkCancellation()
+            return try await operation()
+        }
     }
 
     func liveSession() async throws(WindowControlError) -> WindowServerSession {
@@ -234,17 +187,6 @@ public actor WindowController: Service {
             state.workspaceLayouts = try await layoutPersistence?.loadAll().keyed(by: \.id) ?? state.workspaceLayouts
             return snapshot.workspaceLayouts
         }
-    }
-
-    private func loadSettings() throws(WindowControlError) {
-        switch try unread?.load() {
-        case (let settings, let refused?)?:
-            state.settings = settings
-            logger.warning("Settings this version cannot read keep their defaults: \(refused)")
-        case (let settings, nil)?: state.settings = settings
-        case nil: ()
-        }
-        unread = nil
     }
 
     public func update(_ edit: @Sendable (inout WindowSettings) -> Void) async throws(WindowControlError) {
@@ -286,6 +228,17 @@ public actor WindowController: Service {
             let targets = WindowControlError.failure(of: refreshDragTargets)
             try WindowControlError([revision?.diagnostic, unsaved, unconfigured, tap, devices, targets] + (exclusions + readmission).map(Optional.some))?.raise()
         }
+    }
+
+    private func loadSettings() throws(WindowControlError) {
+        switch try unread?.load() {
+        case (let settings, let refused?)?:
+            state.settings = settings
+            logger.warning("Settings this version cannot read keep their defaults: \(refused)")
+        case (let settings, nil)?: state.settings = settings
+        case nil: ()
+        }
+        unread = nil
     }
 
     private func stage(_ next: WindowSettings, over previous: WindowSettings) async throws(WindowControlError) {
@@ -343,7 +296,7 @@ public actor WindowController: Service {
         _ = try await write([restoration].compactMap(\.self), motion: .instant, policy: FrameWritePolicy(), from: state, into: &next)
     }
 
-    // --- [DISPATCH]
+    // --- [EVENTS]
 
     @discardableResult func dispatch(_ event: DesktopEvent) async -> [DesktopEffect] {
         do throws(WindowControlError) { return try await withDesktop { () async throws(WindowControlError) in try await apply(event).effects } } catch .cancelled { return [] } catch {
@@ -375,5 +328,50 @@ public actor WindowController: Service {
             }
         }
         return failures
+    }
+}
+
+public struct DesktopInputAvailability: Equatable, Sendable {
+    public let admitsHeldSwitcher: Bool
+    public let trackpadCount: Int
+    public let shortcuts: BindingStore<SystemShortcut>
+    public let registrations: [SystemShortcut: GlobalHotKey.Availability]
+    public let shortcutError: WindowControlError?
+    public let eventTapError: WindowControlError?
+    public let trackpadError: WindowControlError?
+    public let permissions: [Permission: Permission.Status]
+}
+
+struct DesktopPublication {
+    let changes = Broadcast<DesktopSnapshot>()
+    private var cached: DesktopSnapshot?
+    private var delivered: DesktopSnapshot?
+    private var depth = 0
+
+    var isNested: Bool { depth > 0 }
+
+    mutating func snapshot(of state: DesktopState) -> DesktopSnapshot {
+        let value = cached ?? DesktopSnapshot(state)
+        cached = value
+        return value
+    }
+
+    mutating func stream(of state: DesktopState) -> AsyncStream<DesktopSnapshot> {
+        let opening = snapshot(of: state)
+        deliver([opening])
+        return changes.stream(initial: [opening], bufferingPolicy: .bufferingNewest(1))
+    }
+
+    mutating func publish(_ state: DesktopState) {
+        cached = changes.hasSubscribers && depth == 0 ? DesktopSnapshot(state) : nil
+        deliver([cached].compactMap(\.self))
+    }
+
+    mutating func nest(_ step: Int) { depth += step }
+
+    private mutating func deliver(_ snapshots: [DesktopSnapshot]) {
+        let changed = snapshots.filter { snapshot in snapshot != delivered }
+        delivered = changed.last ?? delivered
+        changed.forEach(changes.yield)
     }
 }

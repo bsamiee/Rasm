@@ -42,7 +42,6 @@ package enum StorageIdentity: Hashable, Sendable {
         var isAliasable: Bool { resource?.isAliasable() ?? true }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
-
         func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
@@ -83,8 +82,6 @@ package enum StorageIdentity: Hashable, Sendable {
         }
     }
 
-    // --- [REGIONS]
-
     static func regions(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> [Region] {
         [region(of: allocation, subresources: subresources, bytes: bytes)] + allocation.auxiliaryBuffers.map { region(of: $0) }
     }
@@ -112,10 +109,7 @@ package enum StorageIdentity: Hashable, Sendable {
         }
     }
 
-    // --- [OVERLAPS]
-
     package static func overlaps(_ first: any MTLAllocation, _ second: any MTLAllocation) -> Bool { overlaps(regions(of: first), regions(of: second)) }
-
     package static func overlaps(_ first: [any MTLAllocation], _ second: [any MTLAllocation]) -> Bool { overlaps(first.flatMap { regions(of: $0) }, second.flatMap { regions(of: $0) }) }
 
     static func overlaps(_ first: [Region], _ second: [Region]) -> Bool { first.contains { region in second.contains(where: region.overlaps) } }
@@ -131,8 +125,6 @@ extension MTLAllocation {
         default: self
         }
     }
-
-    fileprivate var auxiliaryBuffers: [any MTLBuffer] { (self as? any MTLTensor)?.auxiliaryPlanes.compactMap(\.buffer) ?? [] }
 
     var residentAllocations: [any MTLAllocation] {
         switch self {
@@ -159,6 +151,8 @@ extension MTLAllocation {
         default: nil
         }
     }
+
+    fileprivate var auxiliaryBuffers: [any MTLBuffer] { (self as? any MTLTensor)?.auxiliaryPlanes.compactMap(\.buffer) ?? [] }
 }
 
 extension MTLTexture {

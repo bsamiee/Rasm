@@ -3,6 +3,28 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
+    let contentLimit: CGFloat?
+
+    @Environment(\.theme) private var theme
+    @Environment(\.prefersStackedText) private var prefersStackedText
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let spacing = theme.spacing
+        let stacked = VStackLayout(alignment: .leading, spacing: spacing.xs)
+        let layout: AnyLayout =
+            switch (prefersStackedText, contentLimit?.positiveFinite) {
+            case (true, _): AnyLayout(stacked)
+            case (false, let limit?): AnyLayout(LabeledRowLayout(contentLimit: limit, spacing: spacing.md, lineSpacing: spacing.xs))
+            case (false, nil): AnyLayout(LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: spacing.md), stacked))
+            }
+        layout {
+            VStack(alignment: .leading, spacing: spacing.xxs) { configuration.label }.foregroundStyle(theme.colors.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: spacing.sm) { configuration.content }.foregroundStyle(theme.colors.primary)
+        }
+    }
+}
+
 private struct LabeledRowLayout: Layout {
     private struct Part {
         let view: LayoutSubview
@@ -27,6 +49,20 @@ private struct LabeledRowLayout: Layout {
     let spacing: CGFloat
     let lineSpacing: CGFloat
 
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { arranged(in: proposal, subviews).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        arranged(in: proposal, subviews).parts.forEach { part, origin in part.view.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: part.proposal) }
+    }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
+        guide.combineExplicit(arranged(in: proposal, subviews).parts.map { part, origin in part.dimensions[explicit: guide].map { origin.x + $0 } })
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
+        guide.combineExplicit(arranged(in: proposal, subviews).parts.map { part, origin in part.dimensions[explicit: guide].map { origin.y + $0 } })
+    }
+
     private func arranged(in proposal: ProposedViewSize, _ subviews: Subviews) -> Arrangement {
         let width = proposal.width.flatMap { width in width.isFinite ? max(0, width) : nil }
         let available = width.map { width in max(0, width - spacing) }
@@ -48,42 +84,6 @@ private struct LabeledRowLayout: Layout {
         let top = label.dimensions.height + lineSpacing
         let size = CGSize(width: max(width ?? 0, label.dimensions.width, content.dimensions.width), height: top + content.dimensions.height)
         return Arrangement(size: size, parts: [(label, .zero), (content, CGPoint(x: 0, y: top))])
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { arranged(in: proposal, subviews).size }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        arranged(in: proposal, subviews).parts.forEach { part, origin in part.view.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: part.proposal) }
-    }
-
-    func explicitAlignment(of guide: HorizontalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
-        guide.combineExplicit(arranged(in: proposal, subviews).parts.map { part, origin in part.dimensions[explicit: guide].map { origin.x + $0 } })
-    }
-
-    func explicitAlignment(of guide: VerticalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
-        guide.combineExplicit(arranged(in: proposal, subviews).parts.map { part, origin in part.dimensions[explicit: guide].map { origin.y + $0 } })
-    }
-}
-
-public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
-    let contentLimit: CGFloat?
-
-    @Environment(\.theme) private var theme
-    @Environment(\.prefersStackedText) private var prefersStackedText
-
-    public func makeBody(configuration: Configuration) -> some View {
-        let spacing = theme.spacing
-        let stacked = VStackLayout(alignment: .leading, spacing: spacing.xs)
-        let layout: AnyLayout =
-            switch (prefersStackedText, contentLimit?.positiveFinite) {
-            case (true, _): AnyLayout(stacked)
-            case (false, let limit?): AnyLayout(LabeledRowLayout(contentLimit: limit, spacing: spacing.md, lineSpacing: spacing.xs))
-            case (false, nil): AnyLayout(LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: spacing.md), stacked))
-            }
-        layout {
-            VStack(alignment: .leading, spacing: spacing.xxs) { configuration.label }.foregroundStyle(theme.colors.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: spacing.sm) { configuration.content }.foregroundStyle(theme.colors.primary)
-        }
     }
 }
 

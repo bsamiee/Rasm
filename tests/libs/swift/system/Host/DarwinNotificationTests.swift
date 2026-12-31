@@ -77,6 +77,9 @@ private enum Level: UInt64, DarwinNotification.State {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DarwinNotificationTests {
+
+    // --- [DELIVERIES]
+
     @Test func deliversEachNameAndGivesItsTokensBack() async throws {
         let server = NotifyServer()
         do {
@@ -96,6 +99,19 @@ private enum Level: UInt64, DarwinNotification.State {
         expectNoDifference(server.openTokens, 0)
     }
 
+    // --- [NAMES]
+
+    @Test(arguments: ["user.uid.50", "user.uid.50.topic", "com.apple.system.topic"]) func postsNoNameReservedForAnotherUser(name: String) throws {
+        try NotifyServer().notification("user.uid.501.topic").post()
+        #expect(throws: HostError.reserved(.notification(name), 501)) { try NotifyServer().notification(name).post() }
+    }
+
+    @Test func aNameHoldingNULReachesNoCall() {
+        #expect(throws: HostError.notify(.notification("a\0b"), NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))) { try NotifyServer().notification("a\0b").post() }
+    }
+
+    // --- [STATE]
+
     @Test func aStateLastsAsLongAsItsPublisher() throws {
         let notification = NotifyServer().notification("tests.state")
         do {
@@ -109,15 +125,6 @@ private enum Level: UInt64, DarwinNotification.State {
     @Test func aStateReadBackAsAnotherIsAFailure() throws {
         let publisher = try NotifyServer(misreadingBy: 1).notification("tests.state").publisher()
         #expect(throws: HostError.readBack(.notification("tests.state"), 8)) { try publisher.set(state: 7) }
-    }
-
-    @Test(arguments: ["user.uid.50", "user.uid.50.topic", "com.apple.system.topic"]) func postsNoNameReservedForAnotherUser(name: String) throws {
-        try NotifyServer().notification("user.uid.501.topic").post()
-        #expect(throws: HostError.reserved(.notification(name), 501)) { try NotifyServer().notification(name).post() }
-    }
-
-    @Test func aNameHoldingNULReachesNoCall() {
-        #expect(throws: HostError.notify(.notification("a\0b"), NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))) { try NotifyServer().notification("a\0b").post() }
     }
 
     @Test func followsAStateThroughALevelItDoesNotKnow() async throws {

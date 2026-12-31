@@ -15,15 +15,16 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+let heat: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
+
+private let linear = EffectContext(destination: .extendedLinearSRGB)
+private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
+
 private final class CommittedRing: Sendable {
     let ring: Mutex<PictureRing>
 
     init(_ ring: PictureRing) { self.ring = Mutex(ring) }
 }
-
-private let linear = EffectContext(destination: .extendedLinearSRGB)
-private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
-let heat: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
 
 private func scattered(_ count: Int, on device: any MTLDevice) throws(RenderingError) -> ChartRows {
     var random = SeededGenerator(seed: UInt64(count))
@@ -47,16 +48,10 @@ private func treemap(_ leaves: Int, on device: any MTLDevice) throws(RenderingEr
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
-    private static func chart<Layer: ChartLayer>(_ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer) -> Self {
-        Self(Layer.self, regime) { stage in
-            let (layer, session) = (try await layer(stage), ComputeEffectSession(device: stage.device))
-            return { _, graph throws(RenderingError) in try frame.encode([layer], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }
-        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
-    }
-
-    // --- [WORKLOADS]
-
     @ListBuilder<Workload> static var charts: [Self] {
+
+        // --- [SERIES]
+
         let (samples, lineCount, batch) = (131_072, 40, 512)
         let running = ChartFrame(across: ChartAxis(from: 0, to: Double(samples)), up: ChartAxis(from: -1, to: 1))
         chart("\(lineCount)-lines-of-\(samples)", in: running) { stage in
@@ -164,5 +159,12 @@ extension Workload {
         Self(ScaledColors(ColorScale(0...1, colors: heat)), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
         Self("by-distance") { stage in ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: .texture(stage.photograph(at: 1)), by: .init(reach: 2))) }.shows(
             light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
+    }
+
+    private static func chart<Layer: ChartLayer>(_ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer) -> Self {
+        Self(Layer.self, regime) { stage in
+            let (layer, session) = (try await layer(stage), ComputeEffectSession(device: stage.device))
+            return { _, graph throws(RenderingError) in try frame.encode([layer], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }
+        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
     }
 }

@@ -145,35 +145,6 @@ extension SessionRegistry {
 }
 
 extension ApplicationSession {
-    fileprivate func deliver(_ request: RunningApplication.OpenRequest, by deadline: ContinuousClock.Instant, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async {
-        do throws(AutomationError) {
-            try requireOpen()
-            try AutomationError.require(!isPrompting, .refused)
-            let changes = states()
-            await Task.race { [instance, policy] in
-                do throws(ApplicationError) {
-                    let reply = try await request.send(to: instance, by: deadline, dictionaries: policy.dictionaries) { documents in await self.addOpenCommandDocuments(documents) }
-                    emit(.opened(reply: reply))
-                } catch { emit(.failed(failure: AutomationError(error))) }
-            } against: {
-                await changes.first { $0.exited != nil || $0.running?.prompting == true }.map { state in
-                    emit(.state(state: state))
-                    return .success(())
-                }
-            }
-        } catch { emit(.failed(failure: error)) }
-    }
-
-    fileprivate func launchState(until expiry: ContinuousClock.Instant, clock: ContinuousClock, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async {
-        let end = min(expiry, clock.now.advanced(by: policy.timing.messaging))
-        let (initial, updates) = (state, states())
-        await Self.launchState(initial: initial, updates: updates, until: end, clock: clock, emitting: emit) { [self] in
-            let asked = accessibility.currentInstant()
-            let role = asked < end ? await Result { () async throws(AccessibilityError) in try await applicationRoot.attribute(.role)(timeout: asked.duration(to: end)) } : nil
-            return role?.success == nil ? false : await recordAccessibilityReply(true, asked: asked, until: end)
-        }
-    }
-
     static func launchState<C: Clock<Duration>>(
         initial: InstanceState, updates: some AsyncSequence<InstanceState, Never> & Sendable, until end: C.Instant, clock: C, emitting emit: @escaping @Sendable (LaunchEvent) -> Void,
         readingRole: @escaping @Sendable () async -> Bool
@@ -192,6 +163,35 @@ extension ApplicationSession {
                     await readingRole() ? .success(()) : nil
                 }
             }
+    }
+
+    fileprivate func launchState(until expiry: ContinuousClock.Instant, clock: ContinuousClock, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async {
+        let end = min(expiry, clock.now.advanced(by: policy.timing.messaging))
+        let (initial, updates) = (state, states())
+        await Self.launchState(initial: initial, updates: updates, until: end, clock: clock, emitting: emit) { [self] in
+            let asked = accessibility.currentInstant()
+            let role = asked < end ? await Result { () async throws(AccessibilityError) in try await applicationRoot.attribute(.role)(timeout: asked.duration(to: end)) } : nil
+            return role?.success == nil ? false : await recordAccessibilityReply(true, asked: asked, until: end)
+        }
+    }
+
+    fileprivate func deliver(_ request: RunningApplication.OpenRequest, by deadline: ContinuousClock.Instant, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async {
+        do throws(AutomationError) {
+            try requireOpen()
+            try AutomationError.require(!isPrompting, .refused)
+            let changes = states()
+            await Task.race { [instance, policy] in
+                do throws(ApplicationError) {
+                    let reply = try await request.send(to: instance, by: deadline, dictionaries: policy.dictionaries) { documents in await self.addOpenCommandDocuments(documents) }
+                    emit(.opened(reply: reply))
+                } catch { emit(.failed(failure: AutomationError(error))) }
+            } against: {
+                await changes.first { $0.exited != nil || $0.running?.prompting == true }.map { state in
+                    emit(.state(state: state))
+                    return .success(())
+                }
+            }
+        } catch { emit(.failed(failure: error)) }
     }
 }
 

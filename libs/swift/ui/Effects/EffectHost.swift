@@ -14,11 +14,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SceneLighting: Equatable, Sendable {
-    let lighting: LayerLighting
-    let size: CGSize
-    let space: UUID
-}
+// --- [PLAYBACK]
 
 @MemberwiseInit(.public) public struct EffectEvent: Hashable, Sendable {
     public var origin: UnitPoint = .center
@@ -60,6 +56,7 @@ struct EffectPlay {
     var scene = CGRect.zero
     var pointer = SurfaceInteraction.idle
     let grids = FieldGrids()
+
     @ObservationIgnored private var last: TimeInterval?
 
     func timing(at moment: TimeInterval, every interval: TimeInterval?) -> EffectContext.FrameTiming {
@@ -102,8 +99,17 @@ struct EffectPlay {
     }
 }
 
+// --- [HOSTING]
+
+struct SceneLighting: Equatable, Sendable {
+    let lighting: LayerLighting
+    let size: CGSize
+    let space: UUID
+}
+
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     var policy = EffectPolicy()
+
     @Environment(\.self) private var environment
     @Environment(\.isEnabled) private var inputEnabled
     @Environment(\.accessibilityDimFlashingLights) private var dimsFlashes
@@ -112,15 +118,26 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.sceneLighting?.space) private var space
     @Environment(\.effectFailures) private var failures
     @Environment(\.theme) private var theme
+
     @State private var appeared = false
     @State private var playback = EffectPlayback()
+
     @GestureState private var drag: SurfaceInteraction?
+
     let effect: EffectChain
     let drivers: EffectDriver
     let isEnabled: Bool
     var layer: CGRect? = nil
     let trigger: Trigger
     var play: EffectPlay? = nil
+
+    private var dragging: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
+            interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: unit(of: value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
+        }
+    }
+
+    private var origin: CGPoint { play.map { play in CGPoint(x: play.origin.x * playback.scene.width, y: play.origin.y * playback.scene.height) } ?? .zero }
 
     func body(content: Content) -> some View {
         let isVisible = appeared && policy.scenePhase != .background && policy.isWindowVisible
@@ -176,14 +193,6 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             playback.run(false)
         }.onChange(of: runs, initial: true) { _, runs in playback.run(runs) }.task(id: wakeup) { try? await playback.wait(until: wakeup, playing: play) }
     }
-
-    private var dragging: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
-            interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: unit(of: value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
-        }
-    }
-
-    private var origin: CGPoint { play.map { play in CGPoint(x: play.origin.x * playback.scene.width, y: play.origin.y * playback.scene.height) } ?? .zero }
 
     private func unit(of location: CGPoint) -> CGPoint {
         let whole = layer ?? CGRect(origin: .zero, size: playback.scene.size)
@@ -306,6 +315,8 @@ private struct InlinePasses: ViewModifier {
     }
 }
 
+// --- [FAILURES]
+
 package struct EffectFailures: Sendable {
     fileprivate final class Mount: Sendable {
         private let batches: AsyncStream<(source: EffectFailures, errors: [RenderingError])>
@@ -327,6 +338,7 @@ package struct EffectFailures: Sendable {
 
 private struct EffectFailureModifier: ViewModifier {
     @State private var mount = EffectFailures.Mount()
+
     let action: @MainActor (RenderingError) -> Void
 
     func body(content: Content) -> some View {
@@ -409,6 +421,11 @@ extension View {
 }
 
 extension VisualEffect {
+    public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
+        let active = isEnabled && effect.isEnabled(context: context, budget: budget)
+        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)).checked() : .disabled, isEnabled: active)
+    }
+
     func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
         let (shader, reach, usage) = pass.configuration ?? (EffectDraw.plain, .zero, .shapeStyle)
         let radius: CGFloat =
@@ -419,10 +436,5 @@ extension VisualEffect {
         return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect).distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect).layerEffect(
             shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect
         ).blur(radius: radius)
-    }
-
-    public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
-        let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)).checked() : .disabled, isEnabled: active)
     }
 }

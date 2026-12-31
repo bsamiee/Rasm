@@ -8,7 +8,6 @@ internal import VectorLayout
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private func triangle(size: Float) -> VectorPath { VectorPath([.line(.zero, SIMD2(size, 0)), .line(SIMD2(size, 0), SIMD2(size / 2, size)), .line(SIMD2(size / 2, size), .zero)]) }
-
 private func leaf(_ size: Float, id: UInt32 = 0) -> VectorNode { .fill(triangle(size: size), with: VectorPaint(), id: id) }
 
 private func arc(weight: Float, seed: UInt32 = 0) -> VectorNode {
@@ -31,6 +30,9 @@ private func refusedPlace(drawing node: VectorNode) -> String? {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct VectorDrawingTests {
+
+    // --- [ROWS]
+
     @Test func copiesOfAnOutlineStoreItOnce() throws {
         let rows = try VectorRows([leaf(12), .stroke(triangle(size: 18), with: VectorPaint(), width: 2), leaf(18), leaf(12)])
         #expect(rows.nodes.count == 4)

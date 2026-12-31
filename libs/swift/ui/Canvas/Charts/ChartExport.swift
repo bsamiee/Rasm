@@ -13,6 +13,7 @@ public struct ChartExport: Sendable {
     public static let types: [UTType] = [.commaSeparatedText, .pdf, .png]
 
     public let name: String
+
     private let table: @Sendable () -> [[String]]
     private let image: @MainActor @Sendable () -> CGImage?
     private let document: @MainActor @Sendable () -> Data?
@@ -51,9 +52,9 @@ public struct ChartExport: Sendable {
         try CocoaError.require(pasteboard.writeObjects([item]), CocoaError(.fileWriteUnknown))
     }
 
-    private static func field(_ text: String) -> String { text.rangeOfCharacter(from: CharacterSet(charactersIn: ",\"\r\n")) == nil ? text : "\"\(text.replacing("\"", with: "\"\""))\"" }
-
     @concurrent private func png() async throws(CocoaError) -> Data { try Self.encoded(await image()) }
+
+    private static func field(_ text: String) -> String { text.rangeOfCharacter(from: CharacterSet(charactersIn: ",\"\r\n")) == nil ? text : "\"\(text.replacing("\"", with: "\"\""))\"" }
 
     private static func encoded(_ image: CGImage?) throws(CocoaError) -> Data {
         let image = try CocoaError.require(image, or: CocoaError(.fileWriteUnknown))
@@ -119,6 +120,7 @@ struct PaperContent<Content: View>: NSViewRepresentable {
 
 private struct ChartExporting<Picture: View>: ViewModifier {
     @Environment(\.self) private var environment
+
     @State private var chosen: ChartExport?
     @State private var isExporting = false
 

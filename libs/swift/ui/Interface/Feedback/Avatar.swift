@@ -44,6 +44,7 @@ public struct Avatar<Artwork: View>: View {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
     private var sizing = AvatarSizing()
 
     public init(
@@ -113,6 +114,7 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
     private let content: (Person) -> Content
 
     @Environment(\.pixelLength) private var pixelLength
+
     private var sizing = AvatarSizing()
 
     public init(_ people: some RandomAccessCollection<Person>, maximumVisible: Int? = nil, diameter: CGFloat? = nil, overlap: CGFloat? = nil, @ContentBuilder content: @escaping (Person) -> Content) {
