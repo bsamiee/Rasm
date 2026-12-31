@@ -26,6 +26,8 @@ const Size = Schema.Struct({ text: Schema.Int, height: Positive, ...Struct.Recor
 
 const Density = Schema.Struct({ control: Schema.Finite, space: Positive });
 
+const Shadow = Schema.Struct({ x: Schema.optionalKey(Schema.Finite), y: Schema.Finite, blur: Length, spread: Schema.optionalKey(Schema.Finite), color: ColorScheme.Token });
+
 const channels = { text: 'text', background: 'background', hover: 'background-hover', pressed: 'background-pressed', border: 'border' } as const;
 
 const Paint = Schema.Struct({
@@ -68,6 +70,10 @@ const base = {
         code: { step: -1, font: 'code' },
     },
     parts: {
+        'CommandPalette-progress': { tone: 'accent' },
+        'CommandPalette-breadcrumb': { size: 'xs', variant: 'soft' },
+        'CommandPalette-selectButton': { size: 's', variant: 'ghost' },
+        'CommandPalette-actionsButton': { size: 's', variant: 'ghost' },
         affix: { variant: 'inset' },
         avatar: { shape: ['person', 'entity'] },
         avatars: { topmost: ['first', 'last'] },
@@ -100,6 +106,8 @@ const base = {
     readonly parts: Record.ReadonlyRecord<string, typeof Part.Type>;
 };
 
+const spacing = { paddingBlock: 'padding-block', paddingInline: 'padding-inline', gap: 'spacing' } as const;
+
 const resetChannels = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
 
 const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
@@ -118,18 +126,21 @@ const bodyFont = withDefault(FontStack, { families: ['system-ui', 'sans-serif'] 
 
 const Rules = Schema.Struct({
     color: withDefault(Schema.Struct(Struct.omit(ColorScheme.fields, ['viewing', 'colors', ...ColorScheme.ScaleName.literals])), {}),
-    type: withDefault(TypeScale, {
-        progression: { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
-        range: { negative: 2, positive: 5 },
-        leading: [
-            { size: 11, ratio: 1.5 },
-            { size: 55, ratio: 1.1 },
-        ],
-        tracking: [
-            { size: 11, em: 0 },
-            { size: 55, em: -0.02 },
-        ],
-    }),
+    type: withDefault(
+        Schema.Struct({
+            progression: withDefault(TypeScale.fields.progression, { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' }),
+            range: withDefault(TypeScale.fields.range, { negative: 2, positive: 5 }),
+            leading: withDefault(TypeScale.fields.leading, [
+                { size: 11, ratio: 1.5 },
+                { size: 55, ratio: 1.1 },
+            ]),
+            tracking: withDefault(TypeScale.fields.tracking, [
+                { size: 11, em: 0 },
+                { size: 55, em: -0.02 },
+            ]),
+        }).pipe(Schema.decodeTo(TypeScale)),
+        {},
+    ),
     fonts: withDefault(Schema.Struct({ body: bodyFont, heading: bodyFont, code: withDefault(FontStack, { families: ['ui-monospace', 'monospace'] }) }), {}),
     motion: Schema.toType(MotionScheme).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(() => MotionScheme.default))),
     space: withDefault(
@@ -139,8 +150,10 @@ const Rules = Schema.Struct({
         {},
     ),
     radius: withDefault(Schema.Struct({ control: withDefault(Length, 0.375), popup: withDefault(Length, 0.5), surface: withDefault(Length, 0.75), controlRatio: withDefault(Length, 1 / 3) }), {}),
-    elevation: withDefault(Schema.Struct({ levels: withDefault(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: withDefault(Ratio, 2), strength: withDefault(Positive, 0.0625) }), {}),
-    material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.Input), blur: withDefault(Length, 24), saturate: withDefault(Length, 1.75) })),
+    metrics: withDefault(Schema.Record(Name, Schema.Union([Schema.Finite, Schema.TemplateLiteral([Schema.Finite, Schema.Literals(['px', 'rem', 'em', 'ch', 'lh', '%', 'dvi', 'dvb'])])])), {}),
+    swatches: withDefault(Schema.Record(Name, Color.Input), {}),
+    elevation: withDefault(Schema.Struct({ levels: withDefault(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: withDefault(Ratio, 2), strength: withDefault(Positive, 0.0625), shadows: withDefault(Schema.Record(Name, Schema.NonEmptyArray(Shadow)), {}) }), {}),
+    material: Schema.optionalKey(Schema.Struct({ backdrops: withDefault(Schema.NonEmptyArray(Color.Input), ['black', 'white']), blur: withDefault(Length, 24), saturate: withDefault(Length, 1.75), veil: Schema.optionalKey(Schema.NonEmptyArray(ColorScheme.Token)) })),
     control: withDefault(Schema.Struct({ inset: withDefault(Length, 0.25) }), {}),
     target: withDefault(Schema.Struct({ minimum: withDefault(Length, 1.5), touch: withDefault(Length, 2.75), step: withDefault(Length, 0.25) }), {}),
     borderWidth: withDefault(Length, 1),
@@ -173,17 +186,10 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         const { material: glass } = this;
         const schemeSelector = `${selector}, [data-scheme]`;
         return Result.flatMap(this.scheme(), (scheme) =>
-            Result.map(Result.all({ colors: scheme.toCss({ selector: schemeSelector, declarations, layer: layer ?? undefined }), glassPaint: glass === undefined ? Result.succeed(undefined) : material(scheme, glass) }), ({ colors, glassPaint }) => {
+            Result.map(Result.all({ colors: scheme.toCss({ selector: schemeSelector, declarations, layer: layer ?? undefined }), glassPaint: glass === undefined ? Result.succeed([]) : glassRules(schemeSelector, scheme, glass) }), ({ colors, glassPaint }) => {
                 const spaces = this.#spaces();
                 const tones = ['neutral', ...Struct.keys(scheme.tones)];
-                const tokens = [
-                    rule(selector, this.#lengths()),
-                    rule(schemeSelector, this.#shadows()),
-                    ...(glass === undefined || glassPaint === undefined ? [] : glassRules(schemeSelector, glassPaint, glass)),
-                    ...this.#conditions(selector),
-                    ...this.#controls(selector, spaces),
-                    ...this.#paints(schemeSelector, tones),
-                ].join('\n');
+                const tokens = [rule(selector, this.#lengths()), rule(schemeSelector, this.#shadows()), ...glassPaint, ...this.#conditions(selector), ...this.#controls(selector, spaces), ...this.#paints(schemeSelector, tones)].join('\n');
                 const registered = Record.collect(spaces, (name) => rule(`@property --space-${name}`, { syntax: "'<length>'", inherits: 'true', 'initial-value': '0px' }));
                 return [...(layer === null ? [] : [`@layer ${layers.join(', ')};`]), colors, ...(declarations === 'registered' ? [...registered, ...this.#faces()] : []), layer === null ? tokens : `@layer ${layer} {\n${tokens}\n}`, this.motion.toCss({ selector, declarations, layer })].join('\n');
             }),
@@ -197,6 +203,8 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         const type = this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.toEntries({ [`--text-${step}`]: clamp, [`--leading-${step}`]: leading.clamp, [`--tracking-${step}`]: tracking.clamp }));
         return {
             '--space-none': '0px',
+            ...Record.mapEntries(this.metrics, (value, name) => [`--${name}`, `${value}`]),
+            ...Record.mapEntries(this.swatches, (color, name) => [`--color-${name}`, color.toCss()]),
             ...Record.fromEntries(type),
             ...Record.mapEntries(this.fonts, (stack, role) => [`--font-${role}`, listFamilies(stack).map(family).join(', ')]),
             ...Record.mapEntries(radii, (radius, tier) => [`--radius-${tier}`, `${radius}rem`]),
@@ -215,13 +223,12 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     #shadows(): Record.ReadonlyRecord<string, string> {
-        const { levels, ratio, strength } = this.elevation;
-        return Record.fromEntries(
-            levels.map((name, index) => {
-                const offset = strength * ratio ** index;
-                return [`--shadow-${name}`, `0 ${offset}rem ${offset * ratio}rem var(--color-shadow-key), 0 0 ${offset * ratio * 2}rem var(--color-shadow-ambient)`] as const;
-            }),
-        );
+        const { levels, ratio, strength, shadows } = this.elevation;
+        const scale = levels.map((name, index) => {
+            const offset = strength * ratio ** index;
+            return [`--shadow-${name}`, `0 ${offset}rem ${offset * ratio}rem var(--color-shadow-key), 0 0 ${offset * ratio * 2}rem var(--color-shadow-ambient)`] as const;
+        });
+        return { ...Record.fromEntries(scale), ...Record.mapEntries(shadows, (entries, name) => [`--shadow-${name}`, entries.map(({ x = 0, y, blur, spread = 0, color }) => `${x}px ${y}px ${blur}px ${spread}px var(--color-${color})`).join(', ')]) };
     }
 
     #spaces(): Record.ReadonlyRecord<string, string> {
@@ -296,7 +303,14 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         const color = (token: string) => (isChannel(token) ? `var(--tone-${token})` : `var(--color-${token})`);
         return [
             ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.ToneRole.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
-            rule(`:where([class*='part-'])`, { ...resetChannels, '--gap': 'initial' }),
+            rule(`:where([class*='part-'])`, { ...resetChannels, '--gap': 'initial', ...Record.fromEntries(Record.values(spacing).map((name) => [`--part-${name}`, 'initial'] as const)) }),
+            ...Record.collect(resolveTables(this).parts, (name, options) => {
+                const values = Record.toEntries(spacing).flatMap(([key, property]) => {
+                    const value = options[key];
+                    return Predicate.isString(value) ? [[`--part-${property}`, `var(--space-${value})`] as const] : [];
+                });
+                return values.length === 0 ? [] : [rule(`.part-${name}`, Record.fromEntries(values))];
+            }).flat(),
             ...Record.collect(resolveTables(this).variants, (name, { edge, elevation, underline = false, material: isGlass = false, ...paint }) =>
                 this.#row('variant', name, {
                     ...resetChannels,
@@ -346,7 +360,9 @@ const findUnresolved = (theme: Theme) => {
     return [
         ...Record.collect(tables.text, (name, { step }) => (isInScale(step) ? [] : [{ path: ['text', name, 'step'], issue: 'a step of the type scale' }])),
         ...Record.collect(tables.sizes, (name, { text }) => (isInScale(text) ? [] : [{ path: ['sizes', name, 'text'], issue: 'a step of the type scale' }])),
-        ...Record.collect(tables.variants, (name, paint) => (paint.elevation === undefined || elevation.levels.includes(paint.elevation) ? [] : [{ path: ['variants', name, 'elevation'], issue: `one of ${elevation.levels.join(', ')}` }])),
+        ...Record.collect(tables.variants, (name, paint) =>
+            paint.elevation === undefined || elevation.levels.includes(paint.elevation) || Record.has(elevation.shadows, paint.elevation) ? [] : [{ path: ['variants', name, 'elevation'], issue: `one of ${[...elevation.levels, ...Record.keys(elevation.shadows)].join(', ')}` }],
+        ),
         ...Record.collect(parts, (name, options) => Record.collect(options, (option, value) => (isUnknown(option, value) ? [{ path: ['parts', name, option], issue: `one of ${Object.keys(optionRows[option] ?? {}).join(', ')}` }] : [])).flat()),
     ].flat()[0];
 };
@@ -363,10 +379,23 @@ const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(
 
 const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, overrides: Record.ReadonlyRecord<string, Partial<Row>>, defaults: Row): Record.ReadonlyRecord<string, Row> => ({ ...rows, ...Record.map(overrides, (row, name) => ({ ...defaults, ...rows[name], ...row })) });
 
-const glassRules = (selector: string, { fills, hairline, specular }: Result.Result.Success<ReturnType<typeof material>>, { blur, saturate }: NonNullable<Theme['material']>): readonly string[] => [
-    rule(selector, { '--glass-fill': `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`, '--glass-hairline': hairline.toCss(), '--glass-specular': specular.toCss(), '--glass-filter': `blur(${blur}px) saturate(${saturate})` }),
-    `@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { ${rule(selector, { '--glass-fill': 'var(--color-elevated)', '--glass-filter': 'none' })} }`,
-];
+const glassRules = (selector: string, scheme: ColorScheme, { backdrops, blur, saturate, veil }: NonNullable<Theme['material']>) =>
+    Result.gen(function* () {
+        const { fills, hairline, specular } = yield* material(scheme, { backdrops });
+        const tint = veil === undefined ? undefined : (yield* material(scheme, { backdrops, mixRatios: [0], legible: veil })).fills[0];
+        return [
+            rule(selector, {
+                '--glass-gradient': `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`,
+                '--glass-fill': 'var(--glass-gradient)',
+                '--glass-hairline': hairline.toCss(),
+                '--glass-specular': specular.toCss(),
+                '--glass-filter': `blur(${blur}px) saturate(${saturate})`,
+                '--glass-rim': 'inset 0 var(--border-width) 0 var(--glass-specular), inset 0 0 0 var(--border-width) var(--glass-hairline)',
+                ...(tint !== undefined && { '--glass-veil': tint.toCss() }),
+            }),
+            `@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { ${rule(selector, { '--glass-fill': 'var(--color-elevated)', '--glass-filter': 'none' })} }`,
+        ];
+    });
 
 const spaceName = (step: number): string => steps[step + 1] ?? (step < -1 ? `${-step}xs` : `${step - 2}xl`);
 

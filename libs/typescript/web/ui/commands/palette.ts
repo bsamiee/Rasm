@@ -73,7 +73,7 @@ const getTexts = translate(
 
 const KeyAction = Schema.Literals([...Record.keys(DEFAULT_KEYS), 'actions']);
 
-const KeyBinding = Schema.Struct({ hotkey: CommandRegistry.HotkeySchema, action: Schema.optionalKey(KeyAction) });
+const KeyBinding = Schema.Struct({ hotkey: Shortcuts.Binding, action: Schema.optionalKey(KeyAction) });
 
 const FormValues = Schema.Record(Schema.String, Schema.String);
 
@@ -90,7 +90,7 @@ const Message = UiSchema.TaggedEnum({
     FinishedClosing: {},
     ChangedQuery: { query: Schema.String },
     PressedKey: { action: KeyAction, isRepeat: Schema.Boolean },
-    PressedShortcut: { hotkey: CommandRegistry.HotkeySchema },
+    PressedShortcut: { hotkey: Shortcuts.Binding },
     HighlightedOption: { id: Schema.String },
     ClickedOption: { id: Schema.String },
     ClickedBreadcrumb: { depth: Schema.Int },
@@ -126,9 +126,9 @@ const takeField = ({ query }: typeof Page.Type, root: typeof Page.Type) => [focu
 
 // --- [LISTING]
 
-const parseChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? [] : parseHotkey(resolved)));
+const firstChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? parseHotkey(resolved).slice(0, 1) : parseHotkey(resolved)));
 
-const isTypedText = (hotkey: AppHotkeyBinding): boolean => !parseChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
+const isTypedText = (hotkey: AppHotkeyBinding): boolean => !firstChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
 
 const rankWith = Function.memoize((matcher: SearchMatcher) =>
     matcher.rank({
@@ -164,7 +164,10 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
             recentCommands,
             scopedCommands: new Set(lists.flatMap((list) => (list.isScoped ? list.commands : []))),
             formCommands: commands.filter((command) => isRow(command) && command.form !== undefined),
-            hotkeys: Array.dedupeWith([...new Set(commands.flatMap(({ shortcut }) => Array.fromNullishOr(shortcut).filter((hotkey) => !isTypedText(hotkey))))], CommandRegistry.isSameHotkey),
+            hotkeys: Array.dedupeWith(
+                commands.flatMap(({ shortcut }) => (shortcut === undefined ? [] : resolveHotkeys(shortcut).filter((hotkey) => !isTypedText(hotkey)))),
+                Shortcuts.overlaps,
+            ),
             childrenById: Map.groupBy(commands, ({ parentId }) => parentId),
             searchableById: groupByPage(searchableCommands),
             queryResultsById: groupByPage(commands.filter(({ isQueryResult }) => isQueryResult)),
@@ -229,7 +232,7 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
 
 const REPEATING_ACTIONS: ReadonlySet<typeof KeyAction.Type> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
 
-const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(CommandRegistry.HotkeySchema), ...Struct.Record(['isNested', 'isOpen', 'clearOnEscape'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
+const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(Shortcuts.Binding), ...Struct.Record(['isNested', 'isOpen', 'clearOnEscape'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
     const latest = MutableRef.make(args);
     const getBinding = (id: string) => MutableRef.get(latest).bindings[globalThis.Number(id)];
     const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, ...(action !== undefined && { requireReset: !REPEATING_ACTIONS.has(action) }) } }]));
@@ -239,9 +242,9 @@ const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindi
         return UndefinedOr.match(getBinding(id), {
             onUndefined: Function.constFalse,
             onDefined: ({ action, hotkey }) => {
-                const leavesCaret = isEmpty || parseChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
+                const leavesCaret = isEmpty || firstChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
                 const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: isNested || (clearOnEscape && !isEmpty) };
-                return action === undefined ? (isEmpty || !Shortcuts.editsText(hotkey)) && enabledHotkeys.some((enabled) => CommandRegistry.isSameHotkey(enabled, hotkey)) : isOpen && (conditions[action] ?? true);
+                return action === undefined ? (isEmpty || !Shortcuts.editsText(hotkey)) && enabledHotkeys.some((enabled) => Shortcuts.overlaps(enabled, hotkey)) : isOpen && (conditions[action] ?? true);
             },
         });
     };
@@ -271,7 +274,7 @@ const requestOpen = (node: HTMLElement, commandId: string | null) => Message.Req
 
 const PaletteTrigger = Mount.makeStream(
     'CommandPaletteTrigger',
-    { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), query: Schema.optional(Schema.String), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } },
+    { args: { shortcut: Schema.optional(Shortcuts.Binding), query: Schema.optional(Schema.String), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } },
     (node: HTMLElement, args, changes) => {
         const offerChanges = changes.pipe(
             Stream.map(({ isInline, isOpen, offerIds }) => ({ isInline, isOpen, offerIds: isInline ? offerIds : [] })),
@@ -335,7 +338,7 @@ const Palette = Part(
             placement: Placement,
             open: Schema.optional(Schema.Boolean),
             clearOnEscape: Schema.Boolean,
-            shortcut: Schema.optional(CommandRegistry.HotkeySchema),
+            shortcut: Schema.optional(Shortcuts.Binding),
             keyBindings: Schema.Array(KeyBinding),
             ...Struct.Record(['root', 'query'], Schema.optional(Schema.String)),
             ...Struct.Record(['recentLimit', 'limit'], Schema.Int),
@@ -435,7 +438,7 @@ const Palette = Part(
                         Match.when('escape', escape),
                         Match.orElse((navigation) => highlight(findTargetIndex(navigation, isRepeat, listing))),
                     ),
-                PressedShortcut: ({ hotkey }) => select([...actions, ...commands].find(({ shortcut }) => shortcut !== undefined && CommandRegistry.isSameHotkey(shortcut, hotkey))),
+                PressedShortcut: ({ hotkey }) => select([...actions, ...commands].find(({ shortcut }) => shortcut !== undefined && Shortcuts.overlaps(shortcut, hotkey))),
                 HighlightedOption: ({ id }) => $.evolve({ pages: changePage({ highlightedId: id }) }),
                 ClickedOption: ({ id }) => select(commands.find((command) => command.id === id)),
                 ClickedBreadcrumb: ({ depth }) => goBack(depth),
@@ -462,9 +465,9 @@ const Palette = Part(
             const enabledHotkeys = isOpen ? [...actions, ...commands].flatMap((command) => Array.fromNullishOr(command.shortcut)) : [];
             const visibleShortcuts = Array.dedupeWith(
                 commands.flatMap((command) => Array.fromNullishOr(command.shortcut).map((hotkey) => ({ id: command.id, hotkey }))),
-                (left, right) => CommandRegistry.isSameHotkey(left.hotkey, right.hotkey),
+                (left, right) => Shortcuts.overlaps(left.hotkey, right.hotkey),
             );
-            const commandBindings = list.hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => CommandRegistry.isSameHotkey(hotkey, commandHotkey))).map((hotkey) => ({ hotkey }));
+            const commandBindings = list.hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => Shortcuts.overlaps(hotkey, commandHotkey))).map((hotkey) => ({ hotkey }));
             const scope = p.id('scope');
             const statusId = p.id('status');
             const getPartId = ({ key }: { readonly key: string }, part: string, id = '') => p.id(part, `${key}/${id}`);
@@ -564,6 +567,7 @@ const CommandPalette = <Msg, R = never>(
         shortcut,
         placeholder,
         fieldLeading,
+        fieldTrailing,
         descriptionPlacement = 'block',
         clearOnEscape = true,
         root,
@@ -573,15 +577,17 @@ const CommandPalette = <Msg, R = never>(
         leading,
         trailing,
         preview,
+        view,
         matcher = SearchMatcher.default,
         recentLimit = 5,
         limit = 100,
         key = 'command-palette',
     }: {
         readonly placement?: typeof Placement.Type;
-        readonly shortcut?: NonNullable<AppHotkeyBinding>;
+        readonly shortcut?: typeof Shortcuts.Binding.Type;
         readonly placeholder?: string;
         readonly fieldLeading?: View.Input<Msg, R>;
+        readonly fieldTrailing?: View.Input<Msg, R>;
         readonly descriptionPlacement?: 'inline' | 'block';
         readonly clearOnEscape?: boolean;
         readonly root?: string | undefined;
@@ -591,6 +597,7 @@ const CommandPalette = <Msg, R = never>(
         readonly leading?: (command: OfferedCommand) => View.Input<Msg, R>;
         readonly trailing?: (command: OfferedCommand) => View.Input<Msg, R>;
         readonly preview?: (command: OfferedCommand) => View.Input<Msg, R>;
+        readonly view?: (palette: Component.Headless.Parts<typeof Palette>) => View.Content<Msg, R>;
         readonly matcher?: SearchMatcher;
         readonly recentLimit?: number;
         readonly limit?: number;
@@ -598,91 +605,102 @@ const CommandPalette = <Msg, R = never>(
     } = {},
 ): View.Child<Msg, Component.Shared.Of<typeof CommandRegistry> | R> => {
     const keyBindings = Record.toEntries({ ...DEFAULT_KEYS, actions: [shortcut ?? ('Mod+K' as const)] }).flatMap(([action, hotkeys]) => hotkeys.map((hotkey) => ({ action, hotkey })));
-    const drawShortcut = (action: typeof KeyAction.Type) =>
+    const drawShortcut = (keys: typeof Shortcuts.Binding.Type) => h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys }));
+    const drawKey = (action: typeof KeyAction.Type) =>
         UndefinedOr.map(
             keyBindings.find((binding) => binding.action === action),
-            ({ hotkey }) => h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys: hotkey })),
+            ({ hotkey }) => drawShortcut(hotkey),
         );
     return Palette(h, {
         key,
         props: { placement, open, shortcut, keyBindings, root, query, recentLimit, limit, matcher, clearOnEscape },
         onEmit: { ChangedOpen: (change) => onOpen?.(change.open) },
-        view: (palette) => {
-            const { dialog, texts, lists, highlightedCommand, defaultCommand, kind, breadcrumbs, fieldTitle, statusText } = palette;
-            const fieldLabel = fieldTitle ?? placeholder;
-            const field = palette.field(h.input.key('field').attrs({ 'aria-label': fieldLabel ?? texts.search, placeholder: fieldLabel ?? texts.searchPlaceholder }));
-            const drawSlot = (part: 'leading' | 'trailing', ...inputs: readonly View.Input<Msg, R>[]) => Array.match(View.children(inputs), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.attrs({ class: `part-${part}`, 'aria-hidden': part === 'leading' ? 'true' : undefined }), nodes) });
-            const drawOption = (list: (typeof lists)[number], command: (typeof lists)[number]['commands'][number]) => {
-                const { id, label, disabledReason, description = disabledReason, parentLabel, shortcut: commandShortcut } = command;
-                return palette
-                    .option(Part(h.div, 'item').key(id), list, command)
-                    .children(
-                        drawSlot('leading', leading?.(command)),
-                        h.span
-                            .class('part-text')
-                            .children(
-                                h.span.children(SearchMatcher.segments(label, list.getMatchRanges(command)).map(({ text, matched }, index) => (matched ? h.mark.key(`${index}`).children(text) : text))),
-                                description === undefined ? undefined : palette.description(Part(h.span, 'description'), list, id).children(disabledReason ?? description),
-                            ),
-                        parentLabel === undefined || parentLabel === list.pageCommand?.label ? undefined : Part(h.span, 'description').attr('aria-hidden', 'true').children(parentLabel),
-                        drawSlot('trailing', trailing?.(command), commandShortcut === undefined || !(palette.hasVisibleShortcut(id) || list.kind === 'actions') ? undefined : h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys: commandShortcut }))),
-                    );
-            };
-            const frame = palette.frame(h.div.attrs({ 'data-layout-content': '', 'data-description-placement': descriptionPlacement })).children(
-                h.div.class('part-CommandPalette-header').children(
-                    drawSlot('leading', fieldLeading),
-                    breadcrumbs.map(({ depth, title }) =>
-                        palette
-                            .breadcrumb(
-                                Part(h.button, 'button', { size: 'xs', variant: 'soft' })
-                                    .key(`${depth}`)
-                                    .attr('aria-label', texts.backTo({ page: title })),
-                                depth,
-                            )
-                            .children(title),
-                    ),
-                    kind === 'list' ? undefined : Part(h.span, 'badge').key('command').children(palette.title),
-                    palette.isInline ? field : dialog.initialFocus(field),
-                ),
-                h.div.attrs({ class: 'part-CommandPalette-progress', 'data-breathe': palette.isLoading ? '' : undefined, 'aria-hidden': 'true' }),
-                h.div.class('part-CommandPalette-body').children(
-                    lists
-                        .filter(({ sections }) => sections.length > 0)
-                        .map((list) =>
-                            palette
-                                .list(Part(h.div, 'scroller').key(list.key).attrs({ 'data-kind': list.kind, 'data-presence': 'added' }), list)
-                                .children(
-                                    list.sections.map(({ title, commands }, index) =>
-                                        palette.section(h.div.key(`${index}`), list, index, title !== undefined).children(title === undefined ? undefined : palette.sectionLabel(Part(h.div, 'description'), list, index).children(title), ...commands.map((command) => drawOption(list, command))),
-                                    ),
-                                ),
+        view:
+            view ??
+            ((palette) => {
+                const { dialog, texts, lists, highlightedCommand, defaultCommand, kind, breadcrumbs, fieldTitle, statusText } = palette;
+                const fieldLabel = fieldTitle ?? placeholder;
+                const field = palette.field(h.input.key('field').attrs({ 'aria-label': fieldLabel ?? texts.search, placeholder: fieldLabel ?? texts.searchPlaceholder }));
+                const drawSlot = (element: () => ReturnType<Html.H<Msg>['span' | 'aside']['attr']>, ...inputs: readonly View.Input<Msg, R>[]) => Array.match(View.children(inputs), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(element(), nodes) });
+                const drawOption = (list: (typeof lists)[number], command: (typeof lists)[number]['commands'][number]) => {
+                    const { id, label, disabledReason, parentLabel, shortcut: commandShortcut } = command;
+                    const description = disabledReason ?? command.description;
+                    return palette.option(Part(h.div, 'item').key(id), list, command).children(
+                        drawSlot(() => Part(h.span, 'CommandPalette-leading').attr('aria-hidden', 'true'), leading?.(command)),
+                        Part(h.span, 'CommandPalette-text').children(
+                            h.span.class('part-CommandPalette-label').children(SearchMatcher.segments(label, list.getMatchRanges(command)).map(({ text, matched }, index) => (matched ? h.mark.key(`${index}`).children(text) : text))),
+                            description === undefined ? undefined : palette.description(h.span, list, id).children(description),
                         ),
-                    preview === undefined || highlightedCommand === undefined || kind !== 'list' ? undefined : h.aside.key('preview').attrs({ class: 'part-scroller part-CommandPalette-preview', 'aria-label': highlightedCommand.label }).children(preview(highlightedCommand)),
-                ),
-                statusText === undefined ? undefined : palette.status(Part(h.p, 'description')).children(statusText),
-                h.output.attr('data-visually-hidden', '').children(palette.announcement),
-                h.div
-                    .class('part-CommandPalette-footer')
-                    .on('mousedown', () => undefined, { preventDefault: 'always' })
-                    .children(
-                        palette.selectButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults, drawShortcut('select')),
-                        palette.hasActions ? palette.actionsButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(texts.actions, drawShortcut('actions')) : undefined,
+                        drawSlot(
+                            () => Part(h.span, 'CommandPalette-trailing'),
+                            parentLabel === undefined || parentLabel === list.pageCommand?.label ? undefined : Part(h.span, 'description').class('part-CommandPalette-parent').attr('aria-hidden', 'true').children(parentLabel),
+                            trailing?.(command),
+                            commandShortcut !== undefined && (palette.hasVisibleShortcut(id) || list.kind === 'actions') ? drawShortcut(commandShortcut) : undefined,
+                        ),
+                    );
+                };
+                const frame = palette.frame(h.div.attrs({ 'data-layout-content': '', 'data-description-placement': descriptionPlacement })).children(
+                    h.div.class('part-CommandPalette-header').children(
+                        drawSlot(() => Part(h.span.class('part-leading'), 'CommandPalette-fieldLeading').attr('aria-hidden', 'true'), fieldLeading),
+                        breadcrumbs.map(({ depth, title }) =>
+                            palette
+                                .breadcrumb(
+                                    Part(h.button, 'button')
+                                        .key(`${depth}`)
+                                        .attr('aria-label', texts.backTo({ page: title })),
+                                    depth,
+                                )
+                                .children(title),
+                        ),
+                        kind === 'list' ? undefined : Part(h.span, 'badge').key('command').children(palette.title),
+                        palette.isInline ? field : dialog.initialFocus(field),
+                        drawSlot(() => Part(h.span.class('part-trailing'), 'CommandPalette-fieldTrailing'), fieldTrailing),
                     ),
-            );
-            return h.div.children(
-                palette.trigger(h.span),
-                palette.isInline
-                    ? h.section.attrs({ class: 'part-CommandPalette-inline', 'aria-label': texts.commands }).children(frame)
-                    : dialog
-                          .portal(h.div)
-                          ?.children(
-                              dialog.backdrop(h.div.attr('data-presence', '')),
-                              dialog
-                                  .viewport(h.div.onMount(LayoutTransition({ size: 'surface', selector: ':scope > :not([data-starting-style], [data-ending-style])' })))
-                                  .children(dialog.popup(Part(h.div, 'popup').attr('data-presence', '')).children(dialog.title(h.h2.attr('data-visually-hidden', '')).children(texts.commands), frame)),
-                          ),
-            );
-        },
+                    h.div.attrs({ class: 'part-CommandPalette-progress', 'data-breathe': palette.isLoading ? '' : undefined, 'aria-hidden': 'true' }),
+                    h.div.class('part-CommandPalette-body').children(
+                        lists
+                            .filter(({ sections }) => sections.length > 0)
+                            .map((list) =>
+                                palette
+                                    .list(
+                                        Part(h.div, 'scroller')
+                                            .class(list.kind === 'actions' && 'part-popup')
+                                            .key(list.key)
+                                            .attrs({ 'data-kind': list.kind, 'data-presence': 'added' }),
+                                        list,
+                                    )
+                                    .children(
+                                        list.sections.map(({ title, commands }, index) =>
+                                            palette.section(h.div.key(`${index}`), list, index, title !== undefined).children(title === undefined ? undefined : palette.sectionLabel(Part(h.div, 'description'), list, index).children(title), ...commands.map((command) => drawOption(list, command))),
+                                        ),
+                                    ),
+                            ),
+                        preview === undefined || highlightedCommand === undefined || kind !== 'list' ? undefined : drawSlot(() => Part(h.aside, 'scroller').class('part-CommandPalette-preview').key('preview').attr('aria-label', highlightedCommand.label), preview(highlightedCommand)),
+                    ),
+                    statusText === undefined ? undefined : palette.status(Part(h.p, 'description')).children(statusText),
+                    h.output.attr('data-visually-hidden', '').children(palette.announcement),
+                    h.div
+                        .class('part-CommandPalette-footer')
+                        .on('mousedown', () => undefined, { preventDefault: 'always' })
+                        .children(
+                            palette.selectButton(Part(h.button, 'button')).children(h.span.children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults), drawKey('select')),
+                            palette.hasActions ? palette.actionsButton(Part(h.button, 'button')).children(h.span.children(texts.actions), drawKey('actions')) : undefined,
+                        ),
+                );
+                return h.div.children(
+                    palette.trigger(h.span),
+                    palette.isInline
+                        ? h.section.attrs({ class: 'part-CommandPalette-inline', 'aria-label': texts.commands }).children(frame)
+                        : dialog
+                              .portal(h.div)
+                              ?.children(
+                                  dialog.backdrop(h.div.attr('data-presence', '')),
+                                  dialog
+                                      .viewport(h.div.onMount(LayoutTransition({ size: 'surface', selector: ':scope > :not([data-starting-style], [data-ending-style])' })))
+                                      .children(dialog.popup(Part(h.div, 'popup').attr('data-presence', '')).children(dialog.title(h.h2.attr('data-visually-hidden', '')).children(texts.commands), frame)),
+                              ),
+                );
+            }),
     });
 };
 

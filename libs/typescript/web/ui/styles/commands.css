@@ -1,56 +1,57 @@
+/* --- [DEFAULTS] --------------------------------------------------------------------- */
+
+@layer reset { .part-CommandPalette-field, .part-CommandPalette-fieldLeading { font-size: max(1rem, var(--text-1)); line-height: var(--leading-1); } }
+
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    .part-CommandPalette-backdrop { position: fixed; inset: 0; background: var(--color-scrim); }
+    .part-CommandPalette-backdrop { position: fixed; inset: 0; background: var(--part-background, var(--color-scrim)); }
 
-    .part-CommandPalette-viewport { position: fixed; inset: 0; display: grid; place-items: start center; padding-block: var(--command-palette-top, 12dvb) var(--space-s); padding-inline: var(--space-s); }
+    .part-CommandPalette-viewport { position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: start center; padding-block: var(--command-palette-top, 12dvb) var(--space-s); padding-inline: var(--space-s); }
 
-    .part-CommandPalette-popup { --enter-scale: 0.98; inline-size: min(100%, var(--command-palette-inline-size, 40rem)); overflow: clip; transform-origin: top; }
+    .part-CommandPalette-popup { --enter-scale: 0.98; inline-size: min(100%, var(--command-palette-inline-size, 40rem)); max-block-size: 100%; overflow: clip; transform-origin: top; }
 
     :is(.part-CommandPalette-popup, .part-CommandPalette-inline) { container: command-palette / inline-size; }
 
     .part-CommandPalette-frame {
         display: grid;
         grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+        grid-template-columns: minmax(0, 1fr);
         max-block-size: var(--command-palette-block-size, 30rem);
 
-        .part-CommandPalette-popup & { max-block-size: min(100dvb - var(--command-palette-top, 12dvb) - var(--space-s), var(--command-palette-block-size, 30rem)); }
+        .part-CommandPalette-popup & { max-block-size: min(100dvb - var(--command-palette-top, 12dvb) - var(--space-s) - 2 * var(--border-width), var(--command-palette-block-size, 30rem)); }
     }
 
     .part-CommandPalette-header {
         display: flex;
         flex-wrap: wrap;
-        gap: var(--command-palette-field-gap, var(--space-2xs));
+        gap: var(--part-spacing, var(--space-2xs));
         align-items: center;
-        padding: var(--command-palette-field-padding, var(--space-xs) var(--space-s));
+        padding-block: var(--part-padding-block, var(--space-xs));
+        padding-inline: var(--part-padding-inline, var(--space-s));
 
-        > .part-leading { font-size: var(--command-palette-field-size, var(--text-1)); color: var(--command-palette-icon-color, currentcolor); }
+        > :is(.part-button, .part-badge) { max-inline-size: 100%; overflow-wrap: anywhere; white-space: normal; }
     }
 
-    .part-CommandPalette-field { flex: 1 1 10rem; min-inline-size: 0; font-size: var(--command-palette-field-size, max(1rem, var(--text-1))); line-height: var(--leading-1); caret-color: var(--command-palette-caret-color, auto); outline: 0; }
+    .part-CommandPalette-field { flex: 1 1 var(--command-palette-field-inline-size, 10rem); min-inline-size: 0; caret-color: var(--tone-fill); outline: 0; }
 
     .part-CommandPalette-progress {
         block-size: var(--border-width);
-        background: var(--color-separator);
+        background: var(--part-background, var(--color-separator));
 
-        &[data-breathe] { --breathe-opacity: 0.2; background: var(--color-accent-fill); }
+        &[data-breathe] { --breathe-opacity: 0.2; background: var(--tone-fill); }
     }
 
-    .part-CommandPalette-body {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        min-block-size: 0;
-
-        &:has(> .part-CommandPalette-preview) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-    }
+    .part-CommandPalette-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-block-size: 0; }
 
     .part-CommandPalette-list {
         --enter-x: var(--space-s);
 
         grid-area: 1 / 1;
-        padding: var(--command-palette-list-padding, var(--space-2xs));
+        padding-block: var(--part-padding-block, var(--space-2xs));
+        padding-inline: var(--part-padding-inline, var(--space-2xs));
 
-        &:first-child:last-child { --enter-x: 0px; }
+        &:only-of-type { --enter-x: 0px; }
 
         &[inert] { overflow: hidden; opacity: 0.4; }
 
@@ -60,34 +61,28 @@
 
             z-index: var(--z-index-raised);
             place-self: end;
-            inline-size: min(100% - var(--space-xs), var(--command-palette-actions-inline-size, 20rem));
-            max-block-size: calc(100% - var(--space-xs));
+            inline-size: min(100% - 2 * var(--space-2xs), var(--command-palette-actions-inline-size, 20rem));
+            max-block-size: calc(100% - 2 * var(--space-2xs));
             margin: var(--space-2xs);
-            background: var(--color-elevated);
-            border: var(--border-width) solid var(--color-separator-strong);
-            border-radius: var(--radius-popup);
-            box-shadow: var(--shadow-floating);
         }
     }
 
-    .part-CommandPalette-section + .part-CommandPalette-section { margin-block-start: var(--space-2xs); }
+    .part-CommandPalette-section + .part-CommandPalette-section { margin-block-start: var(--part-spacing, var(--space-2xs)); }
 
-    .part-CommandPalette-sectionLabel { padding-block: var(--command-palette-label-padding, var(--space-3xs)); padding-inline: var(--control-padding-inline); }
+    .part-CommandPalette-sectionLabel { padding-block: var(--part-padding-block, var(--space-3xs)); padding-inline: var(--part-padding-inline, var(--control-padding-inline)); overflow-wrap: anywhere; }
 
     .part-CommandPalette-option {
         contain-intrinsic-block-size: auto var(--control-size);
         content-visibility: auto;
 
-        &:first-child, .part-CommandPalette-sectionLabel + & { scroll-margin-block-start: 2rem; }
-
-        > .part-leading { color: var(--command-palette-icon-color, inherit); }
+        .part-CommandPalette-sectionLabel + & { scroll-margin-block-start: var(--control-size); }
 
         [data-description-placement='inline'] & {
             > .part-leading { align-self: center; }
 
             > .part-text {
                 display: flex;
-                gap: var(--control-gap);
+                gap: var(--part-spacing, var(--control-gap));
                 align-items: baseline;
 
                 > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
@@ -96,18 +91,34 @@
             }
         }
 
-        @media (forced-colors: active) { .part-leading, .part-description { color: inherit; } }
+        @media (forced-colors: active) { .part-leading, .part-description, .part-CommandPalette-label { color: inherit; } }
     }
 
-    .part-CommandPalette-preview { padding: var(--space-s); border-inline-start: var(--border-width) solid var(--color-separator); }
+    .part-CommandPalette-trailing { min-inline-size: 0; max-inline-size: var(--command-palette-trailing-inline-size, 45cqi); }
 
-    .part-CommandPalette-status { padding-block: var(--space-xs); padding-inline: var(--space-s); }
+    .part-CommandPalette-parent, .part-CommandPalette-footer > button > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    .part-CommandPalette-footer { display: flex; flex-wrap: wrap; gap: var(--space-2xs); justify-content: end; padding: var(--command-palette-footer-padding, var(--space-3xs)); border-block-start: var(--border-width) solid var(--color-separator); }
+    .part-CommandPalette-preview { grid-column: 2; inline-size: var(--command-palette-preview-inline-size, 60cqi); padding-block: var(--part-padding-block, var(--space-s)); padding-inline: var(--part-padding-inline, var(--space-s)); border-inline-start: var(--border-width) solid var(--color-separator); }
+
+    .part-CommandPalette-status { padding-block: var(--part-padding-block, var(--space-xs)); padding-inline: var(--part-padding-inline, var(--space-s)); overflow-wrap: anywhere; }
+
+    .part-CommandPalette-footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--part-spacing, var(--space-2xs));
+        justify-content: end;
+        padding-block: var(--part-padding-block, var(--space-3xs));
+        padding-inline: var(--part-padding-inline, var(--space-3xs));
+        border-block-start: var(--border-width) solid var(--color-separator);
+
+        > button { max-inline-size: 100%; }
+    }
 
     @container command-palette (inline-size < 30rem) {
-        .part-CommandPalette-preview, .part-CommandPalette-option .part-CommandPalette-description { display: none; }
+        .part-CommandPalette-preview { display: var(--command-palette-preview-display, none); }
 
-        .part-CommandPalette-body:has(> .part-CommandPalette-preview) { grid-template-columns: minmax(0, 1fr); }
+        [data-description-placement='inline'] .part-CommandPalette-option:not([aria-disabled]) .part-CommandPalette-description { display: none; }
     }
+
+    @media (forced-colors: active) { .part-CommandPalette-field:focus-visible { outline: var(--focus-ring) solid Highlight; } }
 }

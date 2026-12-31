@@ -195,9 +195,9 @@
 
         &::after { display: inline-block; inline-size: 0.5em; block-size: 0.5em; margin-inline-start: var(--space-2xs); forced-color-adjust: none; content: ''; background: currentcolor; opacity: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
-        [aria-sort='ascending'] > &::after { opacity: 1; }
+        :is([aria-sort='ascending'], [aria-sort='descending']) > &::after { opacity: 1; }
 
-        [aria-sort='descending'] > &::after { opacity: 1; rotate: 180deg; }
+        [aria-sort='descending'] > &::after { rotate: 180deg; }
     }
 
     .part-CollectionTable-menuButton {

@@ -1,7 +1,7 @@
 import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
-import { type AppHotkeyBinding, areHotkeysEqual, getHotkeyManager, resolveHotkeys } from '@tanstack/hotkeys';
+import { getHotkeyManager } from '@tanstack/hotkeys';
 import { Array, Effect, Function, MutableRef, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Stream, String, Struct, UndefinedOr } from 'effect';
 import { AsyncResult, type AtomRegistry } from 'effect/reactivity';
 import { type Component, Mount, UiSchema, type View } from 'effect/ui';
@@ -21,11 +21,11 @@ const recentCommands = Preference.of('RecentCommands', { schema: Schema.Array(Sc
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface CommandForm<out Msg> {
+type CommandForm<out Msg> = {
     readonly fields: readonly { readonly name: string; readonly title: string }[];
     readonly validate: (name: string, text: string) => Option.Option<string>;
     readonly toMessage: (values: Record.ReadonlyRecord<string, string>) => Option.Option<Msg>;
-}
+};
 
 interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<ActionButton<Msg, R>, 'keywords' | 'shortcut'> {
     readonly result?: AsyncResult.AsyncResult<unknown, unknown> | undefined;
@@ -36,21 +36,19 @@ interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<
 
 type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
 
-const HotkeySchema = Schema.declare((value): value is NonNullable<AppHotkeyBinding> => Predicate.isString(value) || Predicate.isObject(value) || Array.isArray(value));
-
 const OfferedCommand = Schema.Struct({
     ...Struct.Record(['id', 'actionId', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'rowId', 'defaultActionId'], Schema.optional(Schema.String)),
     ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'isChoice', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
-    shortcut: Schema.optional(HotkeySchema),
+    shortcut: Schema.optional(Shortcuts.Binding),
     form: Schema.optional(Schema.declare((value): value is CommandForm<unknown> => Predicate.hasProperty(value, 'validate'))),
 });
 
 const Run = Schema.Struct({ runId: Schema.Int, offerId: Schema.String, commandId: Schema.String, values: Schema.Record(Schema.String, Schema.String), query: Schema.optional(Schema.String) });
 
-const KeyBinding = Schema.Struct({ commandId: Schema.String, hotkey: HotkeySchema, repeats: Schema.Boolean, competingOfferIds: Schema.Array(Schema.String) });
+const KeyBinding = Schema.Struct({ commandId: Schema.String, hotkey: Shortcuts.Binding, repeats: Schema.Boolean, competingOfferIds: Schema.Array(Schema.String) });
 
 const Message = UiSchema.TaggedEnum({ RequestedRun: { offerIds: Schema.Array(Schema.String), ...Struct.pick(Run.fields, ['commandId', 'values']) }, ChangedQuery: { offerIds: Schema.Array(Schema.String), commandId: Schema.String, query: Schema.String }, CompletedRun: { runId: Schema.Int } });
 
@@ -63,11 +61,6 @@ const OfferEvent = UiSchema.TaggedEnum({ Ran: Run.fields });
 // --- [COMMANDS]
 
 const getActionId = ({ id, label }: Pick<ActionButton<unknown>, 'id' | 'label'>): string => id ?? label;
-
-const isSameHotkey = (left: AppHotkeyBinding, right: AppHotkeyBinding): boolean => {
-    const alternatives = resolveHotkeys(right);
-    return resolveHotkeys(left).some((hotkey) => alternatives.some((other) => areHotkeysEqual(hotkey, other)));
-};
 
 const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: typeof OfferedCommand.Type): readonly { readonly action: Command<Msg, R>; readonly command: typeof OfferedCommand.Type }[] =>
     actions.filter(Predicate.isNotNull).flatMap((action) => {
@@ -224,8 +217,8 @@ const Offer = Html.component({
     parts: (p) => {
         const offerId = p.id('offer');
         const { runs, offers } = p.reads.registry;
-        const bindings = Array.dedupeWith(listShortcuts(p.props.commands), (left, right) => isSameHotkey(left.hotkey, right.hotkey));
-        const findCompetingOffers = (hotkey: AppHotkeyBinding) => offers.filter(({ id, commands }) => id !== offerId && listShortcuts(commands).some((other) => isSameHotkey(other.hotkey, hotkey))).map(({ id }) => id);
+        const bindings = Array.dedupeWith(listShortcuts(p.props.commands), (left, right) => Shortcuts.overlaps(left.hotkey, right.hotkey));
+        const findCompetingOffers = (hotkey: typeof Shortcuts.Binding.Type) => offers.filter(({ id, commands }) => id !== offerId && listShortcuts(commands).some((other) => Shortcuts.overlaps(other.hotkey, hotkey))).map(({ id }) => id);
         return {
             runs: runs.filter((run) => run.offerId === offerId),
             marker: p.part('span', (b) => b.attrs({ id: offerId, hidden: '', [OFFER_ATTRIBUTE]: '' }).onMount(CommandShortcuts({ bindings: bindings.map((binding) => ({ ...binding, competingOfferIds: findCompetingOffers(binding.hotkey) })) }).pipe(Mount.map(OfferMessage.PressedShortcut)))),
@@ -235,11 +228,9 @@ const Offer = Html.component({
 });
 
 const CommandRegistry = Object.assign(Registry, {
-    HotkeySchema,
     Message,
     findReachableOffers,
     isEnabled,
-    isSameHotkey,
     nextField,
     makeForm: <Values, Msg>(schema: Schema.Codec<Values, unknown> & { readonly fields: Record.ReadonlyRecord<string, Schema.Codec<unknown, unknown>> }, toMessage: (values: Values) => Msg): CommandForm<Msg> => {
         const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();

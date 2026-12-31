@@ -65,9 +65,11 @@
     :where([class*='part-'][aria-busy='true']) { cursor: progress; }
 
     @media (forced-colors: active) {
+        :where(mark) { text-decoration: underline; background: none; }
+
         :where([class*='part-']:is(button, a, [role='tab'])) { border: var(--border-width) solid ButtonBorder; }
 
-        :where([class*='part-']:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'])) {
+        :where([class*='part-']:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true']:not([aria-selected='false']))) {
             --part-background-hover: Highlight;
             --part-background-pressed: Highlight;
 
@@ -77,6 +79,11 @@
             border-color: Highlight;
         }
 
-        :where([class*='part-']:is(:disabled, [aria-disabled='true'], [data-disabled])) { color: GrayText; border-color: GrayText; }
+        :where([class*='part-']:is(:disabled, [aria-disabled='true'], [data-disabled])) {
+            color: GrayText;
+            border-color: GrayText;
+
+            &[data-highlighted] { color: HighlightText; outline: var(--border-width) dashed HighlightText; outline-offset: calc(-1 * var(--focus-ring)); }
+        }
     }
 }
