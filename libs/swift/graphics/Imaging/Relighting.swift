@@ -58,9 +58,7 @@ extension RenderingError {
 }
 
 extension RenderingError.Refusal {
-    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self {
-        Self(reason, at: "lamps[\(index)].\(place)\(self.place ?? "")", row: row, value: value, stating: description)
-    }
+    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self { Self(reason, at: "lamps[\(index)].\(place)\(self.place ?? "")", row: row, value: value, stating: description) }
 }
 
 // --- [RELIGHTING]

@@ -115,8 +115,7 @@ private struct Host: Sendable {
     @Test func aChildThatReadsOneByteCannotHoldTheWriterPastItsDeadline() async throws {
         let accepted = Deferred<Void, Never>()
         let child = Configuration.shell("dd bs=1 count=1 of=/dev/null 2>/dev/null && echo accepted >&2 && exec sleep 60")
-        let connection = Connection(
-            to: .process(child, exitGrace: .zero) { _ in accepted.resolve() }, options: .init(timeout: callLimit, clock: HeldClock.expiring(callLimit, once: accepted)))
+        let connection = Connection(to: .process(child, exitGrace: .zero) { _ in accepted.resolve() }, options: .init(timeout: callLimit, clock: HeldClock.expiring(callLimit, once: accepted)))
         async let running = Result(catching: connection.run)
         let refused = await #expect(throws: JSONRPCError.self) { try await connection.request(RemoteMethod<String, Int>("ask"), String(repeating: "x", count: 1 << 22), within: timeout) }
         let ended = await running
@@ -164,9 +163,8 @@ private struct Host: Sendable {
         #expect(try #require(ended[case: \.exited]) == (.exited(2), "xy"))
     }
 
-    @Test(arguments: [
-        (#"printf 'not-json\n'; exit 4"#, nil), (#"printf 'left\n' >&2; exit 4"#, JSONRPCError.exited(.exited(4), standardError: "left\n"))
-    ] as [(String, JSONRPCError?)]) func aProtocolFailureOutranksTheExitThatOutranksADisconnection(script: String, exit: JSONRPCError?) async throws {
+    @Test(arguments: [(#"printf 'not-json\n'; exit 4"#, nil), (#"printf 'left\n' >&2; exit 4"#, JSONRPCError.exited(.exited(4), standardError: "left\n"))] as [(String, JSONRPCError?)])
+    func aProtocolFailureOutranksTheExitThatOutranksADisconnection(script: String, exit: JSONRPCError?) async throws {
         let failure = try await #require(throws: JSONRPCError.self) { try await Connection(to: .process(.shell(script), exitGrace: .milliseconds(20))).run() }
         #expect(failure.is(\.decoding) == (exit == nil))
         expectNoDifference(exit.map { _ in failure.reason }, exit?.reason)
@@ -317,9 +315,8 @@ private struct Host: Sendable {
     @Test func notificationsPastTheLimitAreDroppedAndReported() async throws {
         let (drops, drop) = AsyncStream<JSONRPCError>.makeStream()
         let wire = LineTransport()
-        let server = Server(on: wire.transport(), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) }) { (_: Request) async throws in
-            try await Task.waitForCancellation()
-        }
+        let server = Server(
+            on: wire.transport(), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) }, { (_: Request) async throws in try await Task.waitForCancellation() })
         let serving = Task { try await server.run() }
         (0..<3).forEach { _ in wire.push(#"{"jsonrpc":"2.0","method":"hold"}"#) }
         let dropped = await drops.first { _ in true }

@@ -182,9 +182,7 @@ private final class Copying {
     private func copiedBytes(in state: copyfile_state_t?) -> UInt64 { UInt64(clamping: unsafe value(COPYFILE_STATE_COPIED, of: state, default: off_t(0))) }
 
     private func ignoresAttribute(of state: copyfile_state_t?) -> Bool {
-        ignoresAttribute.flatMap { ignores in
-            unsafe value(COPYFILE_STATE_XATTRNAME, of: state, default: UnsafePointer<CChar>?.none).map { name in ignores(unsafe String(cString: name)) }
-        } ?? false
+        ignoresAttribute.flatMap { ignores in unsafe value(COPYFILE_STATE_XATTRNAME, of: state, default: UnsafePointer<CChar>?.none).map { name in ignores(unsafe String(cString: name)) } } ?? false
     }
 }
 

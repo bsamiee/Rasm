@@ -31,13 +31,13 @@ private struct Tools {
     var ready: URL { home.appending(path: "ready") }
     var codex: CodexClient { CodexClient(locations: locations, environment: environment) { _ in Issue.record("Codex opened a page") } }
 
-    func install(_ name: String, _ script: String) async throws {
-        try await home.appending(path: name).write(Data("#!/bin/sh\nset -eu\n\(script)\n".utf8), permissions: .ownerReadWriteExecute)
-    }
+    func install(_ name: String, _ script: String) async throws { try await home.appending(path: name).write(Data("#!/bin/sh\nset -eu\n\(script)\n".utf8), permissions: .ownerReadWriteExecute) }
 
     func installPeer(_ name: String, answering replies: KeyValuePairs<String, String>) async throws {
         let arms = replies.map { method, reply in #"*'\#(method)'*) printf '\#(reply)\n' "$id" ;;"# }
-        try await install(name, #"""
+        try await install(
+            name,
+            #"""
             while IFS= read -r frame; do
                 printf '%s\n' "$frame" >> "$0.log"
                 id=$(printf '%s' "$frame" | /usr/bin/plutil -extract id raw -n -- - || :)
@@ -70,7 +70,9 @@ private struct Tools {
         _ = try fileCall { unsafe pipe.withPlatformString { name in unsafe mkfifo(name, S_IRUSR | S_IWUSR) } }
         let reader = OwnedFileDescriptor(try FileDescriptor.open(pipe, .readOnly, options: [.nonBlocking, .closeOnExec]))
         defer { extendLifetime(reader) }
-        try await tools.install("colab", #"""
+        try await tools.install(
+            "colab",
+            #"""
             /bin/sh -c 'trap "" TERM; exec 3> "$HOME/worker"; printf W >&3; : > "$HOME/ready"; while :; do /bin/sleep 1; done' &
             wait
             """#)
@@ -136,8 +138,7 @@ private struct Tools {
     @Test(arguments: [false, true]) func antigravitySignInSpeaksVersionedMessages(refused: Bool) async throws {
         let tools = try Tools()
         let reply = refused ? #""error":{"code":-32603,"message":"declined"}"# : #""result":{}"#
-        try await tools.installPeer(
-            "agy", answering: [#""initialize""#: #"{"jsonrpc":"2.0","id":"%s","result":{}}"#, "authenticate": #"{"jsonrpc":"2.0","id":"%s",\#(reply)}"#])
+        try await tools.installPeer("agy", answering: [#""initialize""#: #"{"jsonrpc":"2.0","id":"%s","result":{}}"#, "authenticate": #"{"jsonrpc":"2.0","id":"%s",\#(reply)}"#])
         let client = AntigravityClient(locations: tools.locations, environment: tools.environment)
         let refusal = await AccountError.failure { () async throws(AccountError) in try await client.authenticate(id: UUID(), as: nil) }
         expectNoDifference(refusal?.isInternalRefusal, refused ? true : nil)
@@ -178,17 +179,14 @@ private struct Tools {
         try await tools.home.appending(path: ".codex/app-server-daemon/settings.json").write(Data(#"{"featureOverrides":{"zeta":false,"alpha":true}}"#.utf8))
         let refusal = await #expect(throws: AccountError.self) { try await tools.codex.pausingServices { () async throws(AccountError) -> Void in throw .keyringStorage } }
         #expect(try #require(refusal).is(\.keyringStorage))
-        expectNoDifference(
-            try tools.log(of: "codex"), ["app-server daemon version", "app-server daemon stop", "-c features.alpha=true -c features.zeta=false app-server daemon start"])
+        expectNoDifference(try tools.log(of: "codex"), ["app-server daemon version", "app-server daemon stop", "-c features.alpha=true -c features.zeta=false app-server daemon start"])
     }
 
     @Test func bothCodexLocksHoldUntilTheSwitchEnds() async throws {
         let tools = try Tools()
         try await tools.installPeer("codex", answering: ["config": #"{"id":"%s","result":{"config":{}}}"#])
         let locks = ["auth.json.lock", "auth.lock"].map { name in tools.home.appending(components: ".codex", name) }
-        @Sendable func available() throws(AccountError) -> [Bool] {
-            try AccountError.catching { try locks.map { lock in try OwnedFileDescriptor.tryOpenLocked(at: lock.localPath) != nil } }
-        }
+        @Sendable func available() throws(AccountError) -> [Bool] { try AccountError.catching { try locks.map { lock in try OwnedFileDescriptor.tryOpenLocked(at: lock.localPath) != nil } } }
         let client = tools.codex
         defer { await client.shutdown() }
         let held = try await client.locking([.active]) { () async throws(AccountError) in try available() }

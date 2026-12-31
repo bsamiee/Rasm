@@ -26,9 +26,7 @@ extension CGImage {
         region.capturePixels(in: frame, size: CGSize(width: width, height: height), aligning: .alignAllEdgesOutward).flatMap { crop in cropping(to: crop.pixels).map { image in (image, crop.frame) } }
     }
 
-    func annotated(
-        with annotations: [Capture.Annotation], in area: CGRect, windows: [CGWindowID] = [], style: Capture.AnnotationStyle = .standard
-    ) throws(AutomationError) -> CGImage {
+    func annotated(with annotations: [Capture.Annotation], in area: CGRect, windows: [CGWindowID] = [], style: Capture.AnnotationStyle = .standard) throws(AutomationError) -> CGImage {
         let shown = annotations.isEmpty ? [] : Set(windows)
         let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.window.map(shown.contains) != false && annotation.frame.intersects(area) } : []
         return try meeting.isEmpty ? self : marked(with: meeting, in: area, style: style)
@@ -63,8 +61,8 @@ extension CGImage {
         }
         let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
         let context = try AutomationError.require(
-            space.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)) },
-            or: .absent)
+            space.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
+            }, or: .absent)
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
         context.setLineWidth(point)

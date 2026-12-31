@@ -123,9 +123,7 @@ private func sorted(_ line: String?) throws -> String? {
     @Test func aPeerRefusedDuringShutdownReadsItsEndWithoutAnotherArrival() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "race.sock")
         let ready = Deferred<Void, Never>()
-        let server = Task {
-            try await Server(on: .socket(url), configuration: .init(maxConnections: 1), onReady: { ready.resolve() }) { (request: SocketRequest) in request.response }.run()
-        }
+        let server = Task { try await Server(on: .socket(url), configuration: .init(maxConnections: 1), onReady: { ready.resolve() }) { (request: SocketRequest) in request.response }.run() }
         defer { server.cancel() }
         try await ready.value()
         try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { admitted in

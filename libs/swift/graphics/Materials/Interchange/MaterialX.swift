@@ -56,9 +56,7 @@ private struct OpenPbrGraph {
             }
         }
         let (visibility, outer) = (isEmbedded ? nil : maps["visibility"], maps["coat_height"] == nil ? "height" : "coat_height")
-        graph.occlusion = visibility.flatMap { map in
-            map.isMap ? value("visibility") : map.most.x == 1 ? nil : graph.add("visibility", "constant", .float, ["value": .number(map.most.x)])
-        }
+        graph.occlusion = visibility.flatMap { map in map.isMap ? value("visibility") : map.most.x == 1 ? nil : graph.add("visibility", "constant", .float, ["value": .number(map.most.x)]) }
         let relief = maps[outer].flatMap { map in map.isMap || map.most.x != 0 ? value(outer) : nil }
         graph.displacement = relief.map { height in graph.add("relief", "displacement", .displacement, ["displacement": height]) }
     }
@@ -260,8 +258,7 @@ extension MaterialBake {
     ) async throws(RenderingError) -> (
         graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (TextureProfile.Projection) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> TextureProfile.Projection
     ) {
-        try RenderingError.require(
-            library.deliveries[MaterialFormat.materialX.delivery] != nil, .missing, at: "deliveries.open_pbr", stating: "The listing states no inputs of an OpenPBR surface")
+        try RenderingError.require(library.deliveries[MaterialFormat.materialX.delivery] != nil, .missing, at: "deliveries.open_pbr", stating: "The listing states no inputs of an OpenPBR surface")
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
         let lower: @Sendable (material_texel) -> TextureProfile.Projection = { [library] texel in

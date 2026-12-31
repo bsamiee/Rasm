@@ -53,8 +53,10 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
     // --- [OPENING]
 
-    @Test(arguments: [(["Berlin"], nil, "Berlin"), (["Cologne", "Berlin"], nil, "Berlin"), (["Dresden"], nil, "Aachen"), ([], nil, "Aachen"), (["Berlin"], "Cologne", "Cologne")] as [(Set<String>, String?, String)])
-    func aListOpensAtItsHighlightThenAtTheFirstSelectedOption(selected: Set<String>, highlight: String?, start: String) {
+    @Test(
+        arguments: [(["Berlin"], nil, "Berlin"), (["Cologne", "Berlin"], nil, "Berlin"), (["Dresden"], nil, "Aachen"), ([], nil, "Aachen"), (["Berlin"], "Cologne", "Cologne")]
+            as [(Set<String>, String?, String)]) func aListOpensAtItsHighlightThenAtTheFirstSelectedOption(selected: Set<String>, highlight: String?, start: String)
+    {
         #expect(list(cities).start(from: selected, preferring: highlight) == start)
         #expect(list(cities) { _ in false }.start(from: selected, preferring: highlight) == nil)
     }

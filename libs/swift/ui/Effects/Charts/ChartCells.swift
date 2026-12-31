@@ -30,8 +30,7 @@ private struct Binning {
     var size: SIMD2<Int> { SIMD2(Int(record.lattice.columns), Int(record.lattice.rows)) }
 
     func plan(writing outputs: [chart_bins_role: Pass.Plan.Resource]) -> Pass.Plan {
-        Pass.Plan(
-            unsafe chart_bins_plan, record, size: size, reading: [.knots: table.knots], writing: outputs, library: EffectLibrary.planLibrary, reaching: table.buffers + measured)
+        Pass.Plan(unsafe chart_bins_plan, record, size: size, reading: [.knots: table.knots], writing: outputs, library: EffectLibrary.planLibrary, reaching: table.buffers + measured)
     }
 }
 

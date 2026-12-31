@@ -13,9 +13,7 @@ extension Collection where Element: Sendable {
         try await traverse(maxConcurrent: maxConcurrent, operation) { _, _ in }
     }
 
-    private func traverse<Output: Sendable, E: Error>(
-        maxConcurrent: Int?, _ transform: @escaping @Sendable (Element) async throws(E) -> Output, receive: (Int, Output) -> Void
-    ) async throws(E) {
+    private func traverse<Output: Sendable, E: Error>(maxConcurrent: Int?, _ transform: @escaping @Sendable (Element) async throws(E) -> Output, receive: (Int, Output) -> Void) async throws(E) {
         let width = maxConcurrent ?? ProcessInfo.processInfo.activeProcessorCount
         precondition(width > 0, "Concurrent work requires a positive limit")
         try await withTaskGroup(of: (offset: Int, outcome: Result<Output, E>).self) { group in

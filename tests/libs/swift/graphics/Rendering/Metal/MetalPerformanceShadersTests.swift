@@ -43,11 +43,7 @@ private func layout(_ shape: [NSNumber]) -> MPSNDArrayDescriptor {
         let identity = MPSNDArrayIdentity(device: device)
         let held = MPSNDArray(buffer: source, offset: 0, descriptor: layout([4, 4]))
         let (short, unheld) = (MPSNDArray(buffer: result, offset: 0, descriptor: layout([2, 4])), MPSNDArray(device: device, descriptor: layout([2, 8])))
-        await #expect(throws: RenderingError.unmet(.matchingExtent)) {
-            try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.reshape(identity, from: held, into: short) }
-        }
-        await #expect(throws: RenderingError.unmet(.requiredInput)) {
-            try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.reshape(identity, from: held, into: unheld) }
-        }
+        await #expect(throws: RenderingError.unmet(.matchingExtent)) { try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.reshape(identity, from: held, into: short) } }
+        await #expect(throws: RenderingError.unmet(.requiredInput)) { try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.reshape(identity, from: held, into: unheld) } }
     }
 }

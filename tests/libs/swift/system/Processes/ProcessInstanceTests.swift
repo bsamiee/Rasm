@@ -157,8 +157,9 @@ private final class HeldChild: Sendable {
         }
     }
 
-    @Test(arguments: [(0, SRUN, 0, 0), (42, SZOMB, 0, 0), (42, SRUN, PROC_FLAG_INEXIT, P_WEXIT)] as [(pid_t, Int32, Int32, Int32)])
-    func aRecordOfAnEndedProcessIsLeftOut(pid: pid_t, status: Int32, flags: Int32, entryFlags: Int32) {
+    @Test(arguments: [(0, SRUN, 0, 0), (42, SZOMB, 0, 0), (42, SRUN, PROC_FLAG_INEXIT, P_WEXIT)] as [(pid_t, Int32, Int32, Int32)]) func aRecordOfAnEndedProcessIsLeftOut(
+        pid: pid_t, status: Int32, flags: Int32, entryFlags: Int32
+    ) {
         var process = proc_bsdinfo()
         (process.pbi_pid, process.pbi_status, process.pbi_flags) = (UInt32(pid), UInt32(status), UInt32(flags))
         var entry = unsafe kinfo_proc()
@@ -298,7 +299,9 @@ private final class HeldChild: Sendable {
         #expect(throws: Errno.overflow) { try unsafe listKernel(of: UInt64.self, capacity: .max) { _, _ in 0 } }
     }
 
-    @Test(arguments: [(true, .success(0)), (false, .failure(.permissionDenied))] as [(Bool, Result<Int32, Errno>)]) func anEmptyAnswerIsAFailureOnlyWhereOneIsUnexpected(allowed: Bool, expected: Result<Int32, Errno>) {
+    @Test(arguments: [(true, .success(0)), (false, .failure(.permissionDenied))] as [(Bool, Result<Int32, Errno>)]) func anEmptyAnswerIsAFailureOnlyWhereOneIsUnexpected(
+        allowed: Bool, expected: Result<Int32, Errno>
+    ) {
         let read = Result { () throws(Errno) in
             try processByteCount(allowingEmpty: allowed) {
                 errno = EACCES

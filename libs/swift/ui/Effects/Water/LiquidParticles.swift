@@ -56,15 +56,15 @@ public import SimulationLayout
             interval: 0, time: 0, before: 0, scale: length, seed: seed, count: UInt32(count), substeps: UInt32(substeps), cycles: UInt32(cycles))
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
             let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in Pass.Plan.Resource.texture(walls) }]
-            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: EffectLibrary.planLibrary) {
-                request, storage, bytes, refusal in
+            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: EffectLibrary.planLibrary) { request, storage, bytes, refusal in
                 var moving = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
                 unsafe moving.frame.interval = Float(step.seconds)
                 unsafe moving.frame.time = Float(step.time)
                 return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
             }
         }
-        let session = try textures.session.solver(Self.self, as: id, of: .init(count, ComputeEffectSession.RecordKey(liquid), spawn, length, cell, counts, container, seed, substeps, cycles, clock), in: &graph)
+        let session = try textures.session.solver(
+            Self.self, as: id, of: .init(count, ComputeEffectSession.RecordKey(liquid), spawn, length, cell, counts, container, seed, substeps, cycles, clock), in: &graph)
         let poured = try session.evolve(
             Self.self, for: .init(count, seed, spawn, counts, grid.size), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },

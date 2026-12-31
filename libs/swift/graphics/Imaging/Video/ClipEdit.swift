@@ -243,8 +243,7 @@ extension ClipCut {
             let reach = speed.reach(in: seconds)
             let isShown =
                 pace > 0
-                ? other >= 0 && begin + .seconds(reach.lowerBound) < timeline.time(of: shown)
-                : pace < 0 && other < timeline.count && begin + .seconds(reach.upperBound) > timeline.time(of: other)
+                ? other >= 0 && begin + .seconds(reach.lowerBound) < timeline.time(of: shown) : pace < 0 && other < timeline.count && begin + .seconds(reach.upperBound) > timeline.time(of: other)
             return isShown ? source(shown, .flowing(from: other, flow), pace: pace / ((timeline.time(of: shown) - timeline.time(of: other)) / .seconds(1))) : nil
         case (_, .held): return source(shown)
         case (_, .mixed), (_, .moved):
@@ -295,8 +294,7 @@ extension ClipEdit {
         try requirePlayable()
         let (here, there) = (place(at: time), place(at: ahead))
         let isBackward = ahead < time
-        let source = cuts[there.cut].source(
-            of: reading, after: isBackward ? spans[there.cut].upperBound - spans[there.cut].lowerBound : .zero, isEnd: isBackward, eye: eye, shares: shares)
+        let source = cuts[there.cut].source(of: reading, after: isBackward ? spans[there.cut].upperBound - spans[there.cut].lowerBound : .zero, isEnd: isBackward, eye: eye, shares: shares)
         return here.turn == there.turn && here.cut == there.cut ? nil : source
     }
 

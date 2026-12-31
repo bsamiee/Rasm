@@ -130,8 +130,7 @@ public final class ServerConnection: Sendable {
         let thread = eventThread ?? Self.notificationThread
         let shared = try transport.mainConnectionID()
         let active =
-            client
-            ?? AccessibilityClient(policy: policy) { pid throws(AccessibilityError) in try AccessibilityError.catching { try ProcessSerial.of(pid)?.pendingEventAge(connectionID: shared) } }
+            client ?? AccessibilityClient(policy: policy) { pid throws(AccessibilityError) in try AccessibilityError.catching { try ProcessSerial.of(pid)?.pendingEventAge(connectionID: shared) } }
         let owned = client == nil ? active : nil
         let query = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
         let events = OwnedConnection(id: try thread.runLoop.run(transport.openConnection)) { id in thread.runLoop.run { transport.releaseConnection(id) } }
@@ -142,8 +141,7 @@ public final class ServerConnection: Sendable {
         frameWriter = FrameWriter(accessor: windowAccess)
         subscriptions = NotificationSubscriptions(transport: transport, connection: events, thread: thread) { (try? query.access(transport.isExposeShieldVisible)) ?? false }
         shutdown = Mutex(
-            Shutdown(
-                frames: frameWriter, focus: focusObservations, subscriptions: subscriptions, connections: [query, capture], processes: windowAccess.processes, client: owned, retired: retired))
+            Shutdown(frames: frameWriter, focus: focusObservations, subscriptions: subscriptions, connections: [query, capture], processes: windowAccess.processes, client: owned, retired: retired))
     }
 
     deinit { close() }

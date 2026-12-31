@@ -596,8 +596,8 @@ extension Input<ActionStep.PointerTarget> {
         ]
         let pointed: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
             (path.count > 1 && (reach != nil || pacing.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)), (offPlane, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
-            (!isEndingScroll && reach.map { !(1..<plane).contains($0) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)), (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton),
-            (penned > 0 && penned < path.count, .path, .incompletePenPath), (offPen, .pointer, .penMetricsOutOfRange)
+            (!isEndingScroll && reach.map { !(1..<plane).contains($0) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
+            (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton), (penned > 0 && penned < path.count, .path, .incompletePenPath), (offPen, .pointer, .penMetricsOutOfRange)
         ]
         let refused = (timed + written + pointed).filter(\.broken)
         return switch refused.first {

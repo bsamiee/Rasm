@@ -420,9 +420,7 @@ extension WindowController {
         try WindowControlError.require(isCurrent(), .cancelled)
     }
 
-    @discardableResult func perform(
-        _ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool = { true }
-    ) async throws(WindowControlError) -> Receipt {
+    @discardableResult func perform(_ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool = { true }) async throws(WindowControlError) -> Receipt {
         switch effect {
         case .persistWorkspaceLayout(let layout):
             try await submitting(effect, whileCurrent: isCurrent)
@@ -520,8 +518,7 @@ extension WindowController {
     // --- [FRAME_WRITES]
 
     static func selectingFrameWrites(in remaining: [DesktopEffect]) -> (writing: [CGWindowID: Int], effects: [DesktopEffect]) {
-        let writing = Dictionary(
-            remaining.enumerated().lazy.flatMap { index, effect in (effect[case: \.writeFrames] ?? []).lazy.map { request in (request.windowID, index) } }, uniquingKeysWith: max)
+        let writing = Dictionary(remaining.enumerated().lazy.flatMap { index, effect in (effect[case: \.writeFrames] ?? []).lazy.map { request in (request.windowID, index) } }, uniquingKeysWith: max)
         let effects = remaining.enumerated().map { index, effect in
             effect[case: \.writeFrames].map { batch in
                 let selected = OrderedDictionary(batch.lazy.filter { request in writing[request.windowID] == index }.map { request in (request.windowID, request) }) { _, last in last }
@@ -537,12 +534,11 @@ extension WindowController {
             windows.map { window in
                 let reading = Result { () throws(WindowServerError) in try WindowServerError.require(operations, or: .notOpen).read(window, [.spaces]) }
                 return (window.id.rawValue, reading.failure == .absent ? .success(nil) : reading.map(Optional.some))
-            }) { _, last in last }
+            }
+        ) { _, last in last }
     }
 
-    private func confirm(
-        _ targets: [WindowSnapshot], observed: [CGWindowID: Result<WindowRecord?, WindowServerError>], in desktop: inout DesktopState
-    ) -> [WindowControlError] {
+    private func confirm(_ targets: [WindowSnapshot], observed: [CGWindowID: Result<WindowRecord?, WindowServerError>], in desktop: inout DesktopState) -> [WindowControlError] {
         let failures = targets.compactMap { target in observed[target.id.rawValue].flatMap { record in desktop.confirmTransfer(of: target, observed: record) } }
         observer.reread(for: failures.filter(\.needsReading))
         return failures.map(WindowControlError.windowServer)
@@ -561,8 +557,8 @@ extension WindowController {
     }
 
     func write(
-        _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState,
-        whileCurrent isCurrent: () -> Bool = { true }, onDeparture: (CGWindowID) -> Void = { _ in }
+        _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState, whileCurrent isCurrent: () -> Bool = { true },
+        onDeparture: (CGWindowID) -> Void = { _ in }
     ) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome] {
         let (active, parked) = requests.partitioned { request in next.isParked(.init(rawValue: request.windowID)) }
         parked.forEach { request in next.settleWorkspacePlacement(next.pendingWorkspacePlacement?.write(settledBy: request), accepted: false) }

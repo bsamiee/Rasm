@@ -256,7 +256,8 @@ public actor SessionRegistry {
                 let subscription: AutomationError? =
                     switch (registration, catalog) {
                     case (.failure(let failure), _): failure
-                    case (.success(let events), .success(let listed)): AutomationError.failure { () throws(AutomationError) in try AutomationError.catching { try events.watch(Set(listed.records.ids)) } }
+                    case (.success(let events), .success(let listed)):
+                        AutomationError.failure { () throws(AutomationError) in try AutomationError.catching { try events.watch(Set(listed.records.ids)) } }
                     case (.success, .failure): nil
                     }
                 counts =
@@ -400,7 +401,8 @@ public actor SessionRegistry {
             }, tables: tables, foregroundGrant: grant, policy: policy)
         let stop = AsyncStream<Void>.makeStream()
         async let managing: Void = withTaskCancellationShield {
-            await run(registry.pending.stream, until: stop.stream, reporting: { await registry.report() }, stopping: { await registry.finish() }, closing: { await registry.connection.success?.finish() })
+            await run(
+                registry.pending.stream, until: stop.stream, reporting: { await registry.report() }, stopping: { await registry.finish() }, closing: { await registry.connection.success?.finish() })
         }
         let outcome = await withTaskCancellationHandler {
             defer { stop.continuation.finish() }
@@ -478,8 +480,8 @@ public actor SessionRegistry {
     }
 
     nonisolated func withSession<Value>(
-        for process: ProcessInstance, matching: (String?) -> Bool, retaining: Bool = false,
-        requiring admission: @Sendable () throws(AutomationError) -> Void = AutomationError.checkCancellation, _ body: (ApplicationSession) async throws(AutomationError) -> Value
+        for process: ProcessInstance, matching: (String?) -> Bool, retaining: Bool = false, requiring admission: @Sendable () throws(AutomationError) -> Void = AutomationError.checkCancellation,
+        _ body: (ApplicationSession) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> Value { try await withSession(for: instance(process, matching: matching), retaining: retaining, requiring: admission, body) }
 
     private nonisolated func withSession<Value>(
@@ -702,8 +704,7 @@ public actor SessionRegistry {
                         switch update.message {
                         case nil: Change.released(update.instance)
                         case let message?:
-                            message.state.map { state in
-                                Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language, referenceScope: update.referenceScope))
+                            message.state.map { state in Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language, referenceScope: update.referenceScope))
                             }
                         }
                     }))

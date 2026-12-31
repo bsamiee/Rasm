@@ -51,9 +51,8 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
     // --- [REFUSALS]
 
     @Test(
-        arguments: [
-            ("link", .tooManySymbolicLinkLevels), ("file/../record", .notDirectory), ("folder", .isDirectory), ("absent/.", nil), ("absent/..", nil), ("absent/record/", nil)
-        ] as [(String, Errno?)]) func aNameNoFileCanTakeIsRefusedAndChangesNothing(name: String, code: Errno?) throws
+        arguments: [("link", .tooManySymbolicLinkLevels), ("file/../record", .notDirectory), ("folder", .isDirectory), ("absent/.", nil), ("absent/..", nil), ("absent/record/", nil)]
+            as [(String, Errno?)]) func aNameNoFileCanTakeIsRefusedAndChangesNothing(name: String, code: Errno?) throws
     {
         let folder = try TemporaryFolder.current.url
         let root = folder.path(percentEncoded: false)
@@ -66,8 +65,9 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         expectNoDifference(try String(contentsOf: folder.appending(component: "file"), encoding: .utf8), "kept")
     }
 
-    @Test(arguments: [(.atomic, nil), (.ordered, nil), (.persisted, nil), (.persistedWithDirectory, .permissionDenied)] as [(URL.Durability, Errno?)])
-    func onlyAFlushOfTheFolderNeedsToReadIt(durability: URL.Durability, refusal: Errno?) throws {
+    @Test(arguments: [(.atomic, nil), (.ordered, nil), (.persisted, nil), (.persistedWithDirectory, .permissionDenied)] as [(URL.Durability, Errno?)]) func onlyAFlushOfTheFolderNeedsToReadIt(
+        durability: URL.Durability, refusal: Errno?
+    ) throws {
         let folder = try TemporaryFolder.current.url.appending(component: "unlisted")
         let file = folder.appending(component: "record")
         try file.writeAtomically(Data("old".utf8))
@@ -85,8 +85,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         let file = folder.appending(component: "record")
         try file.writeAtomically(Data("old".utf8))
         let failure = #expect(throws: FileError.self) {
-            try file.writeAtomically(
-                Data("new".utf8), durability: .persistedWithDirectory, synchronize: { _, flush throws(Errno) in try Errno.require(flush != failing, .ioError) })
+            try file.writeAtomically(Data("new".utf8), durability: .persistedWithDirectory, synchronize: { _, flush throws(Errno) in try Errno.require(flush != failing, .ioError) })
         }
         let path = FilePath(file)
         expectNoDifference([failure?[case: \.system]?.at, failure?[case: \.replacementCommitted]?.0], contents == "old" ? [path, nil] : [nil, path])
@@ -95,15 +94,15 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         expectNoDifference(try names(in: folder), ["record"])
     }
 
-    @Test(arguments: [(true, "old", ["foreign", "new", "old"]), (false, "foreign", ["foreign", "old"])])
-    func aFileExchangedBeforeTheRenameIsNeitherReplacedNorRemoved(isStage: Bool, record: String, contents: [String]) throws {
+    @Test(arguments: [(true, "old", ["foreign", "new", "old"]), (false, "foreign", ["foreign", "old"])]) func aFileExchangedBeforeTheRenameIsNeitherReplacedNorRemoved(
+        isStage: Bool, record: String, contents: [String]
+    ) throws {
         let folder = try TemporaryFolder.current.path
         let (target, foreign) = (folder.appending("record"), folder.appending("foreign"))
         try Data("old".utf8).write(to: target.url)
         try Data("foreign".utf8).write(to: foreign.url)
         let failure = #expect(throws: FileError.self) {
-            try target.url.writeAtomically(
-                Data("new".utf8), synchronize: { stage, _ throws(Errno) in try foreign.rename(to: isStage ? stage.path() : target, options: .swap) })
+            try target.url.writeAtomically(Data("new".utf8), synchronize: { stage, _ throws(Errno) in try foreign.rename(to: isStage ? stage.path() : target, options: .swap) })
         }
         expectNoDifference(failure?[case: \.system]?.0, .resourceBusy)
         expectNoDifference(try String(contentsOf: target.url, encoding: .utf8), record)
@@ -111,8 +110,9 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         expectNoDifference(left.sorted(), contents)
     }
 
-    @Test(arguments: [(nil, .fileExists, "other"), ("old", nil, "new")] as [(String?, Errno?, String)])
-    func aLinkInstalledAtTheRenameKeepsTheFileItNames(earlier: String?, refusal: Errno?, record: String) throws {
+    @Test(arguments: [(nil, .fileExists, "other"), ("old", nil, "new")] as [(String?, Errno?, String)]) func aLinkInstalledAtTheRenameKeepsTheFileItNames(
+        earlier: String?, refusal: Errno?, record: String
+    ) throws {
         let folder = try TemporaryFolder.current.path
         let (target, other, link) = (folder.appending("record"), folder.appending("other"), folder.appending("link"))
         try Data("other".utf8).write(to: other.url)
@@ -146,8 +146,9 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         #expect(try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) == [])
     }
 
-    @Test(arguments: [(.success(7), [false]), (.failure(.cancelled), [true, false])] as [(Result<Int, FileError>, [Bool])])
-    func aTemporaryDirectoryThatStaysIsReportedAfterTheFailureOfItsBody(outcome: Result<Int, FileError>, cancelled: [Bool]) async throws {
+    @Test(arguments: [(.success(7), [false]), (.failure(.cancelled), [true, false])] as [(Result<Int, FileError>, [Bool])]) func aTemporaryDirectoryThatStaysIsReportedAfterTheFailureOfItsBody(
+        outcome: Result<Int, FileError>, cancelled: [Bool]
+    ) async throws {
         let parent = try TemporaryFolder.current.url.appending(component: "parent")
         let path = parent.path(percentEncoded: false)
         defer { #expect(throws: Never.self) { try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) } }

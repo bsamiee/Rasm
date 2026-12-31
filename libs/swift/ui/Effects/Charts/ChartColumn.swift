@@ -111,9 +111,7 @@ public struct ChartColumn: Sendable {
         let isMarked = present.map { bits in bits.offset >= 0 && (rows + 7) / 8 <= bits.buffer.length - bits.offset } ?? true
         try RenderingError.require(isPlaced && isHeld && isMarked, .parameters)
         self.firstRow = firstRow
-        let read: @Sendable (any MTLBuffer, Int, Double) -> Double = { numbers, place, origin in
-            unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).offset(from: origin)
-        }
+        let read: @Sendable (any MTLBuffer, Int, Double) -> Double = { numbers, place, origin in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).offset(from: origin) }
         memory = Memory(numbers: buffer, offset: offset, present: present, read: read, source: .borrowed(revision: revision))
         record = chart_column(
             values: buffer.gpuAddress + UInt64(offset), present: present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0, origin: .init(), number: 0, stride: UInt32(stride),
@@ -253,9 +251,7 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
             let carried = isFull ? start : 0
             unsafe next.storage.contents().copyMemory(from: state.storage.contents() + min(rows.lowerBound - state.firstRow, 2 * kept) * stride, byteCount: carried * stride)
             latest.enumerated().forEach { index, value in unsafe next.storage.contents().storeBytes(of: value, toByteOffset: (start + index) * stride, as: Number.self) }
-            (isFull ? 0..<end : start..<end).forEach { slot in
-                next.order.observe(unsafe next.storage.contents().loadUnaligned(fromByteOffset: slot * stride, as: Number.self), at: slot)
-            }
+            (isFull ? 0..<end : start..<end).forEach { slot in next.order.observe(unsafe next.storage.contents().loadUnaligned(fromByteOffset: slot * stride, as: Number.self), at: slot) }
             next.written = written
             let column = try ChartColumn(next.storage, of: Number.self, count: rows.count, first: rows.lowerBound - next.firstRow, firstRow: rows.lowerBound)
             state = next

@@ -21,8 +21,9 @@ const display = (end: Socket.InputTransformStream, options?: Pick<Parameters<typ
     Duplex.make({ local: Display, remote: Catalog, retryPolicy: Schedule.recurs(0), ...options }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.fromTransformStream(Effect.succeed(end))), Effect.provide(displayHandlers));
 
 const catalog = Effect.fnUntraced(function* (end: Socket.InputTransformStream, watch?: Stream.Stream<number>) {
-    const { client, disconnect } = yield* Duplex.make({ local: Catalog, remote: Display, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.fromTransformStream(Effect.succeed(end))), Effect.provide(catalogHandlers(watch)));
-    return { client, hangUp: disconnect(new Socket.CloseEvent(1000)) };
+    const socket = yield* Socket.fromTransformStream(Effect.succeed(end));
+    const { client, disconnect } = yield* Duplex.make({ local: Catalog, remote: Display, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideService(Socket.Socket, socket), Effect.provide(catalogHandlers(watch)));
+    return { client, hangUp: Effect.andThen(Effect.scoped(socket.writer), disconnect()) };
 });
 
 const displayRequest = (id = '153') => `{"_tag":"Request","id":"${id}","tag":"show","payload":{"text":"ready"},"headers":[]}`;

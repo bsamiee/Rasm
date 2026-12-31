@@ -50,8 +50,8 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
             let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
             let sameTarget = target == candidate.launchTarget
             return WorkspaceAppSnapshot(
-                bundleID: candidate.bundleID, displayUUID: candidate.display.configuration.registeredUUID, normalizedFrame: candidate.frame.normalized(in: candidate.display.usableBounds), zoneIndices: candidate.zones,
-                launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
+                bundleID: candidate.bundleID, displayUUID: candidate.display.configuration.registeredUUID, normalizedFrame: candidate.frame.normalized(in: candidate.display.usableBounds),
+                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
         }
         return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
     }

@@ -87,9 +87,7 @@ extension InputRoute {
             front = { () throws(AutomationError) in try ProcessSerial.frontPID }
             hasExited = \.hasExited
             identity = { owner throws(AutomationError) in try AutomationError.catching { try connection.connectionIdentity(of: owner) } }
-            owner = { pid throws(AutomationError) in
-                try AutomationError.catching { try ProcessSerial.of(pid)?.owner() }.map { owner in (process: owner.process, version: owner.version) }
-            }
+            owner = { pid throws(AutomationError) in try AutomationError.catching { try ProcessSerial.of(pid)?.owner() }.map { owner in (process: owner.process, version: owner.version) } }
             isHoldingButton = connection.holdsHardwareButton
             activate = { target, isActive throws(AutomationError) in
                 try AutomationError.catching { try target.serial.postWindowActivation(windowID: target.window.id, receiver: target.pid, active: isActive) }
@@ -145,8 +143,7 @@ extension InputRoute {
     }
 
     static func withActivation<Value>(
-        _ activation: WindowActivation?, on host: Host, onActivated: (WindowActivation, Bool) async throws(AutomationError) -> Void = { _, _ in },
-        _ body: () async throws(AutomationError) -> Value
+        _ activation: WindowActivation?, on host: Host, onActivated: (WindowActivation, Bool) async throws(AutomationError) -> Void = { _, _ in }, _ body: () async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Result<Value, AutomationError>, closed: AutomationError?) {
         let transients = { (activation: WindowActivation) throws(AutomationError) in try host.windows().transients(of: activation.pid, activation.receiver) }
         let opened = try [activation].compactMap(\.self).filter { target throws(AutomationError) in try host.front() != target.pid }
@@ -292,7 +289,8 @@ extension InputRoute {
     ) throws(AutomationError) -> Target {
         let number = try AutomationError.require(number, or: .refused)
         let described = try AutomationError.require(host.window(number), or: .absent)
-        let isExpected = expected.map { $0.window.sameOwner(as: described) && $0.process.pid == described.ownerPID && (points.isEmpty || landing != nil || $0.window.bounds == described.bounds) } != false
+        let isExpected =
+            expected.map { $0.window.sameOwner(as: described) && $0.process.pid == described.ownerPID && (points.isEmpty || landing != nil || $0.window.bounds == described.bounds) } != false
         let isLanded = landing.map { described.ownerPID == $0.owner && described.bounds.edgesMatch($0.frame, within: $0.tolerance) } != false
         try AutomationError.require(isExpected && isLanded && (!isHolding || described.ownerConnection != 0), .notOpen(nearest: nil))
         try AutomationError.require(points.allSatisfy(described.bounds.contains), .outsideWindow)
@@ -360,9 +358,7 @@ extension ProcessSerial {
     }
 }
 
-extension ServerConnection {
-    func transientWindows(of process: pid_t) throws(AutomationError) -> Set<CGWindowID> { try AutomationError.catching { try windows(reading: []) }.transients(of: process) }
-}
+extension ServerConnection { func transientWindows(of process: pid_t) throws(AutomationError) -> Set<CGWindowID> { try AutomationError.catching { try windows(reading: []) }.transients(of: process) } }
 
 extension Sequence<WindowRecord> {
     func transients(of processes: pid_t...) -> Set<CGWindowID> {

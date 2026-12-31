@@ -61,15 +61,14 @@ public struct Sinowealth: HIDConnection.Peripheral {
 extension HIDConnection.Turn {
     fileprivate func activeProfile() async throws(DeviceError) -> Sinowealth.Profile {
         let firmware = try await query(Sinowealth.request([1])).bytes(2..<6)
-        let slots: UInt8? = switch (connection.descriptor.productID, String(data: firmware, encoding: .ascii)) {
-        case (0x0036, "V103"): 1
-        case (0x0051, "2642"): 2
-        default: nil
-        }
+        let slots: UInt8? =
+            switch (connection.descriptor.productID, String(data: firmware, encoding: .ascii)) {
+            case (0x0036, "V103"): 1
+            case (0x0051, "2642"): 2
+            default: nil
+            }
         return Sinowealth.Profile(target: target, firmware: firmware, slots: slots, report: try await query(Sinowealth.request([2])))
     }
 }
 
-extension HIDConnection {
-    public func sinowealth() throws(DeviceError) -> Sinowealth { try peripheral(Sinowealth.self) }
-}
+extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try peripheral(Sinowealth.self) } }

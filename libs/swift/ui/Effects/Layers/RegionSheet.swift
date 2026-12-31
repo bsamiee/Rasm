@@ -171,8 +171,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
         func adding(_ placed: Placed) -> Self {
             let fresh = [placed.picture, placed.beside].compactMap(\.self).uniqued(on: ObjectIdentifier.init).filter { picture in numbers[ObjectIdentifier(picture)] == nil }
-            return Self(
-                groups: groups + [placed], pictures: pictures + fresh, numbers: numbers.merging(zip(fresh.map(ObjectIdentifier.init), UInt32(pictures.count + 1)...)) { held, _ in held })
+            return Self(groups: groups + [placed], pictures: pictures + fresh, numbers: numbers.merging(zip(fresh.map(ObjectIdentifier.init), UInt32(pictures.count + 1)...)) { held, _ in held })
         }
 
         func number(_ picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { picture in numbers[ObjectIdentifier(picture)] } ?? 0 }
@@ -216,7 +215,8 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         case nil where runs.isEmpty: try graph.clearEffect(textures.destination)
         case nil: break
         }
-        try runs.enumerated().forEach { index, run throws(RenderingError) in try graph.encode(try Self.plan(of: run, onto: textures.destination, isCleared: index == 0 && background == nil, in: frame)) }
+        try runs.enumerated().forEach { index, run throws(RenderingError) in try graph.encode(try Self.plan(of: run, onto: textures.destination, isCleared: index == 0 && background == nil, in: frame))
+        }
     }
 
     private static func plan(of run: Run, onto target: any MTLTexture, isCleared: Bool, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {

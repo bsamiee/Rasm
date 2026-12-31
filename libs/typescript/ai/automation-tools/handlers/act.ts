@@ -23,12 +23,7 @@ import { AutomationTools } from '#/tools';
 type ActParameters = Tool.Parameters<(typeof AutomationTools)['tools']['act']>;
 type Pending = ActParameters['steps'][number];
 type Step = typeof Action.Step.Type;
-type Contact = Data.TaggedEnum<{
-    Key: { readonly key: typeof Action.Step.cases.key.fields.key.schema.Type };
-    Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>;
-    Wheel: { readonly horizontal: number; readonly vertical: number; readonly unit: 'pixel' | 'line' };
-    Hover: object;
-}>;
+type Contact = Data.TaggedEnum<{ Key: { readonly key: typeof Action.Step.cases.key.fields.key.schema.Type }; Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>; Wheel: { readonly horizontal: number; readonly vertical: number; readonly unit: 'pixel' | 'line' }; Hover: object }>;
 interface Entry {
     readonly index: number;
     readonly opener: boolean;
@@ -171,7 +166,10 @@ const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['sta
                     const stops = index + 1 === run.steps.length || (isSettled && entries.some(({ operation, step }) => Option.isSome(operation) || mayOpen(step)));
                     return stops ? Option.none() : Option.some({ index: index + 1, held: now, from: isSettled ? index + 1 : from });
                 });
-                const native = Result.map(resolved, Array.map((entry): Entry => (isHolding ? { ...entry, operation: Option.none() } : entry)));
+                const native = Result.map(
+                    resolved,
+                    Array.map((entry): Entry => (isHolding ? { ...entry, operation: Option.none() } : entry)),
+                );
                 return [[Result.mapError(native, (failure) => ({ index, from, failure }))], next] as const;
             }),
         );
@@ -235,10 +233,7 @@ const runBatch = Effect.fnUntraced(function* (run: Run, { state, index }: { read
         Stream.takeUntil(Struct.get('stopped')),
         Stream.runCollect,
     );
-    const failedSteps = refusals.flatMap(({ index: failed, from, failure }) => [
-        ...withheld.map((_, offset) => ({ index: from + offset, opener: false, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'skipped', blockedBy: failed })) })),
-        { index: failed, opener: false, outcome: Result.fail(failure) },
-    ]);
+    const failedSteps = refusals.flatMap(({ index: failed, from, failure }) => [...withheld.map((_, offset) => ({ index: from + offset, opener: false, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'skipped', blockedBy: failed })) })), { index: failed, opener: false, outcome: Result.fail(failure) }]);
     const last = deliveries.at(-1);
     const after = last?.after ?? state;
     const continues = refusals.length === 0 && next < run.steps.length && last?.stopped === false;
@@ -291,7 +286,12 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...options }: 
     const observed = Array.sortWith(Chunk.toReadonlyArray(yield* Ref.get(events)), Struct.get('sequence'), Order.Number);
     const unreadableControls = yield* refresh(target, state, results.filter(({ outcome }) => Result.isSuccess(outcome) && outcome.success.proof !== 'skipped').map(Struct.get('step')), observed);
     const proofs = results.flatMap(({ routeProof, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(routeProof).map(({ build, address }) => ({ build, proof: { address, outcome } }))));
-    const [, unstored] = yield* Effect.partition(proofs, ({ build, proof }) => Effect.mapError(target.learn(build, (map) => map.recordRoute(proof)), AutomationError.classify));
+    const [, unstored] = yield* Effect.partition(proofs, ({ build, proof }) =>
+        Effect.mapError(
+            target.learn(build, (map) => map.recordRoute(proof)),
+            AutomationError.classify,
+        ),
+    );
     yield* awaitRunning;
 
     // --- [RESULTS]

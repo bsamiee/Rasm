@@ -118,7 +118,9 @@ struct NumericScaleTests {
         arguments: [
             (0...10, .logarithmic, .continuous), (-1...10, .logarithmic, .continuous), (1...10, .linear, .values([])), (2...3, .linear, .subsets(of: 5)),
             (2_049...2_049, .linear, .subsets(of: 4_095, significantBits: 11)), (16_777_217...16_777_217, .linear, .subsets(of: .max, significantBits: 24))
-        ] as [(ClosedRange<Double>, NumericScale.Position, NumericScale.Stops)]) func aScaleWithNothingToChooseIsNone(range: ClosedRange<Double>, position: NumericScale.Position, stops: NumericScale.Stops)
+        ] as [(ClosedRange<Double>, NumericScale.Position, NumericScale.Stops)]) func aScaleWithNothingToChooseIsNone(
+            range: ClosedRange<Double>, position: NumericScale.Position, stops: NumericScale.Stops
+        )
     { #expect(NumericScale(in: range, position: position, stops: stops) == nil) }
 
     // --- [LOGARITHMS]
@@ -140,8 +142,8 @@ struct NumericScaleTests {
     @Test(
         arguments: [
             (33_554_432...33_554_436, .max - 1, 32, [33_554_432, 33_554_434, 33_554_436]), (33_554_432...33_554_436, .max - 1, 24, [33_554_432, 33_554_436]), (2_049...2_051, 4_095, 11, [2_050]),
-            (2_047...4_095, 0x17ff, 11, [2_047]), (2_047...4_096, 0x17ff, 11, [2_047, 4_096]), (1_073_741_823...2_147_483_648, 0xbfff_ffff, 32, [1_073_741_823, 2_147_483_648]),
-            (1...4, 5, 32, [1, 4]), (3...3, 3, 32, [3]), (16_777_217...16_777_217, .max, 32, [16_777_217])
+            (2_047...4_095, 0x17ff, 11, [2_047]), (2_047...4_096, 0x17ff, 11, [2_047, 4_096]), (1_073_741_823...2_147_483_648, 0xbfff_ffff, 32, [1_073_741_823, 2_147_483_648]), (1...4, 5, 32, [1, 4]),
+            (3...3, 3, 32, [3]), (16_777_217...16_777_217, .max, 32, [16_777_217])
         ] as [(ClosedRange<Double>, UInt32, Int, [Double])]) func aMaskOffersTheNumbersItsBitsMakeAndAStepVisitsEach(range: ClosedRange<Double>, mask: UInt32, bits: Int, numbers: [Double]) throws
     {
         let scale = try #require(NumericScale(in: range, position: .linear, stops: .subsets(of: mask, significantBits: bits)))
@@ -249,7 +251,9 @@ struct AdjustmentTests {
         let (first, last) = (CGPoint(x: start, y: 50), CGPoint(x: end, y: 50))
         let events: [Drag.Event] = [.began(location: first, timestamp: 0, modifiers: modifiers), .changed(location: last, timestamp: 1, modifiers: modifiers)]
         let samples = events.compactMap { event in drag.receive(event)?.sample }
-        return samples.reduce((hold: adjustment.hold(at: first, values: values), values: values)) { held, sample in adjustment.move(held.hold, by: sample.delta, modifiers: sample.modifiers, values: held.values) }.values
+        return samples.reduce((hold: adjustment.hold(at: first, values: values), values: values)) { held, sample in
+            adjustment.move(held.hold, by: sample.delta, modifiers: sample.modifiers, values: held.values)
+        }.values
     }
 
     // --- [TRACK]

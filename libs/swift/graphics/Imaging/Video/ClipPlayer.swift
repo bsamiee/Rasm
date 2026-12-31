@@ -67,9 +67,7 @@ public final class ClipPlayer: Sendable {
         }
     }
 
-    private func source(on channel: Channel, at time: Duration) throws(RenderingError) -> ClipEdit.Source? {
-        try edit.source(of: channel.reading, at: time, eye: channel.eye, shares: shares)
-    }
+    private func source(on channel: Channel, at time: Duration) throws(RenderingError) -> ClipEdit.Source? { try edit.source(of: channel.reading, at: time, eye: channel.eye, shares: shares) }
 
     private func coming(on channel: Channel, after time: Duration, by pace: Duration) throws(RenderingError) -> [ClipEdit.Source] {
         let direction = pace < .zero ? -1 : 1

@@ -36,9 +36,7 @@ extension TouchRecognizer {
         return Self(deviceID: 1, configuration: configuration)
     }
 
-    fileprivate mutating func receive(
-        _ touches: [Touch], at milliseconds: Int, number: UInt64? = nil, from device: MultitouchDevice.ID = 1, admitting: (Event) -> Bool = { _ in true }
-    ) -> Event? {
+    fileprivate mutating func receive(_ touches: [Touch], at milliseconds: Int, number: UInt64? = nil, from device: MultitouchDevice.ID = 1, admitting: (Event) -> Bool = { _ in true }) -> Event? {
         let frame = MultitouchDevice.Frame(deviceID: device, contacts: touches.map(\.contact), timestamp: .milliseconds(milliseconds), number: number ?? UInt64(milliseconds))
         return process(frame, admitting: admitting)
     }
@@ -148,10 +146,12 @@ struct TouchRecognizerTests {
         let groups: [[Touch]] = [pair(0.4, 0.6), pair(0.5, 0.7), pair(0.6, 0.8).reversed(), pair(0.6, 0.8) + [Touch(id: 3, x: 0.9)]]
         let events = groups.enumerated().map { position, touches -> TouchRecognizer.Event? in
             let frame = MultitouchDevice.Frame(deviceID: 1, contacts: touches.map(\.contact), timestamp: .milliseconds(position * 10), number: UInt64(position))
-            return recognizer.process(frame, allowsStart: { contacts in
-                asked.append(contacts.count)
-                return false
-            })
+            return recognizer.process(
+                frame,
+                allowsStart: { contacts in
+                    asked.append(contacts.count)
+                    return false
+                })
         }
         expectNoDifference(events, [nil, nil, nil, nil])
         expectNoDifference(asked, [2, 3])

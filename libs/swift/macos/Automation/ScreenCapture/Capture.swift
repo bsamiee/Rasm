@@ -148,16 +148,15 @@ extension ApplicationSession {
                         case .some, nil: raw
                         }
                     let purpose = Recognition.Purpose.capture(delivered: CGSize(width: sized.width, height: sized.height))
-                    let recognized = try await recognizeText
-                        ? Recognition.recognize(in: raw, frame: captured.frame, language: spoken, purpose: purpose, policy: recognitionPolicy) : nil
+                    let recognized = try await recognizeText ? Recognition.recognize(in: raw, frame: captured.frame, language: spoken, purpose: purpose, policy: recognitionPolicy) : nil
                     let names: Result<[GeneratedLabel], AutomationError>? =
                         switch controls {
                         case let controls?: await Result { () async throws(AutomationError) in try await GeneratedLabel.labels(for: controls, in: raw, showing: captured.frame, language: spoken) }
                         case nil: nil
                         }
                     return Capture(
-                        image: try sized.annotated(with: annotations, in: captured.frame, windows: windows, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
-                        document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
+                        image: try sized.annotated(with: annotations, in: captured.frame, windows: windows, style: annotationStyle), frame: captured.frame, windows: windows,
+                        backingStore: captured.backingStore, document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
                 }
             }
             return (frames, activation, restored)

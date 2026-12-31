@@ -205,6 +205,4 @@ extension shading_color_encoding {
     public static func == (left: Self, right: Self) -> Bool { left.primaries == right.primaries && left.transfer == right.transfer }
 }
 
-extension MTLPixelFormat {
-    public var appliesSRGBTransfer: Bool { layout.srgb }
-}
+extension MTLPixelFormat { public var appliesSRGBTransfer: Bool { layout.srgb } }

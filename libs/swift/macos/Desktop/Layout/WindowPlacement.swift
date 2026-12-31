@@ -273,8 +273,7 @@ internal import MemberwiseInit
 
     private static func rescaled(_ rect: CGRect, along axes: Set<LayoutAxis>, minimum: CGSize, in bounds: CGRect, _ length: (CGFloat) -> CGFloat) -> CGRect {
         axes.reduce(rect) { (rect: CGRect, axis: LayoutAxis) -> CGRect in
-            rect.spanning(
-                min(bounds.size[keyPath: axis.length], max(minimum[keyPath: axis.length], length(rect.size[keyPath: axis.length]))), along: axis, centeredOn: rect[keyPath: axis.center])
+            rect.spanning(min(bounds.size[keyPath: axis.length], max(minimum[keyPath: axis.length], length(rect.size[keyPath: axis.length]))), along: axis, centeredOn: rect[keyPath: axis.center])
         }.clamped(to: bounds)
     }
 

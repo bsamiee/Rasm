@@ -142,15 +142,18 @@ struct SwitcherState: Equatable, Sendable {
     private(set) var selectedIndex: Int
     private var hasNavigated: Bool
 
-    init(_ profile: SwitcherProfile, query: String, ordinal: UInt64 = 0, input: Input, displayID: Display.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
+    init(
+        _ profile: SwitcherProfile, query: String, ordinal: UInt64 = 0, input: Input, displayID: Display.ID?, in desktop: DesktopState, previous: Self? = nil,
+        starting direction: SwitcherNavigation? = nil
+    ) {
         let (filter, space, display) = (profile.filter, desktop.activeSpaceID, desktop.activeDisplayID)
         let focused = desktop.focusedWindow
         let app = desktop.frontmostPID ?? (desktop.focusFailure == nil ? focused?.pid : nil)
         let bundle = (focused?.pid == app ? focused?.bundleID : nil) ?? desktop.applications.first { $0.pid == app }?.bundleID
         let owners = Set(desktop.windows.values.map(\.process))
         let unresolved = Set(desktop.windows.values.filter { window in window.process == nil }.map(\.pid))
-        let windowless = (filter.includeWindowlessApps ? desktop.applications : []).filter { app in !unresolved.contains(app.pid) && (app.process == nil || !owners.contains(app.process)) }
-            .map(SwitcherCandidate.application)
+        let windowless = (filter.includeWindowlessApps ? desktop.applications : []).filter { app in !unresolved.contains(app.pid) && (app.process == nil || !owners.contains(app.process)) }.map(
+            SwitcherCandidate.application)
         let admitted = chain(desktop.windows.values.lazy.map(SwitcherCandidate.window), windowless).filter { item in
             let owner = item.owner
             return !filter.excludedBundleIDs.contains(owner.bundleID)
@@ -295,8 +298,7 @@ extension DesktopState {
     mutating func steerSwitcher(_ event: SwitcherEvent) -> [DesktopEffect] {
         let current = interactionMode[case: \.switcher]
         return switch event {
-        case .began(let hold, let direction):
-            bindings.switcher(openedBy: hold.shortcut).flatMap { link, slot in link == hold.link ? openSwitcher(slot: slot, starting: (hold, direction)) : nil } ?? []
+        case .began(let hold, let direction): bindings.switcher(openedBy: hold.shortcut).flatMap { link, slot in link == hold.link ? openSwitcher(slot: slot, starting: (hold, direction)) : nil } ?? []
         case .acted(let action, let origin): current.flatMap { state in state.input.accepts(origin) ? act(action, in: state) : nil } ?? []
         }
     }
@@ -307,7 +309,8 @@ extension DesktopState {
             var next = state
             next.columns = columns
             return show(next)
-        case .query(let text, let ordinal): return show(SwitcherState(state.profile, query: text, ordinal: ordinal, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
+        case .query(let text, let ordinal):
+            return show(SwitcherState(state.profile, query: text, ordinal: ordinal, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
         case .profile(let slot): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self))
         case .cycle(let slot, let direction): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self).navigating(direction))
         case .search: return show(state.searching())
@@ -343,9 +346,7 @@ extension DesktopState {
     }
 
     private mutating func reveal(_ window: WindowSnapshot, in key: LogicalWorkspaceKey?) -> [DesktopEffect] {
-        let distant = key.flatMap { key in
-            !window.isSticky && key.surface.spaceID != 0 && activeSpaceByDisplay[key.surface.displayUUID].map { $0 != key.surface.spaceID } == true ? key : nil
-        }
+        let distant = key.flatMap { key in !window.isSticky && key.surface.spaceID != 0 && activeSpaceByDisplay[key.surface.displayUUID].map { $0 != key.surface.spaceID } == true ? key : nil }
         return distant.map { key in requestSpace(for: key, selecting: window) } ?? revealSwitcherWindow(window, in: key)
     }
 
@@ -371,8 +372,6 @@ extension DesktopState {
             let tabs = zoneTabs.filter { slot, group in slot.surface == key.surface && group.windowIDs.contains(window.id) }
             tabs.forEach { slot, group in zoneTabs[slot] = group.adding(window.id) }
             return activateWorkspace(key, selecting: window.id)
-        }
-            ?? (revealStash([(window.id, .revealed)]) + (isParked(window.id) ? [.unparkWindow(window: window, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : [])
-                + focus(window.id))
+        } ?? (revealStash([(window.id, .revealed)]) + (isParked(window.id) ? [.unparkWindow(window: window, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : []) + focus(window.id))
     }
 }

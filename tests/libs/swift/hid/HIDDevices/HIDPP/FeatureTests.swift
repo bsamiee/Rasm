@@ -16,12 +16,8 @@ private let reconnection: [Exchange] = ["11 FF 00 1t 00 00 nn > 11 FF 00 1t 02 0
 
 // --- [SENSORS]
 
-private let resolutionLists: [(words: String, resolutions: [UInt16])] = [
-    ("00 C8 E0 32 1F 40", Array(stride(from: 200, through: 8_000, by: 50))), ("00 C8 E0 32 01 2D", [200, 250, 300, 301])
-]
-private let malformedLists: [(words: String, offset: Int)] = [
-    ("00 C8 E0 00 01 2D", 7), ("E0 32 01 2D", 5), ("00 C8 E0 32", 7), ("00 C8 E0 32 E0 10 01 2D", 7), ("01 2D E0 32 00 C8", 7), ("00 00", 5)
-]
+private let resolutionLists: [(words: String, resolutions: [UInt16])] = [("00 C8 E0 32 1F 40", Array(stride(from: 200, through: 8_000, by: 50))), ("00 C8 E0 32 01 2D", [200, 250, 300, 301])]
+private let malformedLists: [(words: String, offset: Int)] = [("00 C8 E0 00 01 2D", 7), ("E0 32 01 2D", 5), ("00 C8 E0 32", 7), ("00 C8 E0 32 E0 10 01 2D", 7), ("01 2D E0 32 00 C8", 7), ("00 00", 5)]
 
 private func sensor(_ words: String, current: String = "02 EE") -> [Exchange] {
     ["11 FF 0D 0t > 11 FF 0D 0t 01", "11 FF 0D 1t 00 > 11 FF 0D 1t 00 \(words)", "11 FF 0D 2t 00 > 11 FF 0D 2t 00 \(current) 03 E8"]
@@ -64,9 +60,8 @@ private let (hostCount, hostInformation, thirdHost): (Exchange, Exchange, Exchan
 
 private func thirdHostDetails(lastPage: String = "41") -> [Exchange] {
     [
-        "11 FF 0B 2t 02 00 00 > 11 FF 0B 2t 02 40 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D",
-        "11 FF 0B 2t 02 01 00 > 11 FF 0B 2t 02 \(lastPage) 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D", "11 FF 0B 7t 02 > 11 FF 0B 7t 02 06 1B 00 03 00 01",
-        "11 FF 0B 3t 02 00 > 11 FF 0B 3t 02 00 41 41 41 41 41 41 41 41 41 41 41 41 41 C3", "11 FF 0B 3t 02 0E > 11 FF 0B 3t 02 0E A9"
+        "11 FF 0B 2t 02 00 00 > 11 FF 0B 2t 02 40 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D", "11 FF 0B 2t 02 01 00 > 11 FF 0B 2t 02 \(lastPage) 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D",
+        "11 FF 0B 7t 02 > 11 FF 0B 7t 02 06 1B 00 03 00 01", "11 FF 0B 3t 02 00 > 11 FF 0B 3t 02 00 41 41 41 41 41 41 41 41 41 41 41 41 41 C3", "11 FF 0B 3t 02 0E > 11 FF 0B 3t 02 0E A9"
     ]
 }
 
@@ -96,8 +91,9 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct FeatureTests {
-    @Test(arguments: [("11 00 00 1t 02 01 nn", "00"), ("11 FF 00 1t 02 01 nn", "FF"), ("11 00 00 1t 02 09 00 | 11 FF 00 1t 02 01 nn", "FF")])
-    func bluetoothUsesTheAddressThatEchoedTheNonce(replies: String, address: String) async throws {
+    @Test(arguments: [("11 00 00 1t 02 01 nn", "00"), ("11 FF 00 1t 02 01 nn", "FF"), ("11 00 00 1t 02 09 00 | 11 FF 00 1t 02 01 nn", "FF")]) func bluetoothUsesTheAddressThatEchoedTheNonce(
+        replies: String, address: String
+    ) async throws {
         try await Conversation(with: bluetoothMouse, ["11 FF 00 1t 00 00 nn > \(replies)", "11 \(address) 00 0t 1D 4B > 11 \(address) 00 0t 04"]).mouse { mouse in
             #expect(mouse.version == HIDPP.Version(address: wire(address)[0], protocolNumber: 2, software: 1, isLegacy: false))
             #expect(mouse.target.address == wire(address)[0])
@@ -128,8 +124,7 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
         ]
         try await Conversation(with: bluetoothMouse, directMouse, [feature("00 01", at: "01", version: "02")], rows).mouse { mouse in
             let directory = try await mouse.features(until: deadline)
-            expectNoDifference(
-                directory.map { row in row.mapError(\.stage).map(\.id) }, [.success(1), .failure(.refused(report("11 FF FF 01 11 07 @20"))), .success(0x1891), .success(0x1D4B)])
+            expectNoDifference(directory.map { row in row.mapError(\.stage).map(\.id) }, [.success(1), .failure(.refused(report("11 FF FF 01 11 07 @20"))), .success(0x1891), .success(0x1D4B)])
             let unnamed = HIDPP.Feature(target: mouse.target, id: 0x1891, index: 3, flags: 0x68, version: 7)
             #expect(try await mouse.feature(0x1891, until: deadline) == unnamed)
             #expect(try await mouse.feature(0, until: deadline)?.index == 0)
@@ -234,15 +229,13 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
     @Test func firmwareKeepsEveryEntityBesideARefusalAndANondecimalBuild() async throws {
         let entities: [Exchange] = [
             feature("00 03", at: "02", version: "04"), "11 FF 02 0t > 11 FF 02 0t 04", "11 FF 02 1t 00 > 11 FF 02 1t 00 52 42 4D 22 00 00 03 01",
-            "11 FF 02 1t 01 > 11 FF 02 1t 01 42 4C 31 69 00 00 03 00", "11 FF 02 1t 02 > 11 FF FF 02 1t 07",
-            "11 FF 02 1t 03 > 11 FF 02 1t 05 52 42 54 1A 20 00 A9 00 01 02 03 04 05 06 07"
+            "11 FF 02 1t 01 > 11 FF 02 1t 01 42 4C 31 69 00 00 03 00", "11 FF 02 1t 02 > 11 FF FF 02 1t 07", "11 FF 02 1t 03 > 11 FF 02 1t 05 52 42 54 1A 20 00 A9 00 01 02 03 04 05 06 07"
         ]
         let rows = try await Conversation(with: bluetoothMouse, directMouse, entities).mouse { mouse in try await mouse.firmware(until: deadline) }
         let summaries = rows.map { row in
             row.mapError(\.stage).map { entity in "\(entity.index) \(entity.type) \(entity.active) \(String(decoding: entity.prefix, as: UTF8.self)) \(entity.version ?? 0) \(entity.build)" }
         }
-        expectNoDifference(
-            summaries, [.success("0 0 true RBM 2200 3"), .success("1 1 false BL1 6900 3"), .failure(.refused(report("11 FF FF 02 11 07 @20"))), .success("3 5 false RBT 0 169")])
+        expectNoDifference(summaries, [.success("0 0 true RBM 2200 3"), .success("1 1 false BL1 6900 3"), .failure(.refused(report("11 FF FF 02 11 07 @20"))), .success("3 5 false RBT 0 169")])
         let other = try rows[3].get()
         #expect(other.rawVersion == 0x1A20)
         #expect(other.transport == wire("01 02 03 04 05 06 07"))

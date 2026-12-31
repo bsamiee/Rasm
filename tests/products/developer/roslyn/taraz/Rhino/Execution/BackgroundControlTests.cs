@@ -66,12 +66,12 @@ public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRul
                         DocumentationMode = DocumentationMode.Parse,
                         Sources = { """
         using System;
-        using Rhino;
+        using Eto.Forms;
 
         namespace Vendor;
 
         public static class Dispatch {
-            public static void Post(Action work) => RhinoApp.InvokeOnUiThread(work);
+            public static void Post(Action work) => Application.Instance.AsyncInvoke(work);
         }
         """ },
                     },

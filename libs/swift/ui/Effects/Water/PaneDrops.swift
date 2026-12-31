@@ -64,7 +64,8 @@ internal import ShadingLayout
         let (weather, moved) = (try storm.record(), strokes.compactMap { stroke in stroke.part(of: step) })
         let longest = 0.1
         try RenderingError.require(count: moved.count, within: 0...Int(effect_drops_most_strokes), at: "strokes", of: "strokes in one step")
-        try RenderingError.require(step.seconds <= longest, .refused(.init(clock.stepsPerSecond, outside: 1 / longest...Double.greatestFiniteMagnitude, at: "clock.stepsPerSecond", titled: "The rate of drops")))
+        try RenderingError.require(
+            step.seconds <= longest, .refused(.init(clock.stepsPerSecond, outside: 1 / longest...Double.greatestFiniteMagnitude, at: "clock.stepsPerSecond", titled: "The rate of drops")))
         let kept: Set<effect_drops_role> = stream == nil ? [] : [.drops, .film]
         return Pass.Plan(size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: EffectLibrary.planLibrary) {
             [drops, whole] request, storage, bytes, refusal in

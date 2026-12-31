@@ -76,9 +76,7 @@ public final class VirtualKeyboard: Sendable {
             }
         }
 
-        func capsLockChanges() -> AsyncStream<Bool> {
-            changes.stream(initial: leds.map { leds in [leds & VirtualKeyboardLayout.capsLock != 0] } ?? [], bufferingPolicy: .bufferingNewest(1))
-        }
+        func capsLockChanges() -> AsyncStream<Bool> { changes.stream(initial: leds.map { leds in [leds & VirtualKeyboardLayout.capsLock != 0] } ?? [], bufferingPolicy: .bufferingNewest(1)) }
 
         func finish() {
             (isFinished, leds) = (true, nil)
@@ -102,9 +100,7 @@ public final class VirtualKeyboard: Sendable {
         try await self.init(vendorID: vendorID, standardType: standardType, usages: usages) { properties in HIDVirtualDevice(properties: properties) }
     }
 
-    init?(
-        vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>, create: @Sendable (HIDVirtualDevice.Properties) -> (any Device)?
-    ) async throws(DeviceError) {
+    init?(vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>, create: @Sendable (HIDVirtualDevice.Properties) -> (any Device)?) async throws(DeviceError) {
         (self.standardType, self.usages) = (standardType, Set(usages.map(\.canonical)))
         layout = try VirtualKeyboardLayout(self.usages)
         try DeviceError.checkCancellation()
@@ -136,9 +132,7 @@ public final class VirtualKeyboard: Sendable {
         _ reports: [HIDReport], through live: Host, on device: isolated any Device, at time: SuspendingClock.Instant
     ) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
         var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
-        do throws(DeviceError) {
-            for report in reports { try await attempt(report, through: live, on: device, at: time, into: &results) }
-        } catch {
+        do throws(DeviceError) { for report in reports { try await attempt(report, through: live, on: device, at: time, into: &results) } } catch {
             host.withLock { host in host.isAccepting = host.isAccepting && results.isEmpty }
             try DeviceError.require(!results.isEmpty, error)
         }

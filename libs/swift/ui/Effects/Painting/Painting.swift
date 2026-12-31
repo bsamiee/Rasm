@@ -57,8 +57,7 @@ internal import ShadingLayout
         try RenderingError.requireMatchingExtent([source], textures.destination)
         var painting = painting.held
         painting.sheet.pixel = Float(width / Double(source.width))
-        try textures.filter(in: frame, into: &graph) {
-            [painting] input, output, graph throws(RenderingError) in
+        try textures.filter(in: frame, into: &graph) { [painting] input, output, graph throws(RenderingError) in
             func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> Read {
                 let given: [imaging_paint_role: any MTLTexture] = try graph.textures(of: pictures, over: textures, in: frame) { role in
                     switch role {

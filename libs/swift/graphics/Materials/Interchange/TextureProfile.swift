@@ -347,8 +347,7 @@ extension TextureProfile {
                     }
                 return .init(
                     property: credit.channel.property,
-                    rule: .init(
-                        fidelity: fidelity, when: nil, as: credit.files.isEmpty ? nil : credit.files.formatted(), unit: rule.unit, extension: nil, conversion: rule.conversion, reason: reason))
+                    rule: .init(fidelity: fidelity, when: nil, as: credit.files.isEmpty ? nil : credit.files.formatted(), unit: rule.unit, extension: nil, conversion: rule.conversion, reason: reason))
             }
         }
 
@@ -407,9 +406,7 @@ extension TextureProfile.Lane {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
-    func reads(_ derived: material_property, _ source: material_property) -> Bool {
-        (properties[derived]?.listed.sources ?? []).contains { name in channels[name]?.property == source }
-    }
+    func reads(_ derived: material_property, _ source: material_property) -> Bool { (properties[derived]?.listed.sources ?? []).contains { name in channels[name]?.property == source } }
 
     func limits(of lane: TextureProfile.Lane) -> ClosedRange<Float>? {
         properties[lane.property].flatMap { channel in

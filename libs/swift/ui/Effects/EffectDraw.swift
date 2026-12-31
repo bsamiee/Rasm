@@ -93,28 +93,28 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, storage: RecordStorage<Record>? = nil, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(),
-        colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil,
-        dithers: Bool = false, refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false,
+        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            record, in: bundle, storage: storage, members: members, payload: payload, palette: colors.map(EffectContext.ResolvedColor.init(displayP3:)), picture: picture, reach: reach,
-            spread: spread, reads: reads, time: time, dithers: dithers, refusal: refusal, refusals: refusals)
+            record, in: bundle, storage: storage, members: members, payload: payload, palette: colors.map(EffectContext.ResolvedColor.init(displayP3:)), picture: picture, reach: reach, spread: spread,
+            reads: reads, time: time, dithers: dithers, refusal: refusal, refusals: refusals)
     }
 
     init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, storage: RecordStorage<Record>? = nil, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(),
-        palette: [EffectContext.ResolvedColor], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil,
-        dithers: Bool = false, refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        palette: [EffectContext.ResolvedColor], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false,
+        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members, storage: storage).followed(by: payload), in: bundle, palette: palette, picture: picture, reach: reach, spread: spread, reads: reads,
-            time: time, dithers: dithers, refusal: refusal)
+            authored: AuthoredRecord(record, members, storage: storage).followed(by: payload), in: bundle, palette: palette, picture: picture, reach: reach, spread: spread, reads: reads, time: time,
+            dithers: dithers, refusal: refusal)
         stated = refusals
     }
 
     init(
-        authored: AuthoredRecord, in bundle: ShaderBundle = EffectLibrary.bundle, palette: [EffectContext.ResolvedColor] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil,
-        reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
+        authored: AuthoredRecord, in bundle: ShaderBundle = EffectLibrary.bundle, palette: [EffectContext.ResolvedColor] = [], picture: FieldPicture? = nil, reach: CGSize? = nil,
+        spread: CGSize? = nil, reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
         self.init(
             bundle: bundle, dithers: dithers, authored: authored, palette: palette, picture: picture, reach: reach, spread: spread ?? reach ?? .zero, reads: reads,
@@ -152,7 +152,12 @@ extension EffectDraw {
     func driven(by number: EffectNumber) -> Self {
         let rowed = rows.flatMap { rows in rows(1).contains { row in row.draws(number.record) } ? { @Sendable share in rows(share).map { row in row.driven(by: number) } } : nil }
         return switch (authored.name == number.record, rowed) {
-        case (true, _): changed { draw in (draw.authored, draw.rows, draw.refusal) = (number.member(of: authored.layout).map(authored.adding) ?? authored, nil, number.member(of: authored.layout) == nil ? number.absent : refusal) }
+        case (true, _):
+            changed { draw in
+                (draw.authored, draw.rows, draw.refusal) = (
+                    number.member(of: authored.layout).map(authored.adding) ?? authored, nil, number.member(of: authored.layout) == nil ? number.absent : refusal
+                )
+            }
         case (false, let rowed?): changed { draw in (draw.rows, draw.rowed) = (rowed, number) }
         case (false, nil): self
         }
@@ -179,9 +184,9 @@ extension EffectDraw {
         let limit = limit?.within(outer) ?? outer ?? EffectLimit()
         let now = time ?? frame.context.time
         let placement = effect_placement(
-            mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
-            shutter: 0, blending: try limit.space.parameters(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now),
-            texel: frame.texel, encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down, backing: .white, apart: 0)
+            mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)), shutter: 0,
+            blending: try limit.space.parameters(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), texel: frame.texel, encoding: encoding,
+            image: 0, chain: 0, across: edges.across, down: edges.down, backing: .white, apart: 0)
         let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
         try RenderingError.require(none: (heading.refusals + refusals).filter { refusal in refusal.reason == .invalid })
         let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now, isSketched: isSketched), types: .keys, preparing: prepare)

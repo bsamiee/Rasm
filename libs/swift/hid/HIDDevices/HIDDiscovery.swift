@@ -201,8 +201,6 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
             return state.openings[Key(deviceID: deviceID, object: nil)]
         }
         opening?.stop(.excluded)
-        return Exclusion {
-            registry.state.withLock { state in state.exclusions[deviceID] = state.exclusions[deviceID].flatMap { $0 > 1 ? $0 - 1 : nil } }
-        }
+        return Exclusion { registry.state.withLock { state in state.exclusions[deviceID] = state.exclusions[deviceID].flatMap { $0 > 1 ? $0 - 1 : nil } } }
     }
 }

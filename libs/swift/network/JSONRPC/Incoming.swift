@@ -132,8 +132,7 @@ extension Envelope {
 
     func request<Request: Decodable>(_ type: Request.Type = Request.self, method: String) throws(any Error) -> Request {
         let decoder = try MethodDecoder(method, in: self)
-        do { return try type.init(from: decoder) }
-        catch where decoder.isRecognized == false && dialect.failures != .causes && !(error is JSONRPCError) { throw JSONRPCError.methodNotFound(method) }
+        do { return try type.init(from: decoder) } catch where decoder.isRecognized == false && dialect.failures != .causes && !(error is JSONRPCError) { throw JSONRPCError.methodNotFound(method) }
     }
 }
 
@@ -159,9 +158,7 @@ extension Incoming.Call {
         Tracing.withSpan(method, context: context, ofKind: .server) { span in record(failure, on: span, under: id, since: .now) }
     }
 
-    private func record(
-        _ failure: (error: any Error, code: JSONRPCError.ErrorObject.Code?)?, on span: any Tracing::Span, under id: Envelope.ID, since started: ContinuousClock.Instant
-    ) {
+    private func record(_ failure: (error: any Error, code: JSONRPCError.ErrorObject.Code?)?, on span: any Tracing::Span, under id: Envelope.ID, since started: ContinuousClock.Instant) {
         let system = "jsonrpc"
         let status = failure?.code?.rawValue.description
         let raised: (any Error)? = failure.map { failure in (failure.error as? Defect)?.error ?? failure.error }

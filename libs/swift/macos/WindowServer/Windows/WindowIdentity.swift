@@ -140,9 +140,7 @@ final class ProcessWindows: Sendable {
 
         mutating func invalidate(_ id: CGWindowID, heldBy lookup: UUID) -> Task<Void, Never>? { windows.peek(id)?.lookup == lookup ? invalidate(id) : nil }
 
-        func requireLookup(_ lookup: UUID, of id: CGWindowID) throws(AccessibilityError) {
-            try AccessibilityError.require(lookups[lookup].required(or: .cancelled).contains(id), .notOpen)
-        }
+        func requireLookup(_ lookup: UUID, of id: CGWindowID) throws(AccessibilityError) { try AccessibilityError.require(lookups[lookup].required(or: .cancelled).contains(id), .notOpen) }
     }
 
     let retired = Deferred<Void, Never>()
@@ -170,9 +168,7 @@ final class ProcessWindows: Sendable {
     }
 
     private func associate(_ handle: AXElementHandle, with id: CGWindowID, during lookup: UUID) -> AXUIElement {
-        let displaced = state.withLock { held in
-            held?.reserve(Entry(handle: handle, lookup: lookup), for: id) { Task.detached { [self] in await observe(handle, as: id, during: lookup) } }
-        }
+        let displaced = state.withLock { held in held?.reserve(Entry(handle: handle, lookup: lookup), for: id) { Task.detached { [self] in await observe(handle, as: id, during: lookup) } } }
         displaced?.forEach { $0.cancel() }
         return handle.element
     }

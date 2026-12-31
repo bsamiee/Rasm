@@ -118,7 +118,14 @@ class ApplicationInterface extends Data.Class<{
                 },
                 { concurrency: 'unbounded' },
             );
-            const complete = Array.getSomes(reads.map(({ total, page }) => Option.flatten(Result.getSuccess(page)).pipe(Option.filter(({ end }) => end >= total), Option.map(Struct.get('read')))));
+            const complete = Array.getSomes(
+                reads.map(({ total, page }) =>
+                    Option.flatten(Result.getSuccess(page)).pipe(
+                        Option.filter(({ end }) => end >= total),
+                        Option.map(Struct.get('read')),
+                    ),
+                ),
+            );
             yield* Array.isReadonlyArrayNonEmpty(complete) ? this.update((outline) => outline.markRowsRead(complete)) : Effect.void;
             return reads.map(({ page, ...collection }) => ({ ...collection, read: Result.map(page, Option.match({ onNone: () => 0, onSome: Struct.get('end') })) }));
         });
@@ -143,7 +150,9 @@ class ApplicationInterface extends Data.Class<{
             const [map, linked] = yield* Effect.all([maps.use(watched, Struct.get('get')), isWhole || Option.isSome(sourcePath) ? source : Effect.succeedNone], { concurrency: 'unbounded' });
             const [accessible, description] = yield* Effect.all(
                 [
-                    isWhole || Option.isNone(linked) ? this.request((client) => client.interface({ instance, scope, ...(isWhole && map.cachedContainers.pipe(Option.bindTo('known'), Option.getOrUndefined)) })) : Effect.succeed<InterfaceTree>({ sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }),
+                    isWhole || Option.isNone(linked)
+                        ? this.request((client) => client.interface({ instance, scope, ...(isWhole && map.cachedContainers.pipe(Option.bindTo('known'), Option.getOrUndefined)) }))
+                        : Effect.succeed<InterfaceTree>({ sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }),
                     Effect.transposeOption(Option.map(linked, ({ describe }) => describe(Record.getSomes({ within: sourcePath })))),
                 ],
                 { concurrency: 'unbounded' },
@@ -158,7 +167,10 @@ class ApplicationInterface extends Data.Class<{
             });
             const outline = yield* Effect.fromOption(merged, () => AutomationError.of({ _tag: 'ended' }, instance));
             const accepted = new Set(outline.narrow(model).containers.flatMap(({ ref }) => Option.toArray(HashMap.get(sourcePaths, ref))));
-            const learned = Option.filter(Option.map(description, (described) => ({ ...described, containers: described.containers.filter(({ locator }) => accepted.has(locator)) })), ({ containers }) => Array.isReadonlyArrayNonEmpty(containers));
+            const learned = Option.filter(
+                Option.map(description, (described) => ({ ...described, containers: described.containers.filter(({ locator }) => accepted.has(locator)) })),
+                ({ containers }) => Array.isReadonlyArrayNonEmpty(containers),
+            );
             const pointer = isWhole && outline.pointer === model.pointer ? model.pointer : undefined;
             yield* Option.isSome(learned) || pointer !== undefined ? this.learn(map.build, (stored) => Option.match(learned, { onNone: () => stored, onSome: (described) => stored.rememberOptions(described)[1] }).observePointer(pointer)) : Effect.void;
             return { tree: model, outline };
@@ -225,18 +237,21 @@ class ApplicationInterface extends Data.Class<{
     // --- [REFERENCES]
 
     static readonly issue = Effect.fnUntraced(function* (result: unknown, { owner = Option.none(), clipboard, read, replace = true }: { readonly owner?: Option.Option<Instance['instance']>; readonly clipboard?: typeof InterfaceElement.Locator.Type; readonly read?: InterfaceOutline; readonly replace?: boolean } = {}) {
-            const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
-            const current = yield* handle.get(ApplicationInterface.Current);
-            yield* handle.update(TargetState.Current, (state) =>
-                Array.fromIterable(Map.groupBy(references(result, owner), ([instance]) => instance)).reduce((issued, [instance, shown]) => {
-                    const outline = Option.filter(Option.orElse(Option.fromUndefinedOr(read), () => current), (each) => each.instance === instance);
-                    const watch = Option.orElse(Option.flatMapNullishOr(outline, Struct.get('watch')), () => client.watchId(instance));
-                    const locatorOf = (ref: Ref) => Option.orElse(Option.fromUndefinedOr(clipboard), () => Option.flatMap(outline, (each) => each.locator(ref)));
-                    const originOf = (ref: Ref) => Option.map(locatorOf(ref), (locator) => ({ _tag: clipboard === undefined ? ('element' as const) : ('clipboard' as const), locator }));
-                    return issued.issue(instance, new Set(shown.map(([, ref]) => ref)), { watch, originOf, replace });
-                }, state),
-            );
-        }, Effect.tx);
+        const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
+        const current = yield* handle.get(ApplicationInterface.Current);
+        yield* handle.update(TargetState.Current, (state) =>
+            Array.fromIterable(Map.groupBy(references(result, owner), ([instance]) => instance)).reduce((issued, [instance, shown]) => {
+                const outline = Option.filter(
+                    Option.orElse(Option.fromUndefinedOr(read), () => current),
+                    (each) => each.instance === instance,
+                );
+                const watch = Option.orElse(Option.flatMapNullishOr(outline, Struct.get('watch')), () => client.watchId(instance));
+                const locatorOf = (ref: Ref) => Option.orElse(Option.fromUndefinedOr(clipboard), () => Option.flatMap(outline, (each) => each.locator(ref)));
+                const originOf = (ref: Ref) => Option.map(locatorOf(ref), (locator) => ({ _tag: clipboard === undefined ? ('element' as const) : ('clipboard' as const), locator }));
+                return issued.issue(instance, new Set(shown.map(([, ref]) => ref)), { watch, originOf, replace });
+            }, state),
+        );
+    }, Effect.tx);
 
     reference(ref: Ref): Effect.Effect<Ref | { readonly clipboard: Ref }, Error, AutomationClient | InterfaceMaps | Handle> {
         const refusal = AutomationError.of({ _tag: 'notOpen' }, `reference ${ref}`);
@@ -248,12 +263,24 @@ class ApplicationInterface extends Data.Class<{
             const origin = Option.flatMap(issued, Struct.get('origin'));
             const restore = Effect.gen({ self: this }, function* () {
                 const { _tag, locator } = yield* Effect.fromOption(origin, () => refusal);
-                yield* _tag === 'clipboard' ? Effect.filterOrFail(this.request((client) => client.pasteboard({ content: false })), (board) => board.locator === locator, () => refusal) : Effect.void;
+                yield* _tag === 'clipboard'
+                    ? Effect.filterOrFail(
+                          this.request((client) => client.pasteboard({ content: false })),
+                          (board) => board.locator === locator,
+                          () => refusal,
+                      )
+                    : Effect.void;
                 return { _tag, ref: yield* Effect.fromOption(HashMap.get(yield* this.intern([locator]), locator), () => refusal), locator };
             });
             const located = yield* isCurrent ? Effect.succeed({ _tag: Option.getOrUndefined(origin)?._tag, ref }) : restore;
             const isLocated = (outline: InterfaceOutline, locator: string) => !HashMap.has(outline.staleNodes, located.ref) && outline.locate(locator).every((node, index) => index === 0 && node.live && node.element.ref === located.ref);
-            yield* 'locator' in located && located._tag === 'element' ? Effect.filterOrFail(this.read(), (outline) => outline.isOpen(located.ref) && isLocated(outline, located.locator), () => refusal) : Effect.void;
+            yield* 'locator' in located && located._tag === 'element'
+                ? Effect.filterOrFail(
+                      this.read(),
+                      (outline) => outline.isOpen(located.ref) && isLocated(outline, located.locator),
+                      () => refusal,
+                  )
+                : Effect.void;
             return located._tag === 'clipboard' ? { clipboard: located.ref } : located.ref;
         });
     }
@@ -285,7 +312,12 @@ class ApplicationInterface extends Data.Class<{
         return Effect.gen({ self: this }, function* () {
             const window = yield* exactWindow === undefined ? Option.fromUndefinedOr(container).pipe(Option.map(windowOf), Effect.transposeOption) : Effect.succeedSome(exactWindow);
             const { instance } = this.watched;
-            const [images, latest] = yield* this.request((client) => Effect.map(Handle.use((handle) => handle.get(ShownImages.Current)), (shown) => [shown, client.listed(instance)] as const));
+            const [images, latest] = yield* this.request((client) =>
+                Effect.map(
+                    Handle.use((handle) => handle.get(ShownImages.Current)),
+                    (shown) => [shown, client.listed(instance)] as const,
+                ),
+            );
             return images.screenPointOf({ watch: this.watch, instance, state, latest: Option.getOrUndefined(latest)?.state }, { window, space });
         });
     }

@@ -239,7 +239,8 @@ extension ParticleSystem {
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Particles", into: &graph) { light, picture, graph throws(RenderingError) in
             let born = rows[0].map(\.record)
             let moved = try textures.session.evolve(
-                Self.self, for: .init(steady.capacity, seed, run, bounds, margin, across, down, sources.map(\.type), born.map(\.bytes), born.map(\.reads)), clock: clock, to: context.time, into: &graph,
+                Self.self, for: .init(steady.capacity, seed, run, bounds, margin, across, down, sources.map(\.type), born.map(\.bytes), born.map(\.reads)), clock: clock, to: context.time,
+                into: &graph,
                 make: { allocator throws(RenderingError) in
                     try (0..<2).map { _ throws(RenderingError) in
                         try ParticleState(of: steady.capacity) { bytes, label throws(RenderingError) in try allocator.buffer(of: UInt8.self, count: bytes, label: label) }
@@ -429,7 +430,9 @@ extension SimulationRow where Row == simulation_particle_origin {
     }
 
     public static func children(_ count: UInt32, of parent: Int, each occasion: simulation_particle_occasion = .death, every period: Float = 0, birth: simulation_particle_birth) -> Self {
-        Self(simulation_particle_child_source(parents: 0..<Int(simulation_particle_source_limit) ~= parent ? 1 << UInt32(parent) : 0, occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
+        Self(
+            simulation_particle_child_source(
+                parents: 0..<Int(simulation_particle_source_limit) ~= parent ? 1 << UInt32(parent) : 0, occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
     }
 }
 

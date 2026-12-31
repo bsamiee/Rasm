@@ -116,9 +116,7 @@ extension Playback.Adapter {
                 let id = lastSeek
                 apply(.seek(id: id, to: target))
                 let reply = await Result { () async throws(ProcessError) in
-                    try await turns.withLock { () async throws(ProcessError) in
-                        try await playback == nil || report?.canDispatch(id) == true ? submit(command, as: id, within: timeout) : false
-                    }
+                    try await turns.withLock { () async throws(ProcessError) in try await playback == nil || report?.canDispatch(id) == true ? submit(command, as: id, within: timeout) : false }
                 }
                 apply((try? reply.get()) == true ? .seekSucceeded(id: id) : .seekRefused(id: id))
                 return try reply.get()

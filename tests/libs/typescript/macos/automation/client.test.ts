@@ -32,7 +32,12 @@ const isFields = (value: unknown): value is Record.ReadonlyRecord<string, unknow
 const withoutDefaults = (message: unknown): unknown =>
     Match.value(message).pipe(
         Match.when(isItems, (items) => items.map((item) => withoutDefaults(item))),
-        Match.when(isFields, (fields) => Record.map(Record.filter(fields, (value, key) => !Equal.equals(DEFAULTS.get(key), value)), withoutDefaults)),
+        Match.when(isFields, (fields) =>
+            Record.map(
+                Record.filter(fields, (value, key) => !Equal.equals(DEFAULTS.get(key), value)),
+                withoutDefaults,
+            ),
+        ),
         Match.orElse(Function.identity),
     );
 
@@ -65,7 +70,11 @@ const MISSING = PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProc
 const CAPACITY = { _tag: 'JSONRPCError', reason: 'atCapacity', values: [], message: 'at capacity' } as const;
 const ENDED = { domain: 'AutomationError', reason: 'ended', message: 'automation-server ended' } as const;
 const SIGNALLED = { _tag: 'signal', signal: 11 } as const;
-const changed = (sequence: number, change: Schema.JsonObject, { referenceScope = SESSION, instance = INSTANCE_42 }: { readonly referenceScope?: string | undefined; readonly instance?: Instance['instance'] } = {}) => ({ _tag: 'changed', referenceScope, read: { instance, sequence, at: '2026-01-02T03:04:05.000Z', change } });
+const changed = (sequence: number, change: Schema.JsonObject, { referenceScope = SESSION, instance = INSTANCE_42 }: { readonly referenceScope?: string | undefined; readonly instance?: Instance['instance'] } = {}) => ({
+    _tag: 'changed',
+    referenceScope,
+    read: { instance, sequence, at: '2026-01-02T03:04:05.000Z', change },
+});
 const announced = (sequence: number, from?: Parameters<typeof changed>[2]) => changed(sequence, { _tag: 'announced', text: `change ${sequence}` }, from);
 const fakeServerProcess = Effect.gen(function* () {
     const [requests, output, diagnostics, exit] = yield* Effect.all([Queue.unbounded<typeof Request.Type>(), Queue.unbounded<string, Cause.Done>(), Queue.unbounded<Uint8Array, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
@@ -97,7 +106,9 @@ const fakeServerProcess = Effect.gen(function* () {
         unref: Effect.succeed(Effect.void),
     });
     return {
-        handle, take: Queue.take(requests), close,
+        handle,
+        take: Queue.take(requests),
+        close,
         writeDiagnostics: (...chunks: readonly Uint8Array[]) => Queue.offerAll(diagnostics, chunks),
         push: (id: string | number, ...values: readonly Schema.Json[]) => send({ jsonrpc: '2.0', id, chunk: true, result: values }),
         respond: (id: string | number, result: Schema.Json = null) => send({ jsonrpc: '2.0', id, result }),
@@ -112,11 +123,7 @@ const makeClient = (executable: string) =>
     }));
 
 const openClient = Effect.gen(function* () {
-    const [peers, command, { client, log }] = yield* Effect.all([
-        Queue.unbounded<Effect.Success<typeof fakeServerProcess>>(),
-        Ref.make<Effect.Effect<Effect.Success<typeof fakeServerProcess>, PlatformError.PlatformError>>(fakeServerProcess),
-        makeClient('/Applications/Automation.app/Contents/MacOS/automation-server'),
-    ]);
+    const [peers, command, { client, log }] = yield* Effect.all([Queue.unbounded<Effect.Success<typeof fakeServerProcess>>(), Ref.make<Effect.Effect<Effect.Success<typeof fakeServerProcess>, PlatformError.PlatformError>>(fakeServerProcess), makeClient('/Applications/Automation.app/Contents/MacOS/automation-server')]);
     const spawner = ChildProcessSpawner.make(() =>
         command.pipe(
             Ref.get,
@@ -209,8 +216,14 @@ describe('AutomationClient subscription', () => {
             const { peer, subscription, started } = yield* openClient;
             const client = yield* Fiber.join(started);
             const pending = yield* Effect.all({
-                installations: client.installed.get.pipe(Effect.map(({ installations }) => installations.map(Struct.get('name'))), Effect.forkChild({ startImmediately: true })),
-                instances: client.instances.get.pipe(Effect.map(({ entries }) => entries.map(Struct.get('instance'))), Effect.forkChild({ startImmediately: true })),
+                installations: client.installed.get.pipe(
+                    Effect.map(({ installations }) => installations.map(Struct.get('name'))),
+                    Effect.forkChild({ startImmediately: true }),
+                ),
+                instances: client.instances.get.pipe(
+                    Effect.map(({ entries }) => entries.map(Struct.get('instance'))),
+                    Effect.forkChild({ startImmediately: true }),
+                ),
             });
             yield* peer.push(subscription, first);
             assert.deepStrictEqual(yield* Fiber.join(pending[first._tag]), firstValues);
@@ -240,12 +253,7 @@ describe('AutomationClient subscription', () => {
                 Stream.runHead,
             );
             assert.isTrue(Option.isSome(listed));
-            assert.deepStrictEqual(yield* Effect.all(Array.replicate(log, 4)), [
-                { logLevel: 'Warn', text: 'instances read failed' },
-                { logLevel: 'Warn', text: 'session read failed' },
-                { logLevel: 'Warn', text: 'event read failed' },
-                UNDECODED,
-            ]);
+            assert.deepStrictEqual(yield* Effect.all(Array.replicate(log, 4)), [{ logLevel: 'Warn', text: 'instances read failed' }, { logLevel: 'Warn', text: 'session read failed' }, { logLevel: 'Warn', text: 'event read failed' }, UNDECODED]);
             assert.deepStrictEqual((yield* client.instances.get).entries.map(Struct.get('instance')), ['42@1700000000']);
             assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: false, locked: true, asleep: true, secureInput: { frontmostWhenEnabled: 4242 } }));
         }, Effect.provide(layer)),
@@ -259,7 +267,10 @@ describe('AutomationClient subscription', () => {
             const diagnostic = new TextEncoder().encode('{"severity_text":"INFO","body":"starting"}\r\n{"severity_text":"ERROR","body":"⌘ unavailable"}\nplain startup diagnostic\n');
             const split = diagnostic.findIndex((byte) => byte > 127) + 1;
             yield* peer.writeDiagnostics(diagnostic.subarray(0, split), diagnostic.subarray(split));
-            assert.deepStrictEqual(yield* Effect.all([log, log]), [{ logLevel: 'Error', text: '⌘ unavailable' }, { logLevel: 'Warn', text: 'plain startup diagnostic' }]);
+            assert.deepStrictEqual(yield* Effect.all([log, log]), [
+                { logLevel: 'Error', text: '⌘ unavailable' },
+                { logLevel: 'Warn', text: 'plain startup diagnostic' },
+            ]);
             const reading = yield* client.instances.get.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             const listing = yield* client.installed.get.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* peer.push(subscription, { ...LISTED, installations: 'malformed' });
@@ -279,7 +290,10 @@ describe('AutomationClient subscription', () => {
             assert.deepStrictEqual((yield* Fiber.join(diagnostics)).logs, logs);
             yield* peer.push(subscription, INSTANCES);
             const recovered = yield* client.instances.changes.pipe(Stream.runHead);
-            assert.deepStrictEqual(Option.map(recovered, ({ entries }) => entries.map(Struct.get('instance'))), Option.some(['42@100']));
+            assert.deepStrictEqual(
+                Option.map(recovered, ({ entries }) => entries.map(Struct.get('instance'))),
+                Option.some(['42@100']),
+            );
             assert.deepStrictEqual((yield* client.instances.get).entries.map(Struct.get('instance')), ['42@100']);
         }),
     );
@@ -396,10 +410,13 @@ describe('AutomationClient subscription', () => {
             const exiting = yield* client.awaitExit(INSTANCE_42).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* finish(opened);
             const failures = yield* Effect.all([Fiber.join(watching), Fiber.join(reading), Fiber.join(exiting)]);
-            assert.deepStrictEqual(failures.map((failure) => {
-                assertInstanceOf(failure, AutomationError);
-                return { domain: failure.domain, reason: failure.reason._tag, message: failure.message };
-            }), [expected, expected, expected]);
+            assert.deepStrictEqual(
+                failures.map((failure) => {
+                    assertInstanceOf(failure, AutomationError);
+                    return { domain: failure.domain, reason: failure.reason._tag, message: failure.message };
+                }),
+                [expected, expected, expected],
+            );
         }),
     );
 });
@@ -450,7 +467,11 @@ describe('AutomationClient.watch', () => {
             assertNone(client.watchId(INSTANCE_42));
             assert.deepStrictEqual(
                 (yield* Fiber.join(heard)).map(({ event }) => [event.instance, event.sequence]),
-                [[INSTANCE_42, 8], [INSTANCE_42, 9], [REPLACEMENT, 1]],
+                [
+                    [INSTANCE_42, 8],
+                    [INSTANCE_42, 9],
+                    [REPLACEMENT, 1],
+                ],
             );
         }),
     );
@@ -513,7 +534,10 @@ describe('AutomationClient.watch', () => {
             const { client, peer } = connected;
             const held = yield* watch(connected);
             yield* hear(connected, { ...INSTANCES, read: [WATCHED] });
-            const again = yield* Effect.raceFirst(client.watch(ACTIVE), Effect.flatMap(peer.take, ({ tag }) => Effect.die(new Error(`unexpected ${tag}`))));
+            const again = yield* Effect.raceFirst(
+                client.watch(ACTIVE),
+                Effect.flatMap(peer.take, ({ tag }) => Effect.die(new Error(`unexpected ${tag}`))),
+            );
             assert.deepStrictEqual([again.watch, again.watched.referenceScope], [held, SESSION]);
         }),
     );
@@ -556,10 +580,7 @@ describe('AutomationClient.launch', () => {
                 ],
                 { url: new URL(APP.url), instance: REPLACEMENT, documents: [new URL('file:///tmp/drawing.canvas')], openParameters: { mode: 'editing' }, activate: true, within: Duration.millis(3650) },
             );
-            assert.deepStrictEqual(
-                { tag: request.tag, payload: request.payload },
-                { tag: 'launch', payload: { url: APP.url, instance: '42@200', documents: ['file:///tmp/drawing.canvas'], arguments: [], environment: {}, new: false, openParameters: { mode: 'editing' }, activate: true, within: 3650 } },
-            );
+            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP.url, instance: '42@200', documents: ['file:///tmp/drawing.canvas'], arguments: [], environment: {}, new: false, openParameters: { mode: 'editing' }, activate: true, within: 3650 } });
             const { failed, ...opened } = yield* Effect.fromResult(result);
             assert.deepStrictEqual(opened, {
                 _tag: 'launched',

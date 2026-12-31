@@ -30,7 +30,9 @@ private protocol PictureReceiver {
 }
 
 extension AVAssetWriterInput.PixelBufferReceiver: PictureReceiver {
-    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) { try await views.async.forEach { view async throws(any Error) in try await append(view.pixels, with: time) } }
+    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
+        try await views.async.forEach { view async throws(any Error) in try await append(view.pixels, with: time) }
+    }
 }
 
 extension AVAssetWriterInput.TaggedPixelBufferGroupReceiver: PictureReceiver {

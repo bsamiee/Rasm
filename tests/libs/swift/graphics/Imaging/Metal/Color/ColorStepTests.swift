@@ -50,7 +50,5 @@ struct ColorStepTests {
         expectNoDifference(try kept(table), table)
     }
 
-    @Test func aLogarithmicBlendNeedsAnEndToItsLatitude() {
-        #expect(throws: RenderingError.unmet(.parameters)) { try BlendingSpace.logarithmic(latitude: .infinity).parameters(.multiply) }
-    }
+    @Test func aLogarithmicBlendNeedsAnEndToItsLatitude() { #expect(throws: RenderingError.unmet(.parameters)) { try BlendingSpace.logarithmic(latitude: .infinity).parameters(.multiply) } }
 }

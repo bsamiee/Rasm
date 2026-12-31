@@ -203,7 +203,11 @@ const FakeApplication = {
     instance,
     window,
     frame: { png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true } satisfies typeof Capture.Image.Type,
-    target: <A, E, R>(use: (selected: ApplicationInterface) => Effect.Effect<A, E, R>): Effect.Effect<A, E | Error, R | Handle | Target> => Effect.flatMap(Target.use(({ set }) => set(installation, instance.instance)), use),
+    target: <A, E, R>(use: (selected: ApplicationInterface) => Effect.Effect<A, E, R>): Effect.Effect<A, E | Error, R | Handle | Target> =>
+        Effect.flatMap(
+            Target.use(({ set }) => set(installation, instance.instance)),
+            use,
+        ),
     storedControl: (text: string, fields?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(fields) }),
     entry: (title: string, controls: Readonly<Record<string, unknown>>, { openers = [], ...fields }: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly lastBuild?: string } = {}) =>
         decodeEntry({ container: { title, kind: 'window', modal: false, readings: [], stats: stats(fields), openers: openers.map((opener) => ({ ...opener, stats: stats(fields) })) }, controls }),

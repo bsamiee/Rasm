@@ -149,9 +149,7 @@ extension Recognition {
             try AutomationError.require(rect.origin.isFinite && rect.size.isFinite, .refused)
             return rect
         }
-        func placed(_ box: NormalizedRect) throws(AutomationError) -> CGRect {
-            try finite(finite(box.toImageCoordinates(frame.size, origin: .upperLeft)).offsetBy(dx: frame.minX, dy: frame.minY))
-        }
+        func placed(_ box: NormalizedRect) throws(AutomationError) -> CGRect { try finite(finite(box.toImageCoordinates(frame.size, origin: .upperLeft)).offsetBy(dx: frame.minX, dy: frame.minY)) }
         try AutomationError.checkCancellation()
         let pixels = CGSize(width: image.width, height: image.height)
         let regions = try lines.map { line throws(AutomationError) in try finite(line.box.toImageCoordinates(pixels)) }
@@ -170,8 +168,7 @@ extension Recognition {
                 RecognizedTable(
                     rows: try table.cellRows.map { row throws(AutomationError) in
                         try row.map { cell throws(AutomationError) in
-                            RecognizedTable.Cell(
-                                text: cell.content.text.transcript, frame: try placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
+                            RecognizedTable.Cell(text: cell.content.text.transcript, frame: try placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
                         }
                     }, frame: try placed(table.boundingRegion.boundingBox))
             })

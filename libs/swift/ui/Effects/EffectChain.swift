@@ -74,7 +74,9 @@ struct EffectResolution: Sendable {
             effect.passes(in: frame.over(canvas)).forEach { pass in
                 let lowered = pass.lowered(in: frame.over(canvas))
                 canvas = lowered.canvas
-                passes.append(ResolvedEffectPass(id: .init(effect: entry.key, index: passes.count - first), effect: effect, pass: pass, steps: lowered.steps, mask: pass.mask(in: frame.over(canvas)), isRunning: isRunning))
+                passes.append(
+                    ResolvedEffectPass(
+                        id: .init(effect: entry.key, index: passes.count - first), effect: effect, pass: pass, steps: lowered.steps, mask: pass.mask(in: frame.over(canvas)), isRunning: isRunning))
             }
         }
         demand.drivers.formUnion(shown.isEmpty ? [] : recipe.drivers)
@@ -204,7 +206,9 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
     private init(_ effects: [(name: String?, effect: any ComputeEffect)]) {
         entries = effects.enumerated().flatMap { place, stated in
             let key = ComputeEffectSession.Identity(place)
-            return (stated.effect as? Self)?.entries.map { entry in Entry(name: entry.name, effect: entry.effect, key: key.appending(entry.key)) } ?? [Entry(name: stated.name, effect: stated.effect, key: key)]
+            return (stated.effect as? Self)?.entries.map { entry in Entry(name: entry.name, effect: entry.effect, key: key.appending(entry.key)) } ?? [
+                Entry(name: stated.name, effect: stated.effect, key: key)
+            ]
         }
     }
 

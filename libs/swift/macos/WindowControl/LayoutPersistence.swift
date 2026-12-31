@@ -37,9 +37,9 @@ private struct StoredLayout: Codable {
                 return try? url.status() == nil ? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) : nil
             }
         }
-        return files.isEmpty ? request : WorkspaceLayoutSnapshot(
-            id: request.id, name: request.name, displays: request.displays,
-            apps: request.apps.map { app in app.replacingFiles { url in files[url.absoluteString] ?? url } })
+        return files.isEmpty
+            ? request
+            : WorkspaceLayoutSnapshot(id: request.id, name: request.name, displays: request.displays, apps: request.apps.map { app in app.replacingFiles { url in files[url.absoluteString] ?? url } })
     }
 }
 
@@ -53,9 +53,7 @@ struct LayoutPersistence: Sendable {
         let path: @Sendable (WorkspaceLayoutSnapshot.ID) -> FilePath = { id in directory.appending("\(id.rawValue.uuidString).json") }
         let stored: @Sendable (FilePath) -> StoredLayout? = { file in
             do throws(WindowControlError) {
-                return try persisting(file) { url in
-                    try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) }
-                }
+                return try persisting(file) { url in try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) } }
             } catch {
                 onFailure(error)
                 return nil
@@ -75,8 +73,7 @@ struct LayoutPersistence: Sendable {
                 let bytes = try persisting(file) { _ in try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(StoredLayout(layout)) }
                 let diagnostic = try WindowControlError.replacing(file) { () throws(FileError) in try file.url.writeAtomically(bytes) }
                 [diagnostic].compactMap(\.self).forEach(onFailure)
-            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.remove() } },
-            located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
+            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.remove() } }, located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
     }
 
     private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
@@ -87,9 +84,7 @@ struct LayoutPersistence: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WorkspaceLayoutSnapshot {
-    fileprivate var files: [String: URL] {
-        apps.lazy.flatMap { app in [app.documentURL, app.launchTarget?.file] }.compactMap(\.self).filter(\.isFileURL).keyed(by: \.absoluteString)
-    }
+    fileprivate var files: [String: URL] { apps.lazy.flatMap { app in [app.documentURL, app.launchTarget?.file] }.compactMap(\.self).filter(\.isFileURL).keyed(by: \.absoluteString) }
 }
 
 extension WorkspaceAppSnapshot {

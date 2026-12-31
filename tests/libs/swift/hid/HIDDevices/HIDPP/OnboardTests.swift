@@ -9,8 +9,7 @@ internal import Testing
 
 private let memory = directMouse + [feature("81 00", at: "12", version: "01")]
 private let buttons = String(repeating: "80 00 FF FF 90 0A FF 00 80 02 04 54 ", count: 5) + "80 00 FF FF"
-private let capturedSector = wire(
-    "01 01 02 90 01 80 03 00 07 00 14 00 28 FF FF FF FF FF @32 \(buttons) \(erased(64)) 54 00 45 00 37 00 @208 0A 01 02 03 00 50 04 07 00 00 00 \(erased(34)) 7C 81")
+private let capturedSector = wire("01 01 02 90 01 80 03 00 07 00 14 00 28 FF FF FF FF FF @32 \(buttons) \(erased(64)) 54 00 45 00 37 00 @208 0A 01 02 03 00 50 04 07 00 00 00 \(erased(34)) 7C 81")
 private let storedSector = edited([3: "20 03", 32: "80 02 02 04", 253: "8F 34"])
 private let outsideSector = edited([239: "FE", 253: "07 E0"])
 private let edits: [HIDPP.Profile.Change] = [.resolution(index: 0, dpi: 800), .button(index: 0, shifted: false, assignment: .keyboard(modifiers: 2, key: 4))]
@@ -22,15 +21,10 @@ private func edited(_ edits: KeyValuePairs<Int, String>) -> Data {
 }
 
 private func onboard(mode: String = "01", selected: String = "02", layout: String = "0A", entries: String = "00 01 00 00 00 02 01 00 FF FF") -> [Exchange] {
-    [
-        "11 FF 12 0t > 11 FF 12 0t 01 03 01 05 01 0B 10 00 FF \(layout) 04", "11 FF 12 2t > 11 FF 12 2t \(mode)", "11 FF 12 4t > 11 FF 12 4t 00 \(selected) 00",
-        "11 FF 12 5t > 11 FF 12 5t \(entries)"
-    ]
+    ["11 FF 12 0t > 11 FF 12 0t 01 03 01 05 01 0B 10 00 FF \(layout) 04", "11 FF 12 2t > 11 FF 12 2t \(mode)", "11 FF 12 4t > 11 FF 12 4t 00 \(selected) 00", "11 FF 12 5t > 11 FF 12 5t \(entries)"]
 }
 
-private func unit(_ last: String = "78") -> [Exchange] {
-    ["11 FF 00 0t 00 03 > 11 FF 00 0t 02 00 04", "11 FF 02 0t > 11 FF 02 0t 03 12 34 56 \(last) 00 0D 12 34 56 78 9A BC 07 01 00"]
-}
+private func unit(_ last: String = "78") -> [Exchange] { ["11 FF 00 0t 00 03 > 11 FF 00 0t 02 00 04", "11 FF 02 0t > 11 FF 02 0t 03 12 34 56 \(last) 00 0D 12 34 56 78 9A BC 07 01 00"] }
 
 private func blocks(_ image: Data, of sector: String = "00 02") -> [Exchange] {
     (Array(stride(from: 0, to: 239, by: 16)) + [239]).map { offset in "11 FF 12 5t \(sector) 00 \(String(offset, radix: 16)) > 11 FF 12 5t \(hex(image.dropFirst(offset).prefix(16)))" }
@@ -85,9 +79,7 @@ private let refusedStores: [(index: UInt8, prior: [Exchange], live: [Exchange], 
 
     @Test func aDisagreeingOverlapFailsWithAValidChecksumBehindIt() async throws {
         let read = Array(blocks(capturedSector).dropLast()) + blocks(outsideSector).suffix(1)
-        try await Conversation(with: bluetoothMouse, memory, onboard(), unit(), read).mouse { mouse in
-            await #expect(throws: DeviceError.conflict) { try await mouse.profile(at: 2, until: deadline) }
-        }
+        try await Conversation(with: bluetoothMouse, memory, onboard(), unit(), read).mouse { mouse in await #expect(throws: DeviceError.conflict) { try await mouse.profile(at: 2, until: deadline) } }
     }
 
     // --- [DIRECTORY]

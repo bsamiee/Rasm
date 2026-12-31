@@ -60,9 +60,7 @@ public indirect enum EffectColor: Hashable, Sendable {
 // --- [DESIGNS]
 
 extension EffectColor: Codable {
-    private enum CodingKeys: String, CodingKey {
-        case theme, color, opacity, mixed, share, light, headroom
-    }
+    private enum CodingKeys: String, CodingKey { case theme, color, opacity, mixed, share, light, headroom }
 
     private static let named: KeyValuePairs<String, Color> = [
         "red": .red, "orange": .orange, "yellow": .yellow, "green": .green, "mint": .mint, "teal": .teal, "cyan": .cyan, "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink,
@@ -129,10 +127,11 @@ extension EffectColor: Codable {
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         func number(_ value: Float, for key: CodingKeys) throws(EncodingError) -> Float {
-            if value.isFinite, key != .headroom || value >= 1 { value }
-            else {
-                throw .invalidValue(value, .init(codingPath: encoder.codingPath + [key],
-                    debugDescription: key == .headroom ? "Color headroom must be finite and at least 1" : "Expected a finite number"))
+            if value.isFinite, key != .headroom || value >= 1 {
+                value
+            } else {
+                throw .invalidValue(
+                    value, .init(codingPath: encoder.codingPath + [key], debugDescription: key == .headroom ? "Color headroom must be finite and at least 1" : "Expected a finite number"))
             }
         }
 

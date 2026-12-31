@@ -201,9 +201,7 @@ extension AccessibilityAssistance {
 
     func relinquish() async {
         webContentCompletes = nil
-        await withTaskCancellationShield {
-            _ = try? await assisting.withLock { await AccessibilitySwitch.Kind.allCases.async.forEach(isolation: self) { kind in report(await release(kind)) } }
-        }
+        await withTaskCancellationShield { _ = try? await assisting.withLock { await AccessibilitySwitch.Kind.allCases.async.forEach(isolation: self) { kind in report(await release(kind)) } } }
     }
 
     private func release(_ kind: AccessibilitySwitch.Kind) async -> AutomationError? {

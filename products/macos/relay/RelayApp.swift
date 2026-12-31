@@ -221,8 +221,7 @@ public func runRelay() -> Never {
     let (shows, show) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     unsafe AppDependencyManager.shared.add(dependency: { @Sendable () async throws(any Error) -> AccountStore in try await ready.value() })
     unsafe AppDependencyManager.shared.add(dependency: UsagePresenter { show.yield() })
-    let notifications = NotificationDelivery(
-        .init(presenting: [.banner, .list], asking: [.alert, .badge, .provisional], bufferingPolicy: .unbounded), categories: [AccountNotice.category])
+    let notifications = NotificationDelivery(.init(presenting: [.banner, .list], asking: [.alert, .badge, .provisional], bufferingPolicy: .unbounded), categories: [AccountNotice.category])
     var app = AppLifecycle(scopes: [MenuBar.self], observability: .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))) {
         let store = AccountStore(state: AppIdentity.current.state)
         ready.resolve(store)

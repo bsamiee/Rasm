@@ -58,7 +58,8 @@ internal import SwiftUI
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
         let excess = crowded.map { index, count in
-            RenderingError.refused(.init(.outside(0...Double(most)), at: "causes[\(index)]", stating: "One glare takes \(room) causes and \(most) lobes, and this cause brings it to \(index + 1) and \(count)"))
+            RenderingError.refused(
+                .init(.outside(0...Double(most)), at: "causes[\(index)]", stating: "One glare takes \(room) causes and \(most) lobes, and this cause brings it to \(index + 1) and \(count)"))
         }
         return (glare, stated.map(\.cause), min(reach, longest), stated.flatMap(\.refusals), excess)
     }
@@ -96,8 +97,7 @@ internal import SwiftUI
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try frame.context.reduceHighlightingEffects
-            ? graph.transferEffect(textures.content(), into: textures.destination, context: frame.context) : spread(textures, in: frame, into: &graph)
+        try frame.context.reduceHighlightingEffects ? graph.transferEffect(textures.content(), into: textures.destination, context: frame.context) : spread(textures, in: frame, into: &graph)
     }
 
     private func spread(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -107,8 +107,7 @@ internal import SwiftUI
         let far = try frame.survey.map { survey throws(RenderingError) -> [imaging_glare_role: Pass.Plan.Resource] in
             .pictures(try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph))
         }
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in
             let light: [imaging_glare_role: Pass.Plan.Resource?] = .pictures(read.merging([.scene: input]) { _, light in light })
             let picture: [imaging_glare_role: Pass.Plan.Resource] = [.picture: .texture(output)]
             return switch (frame.survey, far) {
@@ -117,7 +116,8 @@ internal import SwiftUI
                     .plan(try plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: far)),
                     .plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))
                 ]
-            case (let survey?, let far?): [.plan(try plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
+            case (let survey?, let far?):
+                [.plan(try plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
             case (nil, _), (_, nil): [.plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))]
             }
         }

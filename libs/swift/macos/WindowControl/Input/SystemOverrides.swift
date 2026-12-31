@@ -89,11 +89,12 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     }
 
     private func refresh() throws(WindowControlError) {
-        let current = try store.map { store throws(WindowControlError) in
-            do throws(FileError) { return try store.file.read().flatMap { saved in saved.boot == store.boot ? saved : nil } ?? SystemOverrides(boot: store.boot) } catch {
-                throw WindowControlError.statePersistenceFailed(path: store.path, cause: error as NSError).adding([arm(true)])
-            }
-        } ?? persisted
+        let current =
+            try store.map { store throws(WindowControlError) in
+                do throws(FileError) { return try store.file.read().flatMap { saved in saved.boot == store.boot ? saved : nil } ?? SystemOverrides(boot: store.boot) } catch {
+                    throw WindowControlError.statePersistenceFailed(path: store.path, cause: error as NSError).adding([arm(true)])
+                }
+            } ?? persisted
         newest.symbolicHotKeys = newest.symbolicHotKeys == persisted.symbolicHotKeys ? current.symbolicHotKeys : newest.symbolicHotKeys
         newest.keyMappings = newest.keyMappings == persisted.keyMappings ? current.keyMappings : newest.keyMappings
         persisted = current
@@ -101,9 +102,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     private func write(_ next: SystemOverrides, isIntent: Bool) throws(WindowControlError) {
         let refusal = WindowControlError.failure { () throws(WindowControlError) in
-            let committed = try store.flatMap { store throws(WindowControlError) in
-                try WindowControlError.replacing(store.path) { () throws(FileError) in try store.file.write(next) }
-            }
+            let committed = try store.flatMap { store throws(WindowControlError) in try WindowControlError.replacing(store.path) { () throws(FileError) in try store.file.write(next) } }
             persisted = next
             switch committed {
             case let diagnostic?: logger.warning("\(diagnostic.localizedDescription)")
@@ -134,12 +133,11 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     func claiming<Value>(_ desired: Set<UInt32>, _ install: (_ isRewritten: Bool) throws(WindowControlError) -> Value) throws(WindowControlError) -> Value {
         let saved = try journal.pending().symbolicHotKeys.keyed(by: \.id)
-        let captured = try desired.union(saved.keys).sorted().map { id throws(WindowControlError) in
-            try SystemOverrides.SymbolicHotKey(id: id, wasEnabled: client.isSymbolicHotKeyEnabled(id))
-        }
+        let captured = try desired.union(saved.keys).sorted().map { id throws(WindowControlError) in try SystemOverrides.SymbolicHotKey(id: id, wasEnabled: client.isSymbolicHotKeyEnabled(id)) }
         let provisional = captured.map { current in saved[current.id] ?? current }
-        let edits = zip(captured, provisional).map { current, original in (current: current, enabled: !desired.contains(original.id) && original.wasEnabled) }
-            .filter { current, enabled in enabled != current.wasEnabled }
+        let edits = zip(captured, provisional).map { current, original in (current: current, enabled: !desired.contains(original.id) && original.wasEnabled) }.filter { current, enabled in
+            enabled != current.wasEnabled
+        }
         var attempted: [SystemOverrides.SymbolicHotKey] = []
         do throws(WindowControlError) {
             try journal.record(\.symbolicHotKeys, as: provisional, isIntent: true)
@@ -248,8 +246,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         var intent: [SystemOverrides.KeyMapping] { sources.compactMap(\.intent) }
 
         func retained(after refusal: KeyboardError?) -> [SystemOverrides.KeyMapping] {
-            wasSubmitted(despite: refusal)
-                ? intent.compactMap { entry in entry.submitted(isConfirmed: refusal == nil) } : changes.isEmpty ? intent : sources.compactMap(\.owned)
+            wasSubmitted(despite: refusal) ? intent.compactMap { entry in entry.submitted(isConfirmed: refusal == nil) } : changes.isEmpty ? intent : sources.compactMap(\.owned)
         }
 
         func wasSubmitted(despite refusal: KeyboardError?) -> Bool {
@@ -281,13 +278,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }
     }
 
-    func restore() -> WindowControlError? {
-        withTaskCancellationShield { WindowControlError.failure { () throws(WindowControlError) in _ = try remap(policy, onConsole: false) } }
-    }
+    func restore() -> WindowControlError? { withTaskCancellationShield { WindowControlError.failure { () throws(WindowControlError) in _ = try remap(policy, onConsole: false) } } }
 
-    func remap(
-        _ desired: HyperKeyPolicy?, onConsole: Bool, unwinding: Bool = false, compensating: Bool = false, whileCurrent isCurrent: () -> Bool = { true }
-    ) throws(WindowControlError) -> Bool {
+    func remap(_ desired: HyperKeyPolicy?, onConsole: Bool, unwinding: Bool = false, compensating: Bool = false, whileCurrent isCurrent: () -> Bool = { true }) throws(WindowControlError) -> Bool {
         func interruption() -> WindowControlError? { Task.isCancelled ? .cancelled : isCurrent() ? nil : .keyLayout(.mappingUnavailable) }
         try interruption()?.raise()
         let claims = try journal.pending().keyMappings
@@ -307,9 +300,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             return edit.isDisplaced || !edit.changes.isEmpty
         case let failure? where unwinding && edit.wasSubmitted(despite: refusal):
             throw failure.adding([
-                withTaskCancellationShield {
-                    WindowControlError.failure { () throws(WindowControlError) in _ = try remap(policy, onConsole: onConsole, compensating: true, whileCurrent: isCurrent) }
-                }
+                withTaskCancellationShield { WindowControlError.failure { () throws(WindowControlError) in _ = try remap(policy, onConsole: onConsole, compensating: true, whileCurrent: isCurrent) } }
             ])
         case let failure?: throw failure
         }

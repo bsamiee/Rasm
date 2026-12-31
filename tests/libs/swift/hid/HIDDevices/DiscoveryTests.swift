@@ -12,10 +12,11 @@ private enum Presence: Equatable, Sendable {
     case removed(HIDDiscovery.Attachment.ID)
 
     init(_ change: HIDDiscovery.Change) {
-        self = switch change {
-        case .matched(let attachment): .matched(attachment.id)
-        case .removed(let attachment): .removed(attachment.id)
-        }
+        self =
+            switch change {
+            case .matched(let attachment): .matched(attachment.id)
+            case .removed(let attachment): .removed(attachment.id)
+            }
     }
 }
 

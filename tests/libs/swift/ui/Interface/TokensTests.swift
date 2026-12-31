@@ -14,7 +14,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private extension EnvironmentValues { @Entry var tokenProofing = false }
+extension EnvironmentValues { @Entry fileprivate var tokenProofing = false }
 
 private struct TokenProofingStyle: ShapeStyle, Hashable {
     func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
@@ -40,8 +40,8 @@ struct TokensTests {
 
     @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
         let typography = Typography(
-            styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))],
-            scale: try textScale(scale), stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 12)
+            styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: try textScale(scale), stackingScale: 1.6,
+            largeControlScale: 1.3, minimumPointSize: 12)
         expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
     }
 
@@ -53,11 +53,12 @@ struct TokensTests {
         expectNoDifference(merged.font(for: .title), Font.system(.title).weight(.heavy))
     }
 
-    @Test(arguments: [
-        ("NonExistentFontXYZ-Regular", .body, Font.system(.body)), ("Helvetica", .body, .custom("Helvetica", size: 13, relativeTo: .body)), ("Helvetica", .code, .system(.body, design: .monospaced))
-    ] as [(String, Typography.Role, Font)]) func aFaceTheMachineLacksOrThatCannotAlignCodeIsPassedOver(face: String, role: Typography.Role, font: Font) {
-        expectNoDifference(Typography(styles: [role: .init(face: .custom(postScriptName: face))]).font(for: role), font)
-    }
+    @Test(
+        arguments: [
+            ("NonExistentFontXYZ-Regular", .body, Font.system(.body)), ("Helvetica", .body, .custom("Helvetica", size: 13, relativeTo: .body)),
+            ("Helvetica", .code, .system(.body, design: .monospaced))
+        ] as [(String, Typography.Role, Font)]) func aFaceTheMachineLacksOrThatCannotAlignCodeIsPassedOver(face: String, role: Typography.Role, font: Font)
+    { expectNoDifference(Typography(styles: [role: .init(face: .custom(postScriptName: face))]).font(for: role), font) }
 
     @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"radii":{"card":-1}}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: Data(json.utf8)) }
@@ -94,8 +95,9 @@ struct TokensTests {
 
     // --- [PALETTE]
 
-    @Test(arguments: [ColorScheme.light, .dark], [(SolvedColorScheme.Role.hover, 2.0), (.pressed, 4.0)])
-    func aFillUnderThePointerIsSeenOnEverySurface(scheme: ColorScheme, wash: (role: SolvedColorScheme.Role, steps: Double)) {
+    @Test(arguments: [ColorScheme.light, .dark], [(SolvedColorScheme.Role.hover, 2.0), (.pressed, 4.0)]) func aFillUnderThePointerIsSeenOnEverySurface(
+        scheme: ColorScheme, wash: (role: SolvedColorScheme.Role, steps: Double)
+    ) {
         let colors = Palette.default.resolved(for: scheme)
         ([.canvas, .surface, .panel, .overlay, .raisedSurface] as [SolvedColorScheme.Role]).forEach { ground in
             let visible = ground == .canvas ? colors.visibleCanvas : colors[ground].composited(over: colors.visibleCanvas)
@@ -109,9 +111,7 @@ struct TokensTests {
     private static let black = AdaptiveColor(uniform: .black)
     private static let white = AdaptiveColor(uniform: .white)
 
-    private static func translucent() throws -> Palette {
-        Palette(.init(standardScheme: try configuredScheme { configuration in configuration.seeds.dark = .black }, overrides: [.canvas: halfWhite]))
-    }
+    private static func translucent() throws -> Palette { Palette(.init(standardScheme: try configuredScheme { configuration in configuration.seeds.dark = .black }, overrides: [.canvas: halfWhite])) }
 
     private static func level(_ color: PerceptualColor) -> Double { (color.linear(.sRGB).x * 1e4).rounded() / 1e4 }
 
@@ -183,9 +183,7 @@ struct TokensTests {
         #expect(!strays(from: green))
     }
 
-    @Test func aShadowIsBlackUntilItIsInkedWithSomethingElse() {
-        #expect(Palette.default.resolved(for: .light)[Elevation.Shadow().role].withAlpha(1).deltaE(to: .black) < PerceptualColor.jnd)
-    }
+    @Test func aShadowIsBlackUntilItIsInkedWithSomethingElse() { #expect(Palette.default.resolved(for: .light)[Elevation.Shadow().role].withAlpha(1).deltaE(to: .black) < PerceptualColor.jnd) }
 
     @Test(arguments: [(true, true, false), (true, false, true), (false, true, true)]) func aLabelMustReadOnEveryStateOfItsFill(isRequired: Bool, hasWhiteHover: Bool, isMet: Bool) throws {
         let scheme = try configuredScheme { configuration in configuration.policy.contrast[.accentForeground] = isRequired ? configuration.policy.contrast[.accentForeground] : nil }
@@ -243,8 +241,7 @@ struct TokensTests {
     }
 
     @Test func aTokenStandsOnTheGroundItsEnvironmentDraws() {
-        let token = ColorToken(
-            name: "proofing.token", source: .fixed(Self.white), ground: .fixed(AdaptiveColor(SwiftUI.Color(TokenProofingStyle()))), requirement: Contrast(wcag21: 4.5))
+        let token = ColorToken(name: "proofing.token", source: .fixed(Self.white), ground: .fixed(AdaptiveColor(SwiftUI.Color(TokenProofingStyle()))), requirement: Contrast(wcag21: 4.5))
         let off = ResolvedAppearance(colorScheme: .dark).environmentValues
         var on = off
         on.tokenProofing = true

@@ -10,9 +10,7 @@ public final class Worker<Element: Sendable>: Sendable {
     ) {
         let (elements, queue) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         self.queue = queue
-        task = Task(name: name, priority: priority) {
-            await elements.prefix { _ in !Task.isCancelled }.forEach(isolation: isolation, work)
-        }
+        task = Task(name: name, priority: priority) { await elements.prefix { _ in !Task.isCancelled }.forEach(isolation: isolation, work) }
     }
 
     deinit { cancel() }

@@ -19,8 +19,7 @@ extension imaging_noise {
         of picture: any MTLTexture, profile: (any MTLTexture)? = nil, strength: (any MTLTexture)? = nil, into quiet: any MTLTexture, keeping measured: (any MTLTexture)? = nil
     ) -> Pass.Plan {
         Pass.Plan(
-            unsafe imaging_noise_plan, self, size: quiet.extent, sampling: [imaging_noise_role.picture: picture, .profile: profile, .strength: strength],
-            writing: [.quiet: quiet, .profile: measured])
+            unsafe imaging_noise_plan, self, size: quiet.extent, sampling: [imaging_noise_role.picture: picture, .profile: profile, .strength: strength], writing: [.quiet: quiet, .profile: measured])
     }
 }
 

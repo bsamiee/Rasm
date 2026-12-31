@@ -36,8 +36,7 @@ extension SurfaceField {
     public static func pieceSide(facing direction: Float, of surface: Material? = nil) -> Self { Self(material_piece_side(direction: direction, surface: 0), off: surface, at: \.surface) }
 
     public static func draw(
-        for source: material_identity_source = .element, seed: UInt32 = 0, named word: UInt32 = 0, alikeWithin reach: Float = 0, coherence: Float = 0,
-        of surface: Material? = nil
+        for source: material_identity_source = .element, seed: UInt32 = 0, named word: UInt32 = 0, alikeWithin reach: Float = 0, coherence: Float = 0, of surface: Material? = nil
     ) -> Self { Self(material_identity(source: source, named: word, seed: seed, reach: reach, coherence: coherence, surface: 0), off: surface, at: \.surface) }
 }
 

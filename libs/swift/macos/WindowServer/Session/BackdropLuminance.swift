@@ -26,10 +26,12 @@ private final class LuminanceReports: NSObject, CABackdropLayerDelegate, Sendabl
     init(_ continuation: AsyncStream<Double>.Continuation) { self.continuation = continuation }
 
     func backdropLayer(_: CABackdropLayer, didChangeLuma luminance: Double) {
-        let active = luminance.isFinite && readings.withLock { count in
-            count = count.map { $0 + 1 }
-            return count != nil
-        }
+        let active =
+            luminance.isFinite
+            && readings.withLock { count in
+                count = count.map { $0 + 1 }
+                return count != nil
+            }
         (active ? continuation : nil)?.yield(luminance)
     }
 
@@ -102,10 +104,12 @@ public final class BackdropLuminanceView: NSView {
     private func restartIfSilent() {
         let isVisible = unsafe !Task.isCancelled && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
         let needsRestart = silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible)
-        let restart = needsRestart ? { [self] in
-            withdraw()
-            insert()
-        } : nil
+        let restart =
+            needsRestart
+            ? { [self] in
+                withdraw()
+                insert()
+            } : nil
         restart?()
     }
 

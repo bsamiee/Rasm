@@ -36,9 +36,7 @@ private func everyReporting(of mouse: HIDPP.Device) async throws -> [Result<HIDP
 private func reporting(of mouse: HIDPP.Device) async throws -> HIDPP.Reporting { try #require(try await everyReporting(of: mouse).first).get() }
 
 extension HIDPP.Reporting {
-    fileprivate var settings: [Setting: Bool] {
-        Dictionary(uniqueKeysWithValues: Setting.allCases.compactMap { setting in value(.control(control.id, setting)).map { isOn in (setting, isOn) } })
-    }
+    fileprivate var settings: [Setting: Bool] { Dictionary(uniqueKeysWithValues: Setting.allCases.compactMap { setting in value(.control(control.id, setting)).map { isOn in (setting, isOn) } }) }
 }
 
 // --- [EDITS]
@@ -70,8 +68,8 @@ private struct ReportingEdit: Sendable {
 
 private let edits = [
     ReportingEdit(
-        before: "00", change: .init(diverted: true, rawXY: true), request: "33", after: "11", fields: [.control(0xC3, .diverted), .control(0xC3, .rawXY)],
-        settings: [.diverted: true, .rawXY: true], remap: nil),
+        before: "00", change: .init(diverted: true, rawXY: true), request: "33", after: "11", fields: [.control(0xC3, .diverted), .control(0xC3, .rawXY)], settings: [.diverted: true, .rawXY: true],
+        remap: nil),
     ReportingEdit(
         before: "11 00 52", change: .init(diverted: false, rawXY: false), request: "22", after: "00 00 52", fields: [.control(0xC3, .diverted), .control(0xC3, .rawXY)],
         settings: [.diverted: false, .rawXY: false], remap: 0x52),
@@ -79,8 +77,7 @@ private let edits = [
         control: "00 C3 00 A9 71 01 01 01 0F", before: "00", change: .init(persistent: true, forcedXY: true, analytics: true, rawWheel: true), request: "CC 00 00 0F", after: "44 00 00 05",
         fields: [.control(0xC3, .persistent), .control(0xC3, .forcedXY), .control(0xC3, .analytics), .control(0xC3, .rawWheel)],
         settings: [.diverted: false, .persistent: true, .rawXY: false, .forcedXY: true, .analytics: true, .rawWheel: true], remap: nil),
-    ReportingEdit(
-        before: "00 00 C4", change: .init(remap: .original), request: "00 00 C3", after: "00", fields: [.remap(0xC3)], settings: [.diverted: false, .rawXY: false], remap: nil)
+    ReportingEdit(before: "00 00 C4", change: .init(remap: .original), request: "00 00 C3", after: "00", fields: [.remap(0xC3)], settings: [.diverted: false, .rawXY: false], remap: nil)
 ]
 private let unadvertised: [HIDPP.Reporting.Change] = [.init(persistent: true), .init(forcedXY: true), .init(analytics: true), .init(rawWheel: true)]
 private let remapGroups: [(group: Int, isAllowed: Bool)] = [(0, false), (1, true), (2, false), (7, false), (8, true), (9, false)]
@@ -94,8 +91,7 @@ private func resetCapability(_ flags: String) -> Exchange { "11 FF 09 4t > 11 FF
 // --- [SCOPES]
 
 private let refusedScopes: [(change: HIDPP.Reporting.Change, script: [Exchange], error: DeviceError)] = [
-    (.init(), [], .unsupportedReport), (.init(persistent: true), [], .unsupportedReport), (.init(remap: .original), [], .unsupportedReport),
-    (.init(diverted: true), [reading("00")], .unsupportedRoute)
+    (.init(), [], .unsupportedReport), (.init(persistent: true), [], .unsupportedReport), (.init(remap: .original), [], .unsupportedReport), (.init(diverted: true), [reading("00")], .unsupportedRoute)
 ]
 private let releases: [(before: String, script: [Exchange], error: DeviceError?)] = [
     ("01", [reading("01")], nil), ("00", installation + restoration, nil), ("00", installation + [reading("01 00 52"), setting("02"), reading("00 00 52")], nil),
@@ -206,9 +202,7 @@ extension HIDPP.Device {
     // --- [NOTIFICATIONS]
 
     @Test func eachDivertedOccurrenceDecodesItsOwnLayout() async throws {
-        let packets = [
-            "11 FF 09 00 00 C3 00 52 00 C4 01 0A", "11 FF 09 10 FF FE 00 03", "11 FF 09 20 00 C3 01 00 52 02 00 C4 03 01 0A 04 01 0B 05", "11 FF 09 40 1F FF FE", "11 FF 09 00"
-        ]
+        let packets = ["11 FF 09 00 00 C3 00 52 00 C4 01 0A", "11 FF 09 10 FF FE 00 03", "11 FF 09 20 00 C3 01 00 52 02 00 C4 03 01 0A 04 01 0B 05", "11 FF 09 40 1F FF FE", "11 FF 09 00"]
         try await Conversation(with: bluetoothMouse, controls()).mouse(observing: allReports) { mouse in
             _ = try await mouse.controls(until: deadline)
             packets.forEach { packet in mouse.connection.deliver(packet) }
@@ -263,9 +257,7 @@ extension HIDPP.Device {
     @Test(arguments: refusedScopes) func aScopeTakesReversibleReportingWithAReaderAlone(change: HIDPP.Reporting.Change, script: [Exchange], error: DeviceError) async throws {
         try await Conversation(with: bluetoothMouse, controls(), [reading("00")], script).mouse(observing: allReports) { mouse in
             let prior = try await reporting(of: mouse)
-            await #expect(throws: error) {
-                try await mouse.withReporting([.control(change, expecting: prior)], until: deadline, restorationTimeout: .seconds(2)) { boundary in boundary }
-            }
+            await #expect(throws: error) { try await mouse.withReporting([.control(change, expecting: prior)], until: deadline, restorationTimeout: .seconds(2)) { boundary in boundary } }
         }
     }
 
@@ -352,9 +344,7 @@ extension HIDPP.Device {
             let changes = [
                 HIDPP.Diversion.control(.init(diverted: true), expecting: try await reporting(of: mouse)), .thumbwheel(.init(diverted: true), expecting: try await mouse.thumbwheel(until: deadline))
             ]
-            let error = try await #require(throws: DeviceError.self) {
-                try await mouse.withReporting(changes, until: deadline, restorationTimeout: .milliseconds(100)) { boundary in boundary }
-            }
+            let error = try await #require(throws: DeviceError.self) { try await mouse.withReporting(changes, until: deadline, restorationTimeout: .milliseconds(100)) { boundary in boundary } }
             #expect((error[case: \.aggregate] ?? [error]).map(\.stage) == errors)
             let budgets = [Duration.milliseconds(100)] + remaining.map { _ in .milliseconds(100) - elapsed }
             #expect(Array(conversation.budgets.suffix(budgets.count)) == budgets)

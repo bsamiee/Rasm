@@ -193,8 +193,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                             from sized in IO.lift(Fault.Unless(rows > 0 && rows <= int.MaxValue / places.Count, MetalReason.Oversize, (places.Count, rows)))
                             from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
                             from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
-                            from asked in IO.lift(() => Prepared(held.Picture, held.Whole, Primary(held.Source)).Bind(_ =>
-                                Asked(held.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer)))
+                            from prepared in IO.lift(() => Prepared(held.Picture, held.Whole, Primary(held.Source)))
+                            from asked in IO.lift(() => Asked(held.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer))
                             select Named(held, new ReadOnlySpan<vector_hit>((void*)found.Buffer.Contents, places.Count * (int)rows), (int)rows, most)).Bracket().RunSafe(environment);
             });
 

@@ -155,8 +155,7 @@ extension Effect {
         case let unread as UnreadEffect: unread.stated
         case let base:
             try parts.tagged(base, by: "effect").stating([
-                "limits": limits.isEmpty ? nil : .array(limits), "following": following.isEmpty ? nil : .array(following),
-                "name": (name ?? (self as? any WrappedEffect)?.name).map(JSONValue.string)
+                "limits": limits.isEmpty ? nil : .array(limits), "following": following.isEmpty ? nil : .array(following), "name": (name ?? (self as? any WrappedEffect)?.name).map(JSONValue.string)
             ])
         }
     }
@@ -199,9 +198,7 @@ extension JSONValue {
     }
 
     private func layers(_ key: String) throws(RenderingError) -> [Self] {
-        try self[key].map { stated throws(RenderingError) in
-            try RenderingError.require(stated.list, or: .refused(.init(.malformed, at: key, stating: "\(key) is a list")))
-        } ?? []
+        try self[key].map { stated throws(RenderingError) in try RenderingError.require(stated.list, or: .refused(.init(.malformed, at: key, stating: "\(key) is a list"))) } ?? []
     }
 
     private func count(_ key: String, at place: String) throws(RenderingError) -> Int {

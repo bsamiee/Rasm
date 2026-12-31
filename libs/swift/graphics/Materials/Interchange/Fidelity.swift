@@ -82,9 +82,7 @@ struct MaterialFindings: Sendable {
 
     var stored: [MaterialLibrary.Channel] { library.channels.values.filter(\.isStored).sorted { one, other in one.property.rawValue < other.property.rawValue } }
     var mattering: [MaterialLibrary.Channel] { stored.filter(matters) }
-    var independent: [MaterialLibrary.Channel] {
-        stored.filter { channel in !stored.contains { other in other.components != channel.components && other.components.contains(channel.components) } }
-    }
+    var independent: [MaterialLibrary.Channel] { stored.filter { channel in !stored.contains { other in other.components != channel.components && other.components.contains(channel.components) } } }
 
     // --- [RANGES]
 
@@ -238,9 +236,9 @@ struct Listing {
     init(contentsOf url: URL) throws(RenderingError) {
         text = try [url].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: { .libraryNotFound(url, $0) }) { try Data(contentsOf: url) } }
         try RenderingError.require(!text.isEmpty, .malformed, at: url.path(percentEncoded: false), stating: "The listing is empty")
-        interchange = try RenderingError.bridging(as: { error in .refused(.init(.malformed, at: url.path(percentEncoded: false), stating: error.localizedDescription)) }) { [text] in
-            try JSONDecoder().decode(Interchange.self, from: text)
-        }
+        interchange = try RenderingError.bridging(
+            as: { error in .refused(.init(.malformed, at: url.path(percentEncoded: false), stating: error.localizedDescription)) }, { [text] in try JSONDecoder().decode(Interchange.self, from: text) }
+        )
         self.url = url
     }
 }
@@ -277,9 +275,11 @@ extension [Listing] {
     }
 
     func inputs() throws(RenderingError) -> OrderedDictionary<String, Interchange.Input> {
-        try merged("records", ordered: { listed in
-            (listed.records ?? []).flatMap { record in (record.parameters ?? []).compactMap { row in row.input.map { input in (key: "\(record.name).\(row.path)", value: input) } } }
-        })
+        try merged(
+            "records",
+            ordered: { listed in
+                (listed.records ?? []).flatMap { record in (record.parameters ?? []).compactMap { row in row.input.map { input in (key: "\(record.name).\(row.path)", value: input) } } }
+            })
     }
 
     func channels() throws(RenderingError) -> OrderedDictionary<String, MaterialLibrary.Channel> {

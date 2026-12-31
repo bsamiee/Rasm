@@ -69,4 +69,3 @@ extension effect_foil_relief {
         with { relief in (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth) }
     }
 }
-

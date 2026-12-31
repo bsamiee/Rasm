@@ -25,9 +25,7 @@ struct ChromaticAdaptation: Sendable {
         fromCones = toCones.inverse
     }
 
-    func matrix(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 {
-        fromCones * simd_double3x3(diagonal: (toCones * destination) / (toCones * source)) * toCones
-    }
+    func matrix(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 { fromCones * simd_double3x3(diagonal: (toCones * destination) / (toCones * source)) * toCones }
 }
 
 public enum Gamut: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {

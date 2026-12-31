@@ -7,9 +7,7 @@ public protocol SecondsCodable {
     var secondCount: Double? { get }
 }
 
-@MemberwiseInit(.public) @propertyWrapper public struct Seconds<Value> {
-    public var wrappedValue: Value
-}
+@MemberwiseInit(.public) @propertyWrapper public struct Seconds<Value> { public var wrappedValue: Value }
 
 extension Seconds: Decodable where Value: SecondsCodable {
     public init(from decoder: any Decoder) throws(any Error) {

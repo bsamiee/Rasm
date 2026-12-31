@@ -5,7 +5,7 @@ import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
-import { Array, Effect, Filter, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Iterable, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Command, Component, Head, Renderer, Router, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
@@ -152,7 +152,7 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
             const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Portfolio.Entry.label(entry), site]);
             const description = entry?.description ?? introduction;
             const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
-            const images = [Array.fromNullishOr(entry?.cover), (entry?.compositions ?? []).values().flatMap(({ items }) => items), Array.fromNullishOr(portfolio.hero)];
+            const images = [Array.fromNullishOr(entry?.cover), Iterable.flatMap(entry?.compositions ?? [], ({ items }) => items), Array.fromNullishOr(portfolio.hero)];
             const sharedImage = Option.getOrUndefined(Array.findFirst(images, (placements) => Array.findFirst(placements, card)));
             const shared: Record.ReadonlyRecord<string, string> = {
                 'og:type': 'website',

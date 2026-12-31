@@ -329,9 +329,7 @@ extension PictureWindows.Reach {
     }
 }
 
-extension RenderingError.Refusal {
-    func within(_ owner: String) -> Self { Self(reason, at: place.map { place in "\(owner).\(place)" } ?? owner, row: row, value: value, stating: description) }
-}
+extension RenderingError.Refusal { func within(_ owner: String) -> Self { Self(reason, at: place.map { place in "\(owner).\(place)" } ?? owner, row: row, value: value, stating: description) } }
 
 extension CGSize {
     var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) }

@@ -74,9 +74,7 @@ struct RelayShortcuts: AppShortcutsProvider {
     }
 }
 
-nonisolated extension AccountError: CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { "\(presentation)" }
-}
+nonisolated extension AccountError: CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { "\(presentation)" } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

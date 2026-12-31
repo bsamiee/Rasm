@@ -86,9 +86,7 @@ extension ChartRows {
 }
 
 extension ChartChannel {
-    var refusals: [RenderingError.Refusal] {
-        scale.refusals + (scale?.scale.transfer == .ranked ? [RenderingError.Refusal(.unsupported, stating: "Ranked chart colors require a picture")] : [])
-    }
+    var refusals: [RenderingError.Refusal] { scale.refusals + (scale?.scale.transfer == .ranked ? [RenderingError.Refusal(.unsupported, stating: "Ranked chart colors require a picture")] : []) }
 
     func sliced(to rows: Range<Int>) -> Self { Self(column.sliced(to: rows), on: scale) }
 }

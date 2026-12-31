@@ -66,8 +66,8 @@ public import SwiftUI
             (tube.shape, tube.breaks) = (edge.shape, UInt32(gaps.count))
         }
         return EffectDraw(
-            drawn, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(drawn.held), 0)),
-            refusal: edge.refusal ?? excess)
+            drawn, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(drawn.held), 0)), refusal: edge.refusal ?? excess
+        )
     }
 }
 

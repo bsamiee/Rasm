@@ -105,8 +105,7 @@ extension SessionRegistry {
                     let created = destination == nil && !running.contains(instance)
                     let installed: Result<Bool, ApplicationError>? = created ? nil : await Result(catching: instance.process.runsInstalledCode)
                     let unexamined = installed?.failure.map { failure in LaunchEvent.failed(failure: .event(failure)) }
-                    let launched = LaunchEvent.launched(
-                        instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: installed?.success == false)
+                    let launched = LaunchEvent.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: installed?.success == false)
                     [launched, unexamined].compactMap(\.self).forEach(emit)
                     try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }, requiring: requireTime) { session async throws(AutomationError) in
                         await session.addOpenCommandDocuments(workspaceDocuments)
@@ -180,7 +179,8 @@ extension ApplicationSession {
         readingRole: @escaping @Sendable () async -> Bool
     ) async {
         emit(.state(state: initial))
-        _ = initial.isReady
+        _ =
+            initial.isReady
             ? nil
             : await Task.withDeadline(at: end, clock: clock) {
                 await Task.race {

@@ -1331,7 +1331,9 @@ struct Scene_inputs {
     constant shading_light* lights [[buffer(material_slot_lights)]];
 
     template <bool Traces>
-    auto scene(const Geometry<Traces> geometry) const -> Scene<Traces> { return {view, tables, lights, geometry}; }
+    auto scene(const Geometry<Traces> geometry) const -> Scene<Traces> {
+        return {view, tables, lights, geometry};
+    }
 };
 
 struct Gathered_light {

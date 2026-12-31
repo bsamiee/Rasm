@@ -83,9 +83,7 @@ struct AggregateErrorTests {
         )
     }
 
-    @Test(arguments: cleanupCases) private func runsCleanupAndConsumesNoncopyableSuccessOnce(
-        body: Result<Int, FormError>, closing: Result<Void, FormError>, expected: Result<Int, FormError>
-    ) async {
+    @Test(arguments: cleanupCases) private func runsCleanupAndConsumesNoncopyableSuccessOnce(body: Result<Int, FormError>, closing: Result<Void, FormError>, expected: Result<Int, FormError>) async {
         let expectedReleases =
             switch body {
             case .success: 1

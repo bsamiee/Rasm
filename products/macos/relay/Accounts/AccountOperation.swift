@@ -21,7 +21,11 @@ enum AccountOperation: String, Sendable {
         let outcome: Deferred<Value, AccountError>
 
         func value() async throws(AccountError) -> Value {
-            try await withTaskCancellationHandler { () async throws(AccountError) in try await outcome.value() } onCancel: { run.task.cancel() }
+            try await withTaskCancellationHandler { () async throws(AccountError) in
+                try await outcome.value()
+            } onCancel: {
+                run.task.cancel()
+            }
         }
     }
 
@@ -37,9 +41,7 @@ enum AccountOperation: String, Sendable {
 final class AccountOperations {
     private var runs: [UUID: AccountOperation.Run] = [:]
 
-    func start<Value: Sendable>(
-        _ operation: AccountOperation, on account: UUID, _ work: @escaping @MainActor (UUID) async throws(AccountError) -> Value
-    ) -> AccountOperation.Request<Value> {
+    func start<Value: Sendable>(_ operation: AccountOperation, on account: UUID, _ work: @escaping @MainActor (UUID) async throws(AccountError) -> Value) -> AccountOperation.Request<Value> {
         let (token, outcome) = (UUID(), Deferred<Value, AccountError>())
         let task = Task(name: operation.rawValue) {
             outcome.resolve(with: await Result { () async throws(AccountError) in try await work(token) })

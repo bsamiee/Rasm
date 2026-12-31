@@ -56,7 +56,9 @@ enum EventDispatch: Sendable {
             defer { worker.cancel() }
             let expiry = { () -> ApplicationError in dispatch.withLock { $0.interruption(afterAdmission: interrupted) } }
             do throws(ApplicationError) { return try await NSAppleEventDescriptor.withDeadline(deadline, clock: clock, expiring: expiry, outcome.value) } catch .cancelled { throw expiry() }
-        } onCancel: { dispatch.withLock { $0.abandon() } }
+        } onCancel: {
+            dispatch.withLock { $0.abandon() }
+        }
     }
 }
 
@@ -152,10 +154,10 @@ extension NSAppleEventDescriptor {
     ) async throws(ApplicationError) -> Value {
         try await EventDispatch.perform(
             by: deadline, requiringLive: application.requireLive, making: { [pid = application.process.pid] () throws(ApplicationError) in try makeEvent(pid) },
-            interrupted: { isCancelled in .unanswered(AppleEventStatus(OSStatus(isCancelled ? errAEWaitCanceled : errAETimeout))) }
-        ) { event, timeout throws(ApplicationError) in
-            try ApplicationError.catching(event.sendEvent(options: options, timeout: timeout), as: ApplicationError.init(sending:)).answer(formatOffending: formatOffending, reading: reading)
-        }
+            interrupted: { isCancelled in .unanswered(AppleEventStatus(OSStatus(isCancelled ? errAEWaitCanceled : errAETimeout))) },
+            { event, timeout throws(ApplicationError) in
+                try ApplicationError.catching(event.sendEvent(options: options, timeout: timeout), as: ApplicationError.init(sending:)).answer(formatOffending: formatOffending, reading: reading)
+            })
     }
 
     func answer<Value>(formatOffending: ((NSAppleEventDescriptor) -> String?)? = nil, reading: (NSAppleEventDescriptor) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
@@ -214,12 +216,12 @@ extension RunningApplication {
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> Permission.Status {
         try await EventDispatch.perform(
-            by: deadline, requiringLive: requireLive, making: { [pid = process.pid] () throws(ApplicationError) in NSAppleEventDescriptor(processIdentifier: pid) }
-        ) { target, _ throws(ApplicationError) in
-            let status = withExtendedLifetime(target) { unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }
-            let access = try Permission.Status(automation: status)
-            try requireLive()
-            return Permission.appleEvents.restricting(access)
-        }
+            by: deadline, requiringLive: requireLive, making: { [pid = process.pid] () throws(ApplicationError) in NSAppleEventDescriptor(processIdentifier: pid) },
+            { target, _ throws(ApplicationError) in
+                let status = withExtendedLifetime(target) { unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }
+                let access = try Permission.Status(automation: status)
+                try requireLive()
+                return Permission.appleEvents.restricting(access)
+            })
     }
 }

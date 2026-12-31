@@ -42,9 +42,7 @@ struct CallbackRegistryTests {
         let registry = CallbackRegistry<Snapshot>()
         let retired = Deferred<Int, Never>()
         let neighbor = registry.register(Snapshot(value: 2) {})
-        let first = registry.register(Snapshot(value: 1) {
-            retired.resolve(unsafe registry[neighbor.context]?.value ?? 0)
-        })
+        let first = registry.register(Snapshot(value: 1) { retired.resolve(unsafe registry[neighbor.context]?.value ?? 0) })
         first.cancel()
         #expect(retired.result == .success(2))
     }

@@ -151,9 +151,7 @@ extension Permission {
     public static func accessibility(of applications: [String]) -> Self {
         let targets = Set(applications).sorted()
         let isNamed = !targets.isEmpty
-        let isMalformed = targets.contains { target in
-            target.isEmpty || target == allApplications || target.contains { character in character == "," || character == "\0" || character.isWhitespace }
-        }
+        let isMalformed = targets.contains { target in target.isEmpty || target == allApplications || target.contains { character in character == "," || character == "\0" || character.isWhitespace } }
         return Self(
             isNamed ? "accessibility of \(isMalformed ? targets.description : targets.joined(separator: ", "))" : "accessibility", .accessibility,
             title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", isNamed: isNamed,
@@ -200,8 +198,7 @@ extension Permission {
     public static let appleEvents = Self("appleEvents", .apple_events, title: LocalizedStringResource("Automation", bundle: .module), pane: "Privacy_Automation")
 
     public static let pasteboard = Self(
-        "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard",
-        status: { _ in Status(NSPasteboard.general.accessBehavior) },
+        "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard", status: { _ in Status(NSPasteboard.general.accessBehavior) },
         request: {
             let pasteboard = NSPasteboard.general
             requestPaste(pasteboard.accessBehavior, firstType: pasteboard.types?.first, read: pasteboard.data(forType:))
@@ -212,8 +209,7 @@ extension Permission {
     ) -> Data? { behavior == .default ? firstType().flatMap(read) : nil }
 
     public static let developerTool = Self(
-        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools",
-        status: { _ in Status(EPDeveloperTool().authorizationStatus) },
+        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { _ in Status(EPDeveloperTool().authorizationStatus) },
         request: {
             let tool = EPDeveloperTool()
             _ = await tool.requestAccess()
@@ -259,15 +255,11 @@ extension Permission {
         }
     }
 
-    private static func responsible() -> (pid: pid_t, name: String?)? {
-        responsibleProcess.map { process in (process.pid, try? process.read { ProcessInstance.name(of: process.pid) }) }
-    }
+    private static func responsible() -> (pid: pid_t, name: String?)? { responsibleProcess.map { process in (process.pid, try? process.read { ProcessInstance.name(of: process.pid) }) } }
 
     // --- [OBSERVATION]
 
-    public static func observe(
-        _ permissions: Set<Self>, requiringAll: Bool = false
-    ) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
+    public static func observe(_ permissions: Set<Self>, requiringAll: Bool = false) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
         try observe(permissions, requiringAll: requiringAll, name: notificationName(for:), readings: DarwinNotification.readings(after:_:))
     }
 
@@ -279,17 +271,14 @@ extension Permission {
         let refused = requiringAll ? unobserved.first : nil
         try refused.map(PrivacyError.notificationUnavailable)?.raise()
         let changes = try PrivacyError.catching(
-            readings(Set(names.values)) { Dictionary(uniqueKeysWithValues: permissions.lazy.map { permission in (permission, permission.status()) }) },
-            as: PrivacyError.host)
+            readings(Set(names.values)) { Dictionary(uniqueKeysWithValues: permissions.lazy.map { permission in (permission, permission.status()) }) }, as: PrivacyError.host)
         return (changes, unobserved)
     }
 
     private static func notificationName(for service: String) -> String? {
         switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
         case (let lookup?, let read?):
-            unsafe lookup(service as CFString).flatMap { singleton in
-                notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) }
-            }
+            unsafe lookup(service as CFString).flatMap { singleton in notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) } }
         default: nil
         }
     }

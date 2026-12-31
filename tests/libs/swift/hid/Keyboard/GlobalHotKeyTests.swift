@@ -70,9 +70,7 @@ private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
         return OSStatus(keepsRegistrations ? eventInternalErr : Int(noErr))
     }
 
-    @discardableResult func send(_ kind: Int, _ shortcut: SystemShortcut = commandA, to dispatcher: HotKeyDispatcher) -> OSStatus {
-        dispatcher.receive(UInt32(kind), for: ids[shortcut] ?? 0)
-    }
+    @discardableResult func send(_ kind: Int, _ shortcut: SystemShortcut = commandA, to dispatcher: HotKeyDispatcher) -> OSStatus { dispatcher.receive(UInt32(kind), for: ids[shortcut] ?? 0) }
 }
 
 @MainActor private func hotKey(
@@ -112,9 +110,7 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
 
     @Test func oneRefusedTriggerReturnsTheOthers() {
         host.refused = [commandB]
-        #expect(throws: KeyboardError.hotKeyRegistration(commandB, Int32(eventHotKeyExistsErr))) {
-            try GlobalHotKey.events(for: [.shortcut(commandA), .shortcut(commandB)], dispatcher: dispatcher)
-        }
+        #expect(throws: KeyboardError.hotKeyRegistration(commandB, Int32(eventHotKeyExistsErr))) { try GlobalHotKey.events(for: [.shortcut(commandA), .shortcut(commandB)], dispatcher: dispatcher) }
         expectNoDifference(host.log, ["register 0", "register 11", "unregister 0"])
     }
 

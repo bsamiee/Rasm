@@ -99,9 +99,7 @@ public struct ColorField: View {
                 } label: {
                     ColorChip(color: color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize)
                 }.buttonStyle(.plain).accessibilityLabel(Text("Edit \(Text(title))", bundle: .module)).popover(isPresented: isShown) {
-                    opening.map { hold in
-                        ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { close(reverting: true) }
-                    }
+                    opening.map { hold in ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { close(reverting: true) } }
                 }
             }
         } label: {

@@ -117,9 +117,7 @@ internal import Synchronization
         try events(for: triggers, options: options, dispatcher: .shared)
     }
 
-    static func events(
-        for triggers: some Sequence<Trigger>, options: Options = Options(), dispatcher: HotKeyDispatcher
-    ) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
+    static func events(for triggers: some Sequence<Trigger>, options: Options = Options(), dispatcher: HotKeyDispatcher) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
         let (events, continuation) = AsyncStream.makeStream(of: Event.self)
         let hotKeys = try triggers.uniqued().map { trigger throws(KeyboardError) in
             try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { phase in continuation.yield(Event(trigger: trigger, phase: phase)) }

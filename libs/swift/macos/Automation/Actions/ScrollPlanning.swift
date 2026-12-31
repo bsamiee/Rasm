@@ -68,9 +68,7 @@ extension ActionStep.Execution {
             case let start?: try await descend(from: start, at: point, depth: policy.hostDepth, seen: [start])
             }
         let reported = try await AutomationError.catching { try await under?.reportedWindow }
-        let drawing = reported.flatMap { number in
-            under?.process.flatMap { receiver in records.projected(number, receiver: receiver.pid, owner: under?.applicationProcess?.pid ?? receiver.pid)?.id }
-        }
+        let drawing = reported.flatMap { number in under?.process.flatMap { receiver in records.projected(number, receiver: receiver.pid, owner: under?.applicationProcess?.pid ?? receiver.pid)?.id } }
         let presenting = try await first == under ? reported : AutomationError.catching { try await first?.reportedWindow }
         let requested = Set(numbers)
         let named = requested.isEmpty || !requested.isDisjoint(with: [drawing, reported, presenting].compactMap(\.self))

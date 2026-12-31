@@ -98,8 +98,7 @@ extension ColorScale {
         nonisolated(unsafe) let scaled = unsafe record.held
         let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .labels: labels, .tones: light?.picture, .tints: tints]
         return .plan(
-            Pass.Plan(reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) {
-                [ranks] request, storage, size, refusal in
+            Pass.Plan(reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) { [ranks] request, storage, size, refusal in
                 knots.withUnsafeBufferPointer { knots in
                     let drawing = unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(clamping: ranks), width: width, knots: knots.baseAddress, knot_count: knots.count)
                     return withUnsafePointer(to: drawing) { drawing in unsafe chart_scaled_plan(drawing, request, storage, size, refusal) }

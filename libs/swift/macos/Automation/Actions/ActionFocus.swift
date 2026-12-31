@@ -82,9 +82,8 @@ extension ActionStep.Delivery {
         }
         let changes = merge(events, notices.map { _ in Result<Void, AutomationError>.success(()) })
         let budget = session.policy.limits.lineage
-        try await requireFocus(after: changes, within: session.policy.timing.messaging, failure: .readBack(nil), reading: { () async throws(AutomationError) in
-            try await element.acceptsKeyboardFocus(within: budget)
-        })
+        try await requireFocus(
+            after: changes, within: session.policy.timing.messaging, failure: .readBack(nil), reading: { () async throws(AutomationError) in try await element.acceptsKeyboardFocus(within: budget) })
     }
 
     private func requireFocus(

@@ -112,8 +112,7 @@ extension Renderer {
         measuring.applied = 0
         _ = try await run([.plan(measuring.plan(of: shown, with: other, into: target))])
         let row = width * (map.isShared ? 1 : 4)
-        let codes = try map.isShared
-            ? target.texels(UInt8.self).withUnsafeBytes { bytes in unsafe Data(bytes) } : target.texels(SIMD4<UInt8>.self).withUnsafeBytes { bytes in unsafe Data(bytes) }
+        let codes = try map.isShared ? target.texels(UInt8.self).withUnsafeBytes { bytes in unsafe Data(bytes) } : target.texels(SIMD4<UInt8>.self).withUnsafeBytes { bytes in unsafe Data(bytes) }
         let layout: [CFString: Int] = [
             kCGImagePropertyWidth: width, kCGImagePropertyHeight: height, kCGImagePropertyBytesPerRow: row,
             kCGImagePropertyPixelFormat: Int(map.isShared ? kCVPixelFormatType_OneComponent8 : kCVPixelFormatType_32BGRA)

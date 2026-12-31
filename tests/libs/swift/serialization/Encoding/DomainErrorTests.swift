@@ -287,7 +287,8 @@ struct ErrorCauseTests {
         expectNoDifference(sibling.causes(maximumDepth: 1).map { found in (found.error as NSError).code }, [5, 99, 99])
         expectNoDifference(
             try json(EncodedError(sibling, causes: .nested, maximumDepth: 1)),
-            #"{"cause":{"message":"The operation couldn’t be completed. (Test error 99.)","name":"NSError"},"message":"The operation couldn’t be completed. (Test error 5.)","name":"\#(String(reflecting: MultiCauseError.self))"}"#)
+            #"{"cause":{"message":"The operation couldn’t be completed. (Test error 99.)","name":"NSError"},"message":"The operation couldn’t be completed. (Test error 5.)","name":"\#(String(reflecting: MultiCauseError.self))"}"#
+        )
     }
 
     @Test(.timeLimit(.minutes(1))) func endsWithTheLastCauseWhateverItsDepth() { expectNoDifference(NSError(domain: "Test", code: 1).causes(maximumDepth: .max).count, 1) }

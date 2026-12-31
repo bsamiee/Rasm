@@ -135,8 +135,7 @@ struct UnmanagedSpaceClient: Sendable {
             },
             destroy: { space throws(WindowServerError) in
                 try submit { removeSkyLightSpace(connection: shared, space: space.id.rawValue, backend: space.backend, recoveryName: space.token.uuidString as CFString) }
-            },
-            change: { windowID, spaceID, membership throws(WindowServerError) in try submit { transport.changeMembership(shared, [windowID], [spaceID], membership) } },
+            }, change: { windowID, spaceID, membership throws(WindowServerError) in try submit { transport.changeMembership(shared, [windowID], [spaceID], membership) } },
             frame: connection.windowAccess.frame, write: { windowID, pid, frame throws(WindowServerError) in try connection.frameWriter.write(frame, to: windowID, pid: pid) },
             displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map(\.bounds) } },
             isManaged: { id throws(WindowServerError) in
@@ -354,9 +353,7 @@ public actor UnmanagedSpaceRegistry {
         case .cleanupPending: return nil
         case .prepared, .parking, .parked, .restoring:
             let restored = try restore(entry, to: destination)
-            let isLast = entry.placement.space.map { space in
-                !entries.contains { $0.id != entry.id && $0.identity.session == session && $0.placement.space == space && $0.phase != .cleanupPending }
-            }
+            let isLast = entry.placement.space.map { space in !entries.contains { $0.id != entry.id && $0.identity.session == session && $0.placement.space == space && $0.phase != .cleanupPending } }
             try update { entries in entries[id: entry.id] = isLast == true ? entry.advanced(to: .cleanupPending) : nil }
             return restored
         }
@@ -411,9 +408,7 @@ public actor UnmanagedSpaceRegistry {
             try WindowServerError.require(client.owns(space), .refused)
             try WindowServerError.require(present == [space.id], .unanswered)
             let isManaged = try client.isManaged(target)
-            try leave(space, of: entry, for: target) { () throws(WindowServerError) in
-                try client.change(entry.id, target, isManaged ? .moving : .replacing)
-            }
+            try leave(space, of: entry, for: target) { () throws(WindowServerError) in try client.change(entry.id, target, isManaged ? .moving : .replacing) }
         case nil:
             try WindowServerError.require(client.owns(space), .refused)
             try WindowServerError.require(present.count > 1, .unanswered)
@@ -421,9 +416,7 @@ public actor UnmanagedSpaceRegistry {
         }
     }
 
-    private func leave(
-        _ space: ParkedWindowEntry.ParkingSpace, of entry: ParkedWindowEntry, for target: SpaceRecord.ID?, _ operation: () throws(WindowServerError) -> Void
-    ) throws(WindowServerError) {
+    private func leave(_ space: ParkedWindowEntry.ParkingSpace, of entry: ParkedWindowEntry, for target: SpaceRecord.ID?, _ operation: () throws(WindowServerError) -> Void) throws(WindowServerError) {
         try requireIdentity(of: entry)
         try record(entry.advanced(to: .restoring(space: target)), revertingTo: entry)
         try submit(revertingTo: entry, operation)
@@ -459,9 +452,7 @@ public actor UnmanagedSpaceRegistry {
         space = space == parking ? nil : space
     }
 
-    private func requireAbsence(of parking: ParkedWindowEntry.ParkingSpace) throws(WindowServerError) {
-        try ContinuousClock().wait { client.spaceExists(parking.id, parking.backend) == false }
-    }
+    private func requireAbsence(of parking: ParkedWindowEntry.ParkingSpace) throws(WindowServerError) { try ContinuousClock().wait { client.spaceExists(parking.id, parking.backend) == false } }
 
     // --- [SETTLEMENT]
 
@@ -488,9 +479,7 @@ public actor UnmanagedSpaceRegistry {
 
     private func isForeign(_ entry: ParkedWindowEntry, to session: Int32?) -> Bool { entry.identity.session != session && !client.hasExited(entry.identity) }
 
-    private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) {
-        try WindowServerError.require(client.window(entry.id)?.identity == entry.identity, .absent)
-    }
+    private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) { try WindowServerError.require(client.window(entry.id)?.identity == entry.identity, .absent) }
 
     private func requireMembership(of id: CGWindowID, to destination: SpaceRecord.ID?, excluding source: SpaceRecord.ID?, backend: skylight_space_backend) throws(WindowServerError) {
         try ContinuousClock().wait {
@@ -542,10 +531,12 @@ extension ContinuousClock {
     fileprivate func wait(within timeout: Duration = .milliseconds(250), until isObserved: () -> Bool) throws(WindowServerError) {
         let deadline = now.advanced(by: timeout)
         let remaining = sequence(first: timeout) { _ in now.duration(to: deadline) }.lazy.prefix { time in time > .zero && !Task.isCancelled }
-        let wasObserved = isObserved() || remaining.contains { time in
-            Thread.sleep(forTimeInterval: min(.milliseconds(16), time) / .seconds(1))
-            return isObserved()
-        }
+        let wasObserved =
+            isObserved()
+            || remaining.contains { time in
+                Thread.sleep(forTimeInterval: min(.milliseconds(16), time) / .seconds(1))
+                return isObserved()
+            }
         try WindowServerError.require(wasObserved, .unansweredMayHaveRun)
     }
 }

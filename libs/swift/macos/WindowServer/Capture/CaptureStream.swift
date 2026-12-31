@@ -131,9 +131,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) { receive(sample, of: type, clock: stream.synchronizationClock) }
 
-    func stream(_: SCStream, didStopWithError error: any Error) {
-        finish((error as? SCStreamError)?.code == .userStopped ? nil : WindowServerError(error))
-    }
+    func stream(_: SCStream, didStopWithError error: any Error) { finish((error as? SCStreamError)?.code == .userStopped ? nil : WindowServerError(error)) }
 
     // --- [RECORDING]
 
@@ -154,14 +152,11 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
     // --- [ENDING]
 
-    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue, movie: (output: SCRecordingOutput, timeout: Duration)?) async -> [WindowServerError]
-    {
+    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue, movie: (output: SCRecordingOutput, timeout: Duration)?) async -> [WindowServerError] {
         defer { extendLifetime((self, stream, movie)) }
         finish()
         let stopped = stream.isCapturing ? await stop(stream) : nil
-        let detached = types.compactMap { type in
-            WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.catching { try stream.removeStreamOutput(self, type: type) } }
-        }
+        let detached = types.compactMap { type in WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.catching { try stream.removeStreamOutput(self, type: type) } } }
         await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
         let remove = (stopped != nil && stream.isCapturing) || !state.withLock(\.observedStart)
         let removed = WindowServerError.failure { () throws(WindowServerError) in
@@ -187,8 +182,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         let result: Result<Void, WindowServerError>?
         switch recorded.result {
         case let completed?: result = completed
-        case nil where state.withLock(\.observedStart):
-            result = await Task.withDeadline(in: limit) { [recorded] in await recorded.outcome() }.flatMap(\.self)
+        case nil where state.withLock(\.observedStart): result = await Task.withDeadline(in: limit) { [recorded] in await recorded.outcome() }.flatMap(\.self)
         case nil: return nil
         }
         return switch result {
@@ -219,8 +213,7 @@ extension CaptureService {
         let scope: StreamedWindowFrame.Scope =
             switch region {
             case .window(let window): .window(window.windowID, initialBounds: window.frame)
-            case .display(let display):
-                .region(configuration.sourceRect.isFiniteNonEmpty ? configuration.sourceRect.offsetBy(dx: display.minX, dy: display.minY) : filter.contentRect)
+            case .display(let display): .region(configuration.sourceRect.isFiniteNonEmpty ? configuration.sourceRect.offsetBy(dx: display.minX, dy: display.minY) : filter.contentRect)
             }
         let output = CaptureStreamOutput(scope: scope, sound: sound)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
@@ -254,9 +247,7 @@ extension CaptureService {
             try WindowServerError.checkCancellation()
             return value
         }
-        let teardown = await withTaskCancellationShield {
-            await output.disconnect(from: stream, types: attached, receiving: receiving, movie: movie)
-        }.flatMap(\.errors)
+        let teardown = await withTaskCancellationShield { await output.disconnect(from: stream, types: attached, receiving: receiving, movie: movie) }.flatMap(\.errors)
         let outcome = result.flatMap { Task.isCancelled ? .failure(.cancelled) : .success($0) }
         let reported = outcome[case: \.failure]?.errors ?? []
         let failures = teardown.reduce(into: [WindowServerError]()) { distinct, error in distinct += reported.contains(error) || distinct.contains(error) ? [] : [error] }

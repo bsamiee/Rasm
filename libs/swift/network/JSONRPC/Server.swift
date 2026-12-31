@@ -70,11 +70,7 @@ public struct Server: Service {
     }
 
     public func run() async throws(JSONRPCError) {
-        try await cancelWhenGracefulShutdown {
-            await Result { () async throws(JSONRPCError) in
-                do throws(JSONRPCError) { try await serve() } catch .cancelled where Task.isCancelled {}
-            }
-        }.get()
+        try await cancelWhenGracefulShutdown { await Result { () async throws(JSONRPCError) in do throws(JSONRPCError) { try await serve() } catch .cancelled where Task.isCancelled {} } }.get()
     }
 }
 

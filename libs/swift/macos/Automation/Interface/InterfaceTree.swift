@@ -453,8 +453,8 @@ extension InterfaceTree {
             let sources = Control.Sources(
                 direct: element.directLabel, label: entry.label?.source, section: section?.source, attachments: Set(snapshot.runs[element.id]?.compactMap(\.attachment) ?? []))
             let control = Control(
-                ref: ref, locator: locator, kind: entry.kind, role: role, subrole: element.subrole, presentation: presentation, interaction: interaction, menu: menu, collection: collection, text: text,
-                sources: sources)
+                ref: ref, locator: locator, kind: entry.kind, role: role, subrole: element.subrole, presentation: presentation, interaction: interaction, menu: menu, collection: collection,
+                text: text, sources: sources)
             return (owner: owner, control: control, located: [(ref: ref, element: element.id)] + choices.map { (ref: $0.option.ref, element: $0.element) } + (opened.map { [$0] } ?? []))
         }
         let claimed = titles.union(consumed.map(\.element.id)).union(classified.map(\.element.id))

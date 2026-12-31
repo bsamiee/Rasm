@@ -100,9 +100,7 @@ public struct OwnedSpace: ~Copyable, Sendable {
         native = owned
     }
 
-    func confirm(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) {
-        try await clock.confirm(within: timeout) { [creation] in creation.isConfirmed() }
-    }
+    func confirm(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) { try await clock.confirm(within: timeout) { [creation] in creation.isConfirmed() } }
 
     public consuming func persist() -> Persisted {
         var held = consume self

@@ -131,9 +131,7 @@ extension InteractionSnapshot {
         on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
     ) async -> (disturbances: [ActionStep.StepOutcome.Disturbance], failure: AutomationError?) {
         let raises = broken.contains(.windowOrder) ? raises(in: after, by: target) : []
-        let reorders = Result { () throws(AutomationError) in
-            try raises.isEmpty ? nil : AutomationError.catching { try connection.notifications(for: [.windowReordered], windows: Set(raises)) }
-        }
+        let reorders = Result { () throws(AutomationError) in try raises.isEmpty ? nil : AutomationError.catching { try connection.notifications(for: [.windowReordered], windows: Set(raises)) } }
         let notifications = reorders.success.flatMap(\.self)
         defer { notifications?.cancel() }
         let front = raises.isEmpty ? nil : after.front

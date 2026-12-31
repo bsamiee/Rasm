@@ -2,9 +2,7 @@ internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct OneOrMany<Element> {
-    @Init(label: "_") public let elements: [Element]
-}
+@MemberwiseInit(.public) public struct OneOrMany<Element> { @Init(label: "_") public let elements: [Element] }
 
 extension OneOrMany: Decodable where Element: Decodable {
     public init(from decoder: any Decoder) throws(any Error) {

@@ -33,8 +33,7 @@ struct HapticTests {
             log.append(call)
             return status
         }
-        let outcome = Result { () throws(TrackpadError) in
-            try MultitouchDevice.Haptic.play(open: { answer("open", open) }, actuate: { answer("actuate", actuate) }, close: { answer("close", close) })
+        let outcome = Result { () throws(TrackpadError) in try MultitouchDevice.Haptic.play(open: { answer("open", open) }, actuate: { answer("actuate", actuate) }, close: { answer("close", close) })
         }
         let failure: TrackpadError? = if case .failure(let error) = outcome { error } else { nil }
         expectNoDifference(failure, error)

@@ -109,14 +109,7 @@
                         "documentTypes": [{ "role": "Editor", "extensions": ["txt", "rtf"] }],
                         "urlSchemes": ["textedit"],
                         "multipleInstancesProhibited": false,
-                        "quarantine": {
-                            "type": "LSQuarantineTypeWebDownload",
-                            "agentName": "Safari",
-                            "agentBundleIdentifier": "com.apple.Safari",
-                            "originURL": "https://example.com/downloads",
-                            "dataURL": "https://cdn.example.com/TextEdit.dmg",
-                            "timeStamp": "2026-04-01T12:00:00.000Z"
-                        },
+                        "quarantine": { "type": "LSQuarantineTypeWebDownload", "agentName": "Safari", "agentBundleIdentifier": "com.apple.Safari", "originURL": "https://example.com/downloads", "dataURL": "https://cdn.example.com/TextEdit.dmg", "timeStamp": "2026-04-01T12:00:00.000Z" },
                         "claim": { "prefixes": ["com.apple."], "server": "AutomationServer", "scope": "all" },
                         "unreadable": [
                             { "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "/Applications/Ghost.app absent" },
@@ -677,7 +670,10 @@
                         [80, 28]
                     ]
                 },
-                "values": { "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"show\"}},\"role\":\"AXCheckBox\"}]": true, "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"units\"}},\"role\":\"AXPopUpButton\"}]": "Millimeters" }
+                "values": {
+                    "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"show\"}},\"role\":\"AXCheckBox\"}]": true,
+                    "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"units\"}},\"role\":\"AXPopUpButton\"}]": "Millimeters"
+                }
             }
         },
         {
@@ -712,7 +708,10 @@
                         [80, 28]
                     ]
                 },
-                "values": { "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"show\"}},\"role\":\"AXCheckBox\"}]": true, "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"units\"}},\"role\":\"AXPopUpButton\"}]": "Millimeters" }
+                "values": {
+                    "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"show\"}},\"role\":\"AXCheckBox\"}]": true,
+                    "[{\"key\":{\"identifier\":{\"value\":\"main\"}},\"role\":\"AXWindow\"},{\"key\":{\"identifier\":{\"value\":\"units\"}},\"role\":\"AXPopUpButton\"}]": "Millimeters"
+                }
             }
         },
         { "_tag": "session", "read": { "onConsole": true, "locked": false, "asleep": false } },
@@ -721,7 +720,11 @@
         { "_tag": "session", "read": { "onConsole": false, "locked": true, "asleep": true, "secureInput": { "frontmostWhenEnabled": 4242 } } },
         { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "reason": "screenLocked", "values": [], "message": "session screen locked" } } },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "started", "identifier": "com.apple.TextEdit", "name": "TextEdit", "url": "file:///System/Applications/TextEdit.app" } } },
-        { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 2, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "opened", "container": 1, "kind": "dialog", "title": "Save", "text": ["Save changes?"], "buttons": [{ "ref": 2, "label": "Save" }] } } },
+        {
+            "_tag": "changed",
+            "referenceScope": "00000000-0000-4000-8000-000000000042",
+            "read": { "instance": "42@1700000000", "sequence": 2, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "opened", "container": 1, "kind": "dialog", "title": "Save", "text": ["Save changes?"], "buttons": [{ "ref": 2, "label": "Save" }] } }
+        },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 3, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "closed", "container": 1, "kind": "dialog", "title": "Save", "front": "win:0" } } },
         {
             "_tag": "changed",
@@ -740,9 +743,17 @@
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 9, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "hidden", "hidden": true } } },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 10, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "status", "status": { "_tag": "responding" } } } },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 11, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "announced", "text": "Saved", "priority": "high" } } },
-        { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 12, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "reported", "report": { "url": "file:///Library/Logs/DiagnosticReports/TextEdit.ips", "kind": "spin", "date": "2026-04-01T12:34:56.789Z", "pid": 42 } } } },
+        {
+            "_tag": "changed",
+            "referenceScope": "00000000-0000-4000-8000-000000000042",
+            "read": { "instance": "42@1700000000", "sequence": 12, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "reported", "report": { "url": "file:///Library/Logs/DiagnosticReports/TextEdit.ips", "kind": "spin", "date": "2026-04-01T12:34:56.789Z", "pid": 42 } } }
+        },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 13, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "sampled", "report": "file:///tmp/sample.txt" } } },
-        { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 14, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "exited", "termination": { "_tag": "unread", "failure": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "absent" }, "reportPending": true } } } },
+        {
+            "_tag": "changed",
+            "referenceScope": "00000000-0000-4000-8000-000000000042",
+            "read": { "instance": "42@1700000000", "sequence": 14, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "exited", "termination": { "_tag": "unread", "failure": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "absent" }, "reportPending": true } } }
+        },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "disabled" } } }
     ],
     "failures": [

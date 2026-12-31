@@ -25,9 +25,7 @@ public enum EffectLibrary: Sendable {
 
     public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary { try Renderer.shared(for: device).pipelineLibrary(bundle: bundle) }
 
-    @concurrent public static func prewarm(
-        _ chain: EffectChain, in frame: EffectFrame, maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount
-    ) async -> [RenderingError] {
+    @concurrent public static func prewarm(_ chain: EffectChain, in frame: EffectFrame, maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount) async -> [RenderingError] {
         let grids = await FieldGrids()
         let held = frame.with { frame in frame.grids = frame.grids ?? grids }
         let first = chain.inlinePasses(in: held)

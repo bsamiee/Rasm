@@ -39,8 +39,8 @@ private enum Step: Sendable {
 private let projections: [(keys: Set<UInt16>, modifiers: CGEventFlags, shortcut: SystemShortcut?)] = [
     ([UInt16(kVK_Space)], anyCommand, SystemShortcut(keyCode: CGKeyCode(kVK_Space), modifiers: [.command])),
     ([UInt16(kVK_ANSI_Keypad0)], [.maskControl, .maskShift], SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_Keypad0), modifiers: [.control, .shift])),
-    ([UInt16(kVK_LeftArrow)], [.maskSecondaryFn, .maskAlphaShift], SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), modifiers: [.function], capsLock: true)),
-    ([UInt16(kVK_Space)], rightCommand, nil), ([UInt16(kVK_Space), UInt16(kVK_Tab)], anyCommand, nil), ([], anyCommand, nil)
+    ([UInt16(kVK_LeftArrow)], [.maskSecondaryFn, .maskAlphaShift], SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), modifiers: [.function], capsLock: true)), ([UInt16(kVK_Space)], rightCommand, nil),
+    ([UInt16(kVK_Space), UInt16(kVK_Tab)], anyCommand, nil), ([], anyCommand, nil)
 ]
 private let presses: [(steps: [Step], released: [Int?])] = [
     ([.down(kVK_LeftArrow), .function(true), .up(kVK_Home)], [kVK_LeftArrow]), ([.function(true), .down(kVK_Home), .function(false), .up(kVK_LeftArrow)], [kVK_Home]),
@@ -95,10 +95,9 @@ struct ShortcutTests {
         expectNoDifference(pressed, SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), modifiers: modifiers))
     }
 
-    @Test(arguments: [(#"{"keyCode":4,"modifiers":["command","option"]}"#, false), (#"{"keyCode":4,"modifiers":["option","command"],"capsLock":true}"#, true)])
-    func readsAStoredShortcut(stored: String, capsLock: Bool) throws {
-        expectNoDifference(try JSONDecoder().decode(SystemShortcut.self, from: Data(stored.utf8)), SystemShortcut(keyCode: 4, modifiers: [.command, .option], capsLock: capsLock))
-    }
+    @Test(arguments: [(#"{"keyCode":4,"modifiers":["command","option"]}"#, false), (#"{"keyCode":4,"modifiers":["option","command"],"capsLock":true}"#, true)]) func readsAStoredShortcut(
+        stored: String, capsLock: Bool
+    ) throws { expectNoDifference(try JSONDecoder().decode(SystemShortcut.self, from: Data(stored.utf8)), SystemShortcut(keyCode: 4, modifiers: [.command, .option], capsLock: capsLock)) }
 
     // --- [PHYSICAL_KEYS]
 

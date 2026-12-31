@@ -178,8 +178,7 @@ extension PictureTransition: RenderedTransition {
         let target = try isStaged ? graph.effectTexture(like: output, format: output.pixelFormat.working, label: "Transition.Picture") : output
         let written: [effect_transition_role: (any MTLTexture)?] = [.picture: target, .arrival: moments]
         let plan = unsafe Pass.Plan(
-            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: .pictures(fields), writing: .pictures(written),
-            library: .bundle(EffectLibrary.bundle))
+            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: .pictures(fields), writing: .pictures(written), library: .bundle(EffectLibrary.bundle))
         try graph.encode(plan)
         try graph.transferEffect(target, into: output, from: pair.pixels.output, to: pair.pixels.output)
     }
@@ -203,7 +202,9 @@ extension PictureTransition: RenderedTransition {
     }
 }
 
-private func filterable(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
+private func filterable(
+    _ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph
+) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
     let levels = Int(log2(min(max(1, footprint), Float(source.extent.max()))).rounded(.up)) + 1
     let (format, linear) = (source.pixelFormat.working(on: source.device), shading_color_pixel())
     return switch (levels, pixels.filtersLinearly && source.pixelFormat.canFilter(on: source.device)) {

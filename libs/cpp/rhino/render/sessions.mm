@@ -187,7 +187,8 @@ auto playback(const IRhRdkRenderSession& session, IRhRdkRenderSession::Status cu
         [&](CRhRdkSdkRender& renderer) {
             const auto id = session.RenderSessionId();
             toggle(renderer);
-            return session_of(id).transform([&](IRhRdkRenderSession& live) { live.GetStatus() == current ? live.SetStatus(target.value_or(current)) : void(); }).has_value();
+            const auto pending = [&](const IRhRdkRenderSession& live) { return live.GetStatus() == current ? target : std::nullopt; };
+            return session_of(id).transform([&](IRhRdkRenderSession& live) { std::ranges::for_each(pending(live), std::bind_front(&IRhRdkRenderSession::SetStatus, std::ref(live))); }).has_value();
         }
     };
     const auto apply = [&](auto& renderer) { return renderer.SupportsPause() && (!target || change(renderer)); };

@@ -109,8 +109,7 @@ public struct BitmapLayout: Hashable, Sendable {
     // --- [BITMAPS]
 
     package func context(width: Int, height: Int, in space: CGColorSpace) throws(RenderingError) -> CGContext {
-        let context = unsafe CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: bitmapInfo)
+        let context = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: bitmapInfo)
         return try RenderingError.require(context, or: .unavailable(.bitmapContext(width: width, height: height)))
     }
 

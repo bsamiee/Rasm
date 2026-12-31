@@ -43,15 +43,19 @@ const formatExecutor = executor.batch(
                         group.flatMap(({ options }) => options.nested),
                         group.map(({ options }) => `${posix.dirname(options.project)}/`),
                     );
-                    const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
-                    const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const execution = yield* runProcess([...(yield* MsbuildAnalyzer.sdk(root)).cli, ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory }, accepts: ({ status }) => status._tag === 'Exited' });
-                    const success = execution.hasExitCode(0);
+                    const flags = new Set([...command, ...__unparsed__].flatMap((word) => word.split(/[:=]/v, 1)));
+                    const scope = flags.has('--include') ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
+                    const verbosity = flags.has('--verbosity') || flags.has('-v') ? [] : ['--verbosity', 'diagnostic'];
+                    const execution = yield* runProcess([...(yield* MsbuildAnalyzer.sdk(root)).cli, ...command, solution, '--no-restore', ...verbosity, ...scope, ...__unparsed__], {
+                        cwd: root,
+                        env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory },
+                        accepts: ({ status }) => status._tag === 'Exited',
+                    });
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));
-                    const findings = Map.groupBy(new Set(String.linesIterator(execution.stderr)).values().filter(String.isNonEmpty), (line) => owners.find(({ suffix }) => line.endsWith(suffix))?.id);
+                    const findings = Map.groupBy(new Set(String.linesIterator(execution.stderr)).values().filter(String.hasNonWhitespace), (line) => owners.find(({ suffix }) => line.endsWith(suffix))?.id);
                     const isolated = findings.size > 0 && !findings.has(undefined);
-                    const output = isolated ? [] : [success ? '' : execution.stdout, ...(findings.get(undefined) ?? [])].filter(String.isNonEmpty);
-                    const shared = success || isolated || output.some(String.hasNonWhitespace) ? output : [execution.toError().message];
+                    const success = execution.hasExitCode(0) && (findings.size === 0 || (isolated && !flags.has('--verify-no-changes')));
+                    const shared = findings.get(undefined) ?? (success || isolated ? [] : [execution.stdout.trim() || execution.toError().message]);
                     yield* owners.length > 1 && shared.length > 0 ? Console.error(shared.join('\n')) : Effect.void;
                     return owners.map(({ id }) => ({ task: id, result: { success: success || (isolated && !findings.has(id)), terminalOutput: [...(findings.get(id) ?? []), ...(owners.length > 1 ? [] : shared)].join('\n') } }));
                 }, Effect.scoped),

@@ -39,14 +39,11 @@ public enum UserKeyMappings: Hashable, Sendable {
         }
     }
 
-    package static var hasKeyboardService: Bool {
-        get throws(KeyboardError) { try !services(of: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).isEmpty }
-    }
+    package static var hasKeyboardService: Bool { get throws(KeyboardError) { try !services(of: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).isEmpty } }
 
     private static func services(of client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: UInt64?, service: IOHIDServiceClient)] {
         try KeyboardError.require(
-            client.services { service in
-                [kHIDUsage_GD_Keyboard, kHIDUsage_GD_Keypad].contains { usage in IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(usage)) != 0 }
+            client.services { service in [kHIDUsage_GD_Keyboard, kHIDUsage_GD_Keypad].contains { usage in IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(usage)) != 0 }
             }, or: .keyboards)
     }
 
@@ -75,9 +72,8 @@ public enum UserKeyMappings: Hashable, Sendable {
         try property().read().map { entries throws(KeyboardError) in try Self.destinations(of: sources, in: entries) }
     }
 
-    @discardableResult public func apply(
-        _ changes: [HIDUsage: Change], allowingUnset: Bool = true, beforeWrite: () throws(KeyboardError) -> Void = {}
-    ) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
+    @discardableResult public func apply(_ changes: [HIDUsage: Change], allowingUnset: Bool = true, beforeWrite: () throws(KeyboardError) -> Void = {}) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]
+    {
         let property = try property()
         return try Self.apply(changes, allowingUnset: allowingUnset, read: property.read, beforeWrite: beforeWrite, write: property.write)
     }
@@ -117,9 +113,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         }
         switch self {
         case .allKeyboards:
-            return (
-                { () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) }
-            )
+            return ({ () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
         case .keyboard(let id):
             let matches = try Self.services(of: client).filter { entry in entry.id == id }
             let service = try KeyboardError.require(matches.count == 1 ? matches[0].service : nil, or: .keyboard(id))
@@ -133,9 +127,12 @@ public enum UserKeyMappings: Hashable, Sendable {
     static func destinations(of sources: Set<HIDUsage>, in entries: [NSDictionary]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let rows = Dictionary(grouping: entries) { entry in entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64 }
         let found = try sources.map { source throws(KeyboardError) in
-            try (source, rows[source.mapping, default: []].map { entry throws(KeyboardError) in
-                try KeyboardError.require((entry[kIOHIDKeyboardModifierMappingDstKey] as? UInt64).flatMap(HIDUsage.init(mapping:)), or: .malformedMapping(source))
-            })
+            try (
+                source,
+                rows[source.mapping, default: []].map { entry throws(KeyboardError) in
+                    try KeyboardError.require((entry[kIOHIDKeyboardModifierMappingDstKey] as? UInt64).flatMap(HIDUsage.init(mapping:)), or: .malformedMapping(source))
+                }
+            )
         }
         return Dictionary(uniqueKeysWithValues: found.filter { _, destinations in !destinations.isEmpty })
     }
@@ -166,7 +163,5 @@ extension HIDUsage {
         }
     }
 
-    package var mapping: UInt64 {
-        get throws(KeyboardError) { try UInt64(page) << 32 | UInt64(KeyboardError.require(usage, or: .malformedMapping(self))) }
-    }
+    package var mapping: UInt64 { get throws(KeyboardError) { try UInt64(page) << 32 | UInt64(KeyboardError.require(usage, or: .malformedMapping(self))) } }
 }

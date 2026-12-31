@@ -61,8 +61,7 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
             case .preserve(true): own
             case .preserve(false): own?.withoutLocation
             case .remove: nil
-            case .tags(let xmp):
-                try RenderingError.require(CGImageMetadataCreateFromXMPData(xmp as CFData), or: .refused(.init(.malformed, at: "metadata", stating: "This data is no XMP packet")))
+            case .tags(let xmp): try RenderingError.require(CGImageMetadataCreateFromXMPData(xmp as CFData), or: .refused(.init(.malformed, at: "metadata", stating: "This data is no XMP packet")))
             }
         }
     }
@@ -256,8 +255,7 @@ func writeFile(at url: URL, _ write: (URL) async throws(RenderingError) -> Void)
 
 func copyFile(from source: URL, to target: URL) async throws(RenderingError) {
     try await OperationQueue.reading.run { () throws(RenderingError) in
-        try [source].withSecurityScope { () throws(RenderingError) in
-            try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: source.canonical(), to: target) }
+        try [source].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: source.canonical(), to: target) }
         }
     }
 }

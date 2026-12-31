@@ -59,7 +59,9 @@ extension EffectTextures {
         try present(picture, as: shading_color_pixel(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
     }
 
-    func filter(in frame: EffectFrame, into graph: inout PassGraph, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]) throws(RenderingError) {
+    func filter(
+        in frame: EffectFrame, into graph: inout PassGraph, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
+    ) throws(RenderingError) {
         let light = try working(in: frame.context.working(for: content()).displayEncoding, of: frame, into: &graph)
         let isDirect = shading_color_pixel(space: frame.context.destination).stored(in: destination.pixelFormat).encoding == light.encoding.encoding
         let format = [light.picture, destination].map(\.pixelFormat.working).contains(.rgba32Float) ? MTLPixelFormat.rgba32Float.working(on: destination.device) : .rgba16Float
@@ -120,9 +122,7 @@ extension MTLPixelFormat {
 extension PassGraph {
     mutating func effectTexture(
         like texture: any MTLTexture, size: SIMD2<Int>? = nil, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(RenderingError) -> any MTLTexture {
-        try self.texture(.plane(format ?? texture.pixelFormat, over: size ?? texture.extent, usage: usage), label: label)
-    }
+    ) throws(RenderingError) -> any MTLTexture { try self.texture(.plane(format ?? texture.pixelFormat, over: size ?? texture.extent, usage: usage), label: label) }
 
     mutating func clearEffect(_ target: any MTLTexture) throws(RenderingError) {
         try target.allows(.shaderWrite)
@@ -145,8 +145,12 @@ extension PassGraph {
         let copies = isUnchanged && picture.canCopy(to: destination)
         try RenderingError.require(isHeld || copies || picture.allows(.shaderRead), .textureUsage(.shaderRead))
         try encode(
-            isHeld ? [] : copies ? [.copy(from: picture, to: destination)]
-                : destination.allows(.shaderWrite) ? ImagePresentation.copy(picture, into: destination, color: color) : ImagePresentation(blend: .disabled).passes(picture, into: destination, color: color))
+            isHeld
+                ? []
+                : copies
+                    ? [.copy(from: picture, to: destination)]
+                    : destination.allows(.shaderWrite)
+                        ? ImagePresentation.copy(picture, into: destination, color: color) : ImagePresentation(blend: .disabled).passes(picture, into: destination, color: color))
     }
 
     // --- [PYRAMIDS]

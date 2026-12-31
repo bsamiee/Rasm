@@ -149,8 +149,7 @@ public final class ScriptingDictionaries: Sendable {
         }
         @Sendable func file(_ url: URL, as source: @Sendable (Stat) -> Source) async throws(ApplicationError) -> ScriptingDictionary? {
             switch try await blocking({ () throws(ApplicationError) in try ApplicationError.catching(url.status(), as: ApplicationError.file)?.contentVersion }) {
-            case let version?:
-                try await read(source(version)) { _ async throws(ApplicationError) in try await blocking { () throws(ApplicationError) in try ScriptingDictionary(contentsOf: url) } }
+            case let version?: try await read(source(version)) { _ async throws(ApplicationError) in try await blocking { () throws(ApplicationError) in try ScriptingDictionary(contentsOf: url) } }
             case nil: nil
             }
         }
@@ -159,7 +158,7 @@ public final class ScriptingDictionaries: Sendable {
             let candidates = receivers.count > 1 ? receivers.map { $0.process.rawValue }.sorted() : []
             try ApplicationError.require(candidates.isEmpty, .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: installation.identifier, candidates: candidates)))
             return switch receivers.first {
-            case let (process, definition)?:
+            case (let process, let definition)?:
                 try await read(.running(process), prompts: prompts) { [self] start async throws(ApplicationError) in
                     let bytes = try await definition(prompts)
                     let dictionary = try await blocking { () throws(ApplicationError) in try ScriptingDictionary(definition: bytes) }
@@ -188,9 +187,7 @@ public final class ScriptingDictionaries: Sendable {
         }
         let sequence = isDynamic ? live + declared : declared + [terminology] + live
         return try await NSAppleEventDescriptor.withDeadline(deadline) { () async throws(ApplicationError) in
-            do throws(ApplicationError) { return try await Self.first(of: sequence[...]) } catch
-                where error != .cancelled && error != .deadlineExpired
-            {
+            do throws(ApplicationError) { return try await Self.first(of: sequence[...]) } catch where error != .cancelled && error != .deadlineExpired {
                 let failure = error
                 do throws(ApplicationError) { return try await Self.first(of: fallbacks[...]) } catch where error != .cancelled && error != .deadlineExpired {
                     let prompted = try await prompting && failure.requiresConsent ? reply(prompts: true) : nil
@@ -238,8 +235,7 @@ public final class ScriptingDictionaries: Sendable {
         _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String> = [], of application: RunningApplication, prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, command: ScriptingDictionary.Command) {
         let limit = cutoff(deadline)
-        return try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in
-            try await dictionary(of: application, refreshing: refreshing, prompting: prompting, by: limit)
+        return try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in try await dictionary(of: application, refreshing: refreshing, prompting: prompting, by: limit)
         }
     }
 
@@ -275,9 +271,7 @@ public final class ScriptingDictionaries: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ApplicationError {
-    fileprivate var requiresConsent: Bool { self[case: \.notPermitted]?.code == OSStatus(errAEEventWouldRequireUserConsent) }
-}
+extension ApplicationError { fileprivate var requiresConsent: Bool { self[case: \.notPermitted]?.code == OSStatus(errAEEventWouldRequireUserConsent) } }
 
 extension RunningApplication {
     package struct OpenRequest: Sendable {

@@ -64,9 +64,8 @@ extension SimulationSpace.Grid {
 
     func evolve<Role: Hashable>(
         _ owner: Any.Type, as id: Int, of solver: ComputeEffectSession.Identity, by clock: SimulationClock, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph,
-        raising initial: (role: Role, field: Field?, format: MTLPixelFormat),
-        reading fields: [(role: Role, field: Field?, format: MTLPixelFormat)], begins: (SimulationStep) -> Bool = { $0.index == 0 },
-        plan: (SimulationStep, Pass.Plan.Stream, [Role: Pass.Plan.Resource?], Bool) -> Pass.Plan
+        raising initial: (role: Role, field: Field?, format: MTLPixelFormat), reading fields: [(role: Role, field: Field?, format: MTLPixelFormat)],
+        begins: (SimulationStep) -> Bool = { $0.index == 0 }, plan: (SimulationStep, Pass.Plan.Stream, [Role: Pass.Plan.Resource?], Bool) -> Pass.Plan
     ) throws(RenderingError) -> Evolved<Pass.Plan.Stream> {
         let all = [initial] + fields
         let content = try textures.content(for: all.map(\.field), in: frame, into: &graph)

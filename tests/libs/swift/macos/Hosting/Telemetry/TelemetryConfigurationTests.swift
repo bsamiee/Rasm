@@ -138,10 +138,12 @@ struct TelemetryConfigurationTests {
         try Data("error".utf8).write(to: file)
         let (filter, logger) = (LogFilter(roots: []), Logger(label: "reload") { _ in InMemoryLogHandler() })
         let (levels, level) = AsyncStream<Logger.Level>.makeStream()
-        let service = Telemetry.reloadSettings(watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) }) {
-            let text = FileManager.default.contents(atPath: file.path(percentEncoded: false)).map { data in String(decoding: data, as: UTF8.self) }
-            return LogFilter.Rules(others: text.flatMap(Logger.Level.init(rawValue:)) ?? .critical)
-        }
+        let service = Telemetry.reloadSettings(
+            watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) },
+            {
+                let text = FileManager.default.contents(atPath: file.path(percentEncoded: false)).map { data in String(decoding: data, as: UTF8.self) }
+                return LogFilter.Rules(others: text.flatMap(Logger.Level.init(rawValue:)) ?? .critical)
+            })
         let group = ServiceGroup(services: [service], logger: logger)
         async let running: Void = group.run()
         #expect(await levels.contains { level in level == .error })

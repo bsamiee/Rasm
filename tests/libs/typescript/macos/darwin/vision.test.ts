@@ -407,7 +407,14 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
             const recognized = yield* recognizeImage({ request: 'Text', level: 'Fast', words: ['Cell'] }, [
                 LINE,
                 { ...line, text: 'noise' },
-                { ...line, text: 'two words', words: [{ text: 'two', quad: QUAD }, { text: 'words', quad: flat }] },
+                {
+                    ...line,
+                    text: 'two words',
+                    words: [
+                        { text: 'two', quad: QUAD },
+                        { text: 'words', quad: flat },
+                    ],
+                },
                 { ...line, text: 'turned', quad: turned },
                 { ...line, text: '   ' },
                 { ...line, text: 'flat', quad: flat },

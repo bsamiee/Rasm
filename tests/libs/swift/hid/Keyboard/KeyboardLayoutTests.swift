@@ -33,9 +33,7 @@ private let (silent, stateOutput, sequenceOutput) = (UInt16(0xFFFE), UInt16(kUCK
 
 private func words<Word: FixedWidthInteger>(_ values: [Word]) -> Data { values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value) { bytes in unsafe data.append(contentsOf: bytes) } } }
 
-private func layoutData(
-    _ types: [(types: ClosedRange<UInt32>, tables: [[Int: UInt16]])], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []
-) -> Data {
+private func layoutData(_ types: [(types: ClosedRange<UInt32>, tables: [[Int: UInt16]])], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []) -> Data {
     var resource = LayoutResource(types: types.count)
     let layers = [(shiftKey, 1), (optionKey, 2), (shiftKey | optionKey, 3), (controlKey, 4), (cmdKey, 5), (cmdKey | shiftKey, 5)]
     let modifiers = layers.reduce(into: Data(count: 32)) { map, layer in map[layer.0 >> 8] = UInt8(layer.1) }
@@ -64,9 +62,7 @@ func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLay
 // --- [LAYOUTS]
 
 private let accented: Data = {
-    let plain: [Int: UInt16] = [
-        kVK_ANSI_A: 97, kVK_ANSI_E: stateOutput | 1, kVK_ANSI_K: 107, kVK_ANSI_X: 120, kVK_ANSI_M: sequenceOutput | 0, kVK_ANSI_N: sequenceOutput | 1
-    ]
+    let plain: [Int: UInt16] = [kVK_ANSI_A: 97, kVK_ANSI_E: stateOutput | 1, kVK_ANSI_K: 107, kVK_ANSI_X: 120, kVK_ANSI_M: sequenceOutput | 0, kVK_ANSI_N: sequenceOutput | 1]
     let option: [Int: UInt16] = [kVK_ANSI_E: stateOutput | 0, kVK_ANSI_I: stateOutput | 2]
     let others: [[Int: UInt16]] = [[kVK_ANSI_A: 65, kVK_ANSI_E: 69], option, [kVK_ANSI_A: 0x00C5], [kVK_ANSI_A: 1]]
     let greek = plain.merging([kVK_ANSI_A: 0x03B1]) { _, letter in letter }

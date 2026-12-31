@@ -164,10 +164,13 @@ internal import simd
         in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
         let origin = frame.part?.origin ?? .init()
-        let runs = try textures.session.resources(of: Self.self, for: .init(path.step, scene.width, scene.height, origin.x, origin.y, record.encoding.primaries.rawValue, record.encoding.transfer.rawValue), in: graph) { _ in TimedStream() }.proposed(at: frame.context.time, in: &graph)
+        let runs = try textures.session.resources(
+            of: Self.self, for: .init(path.step, scene.width, scene.height, origin.x, origin.y, record.encoding.primaries.rawValue, record.encoding.transfer.rawValue), in: graph
+        ) { _ in TimedStream() }.proposed(at: frame.context.time, in: &graph)
         let motion = try motion(over: textures, in: frame, into: &graph)
         return record.plan(
-            of: scene, along: motion, share: share, hold: unsafe imaging_sort.held(Float(hold), at: \.hold), interval: Float(runs.interval), from: origin, into: picture, moves: moves, stream: runs.stream)
+            of: scene, along: motion, share: share, hold: unsafe imaging_sort.held(Float(hold), at: \.hold), interval: Float(runs.interval), from: origin, into: picture, moves: moves,
+            stream: runs.stream)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }

@@ -25,13 +25,7 @@ private struct PreviewStack: View {
     let previews: Previews
     let session: ThemeEditorSession
 
-    var body: some View {
-        VStack {
-            ForEach(0..<previews.count, id: \.self) { _ in
-                Color.clear.themeDocument(session).onAppear { previews.mounted += 1 }.onDisappear { previews.mounted -= 1 }
-            }
-        }
-    }
+    var body: some View { VStack { ForEach(0..<previews.count, id: \.self) { _ in Color.clear.themeDocument(session).onAppear { previews.mounted += 1 }.onDisappear { previews.mounted -= 1 } } } }
 }
 
 private func id(_ number: UInt8) -> UUID { UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number)) }

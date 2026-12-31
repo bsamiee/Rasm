@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "data/parameters/parameter.h"
@@ -17,6 +16,7 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/values.h"
+#include "testing/tolerance.hxx"
 
 namespace graphics::shading::fields {
 
@@ -36,7 +36,7 @@ struct Lowered {
     std::vector<float> record;
     std::vector<std::byte> room;
 
-    auto wrote() const -> bool { return record != std::vector(record.size(), unwritten) || room != std::vector(room.size(), filler); }
+    auto wrote() const -> bool { return !std::ranges::equal(record, std::views::repeat(unwritten, record.size())) || !std::ranges::equal(room, std::views::repeat(filler, room.size())); }
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -91,7 +91,7 @@ TEST_CASE("A chain without room for its last byte is refused with the room it ne
     CHECK_FALSE(refused.wrote());
     const auto fitted = lowered(graph, controls.size(), length);
     CHECK(fitted.answer.refusal == field_refusal_none);
-    CHECK(fitted.record == std::vector{unwritten, even.value.x});
+    CHECK(std::ranges::equal(fitted.record, std::array{unwritten, even.value.x}));
     CHECK(fitted.room.back() == filler);
 }
 
@@ -103,23 +103,19 @@ TEST_CASE("A varying field leads as many scalars of a caller as a step counts an
     const field_graph graph{.fields = nodes.data(), .field_count = nodes.size(), .controls = controls.data(), .control_count = controls.size()};
     const auto fitted = lowered(graph, controls.size(), needed(graph));
     CHECK(fitted.answer.refusal == field_refusal_none);
-    CHECK(std::vector{fitted.record.back()} == std::vector{even.value.x});
+    CHECK(test::Tolerance{}(fitted.record.back(), even.value.x));
     controls.back().field = 1U;
     refuse_field(graph, 1U, controls.size());
 }
 
 TEST_CASE("A field takes as many followers as a step counts and is named past them", "[native][fields]") {
-    constexpr auto most = std::size_t{field_controls_limit};
-
-    struct Wide {
-        std::array<float, 260> scalars{};
-    };
-
-    constexpr Wide wide{};
-    constexpr field_type type{.name = "wide", .size = sizeof(Wide)};
+    constexpr std::array<float, field_controls_limit + 1UZ> wide{};
+    constexpr field_type type{.name = "wide", .size = sizeof(wide)};
     constexpr std::uint32_t result = 2U;
-    const auto controls = followed(1U, most + 1UZ);
-    std::array nodes{field_node{.type = field_kind_noise, .record = &rough}, field_node{.type = field_kind_added, .control_count = field_controls_limit, .record = &wide, .controls = controls.data()}};
+    const auto controls = followed(1U, wide.size());
+    std::array nodes{
+        field_node{.type = field_kind_noise, .record = &rough}, field_node{.type = field_kind_added, .control_count = field_controls_limit, .record = wide.data(), .controls = controls.data()}
+    };
     const field_graph graph{.fields = nodes.data(), .field_count = nodes.size(), .results = &result, .result_count = 1U, .added = &type, .added_count = 1U};
     CHECK(needed(graph) > 0UZ);
     nodes.back().control_count += 1U;

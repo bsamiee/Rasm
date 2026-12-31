@@ -30,9 +30,7 @@ extension HIDDiscovery {
                 case .interface(let id, let number): [id: number]
                 case .device: [:]
                 case .service(let parents):
-                    parents?.reduce(Optional<[UInt64: UInt8?]>.some([:])) { found, parent in
-                        found.flatMap { found in parent.interfaces.map { found.merging($0) { first, _ in first } } }
-                    }
+                    parents?.reduce(Optional<[UInt64: UInt8?]>.some([:])) { found, parent in found.flatMap { found in parent.interfaces.map { found.merging($0) { first, _ in first } } } }
                 }
             }
         }
@@ -42,9 +40,7 @@ extension HIDDiscovery {
         public let usage: HIDUsage?
 
         fileprivate var predicate: [String: Any] {
-            let values: [String: Any?] = [
-                kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID, kIOHIDDeviceUsagePageKey: usage?.page, kIOHIDDeviceUsageKey: usage?.usage
-            ]
+            let values: [String: Any?] = [kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID, kIOHIDDeviceUsagePageKey: usage?.page, kIOHIDDeviceUsageKey: usage?.usage]
             return values.compactMapValues(\.self)
         }
 
@@ -55,9 +51,7 @@ extension HIDDiscovery {
             return isMatch ? Self(vendorID: vendorID, productID: product, usage: found ?? nil) : nil
         }
 
-        static func report(
-            status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, descriptor: HIDConnection.Descriptor, copy: (Int) -> Data
-        ) throws(DeviceError) -> HIDReport {
+        static func report(status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, descriptor: HIDConnection.Descriptor, copy: (Int) -> Data) throws(DeviceError) -> HIDReport {
             try DeviceError.check(status)
             let id = try DeviceError.require(UInt8(exactly: rawID), or: .inputLost)
             try DeviceError.require(type == .input && count >= 0 && count <= capacity, .inputLost)
@@ -82,10 +76,8 @@ extension HIDDiscovery {
         func start() {
             let registration = Self.callbacks.register(self)
             IOHIDManagerSetDeviceMatchingMultiple(native, criteria.map(\.predicate) as CFArray)
-            unsafe IOHIDManagerRegisterDeviceMatchingCallback(
-                native, { context, _, _, device in unsafe Manager.callbacks[context]?.matched(device) }, registration.context)
-            unsafe IOHIDManagerRegisterDeviceRemovalCallback(
-                native, { context, _, _, device in unsafe Manager.callbacks[context]?.removed(device) }, registration.context)
+            unsafe IOHIDManagerRegisterDeviceMatchingCallback(native, { context, _, _, device in unsafe Manager.callbacks[context]?.matched(device) }, registration.context)
+            unsafe IOHIDManagerRegisterDeviceRemovalCallback(native, { context, _, _, device in unsafe Manager.callbacks[context]?.removed(device) }, registration.context)
             IOHIDManagerSetDispatchQueue(native, queue)
             IOHIDManagerSetCancelHandler(native) { registration.cancel() }
             IOHIDManagerActivate(native)
@@ -161,8 +153,7 @@ extension HIDDiscovery {
                 transport: HIDConnection.Transport(
                     send: { report, admit async throws(DeviceError) in try await self.send(report, admit: admit) },
                     report: { type, id, admit async throws(DeviceError) in try await self.report(type, id: id, declared: descriptor.wireLength(type, id: id) ?? 0, admit: admit) },
-                    update: { _, _ in .failed(.unsupportedRoute) }),
-                seize: { _ async throws(DeviceError) in throw .unsupportedRoute },
+                    update: { _, _ in .failed(.unsupportedRoute) }), seize: { _ async throws(DeviceError) in throw .unsupportedRoute },
                 monitor: { selection, admit async throws(DeviceError) in try await self.monitor(connection, descriptor, capacity: selection?.capacity, admit: admit) },
                 close: { () async throws(DeviceError) in try await self.close() })
         }
@@ -188,7 +179,8 @@ extension HIDDiscovery {
                     input?.connection.receive(timestamp: .ioKit(time), timebase: HIDConnection.Event.Timestamp.timebase) { () throws(DeviceError) in
                         let report = try ReportCollection.report(
                             status: status, type: type == kIOHIDReportTypeInput ? .input : nil, rawID: id, count: count, capacity: input?.capacity ?? 0,
-                            descriptor: input?.descriptor ?? HIDConnection.Descriptor(bytes: Data())) { count in unsafe Data(bytes: bytes, count: count) }
+                            descriptor: input?.descriptor ?? HIDConnection.Descriptor(bytes: Data())
+                        ) { count in unsafe Data(bytes: bytes, count: count) }
                         return (report, report.id)
                     }
                 }, registration.context)
@@ -240,9 +232,7 @@ extension HIDDiscovery {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension DeviceError {
-    fileprivate static func check(_ status: Int32) throws(Self) { try require(status == kIOReturnSuccess, .ioKit(status)) }
-}
+extension DeviceError { fileprivate static func check(_ status: Int32) throws(Self) { try require(status == kIOReturnSuccess, .ioKit(status)) } }
 
 extension HIDReportType {
     fileprivate var native: IOHIDReportType? {
@@ -257,9 +247,7 @@ extension HIDReportType {
 extension IOHIDDevice {
     fileprivate subscript<Value>(key: String) -> Value? { IOHIDDeviceGetProperty(self, key as CFString) as? Value }
 
-    fileprivate var primaryUsage: HIDUsage? {
-        self[kIOHIDPrimaryUsagePageKey].map { (page: UInt16) in HIDUsage(page: page, usage: self[kIOHIDPrimaryUsageKey]) }
-    }
+    fileprivate var primaryUsage: HIDUsage? { self[kIOHIDPrimaryUsagePageKey].map { (page: UInt16) in HIDUsage(page: page, usage: self[kIOHIDPrimaryUsageKey]) } }
 
     fileprivate var usages: [HIDUsage] {
         let pairs: [[String: UInt16]] = self[kIOHIDDeviceUsagePairsKey] ?? []
@@ -272,8 +260,8 @@ extension IOHIDDevice {
             bytes: self[kIOHIDReportDescriptorKey] ?? Data(), vendorID: self[kIOHIDVendorIDKey], productID: self[kIOHIDProductIDKey], usages: usages,
             usbInterfaceNumber: transport == .usb ? RegistryEntry(service).usbInterfaceNumber : nil, standardType: self[kIOHIDStandardTypeKey], keyboardLayoutValue: self[kIOHIDKeyboardLayoutValueKey],
             primaryUsage: primaryUsage, transport: transport, versionNumber: self[kIOHIDVersionNumberKey], locationID: self[kIOHIDLocationIDKey], isBuiltIn: self[kIOHIDBuiltInKey],
-            localizationCode: self[kIOHIDCountryCodeKey].flatMap(HIDDeviceLocalizationCode.init(country:)), product: self[kIOHIDProductKey],
-            manufacturer: self[kIOHIDManufacturerKey], modelNumber: self[kIOHIDModelNumberKey], serialNumber: self[kIOHIDSerialNumberKey], uniqueID: self[kIOHIDUniqueIDKey])
+            localizationCode: self[kIOHIDCountryCodeKey].flatMap(HIDDeviceLocalizationCode.init(country:)), product: self[kIOHIDProductKey], manufacturer: self[kIOHIDManufacturerKey],
+            modelNumber: self[kIOHIDModelNumberKey], serialNumber: self[kIOHIDSerialNumberKey], uniqueID: self[kIOHIDUniqueIDKey])
     }
 }
 
@@ -296,32 +284,32 @@ extension RegistryEntry {
 
 extension HIDDeviceTransport {
     fileprivate init(property: String) {
-        self = switch property {
-        case kIOHIDTransportUSBValue: .usb
-        case kIOHIDTransportBluetoothValue: .bluetooth
-        case kIOHIDTransportBluetoothLowEnergyValue: .bluetoothLowEnergy
-        case kIOHIDTransportBTAACPValue: .bluetoothAACP
-        case kIOHIDTransportAIDBValue: .aid
-        case kIOHIDTransportI2CValue: .i2c
-        case kIOHIDTransportSPIValue: .spi
-        case kIOHIDTransportSerialValue: .serial
-        case kIOHIDTransportIAPValue: .iap
-        case kIOHIDTransportAirPlayValue: .airPlay
-        case kIOHIDTransportSPUValue: .spu
-        case kIOHIDTransportFIFOValue: .fifo
-        case kIOHIDTransportInductiveInBandValue: .inductiveInBand
-        case kIOHIDTransportVirtualValue: .virtual
-        default: .unknown(property)
-        }
+        self =
+            switch property {
+            case kIOHIDTransportUSBValue: .usb
+            case kIOHIDTransportBluetoothValue: .bluetooth
+            case kIOHIDTransportBluetoothLowEnergyValue: .bluetoothLowEnergy
+            case kIOHIDTransportBTAACPValue: .bluetoothAACP
+            case kIOHIDTransportAIDBValue: .aid
+            case kIOHIDTransportI2CValue: .i2c
+            case kIOHIDTransportSPIValue: .spi
+            case kIOHIDTransportSerialValue: .serial
+            case kIOHIDTransportIAPValue: .iap
+            case kIOHIDTransportAirPlayValue: .airPlay
+            case kIOHIDTransportSPUValue: .spu
+            case kIOHIDTransportFIFOValue: .fifo
+            case kIOHIDTransportInductiveInBandValue: .inductiveInBand
+            case kIOHIDTransportVirtualValue: .virtual
+            default: .unknown(property)
+            }
     }
 }
 
 extension HIDDeviceLocalizationCode {
     fileprivate init?(country: UInt8) {
         let codes: [Self] = [
-            .unsupported, .arabic, .belgium, .canada, .canadaFrench, .czechia, .denmark, .finland, .france, .germany, .greece,
-            .hebrew, .hungary, .unitedStatesISO, .italy, .japan, .korea, .latinAmerica, .netherlands, .norway, .persian, .poland,
-            .portugal, .russia, .slovakia, .spain, .sweden, .switzerlandFrench, .switzerlandGerman, .switzerland, .chineseZhuyin,
+            .unsupported, .arabic, .belgium, .canada, .canadaFrench, .czechia, .denmark, .finland, .france, .germany, .greece, .hebrew, .hungary, .unitedStatesISO, .italy, .japan, .korea,
+            .latinAmerica, .netherlands, .norway, .persian, .poland, .portugal, .russia, .slovakia, .spain, .sweden, .switzerlandFrench, .switzerlandGerman, .switzerland, .chineseZhuyin,
             .turkeyQWERTY, .unitedKingdom, .unitedStates, .yugoslavia, .turkeyStandard
         ]
         switch codes.dropFirst(Int(country)).first {

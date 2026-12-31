@@ -127,8 +127,7 @@ internal import System
         }
         defer { observation.invalidate() }
         let matched: @Sendable () async -> Bool = { await matches.contains { _ in true } }
-        let observed =
-            await outlivesProcess || application[keyPath: property] == target ? matched() : Task.race(matched, against: { [self] in await terminated() ? .success(false) : nil })
+        let observed = await outlivesProcess || application[keyPath: property] == target ? matched() : Task.race(matched, against: { [self] in await terminated() ? .success(false) : nil })
         return observed && !Task.isCancelled && application[keyPath: property] == target && (outlivesProcess || isAlive)
     }
 
@@ -169,10 +168,12 @@ internal import System
     }
 
     private func terminated() async -> Bool {
-        await Task.race({ [self] in await wait(for: \.isTerminated, equals: true) }, against: { [process] in
-            _ = try? await process.waitForExit()
-            return process.hasExited ? .success(true) : nil
-        })
+        await Task.race(
+            { [self] in await wait(for: \.isTerminated, equals: true) },
+            against: { [process] in
+                _ = try? await process.waitForExit()
+                return process.hasExited ? .success(true) : nil
+            })
     }
 
     // --- [RELAUNCH]

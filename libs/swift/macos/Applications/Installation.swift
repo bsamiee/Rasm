@@ -77,8 +77,8 @@ private struct Declaration: Decodable, Equatable, Sendable {
         (definitionFile, isDynamic) = try (text("OSAScriptingDefinition"), flag("OSAScriptingDefinitionIsDynamic") == true)
         info = try Installation.Info(
             bundleName: text(kCFBundleNameKey as String), version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), documentTypes: documentTypes,
-            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) },
-            multipleInstancesProhibited: flag("LSMultipleInstancesProhibited"))
+            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
+        )
     }
 }
 

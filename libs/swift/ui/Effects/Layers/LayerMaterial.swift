@@ -34,9 +34,7 @@ extension LayerMaterial {
         }
     }
 
-    public static func metal(_ conductor: shading_conductor, roughness: Float = 0.2) -> Self {
-        metal(SIMD3(conductor.reflectance), edge: SIMD3(conductor.edge), roughness: roughness)
-    }
+    public static func metal(_ conductor: shading_conductor, roughness: Float = 0.2) -> Self { metal(SIMD3(conductor.reflectance), edge: SIMD3(conductor.edge), roughness: roughness) }
 
     public static func metal(_ reflectance: SIMD3<Float>, edge: SIMD3<Float> = .one, roughness: Float = 0.2) -> Self {
         dielectric(index: shading_surface_properties.dielectric.ior, roughness: roughness) { surface in

@@ -22,9 +22,8 @@ private func bundle(in languages: [String]) throws -> Bundle {
     var shown: String?
 
     func host() -> NSView {
-        let reader = SearchLocaleReader(center: center, current: { Locale(identifier: self.language) }) { locale in
-            Color.clear.onChange(of: locale, initial: true) { self.shown = locale.identifier }
-        }
+        let reader = SearchLocaleReader(
+            center: center, current: { Locale(identifier: self.language) }, content: { locale in Color.clear.onChange(of: locale, initial: true) { self.shown = locale.identifier } })
         return Offscreen().host(reader.environment(\.locale, .autoupdatingCurrent), size: CGSize(width: 10, height: 10))
     }
 }

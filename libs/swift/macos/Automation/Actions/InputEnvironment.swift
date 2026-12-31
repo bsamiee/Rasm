@@ -49,9 +49,8 @@ extension ActionStep {
 
         // --- [HELD_CONTACTS]
 
-        func contact(
-            endedBy input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>
-        ) throws(AutomationError) -> HeldContact? {
+        func contact(endedBy input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> HeldContact?
+        {
             try held.withLock { contacts throws(AutomationError) in
                 let exact = contacts[input.contact]
                 let scrolls = contacts.values.filter { contact in contact.contact.wheel?.unit == .pixel && contact.matches(windows) && allowed.contains(contact.route.kind) }
@@ -74,9 +73,7 @@ extension ActionStep {
             }
         }
 
-        func settle(_ ended: HeldContact?) {
-            held.withLock { contacts in contacts = contacts.filter { key, contact in key != ended?.contact || contact.release !== ended?.release } }
-        }
+        func settle(_ ended: HeldContact?) { held.withLock { contacts in contacts = contacts.filter { key, contact in key != ended?.contact || contact.release !== ended?.release } } }
 
         func drain() -> [AutomationError] {
             let contacts = held.withLock { contacts in exchange(&contacts, with: [:]) }
@@ -142,8 +139,8 @@ extension ActionStep {
             let chunks = try inputs.map { input throws(AutomationError) in
                 let (events, stroke) = try input.timeline(
                     doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
-                    layout: { character, modifiers in host.keyboard.flatMap { maps in KeyboardLayout.strokes(for: character, holding: modifiers, on: maps) } }, clickState: clickState, using: &generator,
-                    source: source, timing: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
+                    layout: { character, modifiers in host.keyboard.flatMap { maps in KeyboardLayout.strokes(for: character, holding: modifiers, on: maps) } }, clickState: clickState,
+                    using: &generator, source: source, timing: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
                 let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
                 let lastClick = events.last { sample in sample.transition?.control.isButton == true }?.event.getIntegerValueField(.mouseEventClickState)
                 let partial = input.owesRelease ? InputTimeline.Partial(contact: input.contact, stroke: stroke, modifiers: input.modifiers, clickState: lastClick ?? clickState) : nil

@@ -50,7 +50,8 @@ internal import SwiftUI
         let side = Double(min(size.width, size.height))
         let widths = details.map { detail in frame.points(detail.width) / side }
         let astray = widths.indices.first { index in !(widths[index] > 0 && widths[index] >= widths.prefix(index).last ?? 0 && widths[index] < .infinity) }
-        try astray.map { index in RenderingError.refused(.init(.unfit, at: "details[\(index)].width", value: widths[index], stating: "Widths of details are above 0 and grow from one to the next")) }?.raise()
+        try astray.map { index in RenderingError.refused(.init(.unfit, at: "details[\(index)].width", value: widths[index], stating: "Widths of details are above 0 and grow from one to the next")) }?
+            .raise()
         return zip(widths, details).map { width, detail in imaging_detail_gain(width: Float(width), gain: detail.gain).held }
     }
 
@@ -74,8 +75,7 @@ internal import SwiftUI
         let gains = try gains(over: size, in: frame)
         let spread = Float(frame.points(area) / Double(min(size.width, size.height)))
         let tone = tone(luminance: frame.context.luminance(of: source)).held
-        try textures.filter(in: frame, into: &graph) {
-            input, output, graph throws(RenderingError) in
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let distances = try graph.texture(laying: haze?.depth?.distances.holding(.data), over: textures, in: frame)
             let veil = try distances.flatMap { distances throws(RenderingError) in try haze?.depth?.veil(from: distances, over: input, of: textures, in: frame, into: &graph) }
             let measures = [imaging_local_tone_role.depth: veil == nil ? distances : nil, .veil: veil?.texture].compactMapValues(\.self)

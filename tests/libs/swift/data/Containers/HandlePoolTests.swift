@@ -26,9 +26,8 @@ private enum EditOutcome: CaseIterable, Codable {
     case refused
 }
 
-private let operations = Gen.oneOf(
-    Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)
-).array(of: 0...60)
+private let operations = Gen.oneOf(Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)).array(
+    of: 0...60)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -85,7 +84,12 @@ struct HandlePoolTests {
         let releases = Recorded<Int>()
         var zero = HandlePool<Token>(capacity: 0)
         #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) { try zero.insert(Token(number: 1, releases: releases)) }
-        #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) { try zero.insert { _ in Issue.record("Factory called"); return Token(number: 2, releases: releases) } }
+        #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) {
+            try zero.insert { _ in
+                Issue.record("Factory called")
+                return Token(number: 2, releases: releases)
+            }
+        }
         expectNoDifference(releases.elements, [1])
 
         var pool = HandlePool<Token>(capacity: 2)

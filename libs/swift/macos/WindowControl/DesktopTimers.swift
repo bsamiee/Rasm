@@ -16,9 +16,7 @@ final class DesktopTimers {
         var window: WindowSnapshot?
         var delay = Duration.zero
 
-        func matches(_ other: Self) -> Bool {
-            delay == other.delay && (window.map { window in other.window.map(window.matches) == true } ?? (other.window == nil))
-        }
+        func matches(_ other: Self) -> Bool { delay == other.delay && (window.map { window in other.window.map(window.matches) == true } ?? (other.window == nil)) }
     }
 
     private var running: [DesktopTimer: (request: Request, id: UUID, task: Task<Void, Never>)] = [:]

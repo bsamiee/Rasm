@@ -26,9 +26,7 @@ extension ProcessInstance {
             var attributes: posix_spawnattr_t?
             try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
             defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-            if #_hasSymbol(unsafe responsibility_spawnattrs_setdisclaim) {
-                try checkPOSIX(unsafe responsibility_spawnattrs_setdisclaim(&attributes, 1))
-            } else { throw .noFunction }
+            if #_hasSymbol(unsafe responsibility_spawnattrs_setdisclaim) { try checkPOSIX(unsafe responsibility_spawnattrs_setdisclaim(&attributes, 1)) } else { throw .noFunction }
             try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC)))
             try checkPOSIX(unsafe executable.withPlatformString { name in unsafe posix_spawn(nil, name, nil, &attributes, CommandLine.unsafeArgv, environ) })
         }

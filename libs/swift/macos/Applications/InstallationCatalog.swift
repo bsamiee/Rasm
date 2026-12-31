@@ -82,8 +82,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
             NotificationCenter.default.addObserver(of: query, for: .didFinishGathering) { [gathered] _ in
                 gathered.resolve()
                 changed.yield()
-            },
-            NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
+            }, NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
         ]
         failures = scope == .directories([]) || query.start() ? [] : [.init(url: nil, failure: .refused)]
         (query.isStarted ? nil : gathered)?.resolve()
@@ -95,9 +94,8 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     }
 
     var running: [URL] {
-        (includesRunning ? RunningApplication.listed : []).filter { application in
-            !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil
-        }.compactMap(\.bundleURL)
+        (includesRunning ? RunningApplication.listed : []).filter { application in !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil }
+            .compactMap(\.bundleURL)
     }
 
     private var indexed: [URL] {

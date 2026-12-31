@@ -154,11 +154,7 @@ it.effect('takes a number it printed of a control for that control, though a win
         const moved = Instance.Watched.make(Struct.assign(shown, { referenceScope: '00000000-0000-4000-8000-000000000043' }));
         const showing = (ref: number) => [container(1, 'main', { title: 'Canvas', window: 7, children: [] }), container(2, 'copy', { title: 'Copy', window: 8, children: [control(ref, 'save', { text: 'Save' })] })];
         const session = yield* Ref.make({ watched: shown, elements: showing(7) });
-        const { call, run, list } = yield* open({
-            running: [shown],
-            read: () => Effect.map(Ref.get(session), ({ elements }) => ({ sequence: 1, elements })),
-            client: { watch: () => Effect.map(Ref.get(session), Struct.get('watched')), intern: ({ locators }) => Effect.succeed(locators.map(() => 12)) },
-        });
+        const { call, run, list } = yield* open({ running: [shown], read: () => Effect.map(Ref.get(session), ({ elements }) => ({ sequence: 1, elements })), client: { watch: () => Effect.map(Ref.get(session), Struct.get('watched')), intern: ({ locators }) => Effect.succeed(locators.map(() => 12)) } });
         yield* call('applications', { action: 'open', application: instance.instance });
         const subject = onTarget((current) => Effect.all([current.address(7, current.watched), current.address({ _tag: 'window', id: 7 }, current.watched), Effect.map(current.screenPointOf({ state: current.watched.state, container: 7, space: 'screen' }), (point) => point([1, 2]))]));
         yield* call('inspect');

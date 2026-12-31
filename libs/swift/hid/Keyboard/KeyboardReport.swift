@@ -69,9 +69,7 @@ public struct KeyboardReport: Sendable {
         private var held: [Int: [(control: Control, press: Press, output: HIDUsage)]] = [:]
         private var ordinal: UInt64 = 0
 
-        public init(
-            _ descriptor: HIDConnection.Descriptor, elements: [HIDConnection.Element], replacing output: Set<HIDUsage>? = nil, swappingISO: Bool = false
-        ) throws(DeviceError) {
+        public init(_ descriptor: HIDConnection.Descriptor, elements: [HIDConnection.Element], replacing output: Set<HIDUsage>? = nil, swappingISO: Bool = false) throws(DeviceError) {
             let output = output.map { usages in Set(usages.map(\.canonical)) }
             let inputs = descriptor.fields.indices.filter { index in descriptor.fields[index].type == .input && !descriptor.fields[index].isConstant }
             let sources = inputs.compactMap { index -> (index: Int, routes: [Route], isReplaceable: Bool)? in
@@ -87,9 +85,7 @@ public struct KeyboardReport: Sendable {
                 element.type == .output && element.usage.canonical == .led(.capsLock) && element.ancestry.contains { collection in collections.contains(collection.id) }
             }
             let (standard, layout) = (descriptor.standardType, descriptor.keyboardLayoutValue)
-            standardType = StandardType.allCases.first { type in
-                (standard != nil || layout != nil) && (standard ?? type.identifiers.standard, layout ?? type.identifiers.layout) == type.identifiers
-            }
+            standardType = StandardType.allCases.first { type in (standard != nil || layout != nil) && (standard ?? type.identifiers.standard, layout ?? type.identifiers.layout) == type.identifiers }
             let numbered = sources.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
             reports = Dictionary(grouping: numbered, by: \.0).mapValues { group in group.map(\.1) }
             ranges = reports.keys.sorted().map { id in id...id }
@@ -117,9 +113,7 @@ public struct KeyboardReport: Sendable {
             let aggregate = candidates.first { element in !field.isVariable && element.position == nil && element.usage.usage == nil && Int(element.reportSize) == field.size * field.count }
             let controls = candidates.filter { element in field.isVariable == (element.position != nil) && Int(element.reportSize) == (field.isVariable ? field.size : 1) && element.usage.isKey }
             return aggregate.map { element in [Route(id: element.id, field: index, control: nil)] }
-                ?? controls.map { element in
-                    Route(id: element.id, field: index, control: Control(offset: field.offset + (element.position ?? 0) * field.size, usage: element.usage.canonical))
-                }
+                ?? controls.map { element in Route(id: element.id, field: index, control: Control(offset: field.offset + (element.position ?? 0) * field.size, usage: element.usage.canonical)) }
         }
 
         private static func controls(of field: HIDConnection.Descriptor.Field, in bytes: Data, at offset: Int) -> [Control]? {
@@ -152,9 +146,7 @@ public struct KeyboardReport: Sendable {
                     }
                 }
                 packets = groups.map { group in
-                    let updates = group.compactMap { value in
-                        routes[value.id].map { route in (field: route.field, control: route.control, controls: controls(on: route, in: value.bytes)) }
-                    }
+                    let updates = group.compactMap { value in routes[value.id].map { route in (field: route.field, control: route.control, controls: controls(on: route, in: value.bytes)) } }
                     return (timestamp: group[group.startIndex].timestamp, updates: updates)
                 }
             }

@@ -86,9 +86,7 @@ final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
         return space
     }
 
-    func next<Arrivals: AsyncIteratorProtocol>(
-        after arrivals: inout Arrivals, isolation actor: isolated (any Actor)? = #isolation
-    ) async throws(Arrivals.Failure) -> (missed: Int, element: Element)? {
+    func next<Arrivals: AsyncIteratorProtocol>(after arrivals: inout Arrivals, isolation actor: isolated (any Actor)? = #isolation) async throws(Arrivals.Failure) -> (missed: Int, element: Element)? {
         switch take() {
         case let ready?: ready
         case nil: try await arrivals.next(isolation: actor) == nil ? nil : next(after: &arrivals, isolation: actor)

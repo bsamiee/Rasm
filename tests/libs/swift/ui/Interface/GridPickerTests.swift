@@ -15,9 +15,9 @@ struct GridPickerTests {
         ] as [(Int, RovingDelta, Set<Int>, Int?)]) func anArrowKeyPassesTilesNobodyCanChoose(current: Int, delta: RovingDelta, locked: Set<Int>, expected: Int?)
     { expectNoDifference(grid(Array(1...7), locked: locked).step(delta, from: current), expected) }
 
-    @Test(arguments: [(3, .down, 6), (2, .down, nil), (4, .right, 6), (6, .left, 4)] as [(Int, RovingDelta, Int?)]) func aTileWithoutATagKeepsItsPlaceAndIsPassed(current: Int, delta: RovingDelta, expected: Int?) {
-        expectNoDifference(grid([1, 2, 3, 4, nil, 6]).step(delta, from: current), expected)
-    }
+    @Test(arguments: [(3, .down, 6), (2, .down, nil), (4, .right, 6), (6, .left, 4)] as [(Int, RovingDelta, Int?)]) func aTileWithoutATagKeepsItsPlaceAndIsPassed(
+        current: Int, delta: RovingDelta, expected: Int?
+    ) { expectNoDifference(grid([1, 2, 3, 4, nil, 6]).step(delta, from: current), expected) }
 
     @Test func theOpenOneOfTwoTilesWithATagIsChosen() {
         let slots = GridSlots([(1, true), (1, false), (2, false)], columns: 3)

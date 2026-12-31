@@ -132,9 +132,7 @@ actor CodexClient: ProviderClient {
         case []: try await withTaskCancellationShield { () async throws(AccountError) in try await daemon("stop", executable: executable, within: Self.daemonLimit) }
         case let sessions: throw AccountError.sessionsOnDaemon(sessions)
         }
-        return try await AccountError.withCleanup(admitted) { () async throws(AccountError) in
-            try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides)
-        }
+        return try await AccountError.withCleanup(admitted) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
     }
 
     private nonisolated func daemonOverrides() throws(AccountError) -> [String] {
@@ -196,9 +194,7 @@ actor CodexClient: ProviderClient {
         } catch {
             switch login.result {
             case .success(let id)?:
-                let canceled = await withTaskCancellationShield {
-                    await Result { () async throws(AccountError) in try await connection.request(.accountLoginCancel, .init(loginId: id)) }
-                }
+                let canceled = await withTaskCancellationShield { await Result { () async throws(AccountError) in try await connection.request(.accountLoginCancel, .init(loginId: id)) } }
                 throw error.adding([canceled[case: \.failure]])
             case nil: throw error
             }
@@ -281,10 +277,8 @@ actor CodexClient: ProviderClient {
             return try home.localPath.string
         }
         let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
-        let connection = tool(at: executable).connection(
-            ["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": directory], dialect: .init(version: nil, allowsBatches: false)
-        ) { [logger] line in
-            logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
+        let connection = tool(at: executable).connection(["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": directory], dialect: .init(version: nil, allowsBatches: false)) {
+            [logger] line in logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
         }
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let ended = await Result { () async throws(AccountError) in try await connection.run() }

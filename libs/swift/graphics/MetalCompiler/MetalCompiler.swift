@@ -90,9 +90,11 @@ private func prerequisites(in report: String) -> [[String]] {
         let sdk = try await toolchain.run("xcrun", ["--sdk", "macosx", "--show-sdk-build-version"])
         let version = try await toolchain.metal(["--version"]).prefix { character in character != "\n" }
         let identity = [sdk, String(version), settings["MACOSX_DEPLOYMENT_TARGET"] ?? "", target] + compiling
-        let store = settings["METAL_AIR_CACHE_DIR"] ?? String(unsafeUninitializedCapacity: Int(PATH_MAX)) { bytes in
-            unsafe bytes.withMemoryRebound(to: CChar.self) { path in unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, path.baseAddress, path.count) } - 1
-        }
+        let store =
+            settings["METAL_AIR_CACHE_DIR"]
+            ?? String(unsafeUninitializedCapacity: Int(PATH_MAX)) { bytes in
+                unsafe bytes.withMemoryRebound(to: CChar.self) { path in unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, path.baseAddress, path.count) } - 1
+            }
         let cache = URL(filePath: store, directoryHint: .isDirectory).appending(path: "metal-air/\(fingerprint(identity.map { part in Data(part.utf8) }))", directoryHint: .isDirectory)
         let (layout, lockfile) = (cache.appending(component: "layout.metal"), cache.appending(component: "lock"))
         try cache.createDirectory()
@@ -101,8 +103,7 @@ private func prerequisites(in report: String) -> [[String]] {
 
         // --- [OBJECTS]
 
-        try await toolchain.run(
-            "cmake", groups[1] + ["-Dinterface_output:STRING=\(interface)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", script])
+        try await toolchain.run("cmake", groups[1] + ["-Dinterface_output:STRING=\(interface)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", script])
         let sources = units + [interface]
         let dependencies = try await prerequisites(in: toolchain.metal(flags + ["-MM"] + sources))
         let objects = try await Array(zip(sources, dependencies)).concurrentMap(maxConcurrent: 1) { source, files async throws(any Error) in

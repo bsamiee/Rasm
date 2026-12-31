@@ -22,8 +22,7 @@ const installed = (name: string, identifier: string, options: Partial<Pick<Insta
     Installation.make({ url: new URL(`file:///Applications/${options.folder === undefined ? '' : `${options.folder}/`}${options.bundleFile ?? name}.app/`), identifier, name, ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']), activationPolicy: options.activationPolicy ?? 'regular' });
 
 const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
-const running = ({ identifier, url }: Installation, instance: string) =>
-    Instance.make({ instance: Instance.fields.instance.make(instance), identifier, url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
+const running = ({ identifier, url }: Installation, instance: string) => Instance.make({ instance: Instance.fields.instance.make(instance), identifier, url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
 const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
     initial: typeof Installation.Listing.Type | undefined,
@@ -42,10 +41,14 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
         launch: () => Stream.die(new Error('unexpected launch')),
         subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
         installations: ({ name }) => Effect.as(Ref.update(searchCount, Number.increment), listing(additional.filter((row) => row.name === name || row.identifier === name))),
-        installation: ({ url }) => Effect.andThen(Ref.update(searchCount, Number.increment), Effect.fromOption(
-            Array.findFirst(additional, (row) => row.url.href === url.href),
-            () => AutomationError.of({ _tag: 'absent' }, url.href),
-        )),
+        installation: ({ url }) =>
+            Effect.andThen(
+                Ref.update(searchCount, Number.increment),
+                Effect.fromOption(
+                    Array.findFirst(additional, (row) => row.url.href === url.href),
+                    () => AutomationError.of({ _tag: 'absent' }, url.href),
+                ),
+            ),
     });
     const context = yield* ApplicationCatalog.layer({ identify: identify?.(offer) }).pipe(
         Layer.provideMerge(AutomationClient.layerHandlers.pipe(Layer.provide(handlers))),
@@ -170,7 +173,11 @@ describe(ApplicationCatalog, () => {
             const identified = yield* Ref.make(0);
             const { service, instancesRead, offer } = yield* openCatalog(undefined, {
                 instances: Result.succeed([running(editor, '42@100')]),
-                identify: () => (rows) => Effect.as(Ref.update(identified, Number.increment), rows.map((row) => application(row))),
+                identify: () => (rows) =>
+                    Effect.as(
+                        Ref.update(identified, Number.increment),
+                        rows.map((row) => application(row)),
+                    ),
             });
             const entries = yield* Effect.forkChild(service.entries, { startImmediately: true });
             const bundles = yield* Effect.forkChild(service.byBundle, { startImmediately: true });
@@ -212,9 +219,7 @@ describe(ApplicationCatalog, () => {
         Effect.fnUntraced(function* () {
             const failed = new Cause.UnknownError('boom', 'lister failed');
             const ready = yield* Ref.make(false);
-            const { service, offer, logs } = yield* openCatalog(listing([editor]), {
-                identify: () => (rows) => Effect.flatMap(Ref.get(ready), (available) => available && rows.every(({ url }) => url.href !== palette.url.href) ? Effect.succeed(rows.map((row) => application(row))) : Effect.fail(failed)),
-            });
+            const { service, offer, logs } = yield* openCatalog(listing([editor]), { identify: () => (rows) => Effect.flatMap(Ref.get(ready), (available) => (available && rows.every(({ url }) => url.href !== palette.url.href) ? Effect.succeed(rows.map((row) => application(row))) : Effect.fail(failed))) });
             assert.strictEqual(yield* Effect.flip(service.entries), failed);
             yield* Ref.set(ready, true);
             assert.deepStrictEqual((yield* service.entries).map(Struct.get('name')), ['Canvas']);

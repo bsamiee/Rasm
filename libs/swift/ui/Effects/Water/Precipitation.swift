@@ -22,8 +22,8 @@ internal import ShadingLayout
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { storm.refusals + look.refusals + lamps.refusals + (amount.follows?.field.refusals ?? []) }
 
     private func plan(
-        size: SIMD2<Int>, raining share: Double, seen views: (seen: shading_camera_view, whole: shading_camera_view), under shelter: shading_camera_view = shading_camera_view(), at time: Double, lit lamps: [BoundLamp],
-        reading: [effect_precipitation_role: Pass.Plan.Resource?], writing: [effect_precipitation_role: Pass.Plan.Resource] = [:]
+        size: SIMD2<Int>, raining share: Double, seen views: (seen: shading_camera_view, whole: shading_camera_view), under shelter: shading_camera_view = shading_camera_view(), at time: Double,
+        lit lamps: [BoundLamp], reading: [effect_precipitation_role: Pass.Plan.Resource?], writing: [effect_precipitation_role: Pass.Plan.Resource] = [:]
     ) throws(RenderingError) -> Pass.Plan {
         let (storm, surroundings) = (try storm.record(raining: share), scene.environment)
         return Pass.Plan(size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) { [look, travel] request, storage, bytes, refusal in
@@ -45,8 +45,7 @@ internal import ShadingLayout
         let surveyed = try lamps.surveyed(within: Int(effect_precipitation_most_lamps))
         let isBounded = crystal == nil && !scene.readsContent && amount.follows?.field.readsContent != true && storm.shelter?.depth.source != .content && !lamps.readsContent
         return try isBounded
-            ? plan(size: frame.pixels, raining: amount.value, seen: scene.views(of: frame.pixels, in: frame), at: frame.context.time, lit: surveyed, reading: .expected(where: given))
-                .reach : .whole
+            ? plan(size: frame.pixels, raining: amount.value, seen: scene.views(of: frame.pixels, in: frame), at: frame.context.time, lit: surveyed, reading: .expected(where: given)).reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -61,8 +60,8 @@ internal import ShadingLayout
                 .crystal: try crystal?.ice(of: textures, in: frame, into: &graph)
             ]
             let plan = try plan(
-                size: size, raining: share.value, seen: scene.views(of: size, in: frame), under: shelter.view, at: frame.context.time, lit: lit,
-                reading: .pictures(fields), writing: [.picture: .texture(target)])
+                size: size, raining: share.value, seen: scene.views(of: size, in: frame), under: shelter.view, at: frame.context.time, lit: lit, reading: .pictures(fields),
+                writing: [.picture: .texture(target)])
             try graph.encode(plan)
         }
     }

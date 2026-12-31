@@ -36,15 +36,12 @@ const runTests = Effect.fnUntraced(function* (
     const serial = [...omit(args, [PARALLEL]), PARALLEL, 'NO'];
     const bundles = explicit === undefined ? ([join(base, '1.xcresult'), join(base, '2.xcresult')] as const) : ([resolve(base, explicit), resolve(base, `${explicit}.2.xcresult`)] as const);
     const recover = Effect.fnUntraced(function* (outcome: Result.Result<unknown, Error>) {
-        const report = yield* Effect.result(
-            runDeveloperTool(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', bundles[0], '--compact'], { cwd: options.cwd, env: options.env }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(Summary, bundles[0])(stdout))),
-        );
+        const report = yield* Effect.result(runDeveloperTool(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', bundles[0], '--compact'], { cwd: options.cwd, env: options.env }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(Summary, bundles[0])(stdout))));
         const failures = Array.fromNullishOr(Result.getOrUndefined(report)).flatMap(({ testFailures }) => testFailures.map(({ failureText, targetName, testIdentifierString }) => ({ failureText, test: `${targetName}/${testIdentifierString}` })));
-        const interrupted = Record.values(Array.groupBy(failures, Struct.get('failureText'))).filter(({ length }) => length > 1).flat();
-        const reruns = Array.match(interrupted, {
-            onEmpty: () => (failures.length === 0 ? [serial] : []),
-            onNonEmpty: (tests) => [[...omit(serial, [ONLY, '-skip-testing']), ...tests.map(({ test }) => `${ONLY}:${test}`)]],
-        });
+        const interrupted = Record.values(Array.groupBy(failures, Struct.get('failureText')))
+            .filter(({ length }) => length > 1)
+            .flat();
+        const reruns = Array.match(interrupted, { onEmpty: () => (failures.length === 0 ? [serial] : []), onNonEmpty: (tests) => [[...omit(serial, [ONLY, '-skip-testing']), ...tests.map(({ test }) => `${ONLY}:${test}`)]] });
         const findings = failures.map(({ test, failureText }) => `${test}: ${failureText}`);
         const finding = NxError.of({ _tag: 'Refused', detail: 'a test process ended', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'xcodebuild test');
         yield* Console.error(finding.message);

@@ -124,8 +124,7 @@ struct ZoneEditorModel: Equatable, Sendable {
                 }
             case (.canvas(let canvas), _): (.canvas(canvas), showSpacing)
             }
-        return ZoneLayout(
-            name: name, kind: form.kind, id: id, sensitivityRadius: sensitivityRadius, spacing: form.spaced ? spacing : 0, quickHotkey: digit, overlappingAlgorithm: overlappingAlgorithm)
+        return ZoneLayout(name: name, kind: form.kind, id: id, sensitivityRadius: sensitivityRadius, spacing: form.spaced ? spacing : 0, quickHotkey: digit, overlappingAlgorithm: overlappingAlgorithm)
     }
 
     func applying(_ edit: ZoneEdit) -> Self {

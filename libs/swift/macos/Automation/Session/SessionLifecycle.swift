@@ -299,9 +299,9 @@ extension ApplicationSession {
 
     private func subscribe(startingAt asked: ContinuousClock.Instant) async throws(AutomationError) -> Subscriptions {
         try await AutomationError.catching {
-            try await Subscriptions(
-                accessibility.worker(for: instance.process), of: instance.process, on: applicationElement, startingAt: asked, ending: { [channels] in channels.wake([.update]) }
-            ) { [channels, accessibility] notice in channels.receive(notice, at: accessibility.currentInstant()) }
+            try await Subscriptions(accessibility.worker(for: instance.process), of: instance.process, on: applicationElement, startingAt: asked, ending: { [channels] in channels.wake([.update]) }) {
+                [channels, accessibility] notice in channels.receive(notice, at: accessibility.currentInstant())
+            }
         }
     }
 
@@ -318,9 +318,7 @@ extension ApplicationSession {
         let answer: Result<AXUIElement.Attributes, AccessibilityError>? =
             requested.isEmpty
             ? nil
-            : await Result { () async throws(AccessibilityError) in
-                try await applicationRoot.access(startingAt: asked) { raw throws(AccessibilityError) in try raw.attributes(requested).answered() }
-            }
+            : await Result { () async throws(AccessibilityError) in try await applicationRoot.access(startingAt: asked) { raw throws(AccessibilityError) in try raw.attributes(requested).answered() } }
         let accepted = AutomationError.failure { () throws(AutomationError) in try requireOpen(since: asked) } == nil ? answer : nil
         language = accepted?.success?.values.text(.preferredLanguage).map { Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: $0)) } ?? language
         let support = accepted?.flatMap { read in Result { () throws(AccessibilityError) in try EventReceipt.supported(read[.supportsEventProcessedNotification]?.observation ?? .missing) } }
@@ -488,9 +486,7 @@ extension ApplicationSession {
         return try activity(pending: pendingInputAge(), thread: thread)
     }
 
-    private func demandAssistance() async {
-        report(await enable(.manualAccessibility).flatMap { failure in failure.isUnanswered || failure == .system(.noSuchProcess) ? nil : failure })
-    }
+    private func demandAssistance() async { report(await enable(.manualAccessibility).flatMap { failure in failure.isUnanswered || failure == .system(.noSuchProcess) ? nil : failure }) }
 
     private func publish(_ next: InstanceState) {
         let previous = exchange(&state, with: next)
@@ -538,8 +534,7 @@ extension ApplicationSession {
     }
 
     private func activity(_ status: InstanceState.Activity.Status, usage: Result<ResourceUsage.Interval, Errno>?) -> InstanceState.Activity {
-        InstanceState.Activity(
-            status: status, active: activation.active, windows: windows(reconciliation.rows, blocking: status.unresponsive != nil), usage: usage, statusItems: nil)
+        InstanceState.Activity(status: status, active: activation.active, windows: windows(reconciliation.rows, blocking: status.unresponsive != nil), usage: usage, statusItems: nil)
     }
 }
 
@@ -547,8 +542,7 @@ extension RunningApplication {
     fileprivate func deliverQuit(
         _ mode: ApplicationSession.QuitMode, quitting: OSType?, closing: OSType?, by expiry: ContinuousClock.Instant, requiring requireTime: @escaping @Sendable () throws(AutomationError) -> Void
     ) async -> AutomationError? {
-        let deliver = {
-            (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, AutomationError> in
+        let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, AutomationError> in
             do throws(AutomationError) { try requireTime() } catch { return .failure(error) }
             do throws(ApplicationError) {
                 try await NSAppleEventDescriptor.send(
@@ -610,9 +604,7 @@ extension ApplicationSession: AccessibilityAssistance {
         let bindings = ids.map { id in elementReferences.bindings[id] }
         let readings = await bindings.concurrentMap(maxConcurrent: accessibility.policy.maxConcurrentRequests) { binding async -> Result<AXUIElement.Attributes, AccessibilityError> in
             await Result { () async throws(AccessibilityError) in
-                try await binding.required(or: .notOpen).access(startingAt: asked) { raw throws(AccessibilityError) in
-                    try raw.attributes([.chromeAXNodeId, .languageAttribute]).answered()
-                }
+                try await binding.required(or: .notOpen).access(startingAt: asked) { raw throws(AccessibilityError) in try raw.attributes([.chromeAXNodeId, .languageAttribute]).answered() }
             }
         }
         return zip(zip(ids, bindings), readings).map { held, reading in elementReferences.bindings[held.0] == held.1 ? reading : .failure(.notOpen) }
@@ -632,8 +624,6 @@ extension ApplicationSession: AccessibilityAssistance {
     }
 
     func setAssistance(_ kind: AccessibilitySwitch.Kind, enabled: Bool, ignoringCircuit: Bool) async throws(AccessibilityError) {
-        try await applicationRoot.access(priority: .high, ignoringCircuit: ignoringCircuit, call: .action) { raw throws(AccessibilityError) in
-            try raw.set(kind.key.name, to: .bool(value: enabled))
-        }
+        try await applicationRoot.access(priority: .high, ignoringCircuit: ignoringCircuit, call: .action) { raw throws(AccessibilityError) in try raw.set(kind.key.name, to: .bool(value: enabled)) }
     }
 }

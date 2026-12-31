@@ -229,15 +229,12 @@ public final class FrameInterpolator: Sendable {
 // --- [UPSCALING]
 
 extension TemporalUpscaler {
-    public func passes(
-        _ frame: Frame, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(_ frame: Frame, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []) throws(RenderingError) -> [Pass] {
         let rendered = frame.rendered
         try RenderingError.require(!frame.motionIncludesJitter && rendered.motionScale == .one, .parameters)
         let view = try reconstruction_frame_motion(rendered.camera, after: previous, covering: rendered.motion, jitter: rendered.jitter)
         let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: rendered.motion, .reactive: frame.reactiveMask]
-        let moved = try reconstruction_frame_history.live.plan(
-            seeing: view, reading: [.depth: rendered.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
+        let moved = try reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: rendered.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
         return [.plan(moved), .upscale(frame, using: self)]
     }
 }

@@ -31,5 +31,6 @@ struct ColorCubeTests {
         arguments: [
             "LUT_3D_SIZE 1\nDOMAIN_MIN 0 0 0\nLUT_3D_INPUT_RANGE 0 1\n1 1 1", "LUT_3D_SIZE 1\nLUT_3D_SIZE 1\n1 1 1", "LUT_3D_SIZE 1\nDOMAIN_MAX 0 1 1\n1 1 1", "LUT_3D_SIZE 2\n1 1 1",
             "LUT_3D_SIZE 1\n1 1 one", "LUT_1D_SIZE 1\n1 1 1"
-        ]) func aTableThatContradictsItselfIsRefused(text: String) { #expect(throws: RenderingError.self) { try read(text) } }
+        ]) func aTableThatContradictsItselfIsRefused(text: String)
+    { #expect(throws: RenderingError.self) { try read(text) } }
 }

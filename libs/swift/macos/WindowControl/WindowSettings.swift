@@ -189,10 +189,8 @@ extension WindowCommand {
         case .workspace(.switchTo(let slot, let surface?)) where ids.contains(surface.displayUUID): .workspace(.switchTo(slot: slot))
         case .workspace(.setLayoutMode(.logical(let key), _)) where ids.contains(key.surface.displayUUID), .workspace(.moveWindow(let key)) where ids.contains(key.surface.displayUUID): nil
         case .workspace(.save(let layout)): .workspace(.save(layout: layout.excludingDisplays(ids)))
-        case .cycle(let id, let steps, let reverse):
-            .cycle(id: id, steps: steps.compactMap { $0.excludingDisplays(ids) }, reverseOnShift: reverse)
-        case .paired(let primary, let opposite):
-            primary.excludingDisplays(ids).flatMap { first in opposite.excludingDisplays(ids).map { second in .paired(primary: first, opposite: second) } }
+        case .cycle(let id, let steps, let reverse): .cycle(id: id, steps: steps.compactMap { $0.excludingDisplays(ids) }, reverseOnShift: reverse)
+        case .paired(let primary, let opposite): primary.excludingDisplays(ids).flatMap { first in opposite.excludingDisplays(ids).map { second in .paired(primary: first, opposite: second) } }
         default: self
         }
     }

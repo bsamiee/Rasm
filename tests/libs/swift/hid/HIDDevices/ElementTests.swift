@@ -46,7 +46,7 @@ private final class Batch: Sendable {
     }
 
     func update(object: UInt64? = nil, _ steps: [HIDConnection.Update]) async throws -> [HIDConnection.Outcome] {
-        try await fixture.open(object: object, elements: elements, transport: { [transport] _ in transport }) { connection in await connection.update(steps, until: deadline) }
+        try await fixture.open(object: object, elements: elements, transport: { [transport] _ in transport }, { connection in await connection.update(steps, until: deadline) })
     }
 }
 
@@ -70,12 +70,11 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
 @Suite(.timeLimit(.minutes(1))) struct ElementTests {
     @Test func aBatchKeepsItsOrderPastAFailureAndStopsAtAnInterruptedHandoff() async throws {
         let batch = Batch(
-            [element(.input, bits: 8, usage: .genericDeviceControls(.batteryStrength)), element(.output), element(.output)],
-            answering: .success(.values([nil])), .success(.written), .success(.missing), .success(.failed(.ioKit(-17))), .failure(.coreHID(.aborted)))
+            [element(.input, bits: 8, usage: .genericDeviceControls(.batteryStrength)), element(.output), element(.output)], answering: .success(.values([nil])), .success(.written),
+            .success(.missing), .success(.failed(.ioKit(-17))), .failure(.coreHID(.aborted)))
         let (battery, first, second) = (batch.elements[0].id, batch.elements[1].id, batch.elements[2].id)
         let outcomes = try await batch.update([
-            .read([battery], pollDevice: false), .write([second: Data([1])]), .write([second: Data([1])]), .read([battery], pollDevice: true), .write([first: Data([0])]),
-            .write([second: Data([0])])
+            .read([battery], pollDevice: false), .write([second: Data([1])]), .write([second: Data([1])]), .read([battery], pollDevice: true), .write([first: Data([0])]), .write([second: Data([0])])
         ])
         expectNoDifference(batch.steps, ["read [0]", "write [[2, 1]]", "write [[2, 1]]", "poll [0]", "write [[1, 0]]"])
         expectNoDifference(outcomes.map(\.name), ["values", "written", "missing", "failed", "uncertain", "skipped"])
@@ -128,16 +127,16 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
                     try await native.wait()
                     return .written
                 }
-            }
-        ) { connection in
-            let steps = Task { await connection.update([.write([led.id: Data([1])]), .write([led.id: Data([1])])], until: deadline) }
-            try await native.entered.value()
-            steps.cancel()
-            let outcomes = await steps.value
-            native.release.resolve()
-            await connection.queue.drain()
-            return outcomes
-        }
+            },
+            { connection in
+                let steps = Task { await connection.update([.write([led.id: Data([1])]), .write([led.id: Data([1])])], until: deadline) }
+                try await native.entered.value()
+                steps.cancel()
+                let outcomes = await steps.value
+                native.release.resolve()
+                await connection.queue.drain()
+                return outcomes
+            })
         expectNoDifference(outcomes.map(\.name), ["uncertain", "skipped"])
         expectNoDifference(outcomes.map(\.error), [.cancelled, .cancelled])
     }

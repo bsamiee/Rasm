@@ -4,21 +4,19 @@ import { Timestamp } from '#/timestamp';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const roman = new TextDecoder('macintosh').decode(Uint8Array.from({ length: 128 }, (_, index) => index + 128));
-const code = (width: number) => Schema.String.check(
-    Schema.makeFilter((text) => {
-        const characters = Array.from(text);
-        return (text.length === 2 + 2 * width && /^0x[\dA-Fa-f]+$/v.test(text)) || (characters.length === width && characters.every((character) => character.charCodeAt(0) < 128 || roman.includes(character)));
-    }, { expected: `${width} MacRoman characters or a ${2 * width}-digit hexadecimal code` }),
-);
+const code = (width: number) =>
+    Schema.String.check(
+        Schema.makeFilter(
+            (text) => {
+                const characters = Array.from(text);
+                return (text.length === 2 + 2 * width && /^0x[\dA-Fa-f]+$/v.test(text)) || (characters.length === width && characters.every((character) => character.charCodeAt(0) < 128 || roman.includes(character)));
+            },
+            { expected: `${width} MacRoman characters or a ${2 * width}-digit hexadecimal code` },
+        ),
+    );
 const descriptorType = code(4);
 const named = { name: Schema.String };
-const descriptors = Schema.TaggedUnion({
-    type: named,
-    enumerator: named,
-    date: { date: Timestamp },
-    file: { url: Schema.String.check(Schema.isPattern(/^file:/iv)) },
-    opaque: { type: descriptorType, data: Schema.String.check(Schema.isBase64()), value: Schema.optionalKey(Schema.String) },
-});
+const descriptors = Schema.TaggedUnion({ type: named, enumerator: named, date: { date: Timestamp }, file: { url: Schema.String.check(Schema.isPattern(/^file:/iv)) }, opaque: { type: descriptorType, data: Schema.String.check(Schema.isBase64()), value: Schema.optionalKey(Schema.String) } });
 const Form = Schema.Literals(['property', 'index', 'name', 'id', 'relative', 'range', 'test', 'whose']);
 
 type AppleEventValue =

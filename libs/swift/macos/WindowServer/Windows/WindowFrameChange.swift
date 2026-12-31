@@ -145,15 +145,13 @@ extension ServerConnection {
             }
             access.canResize = canResize
             let written: (result: Result<CGRect, WindowServerError>, restorationFailure: WindowServerError?) =
-                await before == target
-                ? (.success(target), nil) : write(request.aimed(at: target), from: before, motion: motion, policy: policy, through: access, displays: displays, clock: clock)
+                await before == target ? (.success(target), nil) : write(request.aimed(at: target), from: before, motion: motion, policy: policy, through: access, displays: displays, clock: clock)
             return (before, written.result, written.restorationFailure)
         } catch { return (nil, .failure(error), nil) }
     }
 
     private func write(
-        _ request: FrameWriteRequest, from before: CGRect, motion: FrameMotion, policy: FrameWritePolicy, through access: WindowAccess? = nil, displays: [Display]? = nil,
-        clock: some Clock<Duration>
+        _ request: FrameWriteRequest, from before: CGRect, motion: FrameMotion, policy: FrameWritePolicy, through access: WindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration>
     ) async -> (result: Result<CGRect, WindowServerError>, restorationFailure: WindowServerError?) {
         let report = await frameWriter.write([request], from: [request.windowID: before], motion: motion, policy: policy, through: access, displays: displays, clock: clock)
         let result: Result<CGRect, WindowServerError> =

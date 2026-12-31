@@ -246,13 +246,15 @@ public actor PipelineLibrary {
                 throw .pipelineCompilationFailed(label, error as NSError)
             }
         case .some:
-            return try recorded(label, reflecting: descriptor.options, { state in state.reflection != nil }) { archive, options in
-                switch (archive, linking) {
-                case (let archive?, let linking?): try archive.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking)
-                case (let archive?, nil): try archive.makeComputePipelineState(descriptor: descriptor)
-                case (nil, _): try compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking, compilerTaskOptions: options)
-                }
-            }
+            return try recorded(
+                label, reflecting: descriptor.options, { state in state.reflection != nil },
+                { archive, options in
+                    switch (archive, linking) {
+                    case (let archive?, let linking?): try archive.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking)
+                    case (let archive?, nil): try archive.makeComputePipelineState(descriptor: descriptor)
+                    case (nil, _): try compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking, compilerTaskOptions: options)
+                    }
+                })
         }
     }
 
@@ -265,13 +267,15 @@ public actor PipelineLibrary {
                 throw .pipelineCompilationFailed(label, error as NSError)
             }
         case .some:
-            return try recorded(label, reflecting: descriptor.options, { state in state.reflection != nil }) { archive, options in
-                switch (archive, linking) {
-                case (let archive?, let linking?): try archive.makeRenderPipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking)
-                case (let archive?, nil): try archive.makeRenderPipelineState(descriptor: descriptor)
-                case (nil, _): try compiler.makeRenderPipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking, compilerTaskOptions: options)
-                }
-            }
+            return try recorded(
+                label, reflecting: descriptor.options, { state in state.reflection != nil },
+                { archive, options in
+                    switch (archive, linking) {
+                    case (let archive?, let linking?): try archive.makeRenderPipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking)
+                    case (let archive?, nil): try archive.makeRenderPipelineState(descriptor: descriptor)
+                    case (nil, _): try compiler.makeRenderPipelineState(descriptor: descriptor, dynamicLinkingDescriptor: linking, compilerTaskOptions: options)
+                    }
+                })
         }
     }
 
@@ -346,7 +350,7 @@ public actor PipelineLibrary {
 
     public func serializePipelineScript(to url: URL) throws(RenderingError) {
         let serializer = try RenderingError.require(recording.contains(.captureDescriptors) ? serializer : nil, or: .unavailable(.pipelineSerializer))
-        try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try serializer.serializeAsPipelinesScript().write(to: url, options: .atomic) }
+        try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }, { try serializer.serializeAsPipelinesScript().write(to: url, options: .atomic) })
     }
 }
 

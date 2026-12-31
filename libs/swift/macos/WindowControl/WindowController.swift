@@ -13,8 +13,8 @@ internal import Host
 internal import IdentifiedCollections
 public import Keyboard
 public import Logging
-internal import Processes
 public import Privacy
+internal import Processes
 public import ServiceLifecycle
 internal import System
 internal import Tagged
@@ -107,11 +107,12 @@ public actor WindowController: Service {
 
     public init(
         directory: URL = defaultDirectory, scheme: String? = nil, recovery: (executable: URL, arguments: [String])? = nil, defaults: WindowSettings = .default,
-        requesting permissions: Set<Permission> = [.accessibility, .listenEvent, .screenCapture], appearance: OverlayAppearance = .standard, logger: Logging.Logger = Logging.Logger(label: "WindowControl")
+        requesting permissions: Set<Permission> = [.accessibility, .listenEvent, .screenCapture], appearance: OverlayAppearance = .standard,
+        logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
         self.init(
-            stateDirectory: FilePath(directory), scheme: scheme, recovery: recovery.flatMap { command in FilePath(command.executable).map { executable in (executable, command.arguments) } }, initialState: DesktopState(settings: defaults),
-            requesting: permissions, appearance: appearance, logger: logger)
+            stateDirectory: FilePath(directory), scheme: scheme, recovery: recovery.flatMap { command in FilePath(command.executable).map { executable in (executable, command.arguments) } },
+            initialState: DesktopState(settings: defaults), requesting: permissions, appearance: appearance, logger: logger)
     }
 
     init(
@@ -271,8 +272,7 @@ public actor WindowController: Service {
             let unconfigured = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await apply(.settingsChanged(next)) }
             let tap = previous.input.eventTap == next.input.eventTap ? nil : await configureEventTap(next.input.eventTap)
             let devices =
-                previous.input.multitouch == next.input.multitouch
-                ? nil : WindowControlError.failure { () throws(WindowControlError) in try inputs.refreshDevices(policy: next.input.multitouch) }
+                previous.input.multitouch == next.input.multitouch ? nil : WindowControlError.failure { () throws(WindowControlError) in try inputs.refreshDevices(policy: next.input.multitouch) }
             switch inputs.registrar {
             case .some where (previous.socket, previous.input.eventBufferCapacity) != (next.socket, next.input.eventBufferCapacity):
                 logger.notice("Socket and event buffer settings take effect at the next controller start")

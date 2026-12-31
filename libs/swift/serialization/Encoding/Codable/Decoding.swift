@@ -10,8 +10,7 @@ extension SingleValueDecodingContainer {
         func matches(_ context: DecodingError.Context) -> Bool {
             context.codingPath.elementsEqual(codingPath) { left, right in left.stringValue == right.stringValue && left.intValue == right.intValue }
         }
-        do { return try decode(type) }
-        catch DecodingError.typeMismatch(_, let context) where matches(context), DecodingError.valueNotFound(_, let context) where matches(context) { return nil }
+        do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where matches(context), DecodingError.valueNotFound(_, let context) where matches(context) { return nil }
     }
 }
 

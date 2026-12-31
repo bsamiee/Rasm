@@ -76,9 +76,7 @@ public struct MaterialRecord<Record: BitwiseCopyable>: Sendable {
     }
 }
 
-public struct MaterialMember<Record: BitwiseCopyable>: Sendable {
-    let edits: @Sendable (MaterialStatement, _ place: String, RecordLayout) throws(RenderingError) -> [MaterialDesign.Edit]
-}
+public struct MaterialMember<Record: BitwiseCopyable>: Sendable { let edits: @Sendable (MaterialStatement, _ place: String, RecordLayout) throws(RenderingError) -> [MaterialDesign.Edit] }
 
 extension MaterialMember {
     private init(at member: PartialKeyPath<Record>, stating edits: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [MaterialDesign.Edit]) {
@@ -107,10 +105,12 @@ extension MaterialMember {
     }
 
     @safe public static func rows<Row: BitwiseCopyable>(_ rows: [MaterialRecord<Row>], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self {
-        unsafe Self(at: member, stating: { [records = rows.map(\.stated)] statement, place throws(RenderingError) in
-            let written = try records.enumerated().map { index, record throws(RenderingError) in try record.edits(statement, "\(place)[\(index)]", [:]) }
-            return [.write(place, [String]())] + written.flatMap(\.self)
-        })
+        unsafe Self(
+            at: member,
+            stating: { [records = rows.map(\.stated)] statement, place throws(RenderingError) in
+                let written = try records.enumerated().map { index, record throws(RenderingError) in try record.edits(statement, "\(place)[\(index)]", [:]) }
+                return [.write(place, [String]())] + written.flatMap(\.self)
+            })
     }
 
     @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
@@ -225,7 +225,7 @@ final class MaterialStatement {
 
     func made() throws(RenderingError) -> MaterialDesign {
         switch standing {
-        case let (count, design)? where count == edits.count: return design
+        case (let count, let design)? where count == edits.count: return design
         default:
             let (edits, pictures) = try settled()
             let made = try edits.isEmpty ? design : design.made(by: edits, holding: pictures)
@@ -244,7 +244,7 @@ final class MaterialStatement {
     private func shown(at place: String) throws(RenderingError) -> (design: MaterialDesign, path: String) {
         let made = try made()
         return switch scope(of: place) {
-        case let (name, path)?: (try made.variants.contains { variant in variant.name == name } ? made.showing(variant: name) : made, path)
+        case (let name, let path)?: (try made.variants.contains { variant in variant.name == name } ? made.showing(variant: name) : made, path)
         case nil: (made, place)
         }
     }
@@ -252,7 +252,7 @@ final class MaterialStatement {
     func merged(_ keys: [String: JSONValue], at place: String) throws(RenderingError) -> MaterialDesign.Edit {
         switch scope(of: place) {
         case nil: return .write(place, JSONValue.object(keys))
-        case let (variant, path)?:
+        case (let variant, let path)?:
             let (made, shown) = (try made(), try shown(at: place).design)
             let own = made.content["variants"]?[variant]?["edits"]?.entries?.first { key, _ in shown.canonical(key) == shown.canonical(path) }
             let held: [String: JSONValue] =

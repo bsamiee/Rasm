@@ -160,7 +160,11 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
     const objects = identified.some(isObject);
     const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
     return Schema.Struct({
-        of: Schema.optionalKey(Schema.Union([subjects, InterfaceQuery.fields.root.schema.cases.window, ActionTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window root or number, inspect reference, label path, or rectangle [x, y, width, height]` })),
+        of: Schema.optionalKey(
+            Schema.Union([subjects, InterfaceQuery.fields.root.schema.cases.window, ActionTarget, Rectangle]).annotate({
+                description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window root or number, inspect reference, label path, or rectangle [x, y, width, height]`,
+            }),
+        ),
         in: Schema.optionalKey(WindowTarget),
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),

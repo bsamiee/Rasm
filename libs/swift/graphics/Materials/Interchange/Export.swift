@@ -50,7 +50,9 @@ extension MaterialBake {
             let packing = try await packing(of: profile)
             let initial = packing.credits.map(\.lost)
             var lost = initial
-            try await scan(packing.creditedRows, within: packing.found) { texels in texels.reduce(into: initial) { lost, texel in packing.compare(texel, losing: &lost) } } take: { parts in
+            try await scan(packing.creditedRows, within: packing.found) { texels in
+                texels.reduce(into: initial) { lost, texel in packing.compare(texel, losing: &lost) }
+            } take: { parts in
                 lost = parts.reduce(lost) { held, part in zip(held, part).map { one, other in one | other } }
                 return zip(packing.credits, lost).allSatisfy { credit, lost in !credit.isOpen || lost == credit.whole }
             }
@@ -138,7 +140,8 @@ extension MaterialBake {
             return (channel.exchange, [ranges.map(\.lowerBound.finiteValue), ranges.map(\.upperBound.finiteValue)])
         }
         let reached = found.isPartial ? [] : [("material:limits", try MaterialFindings.json(Dictionary(uniqueKeysWithValues: limits)))]
-        let stated = try [("colorInteropID", "data"), ("material:properties", MaterialFindings.json(library.channels.values.elements))] + reached
+        let stated =
+            try [("colorInteropID", "data"), ("material:properties", MaterialFindings.json(library.channels.values.elements))] + reached
             + found.fields(over: domain) { component in !channels.contains { channel in channel.components.contains(component) } }
         let lanes = found.lanes(in: library.rows(of: channels.map(\.property)))
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))

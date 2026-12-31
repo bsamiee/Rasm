@@ -20,9 +20,8 @@ package struct ServerTransport: Sendable {
     package var applyTransaction: @Sendable ([WindowTransactionOperation], Int32, Bool) throws(WindowServerError) -> Void = { _, _, _ in }
     package var requestWindowNotifications: @Sendable ([CGWindowID], Int32) throws(WindowServerError) -> Void = { _, _ in }
     package var subscribeNotifications:
-        @Sendable (Set<WindowServerNotification>, Int32, @escaping @Sendable () -> Void, @escaping @Sendable (WindowServerEvent) -> Void) throws(WindowServerError) -> @Sendable () -> WindowServerError? = {
-            _, _, _, _ in { nil }
-        }
+        @Sendable (Set<WindowServerNotification>, Int32, @escaping @Sendable () -> Void, @escaping @Sendable (WindowServerEvent) -> Void) throws(WindowServerError) ->
+            @Sendable () -> WindowServerError? = { _, _, _, _ in { nil } }
     package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { _, _ in nil }
     var processInstance: @Sendable (pid_t) throws(WindowServerError) -> ProcessInstance = { _ throws(WindowServerError) in throw .unanswered }
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
@@ -68,8 +67,7 @@ extension ServerTransport {
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
         placements: ServerTransport.placements(of:on:), managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
-        windowSpaces: { connection, window, scope in SpaceRecord.membership(of: window, in: scope, on: connection) },
-        spaceIDs: { connection, scope in SpaceRecord.listed(in: scope, on: connection) },
+        windowSpaces: { connection, window, scope in SpaceRecord.membership(of: window, in: scope, on: connection) }, spaceIDs: { connection, scope in SpaceRecord.listed(in: scope, on: connection) },
         spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
         activeSpace: { connection throws(WindowServerError) in
             switch SLSGetActiveSpace?(connection) {
@@ -81,12 +79,9 @@ extension ServerTransport {
         changeMembership: { connection, windows, spaces, membership in
             let spaces = spaces.map(\.rawValue)
             return changeSkyLightMembership(connection: connection, windows: windows.span, spaces: spaces.span, membership: membership)
-        },
-        spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
+        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
         spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
-        setCurrentSpace: { connection, display, space in
-            setSkyLightCurrentSpace(connection: connection, display: (display?.uuidString ?? mainDisplayIdentifier) as CFString, space: space.rawValue)
-        },
+        setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: (display?.uuidString ?? mainDisplayIdentifier) as CFString, space: space.rawValue) },
         setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.map(\.rawValue).span, visible: visible) })
 
     // --- [CONNECTIONS]

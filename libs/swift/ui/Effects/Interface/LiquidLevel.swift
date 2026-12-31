@@ -51,9 +51,7 @@ internal import simd
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
         let rates = wavesPerSecond ?? SIMD2(falling.x, -falling.y)
-        let turned = { (rate: SIMD2<Double>) in
-            SIMD2<Float>(simd_fract(rate * (phase ?? context.time)))
-        }
+        let turned = { (rate: SIMD2<Double>) in SIMD2<Float>(simd_fract(rate * (phase ?? context.time))) }
         let line = rim.sRGB(in: context)
         let palette = colors.map { color in
             let light = color.resolved(in: context)

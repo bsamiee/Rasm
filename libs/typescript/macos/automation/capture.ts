@@ -31,7 +31,11 @@ class Capture extends Schema.Opaque<Capture>()(
         source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceQuery.Target }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
-            still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String, window: Schema.optionalKey(InterfaceElement.WindowNumber) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean), names: Schema.optionalKey(Schema.Boolean) },
+            still: {
+                annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String, window: Schema.optionalKey(InterfaceElement.WindowNumber) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+                text: Schema.optionalKey(Schema.Boolean),
+                names: Schema.optionalKey(Schema.Boolean),
+            },
             recording: { keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)), duration: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL) },
         }),
     }),

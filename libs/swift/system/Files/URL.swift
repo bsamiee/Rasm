@@ -90,9 +90,7 @@ extension URL {
             let left = FileError.failure { () throws(FileError) in try FileError.catching(at: folder.pushing(staged)) { try stage()?.unlink(relativeTo: directory) } }
             throw FileError(classifying: error, at: place.path).adding([left])
         }
-        do throws(Errno) { try durability.flushes.directory.forEach { flush throws(Errno) in try synchronize(directory, flush) } } catch {
-            throw FileError.replacementCommitted(place.path, error)
-        }
+        do throws(Errno) { try durability.flushes.directory.forEach { flush throws(Errno) in try synchronize(directory, flush) } } catch { throw FileError.replacementCommitted(place.path, error) }
     }
 
     @discardableResult public func remove() throws(FileError) -> Bool { try FileError.ifPresent(self) { try FileManager.default.removeItem(at: self) } != nil }

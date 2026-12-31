@@ -97,8 +97,7 @@ extension FieldPicture {
                     ? SavedPicture(inside.string, at: folder.appending(path: inside.string))
                     : SavedPicture(copied, at: folder.appending(component: copied)) { target async throws(RenderingError) in try await copyFile(from: file, to: target) }
             }
-        case .image(let drawn):
-            return SavedPicture("\(name).exr", in: folder, drawing: RasterRevision(drawn, holds: holds).image(), by: context, space: space, alpha: .unpremultiplied)
+        case .image(let drawn): return SavedPicture("\(name).exr", in: folder, drawing: RasterRevision(drawn, holds: holds).image(), by: context, space: space, alpha: .unpremultiplied)
         case .texture(let texture):
             let image = CIImage(mtlTexture: texture, options: [.colorSpace: space?.cgColorSpace.map { space in space as Any } ?? NSNull()])
             let refusal = RenderingError.refused(.init(.unfit, at: name, stating: "This texture is in no format a picture file is made of"))

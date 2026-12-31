@@ -22,10 +22,12 @@ private func wire(_ value: some Encodable) throws -> JSONValue { try JSONDecoder
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SystemLoadTests {
-    @Test(arguments: [
-        ([[100, 100, 100, 0]], [[130, 110, 160, 0]], 0.6, [0.6]), ([[.max, 0, .max - 1, 0]], [[0, 0, 1, 0]], 0.75, [0.75]),
-        ([[0, 0, 0, 0], [0, 0, 0, 0]], [[1, 0, 1, 0], [0, 0, 6, 0]], 0.875, [0.5, 1]), ([[1, 2, 3, 4]], [[1, 2, 3, 4]], nil, [nil]), ([[1, 2, 3, 4]], [[1, 2, 3, 4], [5, 6, 7, 8]], nil, [nil, nil])
-    ] as [([SIMD4<UInt32>], [SIMD4<UInt32>], Double?, [Double?])]) func weighsTheIdleShareByTheTicksOfEachProcessor(start: [SIMD4<UInt32>], end: [SIMD4<UInt32>], idle: Double?, idles: [Double?]) {
+    @Test(
+        arguments: [
+            ([[100, 100, 100, 0]], [[130, 110, 160, 0]], 0.6, [0.6]), ([[.max, 0, .max - 1, 0]], [[0, 0, 1, 0]], 0.75, [0.75]),
+            ([[0, 0, 0, 0], [0, 0, 0, 0]], [[1, 0, 1, 0], [0, 0, 6, 0]], 0.875, [0.5, 1]), ([[1, 2, 3, 4]], [[1, 2, 3, 4]], nil, [nil]), ([[1, 2, 3, 4]], [[1, 2, 3, 4], [5, 6, 7, 8]], nil, [nil, nil])
+        ] as [([SIMD4<UInt32>], [SIMD4<UInt32>], Double?, [Double?])]) func weighsTheIdleShareByTheTicksOfEachProcessor(start: [SIMD4<UInt32>], end: [SIMD4<UInt32>], idle: Double?, idles: [Double?])
+    {
         let interval = SystemLoad.Interval(start: load(start), end: load(end))
         expectNoDifference(interval.processorIdle, idle)
         expectNoDifference(interval.processorsIdle, idles)
@@ -66,7 +68,6 @@ struct SystemLoadTests {
 
     @Test func anAdvisoryKeepsEachLevelItCanReadBesideOneItCannot() {
         let levels = SystemLoad.Advisory.constraints(in: [kIOSystemLoadAdvisoryCombinedLevelKey: 1, kIOSystemLoadAdvisoryUserLevelKey: 3, kIOSystemLoadAdvisoryThermalLevelKey: "hot"])
-        expectNoDifference(
-            levels, [.combined: .success(.bad), .user: .success(.great), .thermal: .failure(.unrecognized(.systemLoad, "\(kIOSystemLoadAdvisoryThermalLevelKey) hot"))])
+        expectNoDifference(levels, [.combined: .success(.bad), .user: .success(.great), .thermal: .failure(.unrecognized(.systemLoad, "\(kIOSystemLoadAdvisoryThermalLevelKey) hot"))])
     }
 }

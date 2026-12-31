@@ -182,9 +182,7 @@ extension MaterialSurface: Equatable {
         public var follows: (any MTLTexture)?
         public var cleaned: (picture: any MTLTexture, denoiser: Denoiser)?
 
-        private var planes: [any MTLTexture] {
-            [radiance, reflected, normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities, follows].compactMap(\.self)
-        }
+        private var planes: [any MTLTexture] { [radiance, reflected, normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities, follows].compactMap(\.self) }
 
         @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
@@ -276,9 +274,7 @@ extension MaterialSurface: Equatable {
         try await cleaning?.run()
     }
 
-    func draw(
-        _ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, settled: (scheduling_status) -> Void = { _ in }
-    ) async throws(RenderingError) {
+    func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, settled: (scheduling_status) -> Void = { _ in }) async throws(RenderingError) {
         try await AtomicCell.stopping { signal throws(RenderingError) in
             defer { extendLifetime((self, studio, picture)) }
             let record = try unsafe picture.record(in: library)
@@ -295,9 +291,7 @@ extension MaterialSurface: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MaterialLibrary {
-    public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } }
-}
+extension MaterialLibrary { public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } } }
 
 extension material_shot {
     fileprivate var guiding: Self {

@@ -324,12 +324,12 @@ extension ScriptingDictionary {
         let access: Permission.Status = try await prompting ? application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline) : .granted
         try access.requireAutomation()
         return try await NSAppleEventDescriptor.send(
-            making: { pid in .event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid)) }, to: application, by: deadline
-        ) { reply throws(ApplicationError) in
-            let text = try ApplicationError.require(reply.coerce(toDescriptorType: DescType(typeUTF8Text)), or: .invalidDefinition).data
-            try ApplicationError.require(!text.isEmpty, .invalidDefinition)
-            return text
-        }
+            making: { pid in .event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid)) }, to: application, by: deadline,
+            reading: { reply throws(ApplicationError) in
+                let text = try ApplicationError.require(reply.coerce(toDescriptorType: DescType(typeUTF8Text)), or: .invalidDefinition).data
+                try ApplicationError.require(!text.isEmpty, .invalidDefinition)
+                return text
+            })
     }
 
     static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {

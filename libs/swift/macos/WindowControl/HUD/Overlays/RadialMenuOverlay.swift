@@ -157,9 +157,10 @@ public enum RadialMenuPart: Equatable, Sendable {
 
     func extents(of policy: DesktopPolicy, on displays: [Desktop.Display]) -> [Desktop.Display.ID: CGSize] {
         let sectors = policy.radialSectors
-        return Dictionary(uniqueKeysWithValues: displays.map { display in
-            (display.id, configuration.canvasSize(for: policy.radialMetrics, sectors: sectors, appearance: appearance, pixelLength: 1 / display.drawingScale))
-        })
+        return Dictionary(
+            uniqueKeysWithValues: displays.map { display in
+                (display.id, configuration.canvasSize(for: policy.radialMetrics, sectors: sectors, appearance: appearance, pixelLength: 1 / display.drawingScale))
+            })
     }
 
     private func refresh() {
@@ -187,7 +188,9 @@ public enum RadialMenuPart: Equatable, Sendable {
 
     private func place(_ menu: RadialMenuPresentation) {
         let isPlaced = placed.map { placed in
-            (placed.menu.state.origin, placed.menu.metrics, placed.menu.canAdvance, placed.menu.display, placed.menu.sectors) == (menu.state.origin, menu.metrics, menu.canAdvance, menu.display, menu.sectors)
+            (placed.menu.state.origin, placed.menu.metrics, placed.menu.canAdvance, placed.menu.display, placed.menu.sectors) == (
+                menu.state.origin, menu.metrics, menu.canAdvance, menu.display, menu.sectors
+            )
         }
         let size = isPlaced == true ? placed?.size : nil
         let canvas = size ?? configuration.canvasSize(for: menu.metrics, sectors: menu.sectors, appearance: appearance, pixelLength: 1 / menu.display.drawingScale)

@@ -76,9 +76,10 @@ extension HIDPP {
                     try (1...capacity).map { index throws(DeviceError) in (index, try DeviceError.require(session.positions[index]?.target, or: .staleTarget)) }
                 }
                 let rows = await Array(subjects.async.map { index, subject in await turn.slot(index, target: subject, kind: kind) })
-                return rows + subjects.dropFirst(rows.count).map { index, subject in
-                    Slot(receiver: target, target: subject, position: index, receivedAt: receivedAt, pairing: .failure(.cancelled), attempted: false)
-                }
+                return rows
+                    + subjects.dropFirst(rows.count).map { index, subject in
+                        Slot(receiver: target, target: subject, position: index, receivedAt: receivedAt, pairing: .failure(.cancelled), attempted: false)
+                    }
             }
         }
 
@@ -146,9 +147,7 @@ extension HIDPP {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Data {
-    var isIdentifying: Bool { contains { $0 != 0 } && contains { $0 != 0xFF } }
-}
+extension Data { var isIdentifying: Bool { contains { $0 != 0 } && contains { $0 != 0xFF } } }
 
 extension HIDConnection.Turn {
     func identify(_ kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> HIDPP.Receiver {
@@ -197,15 +196,15 @@ extension HIDConnection.Turn {
         let paired = try? pair.get()
         let ping = await outcome(when: paired == nil && kind == .unifying) { () async throws(DeviceError) in try await self.ping(subject) }
         let name = await outcome(when: paired != nil) { () async throws(DeviceError) in try await slotName(subject, kind: kind) }?.mapError(\.stage)
-        var slot = HIDPP.Slot(
-            receiver: target, target: subject, position: index, receivedAt: connection.watch.now(), pairing: pair.map(\.value), extended: paired?.extended, ping: ping, name: name)
-        (slot.occupancy, slot.link) = switch (paired, ping, ping?.failure?.legacyRefusal?.code) {
-        case (.some, _, _): (.paired, .unknown)
-        case (nil, .success?, _): (.unknown, .online)
-        case (nil, _, 8?): (.unpaired, .unknown)
-        case (nil, _, 9?): (.unknown, .offline)
-        default: (.unknown, .unknown)
-        }
+        var slot = HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: connection.watch.now(), pairing: pair.map(\.value), extended: paired?.extended, ping: ping, name: name)
+        (slot.occupancy, slot.link) =
+            switch (paired, ping, ping?.failure?.legacyRefusal?.code) {
+            case (.some, _, _): (.paired, .unknown)
+            case (nil, .success?, _): (.unknown, .online)
+            case (nil, _, 8?): (.unpaired, .unknown)
+            case (nil, _, 9?): (.unknown, .offline)
+            default: (.unknown, .unknown)
+            }
         do throws(DeviceError) {
             let (position, expired) = try session(HIDPP.Session.self, for: subject) { session throws(DeviceError) in
                 let expired = session.record(index, pairing: paired?.value, occupancy: slot.occupancy, link: slot.link)
@@ -214,9 +213,7 @@ extension HIDConnection.Turn {
             connection.revoke(expired)
             (slot.target, slot.link) = (position?.target ?? subject, position?.link ?? slot.link)
             return slot
-        } catch {
-            return HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: slot.receivedAt, pairing: .failure(error))
-        }
+        } catch { return HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: slot.receivedAt, pairing: .failure(error)) }
     }
 
     // --- [OCCUPANTS]

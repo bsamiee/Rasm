@@ -172,14 +172,10 @@ struct JSONDocumentTests {
     }
 
     @Test func keepingCopiesOuterExtrasWhileRetainingIncomingNestedExtras() throws {
-        let previous = try decoded(
-            JSONDocument<EnvelopeDocument>.self,
-            #"{"dropped":9,"inner":{"accessToken":"old","oldInner":1},"login":{"_tag":"key","value":"secret"},"oldOuter":"kept"}"#)
+        let previous = try decoded(JSONDocument<EnvelopeDocument>.self, #"{"dropped":9,"inner":{"accessToken":"old","oldInner":1},"login":{"_tag":"key","value":"secret"},"oldOuter":"kept"}"#)
         let incomingInner = try decoded(JSONDocument<Token>.self, #"{"accessToken":"new","newInner":2}"#)
         let updated = JSONDocument(EnvelopeDocument(inner: incomingInner, login: .account(id: 5), dropped: nil), keeping: previous)
-        expectNoDifference(
-            try json(updated),
-            #"{"inner":{"accessToken":"new","newInner":2},"login":{"_tag":"account","id":5},"oldOuter":"kept"}"#)
+        expectNoDifference(try json(updated), #"{"inner":{"accessToken":"new","newInner":2},"login":{"_tag":"account","id":5},"oldOuter":"kept"}"#)
     }
 
     @Test(arguments: [#"{"accessToken":"a","refresh_token":1}"#, #"{"access_token":"a","accessToken":"b"}"#, #"{"access_token":"a"}"#]) func refusesAStrategyThatRenamesAField(text: String) throws {

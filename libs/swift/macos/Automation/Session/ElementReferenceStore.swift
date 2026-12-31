@@ -93,7 +93,9 @@ struct LocatorTable: ~Copyable {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 return OwnedFileDescriptor(try FileDescriptor.open(url.localPath, .readWrite, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
             }
-            kept = try owned.descriptor.withLock(.shared) { () throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) in try Self.adopting(Self.suffix(of: owned.descriptor, at: url, from: 0), into: [], from: 0) }
+            kept = try owned.descriptor.withLock(.shared) { () throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) in
+                try Self.adopting(Self.suffix(of: owned.descriptor, at: url, from: 0), into: [], from: 0)
+            }
             return owned
         }
         (self.url, locators, saved) = (url, kept.locators, (kept.locators.count, kept.bytes))

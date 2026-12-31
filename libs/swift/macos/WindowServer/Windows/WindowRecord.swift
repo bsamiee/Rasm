@@ -162,8 +162,7 @@ extension WindowRecord {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
         self.init(
             id: try Self.required(kCGWindowNumber, Self.number(window[kCGWindowNumber as String])) { $0 != kCGNullWindowID },
-            ownerPID: try Self.required(kCGWindowOwnerPID, window[kCGWindowOwnerPID as String] as? pid_t) { $0 > 0 },
-            bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
+            ownerPID: try Self.required(kCGWindowOwnerPID, window[kCGWindowOwnerPID as String] as? pid_t) { $0 > 0 }, bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
             level: try Self.required(kCGWindowLayer, window[kCGWindowLayer as String] as? Int32), title: fields.read(.title, window[kCGWindowName as String] as? String),
             alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: window[kCGWindowIsOnscreen as String] as? Bool == true)
         hasPrivateMetadata = false
@@ -198,9 +197,7 @@ extension WindowRecord {
         title = fields.read(.title, unsafe SLSWindowIteratorCopyTitle?(window)?.takeRetainedValue() as String?)
         isOrderedIn = (SLSWindowIteratorGetAttributes?(window) ?? 0) & (1 << 1) != 0
         tags = WindowTags(rawValue: SLSWindowIteratorGetTags?(window) ?? 0)
-        cornerRadii = radii.flatMap { radii in
-            radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil
-        }
+        cornerRadii = radii.flatMap { radii in radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil }
         spaceIDs = fields.read(.spaces, ServerTransport.spaceRecords(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue())?.map(\.id))
     }
 
@@ -247,9 +244,7 @@ extension WindowRecord {
 
 // --- [QUERIES]
 
-extension OptionSet where Element == Self {
-    func read<Value>(_ field: Self, _ value: @autoclosure () -> Value?) -> Value? { contains(field) ? value() : nil }
-}
+extension OptionSet where Element == Self { func read<Value>(_ field: Self, _ value: @autoclosure () -> Value?) -> Value? { contains(field) ? value() : nil } }
 
 extension CGRect { fileprivate var isMeasured: Bool { !isNull && !isInfinite && origin.isFinite && size.isFinite } }
 
@@ -295,8 +290,7 @@ extension ServerConnection {
             let frames =
                 ids.isEmpty
                 ? [:]
-                : transport.placements(ids, connection)
-                    ?? transport.windows(connection, .ids(ids), false, []).map { records in Dictionary(records.map { ($0.id, $0.bounds) }) { first, _ in first } }
+                : transport.placements(ids, connection) ?? transport.windows(connection, .ids(ids), false, []).map { records in Dictionary(records.map { ($0.id, $0.bounds) }) { first, _ in first } }
             return try WindowServerError.require(frames, or: .unanswered)
         }
     }
@@ -331,8 +325,7 @@ extension ServerTransport {
                 let missing = Set(ids).subtracting(primary.lazy.map(\.id))
                 return records(ids, from: primary + (nativeWindows(Array(missing), reading: fields, on: connectionID) ?? []), reading: fields)
             } ?? publicWindows(.all, reading: fields)
-        case .ids(let ids) where !excludingDesktopElements:
-            records(Array(ids.lazy.filter { $0 != kCGNullWindowID }.uniqued()), reading: fields, on: connectionID)
+        case .ids(let ids) where !excludingDesktopElements: records(Array(ids.lazy.filter { $0 != kCGNullWindowID }.uniqued()), reading: fields, on: connectionID)
         default: windowIDs(selection, excludingDesktopElements: excludingDesktopElements).flatMap { ids in records(ids, reading: fields, on: connectionID) }
         }
     }
@@ -364,19 +357,15 @@ extension ServerTransport {
         switch (ids, SLSWindowIteratorAdvance, SLSWindowIteratorGetWindowID) {
         case ([]?, _, _): []
         case (_, let advance?, let identify?):
-            (unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue())
-                .flatMap { result in unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue() }
-                .map { window in
-                    sequence(state: window) { current in advance(current) ? identify(current) : nil }.filter { $0 != kCGNullWindowID }.compactMap { id in read(window, id) }
-                }
+            (unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue()).flatMap { result in unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue()
+            }.map { window in sequence(state: window) { current in advance(current) ? identify(current) : nil }.filter { $0 != kCGNullWindowID }.compactMap { id in read(window, id) } }
         default: nil
         }
     }
 
     static func windowIDs(_ selection: WindowSelection, excludingDesktopElements: Bool = false) -> [CGWindowID]? {
         switch selection {
-        case .ids(let ids):
-            selection.isEmpty ? [] : windowIDs(.all, excludingDesktopElements: excludingDesktopElements).map { listed in Array(ids.filter(Set(listed).contains).uniqued()) }
+        case .ids(let ids): selection.isEmpty ? [] : windowIDs(.all, excludingDesktopElements: excludingDesktopElements).map { listed in Array(ids.filter(Set(listed).contains).uniqued()) }
         default:
             selection.quartz(excludingDesktopElements: excludingDesktopElements).flatMap { options, reference in cg_window_list_create(options, reference) }.map { list in
                 (0..<CFArrayGetCount(list)).compactMap { index in unsafe CGWindowID(exactly: UInt(bitPattern: CFArrayGetValueAtIndex(list, index))) }
@@ -418,9 +407,7 @@ extension ServerTransport {
         }
     }
 
-    @unsafe private static func hit(
-        _ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError?
-    ) -> Result<WindowHit?, WindowServerError> {
+    @unsafe private static func hit(_ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError?) -> Result<WindowHit?, WindowServerError> {
         var (local, window, owner) = (CGPoint.zero, kCGNullWindowID, Int32.zero)
         return switch unsafe find(&local, &window, &owner) ?? .notImplemented {
         case .success: .success(window == kCGNullWindowID ? nil : WindowHit(id: window, ownerConnection: owner, localPoint: local))

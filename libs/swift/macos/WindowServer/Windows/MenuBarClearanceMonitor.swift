@@ -44,12 +44,10 @@ public final class MenuBarClearanceMonitor: Sendable {
     ) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
         let displays = try WindowServerError.catching { try Display.reconfigurations() }
         let fronts = try connection.notifications(for: [.activeSpaceChanged, .frontmostApplicationChanged]).map { _ in () }
-        return Self.updates(
-            on: merge(fronts, displays).mapError(WindowServerError.init), every: interval, settling: delay, clock: clock, isCurrent: { $0.isCurrentAttachment }
-        ) { [self] in
+        return Self.updates(on: merge(fronts, displays).mapError(WindowServerError.init), every: interval, settling: delay, clock: clock, isCurrent: \.isCurrentAttachment) { [self] in
             let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, active: NSWorkspace.shared.menuBarOwningApplication) } }
             switch sampled {
-            case let (screens, active)?:
+            case (let screens, let active)?:
                 let values = await Result { () async throws(WindowServerError) in try await measure(screens.displays, or: active) }
                 return screens.observation.isCurrent ? (screens.displays.map(\.configuration), values) : nil
             case nil: return nil
@@ -67,8 +65,8 @@ public final class MenuBarClearanceMonitor: Sendable {
             let reading = await read()
             return try !Task.isCancelled && reading?.sources.allSatisfy(isCurrent) == true ? reading.map { reading in (sources: reading.sources, values: try reading.values.get()) } : nil
         }
-        return readings.removeDuplicates { previous, next in previous.sources == next.sources && previous.values == next.values && previous.sources.allSatisfy(isCurrent) }.map(\.values)
-            .mapError(WindowServerError.init)
+        return readings.removeDuplicates { previous, next in previous.sources == next.sources && previous.values == next.values && previous.sources.allSatisfy(isCurrent) }.map(\.values).mapError(
+            WindowServerError.init)
     }
 
     private func occupancy(menusOf owner: pid_t?, or active: NSRunningApplication?) async throws(WindowServerError) -> (menus: [CGRect], statusItems: [CGRect]) {
@@ -125,7 +123,8 @@ extension ServerConnection {
         do throws(AccessibilityError) {
             let application = try accessibility.application(pid: pid)
             let windows = await application.menuElements(.windows, priority: priority, timeout: timeout)
-            let samples = await windows.elements.concurrentMap(maxConcurrent: max(1, accessibility.policy.maxConcurrentRequests)) { window async -> (id: CGWindowID?, items: [Element], failure: WindowServerError?) in
+            let samples = await windows.elements.concurrentMap(maxConcurrent: max(1, accessibility.policy.maxConcurrentRequests)) {
+                window async -> (id: CGWindowID?, items: [Element], failure: WindowServerError?) in
                 do throws(AccessibilityError) {
                     let id = try await window.access(priority: priority, timeout: timeout) { raw throws(AccessibilityError) in try raw.associatedWindow() }
                     let isRequested = id.map(requested.contains) == true

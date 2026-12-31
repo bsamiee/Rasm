@@ -86,15 +86,19 @@ struct NSRegularExpressionTests {
 
     @Test(
         arguments: [(nil, true, [], false), (nil, false, .progress, false), (nil, false, .completed, true), (nil, false, [.completed, .internalError], false), (false, false, .completed, false)]
-            as [(Bool?, Bool, NSRegularExpression.MatchingFlags, Bool)])
-    func anInterruptedSearchIsWholeOnlyIfItHadCompleted(previous: Bool?, isHit: Bool, flags: NSRegularExpression.MatchingFlags, isWhole: Bool) throws {
+            as [(Bool?, Bool, NSRegularExpression.MatchingFlags, Bool)]) func anInterruptedSearchIsWholeOnlyIfItHadCompleted(
+            previous: Bool?, isHit: Bool, flags: NSRegularExpression.MatchingFlags, isWhole: Bool
+        ) throws
+    {
         let range = NSRange(location: 0, length: 1)
         let match = try isHit ? NSRegularExpression(pattern: "a").firstMatch(in: "a", range: range) : nil
         var accepted = 0
-        let status = NSRegularExpression.status(previous, match: match, flags: flags, in: range, canContinue: { false }) { _ in
-            accepted += 1
-            return true
-        }
+        let status = NSRegularExpression.status(
+            previous, match: match, flags: flags, in: range, canContinue: { false },
+            accept: { _ in
+                accepted += 1
+                return true
+            })
         #expect((status, accepted) == (isWhole, isHit ? 1 : 0))
     }
 }

@@ -50,9 +50,7 @@ public struct SteelSeries: HIDConnection.Peripheral {
             (input, output) = (descriptor.wireLength(.input, id: nil) ?? 0, descriptor.wireLength(.output, id: nil) ?? 0)
         }
 
-        func request(_ command: UInt8, _ arguments: UInt8...) -> HIDReport {
-            HIDReport(.output, id: nil, length: output, payload: [isWireless ? command | 0x40 : command] + arguments)
-        }
+        func request(_ command: UInt8, _ arguments: UInt8...) -> HIDReport { HIDReport(.output, id: nil, length: output, payload: [isWireless ? command | 0x40 : command] + arguments) }
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             let code = request.type == .output ? request.wireBytes.first.flatMap { ($0 & 0x40 != 0) == isWireless ? $0 : nil } : nil
@@ -88,13 +86,9 @@ public struct SteelSeries: HIDConnection.Peripheral {
         try await connection.send(session.request(0x2B, rate.rawValue), to: target, until: deadline)
     }
 
-    public func save(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Submission {
-        try await connection.send(session.request(0x11, 0), to: target, until: deadline)
-    }
+    public func save(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Submission { try await connection.send(session.request(0x11, 0), to: target, until: deadline) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection {
-    public func steelSeries() throws(DeviceError) -> SteelSeries { try peripheral(SteelSeries.self) }
-}
+extension HIDConnection { public func steelSeries() throws(DeviceError) -> SteelSeries { try peripheral(SteelSeries.self) } }

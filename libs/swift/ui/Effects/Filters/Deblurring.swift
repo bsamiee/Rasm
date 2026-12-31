@@ -73,9 +73,7 @@ public import SwiftUI
             case (.spread(let picture, let version, _), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
             case (.shake, _), (.corners, _), (.lens, nil): (nil, nil)
             }
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))]
-        }
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))] }
     }
 
     private func spread(

@@ -18,12 +18,12 @@ env {
 
 local bash = "bash -o errexit -o pipefail -c"
 
-local function reads(run: String): CommandSpec = new CommandSpec {
+local function reads(run: String | Command): CommandSpec = new CommandSpec {
   command = run
   effect = "read"
 }
 
-local function writes(run: String): CommandSpec = new CommandSpec {
+local function writes(run: String | Command): CommandSpec = new CommandSpec {
   command = run
   effect = "write"
 }
@@ -47,16 +47,17 @@ local web: Mapping<String, Step> = new {
   ["oxlint"] = (Builtins.ox_lint) {
     stdin = "{{ files_list | join(sep='\n') }}"
     local lint =
-      "nx affected -t typegen --stdin && oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
-    check = writes("\(lint) {{files}}")
-    fix = writes("\(lint) --fix {{files}}")
+      #"nx affected -t typegen --stdin && exec oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern "$@""#
+    check = writes(new Command { argv = List("sh", "-c", lint, "oxlint", "{{files}}") })
+    fix = writes(new Command { argv = List("sh", "-c", lint, "oxlint", "--fix", "{{files}}") })
     diagnostic_format = "stylish"
   }
 
   ["stylelint"] = (Builtins.stylelint) {
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check = reads("stylelint --config .config/stylelint.config.ts {{files}}")
-    fix = writes("stylelint --config .config/stylelint.config.ts --fix {{files}}")
+    local lint = "stylelint --config .config/stylelint.config.ts --max-warnings=0"
+    check = reads("\(lint) {{files}}")
+    fix = writes("\(lint) --fix {{files}}")
   }
 
   ["dprint"] = (Builtins.dprint) {
@@ -145,9 +146,11 @@ local function remote(steps: Map<String, Step>, missing: String): Step = new Ste
   glob = steps.values.flatMap((step) -> step.glob).distinct
   condition = missing
   exclusive = true
-  local nested = "navgan run hk check \(steps.keys.map((name) -> "--step \(name)").join(" "))"
-  check = reads("\(nested) --check {{files}}")
-  fix = writes("\(nested) {{files}}")
+  local nested =
+    List("navgan", "run", "hk", "check")
+      + steps.keys.toList().flatMap((name) -> List("--step", name))
+  check = reads(new Command { argv = nested + List("--check", "{{files}}") })
+  fix = writes(new Command { argv = nested + List("{{files}}") })
 }
 
 // --- [CONFIGURED]

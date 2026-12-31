@@ -179,8 +179,8 @@ extension MaterialWall {
             lines: material_wall_line_rows(first: arena.buffer(lines), count: UInt32(lines.count), offset: 0), face: face, low: packed_float3(low), high: packed_float3(high), object: object,
             choices: material_unit_choice_rows(first: arena.buffer(choices), count: UInt32(choices.count), offset: 0),
             edges: material_set_corner_rows(first: arena.buffer(outline), count: UInt32(outline.count), offset: 0),
-            zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(zones.count), offset: 0),
-            left: left, right: right, shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0)
+            zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(zones.count), offset: 0), left: left, right: right, shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0
+        )
     }
 }
 

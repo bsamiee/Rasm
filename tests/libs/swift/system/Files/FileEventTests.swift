@@ -172,8 +172,7 @@ private final class Attachment: Sendable {
     }
 
     @Test func aReplayMovesTheCursorToItsLatestEventAndNotToTheMarkerAfterIt() {
-        let replay = FileEvent.Batch(
-            [(fields("/a/file"), .itemCreated, 38), (fields("/a/file"), .itemModified, 41), (FileEvent.Fields(nil), .historyDone, 70)], roots: ["/a", "/b"], history: archive)
+        let replay = FileEvent.Batch([(fields("/a/file"), .itemCreated, 38), (fields("/a/file"), .itemModified, 41), (FileEvent.Fields(nil), .historyDone, 70)], roots: ["/a", "/b"], history: archive)
         #expect(!replay.needsRescan)
         expectNoDifference(replay.events.map(\.id), [38, 41, 0])
         expectNoDifference(replay.history?.id, 41)
@@ -182,8 +181,7 @@ private final class Attachment: Sendable {
 
     @Test(
         arguments: [
-            (.itemCreated, 2, ["/a", "/b"]), (.userDropped, 1, ["/a", "/b"]), (.kernelDropped, 1, ["/a", "/b"]), (.eventIdsWrapped, 1, ["/a", "/b"]), (.mustScanSubDirs, 1, []),
-            (.rootChanged, 1, [])
+            (.itemCreated, 2, ["/a", "/b"]), (.userDropped, 1, ["/a", "/b"]), (.kernelDropped, 1, ["/a", "/b"]), (.eventIdsWrapped, 1, ["/a", "/b"]), (.mustScanSubDirs, 1, []), (.rootChanged, 1, [])
         ] as [(FileEvent.Flags, UInt64, [FilePath])]) func noCheckpointFollowsALoss(flags: FileEvent.Flags, ordinal: UInt64, rescanned: [FilePath]) async throws
     {
         let roots: [FilePath] = ["/a", "/b"]
@@ -206,14 +204,14 @@ private final class Attachment: Sendable {
         #expect(batch.needsRescan)
         #expect(batch.history == nil)
         expectNoDifference(
-            batch.events,
-            [.init(path: "/a", flags: [.mustScanSubDirs, .userDropped], id: 0), .init(path: "/a/file", flags: .itemModified, id: 41, inode: Inode(42), documentIdentifier: 7)])
+            batch.events, [.init(path: "/a", flags: [.mustScanSubDirs, .userDropped], id: 0), .init(path: "/a/file", flags: .itemModified, id: 41, inode: Inode(42), documentIdentifier: 7)])
     }
 
     // --- [WATCHERS]
 
-    @Test(arguments: [(8, .zero, [true, false, false]), (9, .zero, [false, true, false]), (0, .seconds(-1), [false, false, true])] as [(Int, Duration, [Bool])])
-    func aRefusedStartIsThrownOnce(excluded: Int, latency: Duration, reasons: [Bool]) async throws {
+    @Test(arguments: [(8, .zero, [true, false, false]), (9, .zero, [false, true, false]), (0, .seconds(-1), [false, false, true])] as [(Int, Duration, [Bool])]) func aRefusedStartIsThrownOnce(
+        excluded: Int, latency: Duration, reasons: [Bool]
+    ) async throws {
         let exclusions = (0..<excluded).map { index in URL.temporaryDirectory.appending(component: "excluded-\(index)") }
         let watcher = FileEvent.events(.host([.temporaryDirectory], excluding: exclusions), latency: latency) { watch, _, _, _, _ throws(FileError) in throw .watchFailed(watch.roots) }
         var iterator = watcher.makeAsyncIterator()
@@ -310,7 +308,7 @@ private final class Attachment: Sendable {
         deliveries.continuation.finish(throwing: .watchFailed([file]))
         let answers: [Result<String, Errno>] = [.success("A"), .success("A"), .failure(.ioError), .failure(.ioError), .success("A"), .success("B")]
         let reads = Atomic(0)
-        let values = FileEvent.values(of: [file.url], registering: { _ in deliveries.watcher }) { () throws(Errno) in try answers[reads.add(1, ordering: .relaxed).oldValue].get() }
+        let values = FileEvent.values(of: [file.url], registering: { _ in deliveries.watcher }, { () throws(Errno) in try answers[reads.add(1, ordering: .relaxed).oldValue].get() })
         let received = await values.results().reduce(into: [Result<Result<String, Errno>, FileError>]()) { items, item in items.append(item) }
         expectNoDifference(received.compactMap { item in item[case: \.success] }, [.success("A"), .failure(.ioError), .failure(.ioError), .success("A"), .success("B")])
         expectNoDifference(received.last?[case: \.failure]?[case: \.watchFailed], [file])
@@ -335,17 +333,17 @@ private final class Attachment: Sendable {
                 #expect(throws: Never.self) { try targets.dropFirst(index + 1).prefix(1).forEach { target in try retarget(link, to: target) } }
                 sessions[index].open()
                 return sessions[index].watcher
-            }
-        ) {
-            let contents = try link.url.contents()
-            switch reads.add(1, ordering: .relaxed).newValue {
-            case 3:
-                try Data([7]).write(to: targets[2].url)
-                sessions[2].change(1, at: targets[2])
-            default: ()
-            }
-            return contents
-        }
+            },
+            {
+                let contents = try link.url.contents()
+                switch reads.add(1, ordering: .relaxed).newValue {
+                case 3:
+                    try Data([7]).write(to: targets[2].url)
+                    sessions[2].change(1, at: targets[2])
+                default: ()
+                }
+                return contents
+            })
         let received = try await values.prefix(3).reduce(into: [Data?]()) { received, value in received.append(try value.get()) }
         expectNoDifference(received, [Data([1]), Data([2]), Data([7])])
         expectNoDifference(registered.withLock(\.self), targets.map(\.url))
@@ -366,11 +364,11 @@ private final class Attachment: Sendable {
                 let index = registrations.add(1, ordering: .relaxed).oldValue
                 (index == 1 ? replaced : nil)?.resolve()
                 return sessions[index].watcher
-            }
-        ) {
-            try retarget(link, to: second)
-            return 7
-        }
+            },
+            {
+                try retarget(link, to: second)
+                return 7
+            })
         let consumer = Task { try await values.reduce(0) { count, _ in count + 1 } }
         _ = await replaced.wait()
         consumer.cancel()
@@ -382,11 +380,13 @@ private final class Attachment: Sendable {
     @Test func aValueReadPastTheCancellationOfItsConsumerIsDiscarded() async throws {
         let deliveries = Deliveries()
         let (reading, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
-        let values = FileEvent.values(of: [URL(filePath: "/a/settings")], registering: { _ in deliveries.watcher }) {
-            reading.resolve()
-            _ = await release.wait()
-            return 7
-        }
+        let values = FileEvent.values(
+            of: [URL(filePath: "/a/settings")], registering: { _ in deliveries.watcher },
+            {
+                reading.resolve()
+                _ = await release.wait()
+                return 7
+            })
         deliveries.open()
         let consumer = Task { try await values.first { _ in true } }
         _ = await reading.wait()

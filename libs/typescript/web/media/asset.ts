@@ -18,10 +18,7 @@ const MediaAsset = Schema.Union([
     Schema.Struct({ ...kindFields('audio'), ...durationFields, peaks: Schema.Uint8ArrayFromBase64, poster: Schema.optionalKey(renditions) }),
     Schema.Struct({ ...kindFields('model'), poster: renditions }),
 ]).pipe(Schema.toTaggedUnion('kind'), (schema) =>
-    Object.assign(schema, {
-        maximumPeak: 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1,
-        placeholderStyle: (asset?: Schema.Struct.Type<typeof preview>) => ({ '--media-color': asset?.color, '--media-placeholder': UndefinedOr.map(asset?.placeholder, (placeholder) => `url("${placeholder.dataUrl()}")`) }),
-    }),
+    Object.assign(schema, { maximumPeak: 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1, placeholderStyle: (asset?: Schema.Struct.Type<typeof preview>) => ({ '--media-color': asset?.color, '--media-placeholder': UndefinedOr.map(asset?.placeholder, (placeholder) => `url("${placeholder.dataUrl()}")`) }) }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -102,9 +102,7 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
 
     private init(elements: AsyncStream<Element>, ending: Ending) { open = { AsyncIterator(elements: elements.makeAsyncIterator(), ending: ending) } }
 
-    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) {
-        open = { Self(unfolding: { () async throws(Failure) in try await next().get() }).makeAsyncIterator() }
-    }
+    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) { open = { Self(unfolding: { () async throws(Failure) in try await next().get() }).makeAsyncIterator() } }
 
     public init(unfolding produce: @escaping @Sendable () async throws(Failure) -> Element?, onCancel: (@Sendable () -> Void)? = nil) {
         let ending = Ending()

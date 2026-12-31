@@ -38,10 +38,13 @@ const pacingChecks = [
 ] as const;
 const pointerChecks = [
     Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= MAX_COORDINATE && Math.abs(y) <= MAX_COORDINATE), { expected: 'coordinates within 32 bits' }),
-    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1], count = 1, edge, unit = 'pixel' }: PointerFields) => {
-        const isLift = horizontal === 0 && vertical === 0 && edge === 'up' && unit === 'pixel' && count === 1;
-        return isLift || Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: MAX_COORDINATE - 1 });
-    }, { expected: 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll' }),
+    Schema.makeFilter(
+        ({ by: [horizontal, vertical] = [1, 1], count = 1, edge, unit = 'pixel' }: PointerFields) => {
+            const isLift = horizontal === 0 && vertical === 0 && edge === 'up' && unit === 'pixel' && count === 1;
+            return isLift || Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: MAX_COORDINATE - 1 });
+        },
+        { expected: 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll' },
+    ),
     Schema.makeFilter(({ path = [], by, count = 1 }: PointerFields) => path.length === 0 || (by === undefined && count === 1), { expected: 'path without by or count' }),
     Schema.makeFilter(({ pointer, path = [], button = 'left', by }: PointerFields) => ([pointer, ...path].every(isPen) ? by === undefined && button === 'left' : ![pointer, ...path].some(isPen)), { expected: 'pen data on every point of a left press without by' }),
 ] as const;

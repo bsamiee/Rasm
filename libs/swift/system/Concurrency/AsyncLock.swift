@@ -46,17 +46,13 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         self.width = width
     }
 
-    public func withLock<Value: ~Copyable, Failure: CancellableError>(for key: Key, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
-        try await inTurn(on: key, body)
-    }
+    public func withLock<Value: ~Copyable, Failure: CancellableError>(for key: Key, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value { try await inTurn(on: key, body) }
 
     public func withLock<Value: ~Copyable>(for key: Key, _ body: () async -> Value) async throws(CancellationError) -> Value {
         try await inTurn(on: key) { () async throws(CancellationError) in await body() }
     }
 
-    public func withLock<Value: ~Copyable, Failure: CancellableError>(_ body: () async throws(Failure) -> Value) async throws(Failure) -> Value where Key == Never {
-        try await inTurn(on: nil, body)
-    }
+    public func withLock<Value: ~Copyable, Failure: CancellableError>(_ body: () async throws(Failure) -> Value) async throws(Failure) -> Value where Key == Never { try await inTurn(on: nil, body) }
 
     public func withLock<Value: ~Copyable>(_ body: () async -> Value) async throws(CancellationError) -> Value where Key == Never {
         try await inTurn(on: nil) { () async throws(CancellationError) in await body() }

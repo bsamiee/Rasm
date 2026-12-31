@@ -40,8 +40,7 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
                 self.operations.append(.associate(connected))
                 return self.association
             }, hideCursor: { self.operations.append(.hide) }, unhideCursor: { self.operations.append(.unhide) }, readDelta: { exchange(&self.delta, with: (0, 0)) },
-            isSessionAvailable: { () throws(DesktopError) in try self.available.get() },
-            sessionInvalidations: invalidations == nil ? nil : invalidated)
+            isSessionAvailable: { () throws(DesktopError) in try self.available.get() }, sessionInvalidations: invalidations == nil ? nil : invalidated)
     }
 }
 
@@ -100,7 +99,9 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
         expectNoDifference(reasons, [reason].compactMap(\.self))
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [(.success(false), .sessionUnavailable), (.failure(failure), .sessionObservationFailed(failure))] as [(Result<Bool, DesktopError>, PointerLockReleaseReason)])
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [(.success(false), .sessionUnavailable), (.failure(failure), .sessionObservationFailed(failure))] as [(Result<Bool, DesktopError>, PointerLockReleaseReason)])
     func aLoginSessionThatLeavesOrCannotBeReadEndsTheLock(available: Result<Bool, DesktopError>, reason: PointerLockReleaseReason) async {
         let cursor = RecordedCursor()
         let (invalidations, feed) = AsyncStream<Void>.makeStream()

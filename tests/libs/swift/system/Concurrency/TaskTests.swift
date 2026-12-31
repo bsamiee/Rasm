@@ -80,8 +80,7 @@ private final class EntryClock: Clock {
         #expect(ended.isResolved)
     }
 
-    @Test(arguments: [2, 3, 4], [false, true])
-    func comparesBothDeadlinesBeforeReturningAnOptionalOrThrowing(ticks: Int, fails: Bool) async {
+    @Test(arguments: [2, 3, 4], [false, true]) func comparesBothDeadlinesBeforeReturningAnOptionalOrThrowing(ticks: Int, fails: Bool) async {
         let failure = Refusal("work")
         let result: Result<Int?, Refusal> = fails ? .failure(failure) : .success(nil)
         let expected = result.map(Optional.some)

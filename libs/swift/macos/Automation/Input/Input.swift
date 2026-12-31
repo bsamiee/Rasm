@@ -379,7 +379,8 @@ extension Input<ActionStep.Sample> {
     }
 
     private func bracket(
-        _ added: [(code: CGKeyCode, flag: CGEventFlags)], holding base: CGEventFlags, around inner: [InputTimeline.TimedEvent], edges: Set<ActionStep.Edge>, source: CGEventSource?, releasingAfter minimum: Duration = .zero
+        _ added: [(code: CGKeyCode, flag: CGEventFlags)], holding base: CGEventFlags, around inner: [InputTimeline.TimedEvent], edges: Set<ActionStep.Edge>, source: CGEventSource?,
+        releasingAfter minimum: Duration = .zero
     ) throws(AutomationError) -> [InputTimeline.TimedEvent] {
         let flags = added.reductions(base) { held, modifier in held.union(modifier.flag) }
         let pressed: [InputTimeline.TimedEvent] =
@@ -424,9 +425,7 @@ extension Input<ActionStep.Sample> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SIMD2 where Scalar == Double {
-    var coordinates: String { "\(x.formatted(.roundTripping)),\(y.formatted(.roundTripping))" }
-}
+extension SIMD2 where Scalar == Double { var coordinates: String { "\(x.formatted(.roundTripping)),\(y.formatted(.roundTripping))" } }
 
 extension Stroke {
     fileprivate func impliedModifiers(holding held: CGEventFlags) -> [(code: CGKeyCode, flag: CGEventFlags)] {

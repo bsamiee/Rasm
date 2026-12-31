@@ -23,7 +23,8 @@ struct EditorSourceEdit {
 
     static func proposed(_ ranges: [NSRange], _ texts: [String], in length: Int) -> Self? {
         let ordered = zip(ranges, texts).map { range, text in Replacement(range: range, text: text) }.sorted { left, right in left.range.location < right.range.location }
-        let isDisjoint = ordered.allSatisfy { change in change.range.clamped(in: length) == change.range } && ordered.adjacentPairs().allSatisfy { left, right in left.range.upperBound <= right.range.location }
+        let isDisjoint =
+            ordered.allSatisfy { change in change.range.clamped(in: length) == change.range } && ordered.adjacentPairs().allSatisfy { left, right in left.range.upperBound <= right.range.location }
         return ranges.count == texts.count && isDisjoint ? Self(ordered) : nil
     }
 
@@ -76,9 +77,7 @@ struct EditorSourceEdit {
         return Self([changes[..<first].map(\.replacement), kept, changes[end...].map(\.replacement)].flatMap(\.self))
     }
 
-    func isOneCharacter(over inverse: Self) -> Bool {
-        !isEmpty && zip(changes, inverse.changes).allSatisfy { change, removed in change.replacement.text.count + removed.replacement.text.count == 1 }
-    }
+    func isOneCharacter(over inverse: Self) -> Bool { !isEmpty && zip(changes, inverse.changes).allSatisfy { change, removed in change.replacement.text.count + removed.replacement.text.count == 1 } }
 
     func joined(to earlier: Self) -> Self? {
         let whole = followed(by: earlier)
@@ -103,9 +102,7 @@ struct EditorSourceEdit {
 
     func offset(_ offset: Int, affinity: InsertionAffinity = .after) -> Int {
         let index = changes.partitioningIndex { change in affinity == .before ? change.replacement.range.location >= offset : change.replacement.range.location > offset }
-        return changes[..<index].last.map { change in
-            offset < change.replacement.range.upperBound ? change.inserted.location : offset + shift(before: index)
-        } ?? offset
+        return changes[..<index].last.map { change in offset < change.replacement.range.upperBound ? change.inserted.location : offset + shift(before: index) } ?? offset
     }
 
     func following(_ range: NSRange, documentLength: Int) -> NSRange? {
@@ -118,9 +115,7 @@ struct EditorSourceEdit {
     // --- [LINES]
 
     func regions(in index: CodeLineIndex) -> [(inserted: Range<Int>, lengthChange: Int)] {
-        let lines = changes.map { change in
-            (first: index.lineIndex(atUTF16Offset: change.replacement.range.location), last: index.lineIndex(atUTF16Offset: change.replacement.range.upperBound))
-        }
+        let lines = changes.map { change in (first: index.lineIndex(atUTF16Offset: change.replacement.range.location), last: index.lineIndex(atUTF16Offset: change.replacement.range.upperBound)) }
         return Array(zip(changes, lines)).chunked { left, right in right.1.first <= left.1.last + 3 }.map { group in
             let inserted = group[group.startIndex].0.inserted.location..<group[group.index(before: group.endIndex)].0.inserted.upperBound
             return (inserted, group.reduce(0) { sum, entry in sum + entry.0.inserted.length - entry.0.replacement.range.length })

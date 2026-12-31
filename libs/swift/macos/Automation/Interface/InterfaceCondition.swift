@@ -47,8 +47,8 @@ public enum InterfaceCondition: Sendable {
 
 extension InterfaceCondition {
     static func wait<Owner: Actor, C: Clock<Duration>>(
-        on owner: isolated Owner, until expires: C.Instant, clock: C, timeout: Duration, stopped: AsyncStream<Void>, requiring current: @escaping @Sendable (isolated Owner) throws(AutomationError) -> Void,
-        reading read: @escaping @Sendable (Duration) async throws(AutomationError) -> Bool?,
+        on owner: isolated Owner, until expires: C.Instant, clock: C, timeout: Duration, stopped: AsyncStream<Void>,
+        requiring current: @escaping @Sendable (isolated Owner) throws(AutomationError) -> Void, reading read: @escaping @Sendable (Duration) async throws(AutomationError) -> Bool?,
         observing observe: @escaping @Sendable (Duration, @Sendable () async throws(AutomationError) -> Bool) async throws(AutomationError) -> Bool
     ) async throws(AutomationError) {
         let allowance = { @Sendable () throws(AutomationError) -> Duration in
@@ -97,8 +97,7 @@ extension ApplicationSession {
             requiring: { session throws(AutomationError) in
                 try session.requireOpen()
                 _ = try session.scopedElement(reference, matching: (id, element))
-            },
-            reading: { limit async throws(AutomationError) in try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) } },
+            }, reading: { limit async throws(AutomationError) in try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) } },
             observing: { limit, check async throws(AutomationError) in
                 let subject = try condition.isElementScoped ? element : AutomationError.catching { try client.application(target.receiver) }
                 return try await subject.withMessagingTimeout(limit).withNotifications(condition.notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {

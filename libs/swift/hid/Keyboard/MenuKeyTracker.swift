@@ -56,9 +56,7 @@ internal import AppKit
 
     private func takes(_ event: NSEvent) -> Bool { claim(on: event).map(take) != nil }
 
-    private func drain() {
-        sequence(state: ()) { [self] _ in operations.nextEvent(false).flatMap(claim(on:)).flatMap { claim in operations.nextEvent(true).map { _ in claim } } }.forEach(take)
-    }
+    private func drain() { sequence(state: ()) { [self] _ in operations.nextEvent(false).flatMap(claim(on:)).flatMap { claim in operations.nextEvent(true).map { _ in claim } } }.forEach(take) }
 
     // --- [CLAIMS]
 

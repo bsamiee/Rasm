@@ -122,15 +122,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var notchToast: SurfacePanel<FlashToast> = {
         var profile = PanelProfile.notch
         (profile.keyFocus, profile.ignoresMouseEvents, profile.prefersMouseMovedEvents, profile.dismissal) = (.never, true, false, .manual)
-        let behavior = NotchBehavior { [weak self] screen in
-            self?.menuSample.flatMap { area in area.displayID == screen.displayID ? area : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen)
-        }
+        let behavior = NotchBehavior { [weak self] screen in self?.menuSample.flatMap { area in area.displayID == screen.displayID ? area : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen) }
         return SurfacePanel(profile: profile, notchBehavior: behavior, host: host)
     }()
 
     nonisolated init(
-        clock: any Clock<Duration>, settings: WindowSettings.Overlays, appearance: OverlayAppearance = .standard, requestingScreenCapture: Bool = true,
-        send: @escaping @Sendable (DesktopEvent) -> Void
+        clock: any Clock<Duration>, settings: WindowSettings.Overlays, appearance: OverlayAppearance = .standard, requestingScreenCapture: Bool = true, send: @escaping @Sendable (DesktopEvent) -> Void
     ) { (self.clock, self.settings, self.appearance, self.requestingScreenCapture, self.send) = (clock, settings, appearance, requestingScreenCapture, send) }
 
     private var host: PanelHost {
@@ -276,8 +273,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .radial(let menu)?: radial.show(menu, accent: accent)
         case .switcher(let state)?: present(state, on: next?.display, in: desktop, connection: connection, accent: accent)
         case .zoneEditor(let edit)?:
-            let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.display.usableBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) {
-                [send] edited in send(.zonesEdited(edit, draft: edited))
+            let editor = EditorPanel(
+                source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.display.usableBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent
+            ) { [send] edited in
+                send(.zonesEdited(edit, draft: edited))
             } cancel: { [send] in
                 send(.zonesEdited(edit, draft: nil))
             } editor: { model in
@@ -339,9 +338,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [MOTION]
 
-    func proxy(
-        _ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection, displays: [Desktop.Display]
-    ) async -> ProxyAnimatorOverlay? {
+    func proxy(_ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection, displays: [Desktop.Display]) async -> ProxyAnimatorOverlay? {
         let captures = rendering == .native ? [:] : await ProxyAnimatorOverlay.capture(moves, on: connection, displays: displays, pixelBudget: settings.proxyPixelBudget)
         let pictured = rendering == .native ? [] : mode == .edgePeek ? moves : moves.filter { move in captures[move.id] != nil }
         let ordered = captures.isEmpty ? pictured : backToFront(pictured)
@@ -392,9 +389,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         flash(title: String(localized: "Couldn’t switch", bundle: .module), subtitle: detail, on: panel.displayID, in: desktop, clearances: clearances, session: panel.id)
     }
 
-    func flash(
-        title: String, subtitle: String?, on chosen: Desktop.Display.ID?, in desktop: DesktopState, clearances: Result<[MenuBarClearance], WindowServerError>?, session: UInt64? = nil
-    ) {
+    func flash(title: String, subtitle: String?, on chosen: Desktop.Display.ID?, in desktop: DesktopState, clearances: Result<[MenuBarClearance], WindowServerError>?, session: UInt64? = nil) {
         dismissNotice()
         let content = FlashToast(title: title, subtitle: subtitle)
         announce(content.text)

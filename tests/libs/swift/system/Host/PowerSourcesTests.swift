@@ -35,10 +35,10 @@ private var earphone: [String: Any] {
 extension [String: Any] { fileprivate func with(_ fields: Self) -> Self { merging(fields) { _, next in next } } }
 
 private func read(
-    _ descriptions: [String: Any]..., accessories: Result<[PowerSources.Accessory], HostError> = .success([]), providing provider: String = kIOPMACPowerKey, seconds: TimeInterval = kIOPSTimeRemainingUnlimited
+    _ descriptions: [String: Any]..., accessories: Result<[PowerSources.Accessory], HostError> = .success([]), providing provider: String = kIOPMACPowerKey,
+    seconds: TimeInterval = kIOPSTimeRemainingUnlimited
 ) throws(HostError) -> PowerSources {
-    try PowerSources(
-        descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
+    try PowerSources(descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -46,14 +46,15 @@ private func read(
 @Suite(.timeLimit(.minutes(1))) struct PowerSourcesTests {
     // --- [SOURCES]
 
-    @Test(arguments: [
-        (["Time to Empty": 90, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: .seconds(5_400))),
-        (["Time to Empty": -1, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: nil)), (["Time to Empty": 0, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: .zero)),
-        (["Is Charging": true, "Current Capacity": 100, "Time to Full Charge": 5], .charging(timeToFullCharge: .seconds(300), finishing: nil)), (["Is Charged": true, "Current Capacity": 97], .charged),
-        ([:], .acPower), (["Power Source State": "Off Line"], .offLine)
-    ] as [([String: any Sendable], PowerSources.Source.State)]) func tellsWhatABatteryIsDoing(fields: [String: any Sendable], state: PowerSources.Source.State) throws {
-        expectNoDifference(try read(battery.with(fields)).sources.map(\.state), [state])
-    }
+    @Test(
+        arguments: [
+            (["Time to Empty": 90, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: .seconds(5_400))),
+            (["Time to Empty": -1, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: nil)),
+            (["Time to Empty": 0, "Power Source State": "Battery Power"], .batteryPower(timeToEmpty: .zero)),
+            (["Is Charging": true, "Current Capacity": 100, "Time to Full Charge": 5], .charging(timeToFullCharge: .seconds(300), finishing: nil)),
+            (["Is Charged": true, "Current Capacity": 97], .charged), ([:], .acPower), (["Power Source State": "Off Line"], .offLine)
+        ] as [([String: any Sendable], PowerSources.Source.State)]) func tellsWhatABatteryIsDoing(fields: [String: any Sendable], state: PowerSources.Source.State) throws
+    { expectNoDifference(try read(battery.with(fields)).sources.map(\.state), [state]) }
 
     @Test func aDesktopHasNoSourceOrItsUninterruptibleSupplyAlone() throws {
         let desktop = try read()

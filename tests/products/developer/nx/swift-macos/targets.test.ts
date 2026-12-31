@@ -257,27 +257,26 @@ describe('targets of benchmark packages', () => {
         const metal = `${root}/Benchmarks/MetalBenchmarks/MetalBenchmarks.swift`;
         const companion = `${root}/Sources/SmoothnessHost/main.swift`;
         const sources = [registrations, support, library, plugin, cpu, data, recording, metal, companion];
-        const inputs = async (project: string, target: string) => {
-            const { files } = await workspace.planned({ graph, project, target });
-            return [...sources, recorder].filter((file) => files.includes(file));
-        };
+        const inputs = (project: string, target: string) => workspace.planned({ graph, project, target }).then(({ files }) => [...sources, recorder].filter((file) => files.includes(file)));
 
         expect(Array.intersection(['bench', 'build', 'check', 'install', 'pack', 'test'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {}))).toStrictEqual(['check', 'test']);
         expect(graph.dependencies['swift-benchmarks']?.map(({ target }) => target)).toContain('CoreBenchmarks');
-        expect(graph.dependencies['CoreBenchmarks']?.map(({ target }) => target).toSorted()).toStrictEqual(['BenchmarkSupport', 'Core']);
+        expect(graph.dependencies['CoreBenchmarks']?.map(({ target }) => target).toSorted()).toStrictEqual(['BenchmarkPlugin', 'BenchmarkSupport', 'Core']);
         await expect(inputs('swift-benchmarks', 'check--swift')).resolves.toStrictEqual(sources);
         await expect(inputs('swift-benchmarks', 'test')).resolves.toStrictEqual(sources);
 
-        await Promise.all([
-            { project: 'CoreBenchmarks', host: undefined, expected: [support, library, plugin, cpu] },
-            { project: 'DataBenchmarks', host: undefined, expected: [support, plugin, data, recording] },
-            { project: 'MetalBenchmarks', host: 'metal', expected: [support, plugin, metal] },
-            { project: 'SmoothnessHost', host: undefined, expected: [library, companion] },
-        ].map(async ({ project, host, expected }) => {
-            expect(graph.nodes[project]?.data.metadata?.['host']).toBe(host);
-            expect(Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()).toStrictEqual(['bench', 'build']);
-            await expect(inputs(project, 'build')).resolves.toStrictEqual(expected);
-            await expect(inputs(project, 'bench')).resolves.toStrictEqual(expected);
-        }));
+        await Promise.all(
+            [
+                { project: 'CoreBenchmarks', host: undefined, expected: [support, library, plugin, cpu] },
+                { project: 'DataBenchmarks', host: undefined, expected: [support, plugin, data, recording] },
+                { project: 'MetalBenchmarks', host: 'metal', expected: [support, plugin, metal] },
+                { project: 'SmoothnessHost', host: undefined, expected: [library, companion] },
+            ].map(async ({ project, host, expected }) => {
+                expect(graph.nodes[project]?.data.metadata?.['host']).toBe(host);
+                expect(Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()).toStrictEqual(['bench', 'build']);
+                await expect(inputs(project, 'build')).resolves.toStrictEqual(expected);
+                await expect(inputs(project, 'bench')).resolves.toStrictEqual(expected);
+            }),
+        );
     });
 });

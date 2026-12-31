@@ -105,7 +105,8 @@ extension Ornament.Pattern {
             try Self.made.value(forKey: self) { () throws(RenderingError) in
                 let rows = unsafe field.made(by: field_ornament_made)
                 return try RenderingError.require(
-                    rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil }, or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
+                    rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil },
+                    or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
             }
         }
     }

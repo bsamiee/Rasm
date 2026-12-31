@@ -75,8 +75,9 @@ public struct RasterSnapshot: Equatable, Sendable {
             let (columns, rows) = (region.minX..<region.maxX, (bounds.maxY - region.maxY)..<(bounds.maxY - region.minY))
             let shown = held(at: level, columns: columns, rows: rows).map { coordinate, tile in
                 let place = CGRect(x: CGFloat(coordinate.left), y: bounds.maxY - CGFloat(coordinate.top) - side, width: side, height: side)
-                return CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace)
-                    .transformed(by: CGAffineTransform(translationX: place.minX, y: place.minY)).cropped(to: region)
+                return CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace).transformed(
+                    by: CGAffineTransform(translationX: place.minX, y: place.minY)
+                ).cropped(to: region)
             }
             return Self.composite(shown[...]).composited(over: CIImage(color: .clear).cropped(to: region))
         }
@@ -89,8 +90,7 @@ public struct RasterSnapshot: Equatable, Sendable {
             ? product(down, across).compactMap { y, x in
                 let coordinate = TileCoordinate(x: x, y: y, level: level)
                 return tiles[coordinate].map { tile in (key: coordinate, value: tile) }
-            }
-            : tiles.filter { coordinate, _ in coordinate.level == level && across.contains(coordinate.x) && down.contains(coordinate.y) }.map { coordinate, tile in (key: coordinate, value: tile) }
+            } : tiles.filter { coordinate, _ in coordinate.level == level && across.contains(coordinate.x) && down.contains(coordinate.y) }.map { coordinate, tile in (key: coordinate, value: tile) }
     }
 
     private static func composite(_ images: ArraySlice<CIImage>) -> CIImage {

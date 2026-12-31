@@ -450,12 +450,11 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
     private static Seq<int> Recovered(TexelChannel channel, MaterialProperty property, Seq<int> supplied) {
         (Seq<int> pair, Seq<int> color) = (supplied.Filter(static lane => lane < 2).Strict(), supplied.Filter(static lane => lane < 3).Strict());
         return (channel, property) switch {
-            ({ Color: true }, MaterialProperty.GeometryOpacity) => supplied.Filter(static lane => lane is 3).Map(static _ => 0),
-            ({ Color: true }, MaterialProperty.Base) when !color.IsEmpty => color.Add(3),
-            ({ Color: true }, _) => color,
-            ({ Transform: material_transform.direction_up }, _) when pair.Count is 2 || supplied.Exists(static lane => lane is 2) => pair,
-            ({ Transform: material_transform.axis }, _) when pair.Count is 2 => pair,
-            ({ Transform: material_transform.direction_up or material_transform.axis }, _) => [],
+            ( { Color: true }, MaterialProperty.GeometryOpacity) => supplied.Filter(static lane => lane is 3).Map(static _ => 0),
+            ( { Color: true }, MaterialProperty.Base) when !color.IsEmpty => color.Add(3),
+            ( { Color: true }, _) => color,
+            ( { Transform: material_transform.direction_up }, _) => pair.Count is 2 || supplied.Exists(static lane => lane is 2) ? pair : [],
+            ( { Transform: material_transform.axis }, _) => pair.Count is 2 ? pair : [],
             _ => supplied,
         };
     }

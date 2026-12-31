@@ -137,8 +137,7 @@ extension Pasteboard {
         }
         let (payload, patterns, contentType) = try snapshot.get()
         let isWithdrawn = reading && access != accessBehavior && payload != .concealed
-        return Self(
-            name: name, changeCount: current, types: types, accessBehavior: access, detectedPatterns: patterns, contentType: contentType, content: isWithdrawn ? .withheld : payload)
+        return Self(name: name, changeCount: current, types: types, accessBehavior: access, detectedPatterns: patterns, contentType: contentType, content: isWithdrawn ? .withheld : payload)
     }
 
     private static func content(of change: Change) async throws(AutomationError) -> Content? {

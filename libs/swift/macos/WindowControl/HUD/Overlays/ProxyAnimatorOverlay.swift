@@ -126,8 +126,8 @@ public struct WindowProxy: View {
     }
 
     public var body: some View {
-        RegionSurface(travel.groups(showing: picture, arriving: arriving, at: progress, as: mode, style, appearance: appearance, moves: motionPolicy.permitsMotion), onPresentation: onPresentation).environment(
-            \.layoutDirection, .leftToRight)
+        RegionSurface(travel.groups(showing: picture, arriving: arriving, at: progress, as: mode, style, appearance: appearance, moves: motionPolicy.permitsMotion), onPresentation: onPresentation)
+            .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -190,8 +190,8 @@ private struct ProxyPicture {
     var presented: Set<UUID> { animation.presented }
 
     init?(
-        _ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, style: WindowProxyStyle, appearance: OverlayAppearance = .standard, captures: [CGWindowID: any MTLTexture],
-        displays: [Desktop.Display], host: PanelHost
+        _ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, style: WindowProxyStyle, appearance: OverlayAppearance = .standard,
+        captures: [CGWindowID: any MTLTexture], displays: [Desktop.Display], host: PanelHost
     ) {
         let bleed = 2 / (displays.map(\.drawingScale).min() ?? 1)
         let placed = moves.map { move in
@@ -215,9 +215,7 @@ private struct ProxyPicture {
         }
     }
 
-    @concurrent nonisolated static func capture(
-        _ moves: [WindowMove], on connection: ServerConnection, displays: [Desktop.Display], pixelBudget: Int?
-    ) async -> [CGWindowID: any MTLTexture] {
+    @concurrent nonisolated static func capture(_ moves: [WindowMove], on connection: ServerConnection, displays: [Desktop.Display], pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {
         let area = moves.reduce(CGFloat.zero) { total, move in total + move.from.width * move.from.height }
         let backing = displays.map { display in display.bounds.width * display.bounds.height * display.drawingScale * display.drawingScale }.max()
         let available: CGFloat = (backing ?? area).rounded(.down)

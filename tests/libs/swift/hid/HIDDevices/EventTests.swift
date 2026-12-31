@@ -38,9 +38,9 @@ private let series: [Series] = [
 ]
 
 private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, ratio: (numerator: UInt32, denominator: UInt32)?, elapsed: Duration?)] = [
-    (.ioKit(1_000_000), .ioKit(1_240_000), hardware, .milliseconds(10)), (.ioKit(1_000_000), .ioKit(1_240_000), (1, 1), .microseconds(240)),
-    (.ioKit(1_000_000), .ioKit(1_240_000), nil, nil), (.ioKit(1_000_000), .ioKit(1_240_000), (0, 3), nil), (.ioKit(1_000_000), .ioKit(1_240_000), (125, 0), nil),
-    (.ioKit(1_000_000), .ioKit(0), hardware, nil), (.ioKit(1_000_000), .coreHID(sourceTime), hardware, nil), (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), nil, .microseconds(17))
+    (.ioKit(1_000_000), .ioKit(1_240_000), hardware, .milliseconds(10)), (.ioKit(1_000_000), .ioKit(1_240_000), (1, 1), .microseconds(240)), (.ioKit(1_000_000), .ioKit(1_240_000), nil, nil),
+    (.ioKit(1_000_000), .ioKit(1_240_000), (0, 3), nil), (.ioKit(1_000_000), .ioKit(1_240_000), (125, 0), nil), (.ioKit(1_000_000), .ioKit(0), hardware, nil),
+    (.ioKit(1_000_000), .coreHID(sourceTime), hardware, nil), (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), nil, .microseconds(17))
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -195,12 +195,13 @@ private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnect
     @Test func intervalsNeverSpanTwoReportsOrTwoOpenings() async throws {
         let fixture = DeviceFixture()
         let histories: [[(packet: String, ticks: UInt64)]] = [[("04 01", 1_000_000), ("02 01 04", 1_240_000)], [("04 01", 1_240_000)]]
-        let events = try await Array(histories.async.map { history in
-            try await fixture.open(observing: allReports) { connection in
-                history.forEach { packet, ticks in connection.deliver(packet, ticks: ticks) }
-                return try await Array(connection.events().prefix(history.count))
-            }
-        })
+        let events = try await Array(
+            histories.async.map { history in
+                try await fixture.open(observing: allReports) { connection in
+                    history.forEach { packet, ticks in connection.deliver(packet, ticks: ticks) }
+                    return try await Array(connection.events().prefix(history.count))
+                }
+            })
         expectNoDifference([events[0][0].duration(to: events[0][1]), events[0][0].duration(to: events[1][0])], [nil, nil])
     }
 

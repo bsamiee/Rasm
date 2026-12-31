@@ -9,9 +9,7 @@ internal import Testing
 struct PictureWindowsTests {
     @Test func windowsDrawEachPixelOnceWithTheirMarginInsideThePicture() throws {
         let windows = try PictureWindows(over: SIMD2(9, 5), reading: .init(margin: SIMD2(1, 1)), side: 6).windows()
-        let drawn = windows.flatMap { window in
-            (0..<window.shown.size.height).flatMap { y in (0..<window.shown.size.width).map { x in SIMD2(window.place.x + x, window.place.y + y) } }
-        }
+        let drawn = windows.flatMap { window in (0..<window.shown.size.height).flatMap { y in (0..<window.shown.size.width).map { x in SIMD2(window.place.x + x, window.place.y + y) } } }
         #expect(drawn.count == 45 && Set(drawn).count == 45)
         let corner = try #require(windows.first { window in window.place.x == 8 && window.place.y == 4 })
         expectNoDifference([SIMD2(Int(corner.origin.x), Int(corner.origin.y)), corner.size, SIMD2(corner.shown.origin.x, corner.shown.origin.y)], [SIMD2(7, 3), SIMD2(2, 2), SIMD2(1, 1)])

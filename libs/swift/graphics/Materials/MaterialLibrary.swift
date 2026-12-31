@@ -68,8 +68,9 @@ internal import Synchronization
 
         public var presets: OrderedDictionary<String, Preset> {
             defer { extendLifetime(storage) }
-            return unsafe OrderedDictionary(
-                storage.presets(of: name).enumerated().map { index, record in unsafe (String(cString: record.name), Preset(record, at: index, of: name, in: storage)) }) { first, _ in first }
+            return unsafe OrderedDictionary(storage.presets(of: name).enumerated().map { index, record in unsafe (String(cString: record.name), Preset(record, at: index, of: name, in: storage)) }) {
+                first, _ in first
+            }
         }
     }
 
@@ -192,8 +193,8 @@ internal import Synchronization
     var requiredDevice: any MTLDevice { get throws(RenderingError) { try RenderingError.require(device, or: .unavailable(.commandQueue)) } }
 
     @safe public convenience init(
-        folder: URL, queue: (any MTL4CommandQueue)? = nil, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, keptBytes: UInt64 = 0,
-        memory: scheduling_memory = unsafe scheduling_memory(), holding owner: (any Sendable)? = nil
+        folder: URL, queue: (any MTL4CommandQueue)? = nil, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, keptBytes: UInt64 = 0, memory: scheduling_memory = unsafe scheduling_memory(),
+        holding owner: (any Sendable)? = nil
     ) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
         let isAdjacent = FileManager.default.fileExists(atPath: adjacent.path(percentEncoded: false))
@@ -221,8 +222,7 @@ internal import Synchronization
                     case .file(let url): unsafe scheduling_shaders(path: arena.text(url.path(percentEncoded: false)), bytes: nil, size: 0)
                     case .bytes(let data): unsafe scheduling_shaders(path: nil, bytes: arena.copy(data), size: data.count)
                     }
-                return unsafe material_source(
-                    shaders: shader, listing: arena.copy(listing.text).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
+                return unsafe material_source(shaders: shader, listing: arena.copy(listing.text).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
             }
             let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
             let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: keptBytes, memory: memory)

@@ -187,9 +187,9 @@ extension ServerConnection {
         try instance.requireLiving()
         let serial = ProcessSerial.of(instance.pid)
         try instance.requireLiving()
-        do throws(WindowServerError) {
-            try WindowServerError.require(serial, or: .init(CGError.notImplemented)).setFront(options: .init(raisingAllWindows: raisingAllWindows))
-        } catch where error == WindowServerError(CGError.notImplemented) {
+        do throws(WindowServerError) { try WindowServerError.require(serial, or: .init(CGError.notImplemented)).setFront(options: .init(raisingAllWindows: raisingAllWindows)) } catch
+            where error == WindowServerError(CGError.notImplemented)
+        {
             let application = try Self.application(instance)
             try WindowServerError.require(application.isActive || application.activate(options: raisingAllWindows ? .activateAllWindows : []), .refused)
         }

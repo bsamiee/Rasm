@@ -52,13 +52,11 @@ public struct PlotArea: View {
     }
 
     public var body: some View {
-        MetalSurface(content, configuration: configuration, colors: shown.layers.flatMap(\.authoredColors), onPresentation: observer, onStatusChange: report)
-            .contentShape(Rectangle())
-            .gesture(SpatialTapGesture().onEnded { tap in tapped = Tap(count: (tapped?.count ?? 0) + 1, place: tap.location) }, isEnabled: onSelection != nil)
-            .onPointerSample(isEnabled: onPointing != nil, perform: follow)
-            .task(id: tapped) { await answer(tapped?.place, to: onSelection) }
-            .task(id: Hover(place: pointed, shown: sample?.state, size: sample?.frame.bounds.size)) { await answer(pointed, to: onPointing) }
-            .onDisappear { present(nil) }
+        MetalSurface(content, configuration: configuration, colors: shown.layers.flatMap(\.authoredColors), onPresentation: observer, onStatusChange: report).contentShape(Rectangle()).gesture(
+            SpatialTapGesture().onEnded { tap in tapped = Tap(count: (tapped?.count ?? 0) + 1, place: tap.location) }, isEnabled: onSelection != nil
+        ).onPointerSample(isEnabled: onPointing != nil, perform: follow).task(id: tapped) { await answer(tapped?.place, to: onSelection) }.task(
+            id: Hover(place: pointed, shown: sample?.state, size: sample?.frame.bounds.size)
+        ) { await answer(pointed, to: onPointing) }.onDisappear { present(nil) }
     }
 
     private var content: MetalSurfaceContent<Shown> { MetalSurfaceContent(state: shown, program: Self.program, cadence: .demand, device: device) }

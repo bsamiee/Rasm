@@ -28,18 +28,14 @@ extension ProcessInfo {
 extension ProcessInfo.PerformanceLevel {
     init(level: Int32, from sysctl: (String) -> Sysctl) throws(HostError) {
         func count(_ field: String) throws(HostError) -> Int { try Int(sysctl("hw.perflevel\(level).\(field)").count()) }
-        func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch .system(_, .noSuchFileOrDirectory), .system(_, .invalidArgument) { return nil }
-        }
+        func cache(_ field: String) throws(HostError) -> Int? { do throws(HostError) { return try count(field) } catch .system(_, .noSuchFileOrDirectory), .system(_, .invalidArgument) { return nil } }
         try self.init(
             name: sysctl("hw.perflevel\(level).name").string(), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
             logicalCPUMax: count("logicalcpu_max"), l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"),
             cpusPerL2: cache("cpusperl2"), cpusPerL3: cache("cpusperl3"))
     }
 
-    static func all(from sysctl: (String) -> Sysctl) throws(HostError) -> [Self] {
-        try (0..<sysctl("hw.nperflevels").count()).map { level throws(HostError) in try Self(level: level, from: sysctl) }
-    }
+    static func all(from sysctl: (String) -> Sysctl) throws(HostError) -> [Self] { try (0..<sysctl("hw.nperflevels").count()).map { level throws(HostError) in try Self(level: level, from: sysctl) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,9 +63,7 @@ extension ProcessInfo {
     }
 
     public var isClamshellClosed: Bool? {
-        get throws(HostError) {
-            try registryProperty(kAppleClamshellStateKey, of: "IOPMrootDomain").map { state throws(HostError) in try HostQuery.registry(kAppleClamshellStateKey).decode(state) }
-        }
+        get throws(HostError) { try registryProperty(kAppleClamshellStateKey, of: "IOPMrootDomain").map { state throws(HostError) in try HostQuery.registry(kAppleClamshellStateKey).decode(state) } }
     }
 
     private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? {
@@ -116,9 +110,7 @@ extension ProcessInfo {
 
     // --- [ACTIVITY]
 
-    public func withActivity<Value: ~Copyable, Failure: Error>(
-        options: ActivityOptions, reason: String, _ body: () async throws(Failure) -> Value
-    ) async throws(Failure) -> Value {
+    public func withActivity<Value: ~Copyable, Failure: Error>(options: ActivityOptions, reason: String, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try await withActivity(options: options, reason: reason, begin: beginActivity(options:reason:), end: endActivity(_:), body)
     }
 

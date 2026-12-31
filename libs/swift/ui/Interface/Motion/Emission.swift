@@ -220,8 +220,9 @@ extension View {
     ) -> some View {
         let rings = max(1, count)
         return modifier(
-            EmissionModifier(trigger: trigger, limit: limit, lifetime: duration > 0 ? duration + interval * Double(rings - 1) : 0, room: max(0, reach) + (lineWidth ?? 0), isBehind: true, symbols: EmptyView()) {
-                context, bounds, _, age, travels in
+            EmissionModifier(
+                trigger: trigger, limit: limit, lifetime: duration > 0 ? duration + interval * Double(rings - 1) : 0, room: max(0, reach) + (lineWidth ?? 0), isBehind: true, symbols: EmptyView()
+            ) { context, bounds, _, age, travels in
                 let direction = shape.layoutDirectionBehavior.transform(in: bounds, for: context.environment.layoutDirection)
                 (0..<rings).forEach { ring in
                     let progress = min(1, max(0, (age - interval * Double(ring)) / duration))

@@ -23,10 +23,10 @@ public sealed class MeshBodyTests {
         (MeshBody mesh, ReadOnlyMemory<Vector4> tangents) = s_mirrored.Tangents().ThrowIfFail();
 
         Assert.Equal((6, 6, 6), (mesh.Positions.Length, mesh.Normals.Values.Length, tangents.Length));
-        Assert.Equal<Vector3>([Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.Zero, Vector3.UnitY, -Vector3.UnitX], Cornered(mesh, mesh.Positions));
-        Assert.Equal<Vector3>(Enumerable.Repeat(Vector3.UnitZ, 6), Cornered(mesh, mesh.Normals.Values));
-        Assert.Equal<Vector2>([Vector2.Zero, Vector2.UnitX, Vector2.UnitY, Vector2.Zero, Vector2.UnitY, Vector2.UnitX], Cornered(mesh, mesh.Coordinates.Values));
-        Assert.Equal<Vector4>([.. Enumerable.Repeat(new Vector4(1f, 0f, 0f, 1f), 3), .. Enumerable.Repeat(new Vector4(-1f, 0f, 0f, -1f), 3)], Cornered(mesh, tangents));
+        Assert.Equal([Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.Zero, Vector3.UnitY, -Vector3.UnitX], Cornered(mesh, mesh.Positions));
+        Assert.Equal(Enumerable.Repeat(Vector3.UnitZ, 6), Cornered(mesh, mesh.Normals.Values));
+        Assert.Equal([Vector2.Zero, Vector2.UnitX, Vector2.UnitY, Vector2.Zero, Vector2.UnitY, Vector2.UnitX], Cornered(mesh, mesh.Coordinates.Values));
+        Assert.Equal([.. Enumerable.Repeat(new Vector4(1f, 0f, 0f, 1f), 3), .. Enumerable.Repeat(new Vector4(-1f, 0f, 0f, -1f), 3)], Cornered(mesh, tangents));
         Assert.Equal<uint>([7, 9], mesh.Slots.ToArray());
         Assert.Equal<uint>([3, 5], mesh.Parts.ToArray());
     }
@@ -54,7 +54,7 @@ public sealed class MeshBodyTests {
         MeshBody framed = (s_mirrored with { Frame = Matrix4x4.CreateScale(-2f, 1f, 1f), Normals = new(new[] { new Vector3(1e-30f, 0f, 0f) }, new uint[6]) }).Framed().ThrowIfFail();
 
         Assert.Equal<uint>([0, 2, 1, 0, 3, 2], framed.Triangles.ToArray());
-        Assert.Equal<Vector3>([Vector3.Zero, new(-2f, 0f, 0f), Vector3.UnitY, new(2f, 0f, 0f)], framed.Positions.ToArray());
+        Assert.Equal([Vector3.Zero, new(-2f, 0f, 0f), Vector3.UnitY, new(2f, 0f, 0f)], framed.Positions.ToArray());
         Assert.Equal((-Vector3.UnitX, Matrix4x4.Identity), (Assert.Single(framed.Normals.Values.ToArray()), framed.Frame));
     }
 

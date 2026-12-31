@@ -23,7 +23,13 @@ class Installation extends Schema.Opaque<Installation>()(
         multipleInstancesProhibited: optional(Schema.Boolean),
         quarantine: optional(Schema.Struct({ ...Struct.Record(['type', 'agentName', 'agentBundleIdentifier'], Schema.optionalKey(Schema.String)), ...Struct.Record(['originURL', 'dataURL'], Schema.optionalKey(Schema.URL)), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
         claim: optional(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
-        appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.optionalKey(Schema.Boolean), supportedModes: Schema.Literals(['background', 'immediate', 'deferred', 'dynamic']).pipe(Schema.Array, Schema.optionalKey), parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
+        appIntents: Schema.Struct({
+            identifier: Schema.String,
+            title: Schema.optionalKey(Schema.String),
+            openAppWhenRun: Schema.optionalKey(Schema.Boolean),
+            supportedModes: Schema.Literals(['background', 'immediate', 'deferred', 'dynamic']).pipe(Schema.Array, Schema.optionalKey),
+            parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })),
+        }).pipe(Schema.Array, optional),
         unreadable: omitDefault(Schema.Array(AutomationError.Json), []),
     }),
 ) {

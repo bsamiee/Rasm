@@ -20,8 +20,7 @@ internal import MemberwiseInit
 
     public static let standard = Self()
     public static let effect = Self(cancel: "@effect/rpc/Interrupt", acknowledge: "@effect/rpc/Ack", idKey: "requestId", failures: .causes, rules: .effect)
-    public static let languageServer = Self(
-        framing: .contentLength, cancel: "$/cancelRequest", failures: .errorObjects(cancelled: .requestCancelled), allowsBatches: false, rules: .languageServer)
+    public static let languageServer = Self(framing: .contentLength, cancel: "$/cancelRequest", failures: .errorObjects(cancelled: .requestCancelled), allowsBatches: false, rules: .languageServer)
     public static let modelContext = Self(cancel: "notifications/cancelled", idKey: "requestId", allowsBatches: false, rules: .modelContext)
 
     public var framing: Framing = .lines
@@ -56,8 +55,7 @@ internal import MemberwiseInit
     private func target(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.ID {
         let params = try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params)
         let id = try params.allKeys.first { UTF8Key($0.stringValue) == UTF8Key(idKey) }.map { try params.decode(Envelope.ID.self, forKey: $0) }
-        return try DecodingError.require(
-            id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
+        return try DecodingError.require(id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
     }
 }
 
@@ -79,7 +77,8 @@ extension Dialect.Rules {
 
     func requireArguments(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) {
         let structured = self != .effect && fields.contains(.params) ? fields : nil
-        do { _ = try structured?.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params) }
-        catch DecodingError.typeMismatch where self != .modelContext { _ = try fields.nestedUnkeyedContainer(forKey: .params) }
+        do { _ = try structured?.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params) } catch DecodingError.typeMismatch where self != .modelContext {
+            _ = try fields.nestedUnkeyedContainer(forKey: .params)
+        }
     }
 }

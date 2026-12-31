@@ -39,9 +39,7 @@ internal import ShadingLayout
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        let lit = lamps.enumerated().flatMap { index, lamp in
-            (lamp.record.refusals + lamp.light.masks.flatMap(\.record.refusals)).map { refusal in refusal.within("lamps[\(index)]") }
-        }
+        let lit = lamps.enumerated().flatMap { index, lamp in (lamp.record.refusals + lamp.light.masks.flatMap(\.record.refusals)).map { refusal in refusal.within("lamps[\(index)]") } }
         return record.refusals + present.refusals + imaging_relighting.refusals(of: Double(shadowRays), at: \.rays) + lit
     }
 

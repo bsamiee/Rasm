@@ -38,9 +38,7 @@ private func setterReply(_ status: Int = 2) -> String { "0\(status) 3F 00 00 00 
 
 // --- [GLORIOUS]
 
-private let wirelessLevels: [(status: String, level: String, percentage: UInt8?)] = [
-    ("A1", "00", 0), ("A1", "64", 100), ("A1", "65", nil), ("A4", "50", nil), ("A0", "15", nil), ("FE", "01", nil)
-]
+private let wirelessLevels: [(status: String, level: String, percentage: UInt8?)] = [("A1", "00", 0), ("A1", "64", 100), ("A1", "65", nil), ("A4", "50", nil), ("A0", "15", nil), ("FE", "01", nil)]
 
 private func modelO(_ productID: UInt32 = 0x2011, interface: UInt8? = 2) -> HIDConnection.Descriptor { device(0x258A, productID, feature: [nil: 64], interface: interface) }
 
@@ -48,9 +46,7 @@ private func activeProfile(_ slot: String, firmware: String = "32 36 34 32") -> 
 
 // --- [AEROX]
 
-private let steps: [(raw: String, percentage: UInt8?, charging: Bool)] = [
-    ("84", 15, true), ("00", nil, false), ("80", nil, true), ("01", 0, false), ("15", 100, false), ("16", nil, false)
-]
+private let steps: [(raw: String, percentage: UInt8?, charging: Bool)] = [("84", 15, true), ("00", nil, false), ("80", nil, true), ("01", 0, false), ("15", 100, false), ("16", nil, false)]
 private let submissions: [(productID: UInt32, rate: String, save: String)] = [(0x1838, "6B", "51"), (0x1878, "6B", "51"), (0x183A, "2B", "11"), (0x187A, "2B", "11")]
 
 private func aerox(_ productID: UInt32 = 0x1838, interface: UInt8? = 3) -> HIDConnection.Descriptor {
@@ -299,8 +295,9 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     // --- [KEYCHRON]
 
-    @Test(arguments: [(0xD031, "54 E4 00", .hz1000), (0xD033, nil, .hz500)] as [(UInt32, String?, Keychron.PollingRate)])
-    func cableAndReceiverReadTheirOwnRateSelection(productID: UInt32, notices: String?, value: Keychron.PollingRate) async throws {
+    @Test(arguments: [(0xD031, "54 E4 00", .hz1000), (0xD033, nil, .hz500)] as [(UInt32, String?, Keychron.PollingRate)]) func cableAndReceiverReadTheirOwnRateSelection(
+        productID: UInt32, notices: String?, value: Keychron.PollingRate
+    ) async throws {
         try await Conversation(with: classic(productID), rate("14 24 04", notices: notices)).open { connection in
             let rate = try await connection.keychron().pollingRate(until: deadline)
             #expect(rate.value == value)
@@ -431,8 +428,9 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
-    @Test(arguments: [(0xD050, nil), (0xD028, .m3HighRate)] as [(UInt32, Keychron.Layout?)])
-    func aHighRateStageNeedsItsOwnReadingAfterAnUnconfirmedNotice(productID: UInt32, layout: Keychron.Layout?) async throws {
+    @Test(arguments: [(0xD050, nil), (0xD028, .m3HighRate)] as [(UInt32, Keychron.Layout?)]) func aHighRateStageNeedsItsOwnReadingAfterAnUnconfirmedNotice(
+        productID: UInt32, layout: Keychron.Layout?
+    ) async throws {
         let set: Exchange = "B5 40 02 02 02 \(words) 05 > B6 40 00 02"
         try await Conversation(with: highRate(productID), [stages("04"), stages("04"), set, stages("02", third: "41 06")]).open { connection in
             let mouse = try connection.keychron(layout: layout)

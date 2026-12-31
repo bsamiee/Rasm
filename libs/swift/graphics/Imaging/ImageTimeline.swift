@@ -108,8 +108,7 @@ extension ImageTimeline.Interval {
             !isWritable
             ? Self(parts: 0)
             : whole == framesPerSecond
-                ? Self(parts: 1, perSecond: Int128(whole))
-                : isBroadcast ? Self(parts: 1_001, perSecond: Int128(nominal) * 1_000) : Self(parts: (Duration.seconds(1) / framesPerSecond).attoseconds)
+                ? Self(parts: 1, perSecond: Int128(whole)) : isBroadcast ? Self(parts: 1_001, perSecond: Int128(nominal) * 1_000) : Self(parts: (Duration.seconds(1) / framesPerSecond).attoseconds)
     }
 }
 

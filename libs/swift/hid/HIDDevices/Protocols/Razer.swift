@@ -43,9 +43,7 @@ public struct Razer: HIDConnection.Peripheral {
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             let bytes = request.wireBytes.padded(to: 90)
             let isKnown = request.type == .feature && request.wireBytes.count == 90 && bytes[5] <= 80 && bytes[6] == 4 && [0x85, 0x05].contains(bytes[7])
-            let alternatives = Status.allCases.map { status in
-                HIDReport.Reply.fields([status.rawValue, bytes[1], bytes[2], bytes[3], 0, nil, 4, bytes[7]], length: 90, isRefusal: status != .success)
-            }
+            let alternatives = Status.allCases.map { status in HIDReport.Reply.fields([status.rawValue, bytes[1], bytes[2], bytes[3], 0, nil, 4, bytes[7]], length: 90, isRefusal: status != .success) }
             return isKnown ? [.init(use: .get(after: .microseconds(600)), alternatives: alternatives, isComplete: Self.isComplete)] : nil
         }
 
@@ -84,10 +82,6 @@ public struct Razer: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection.Turn {
-    fileprivate func axes() async throws(DeviceError) -> Razer.Axes { Razer.Axes(target: target, report: try await query(Razer.request(0x85, [0]))) }
-}
+extension HIDConnection.Turn { fileprivate func axes() async throws(DeviceError) -> Razer.Axes { Razer.Axes(target: target, report: try await query(Razer.request(0x85, [0]))) } }
 
-extension HIDConnection {
-    public func razer() throws(DeviceError) -> Razer { try peripheral(Razer.self) }
-}
+extension HIDConnection { public func razer() throws(DeviceError) -> Razer { try peripheral(Razer.self) } }

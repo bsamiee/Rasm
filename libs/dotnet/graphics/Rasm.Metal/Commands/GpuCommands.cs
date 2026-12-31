@@ -21,11 +21,8 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
             IMTLCommandBuffer { Status: MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled } running
                 => CommandStream.EndAsync(Optional(Runtime.GetINativeObject<IMTLCommandBuffer>(running.Handle, owns: false)).IfNone(running)),
             IMTLCommandBuffer command => CommandStream.EndAsync(command),
-            MTL4CommitOptions commit => WorkEnd.EndAsync((end, release) => commit.AddFeedbackHandler(feedback => {
-                end(feedback.Error is null ? unit : Errors.Closed);
-                release();
-            })),
-            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => WorkEnd.EndAsync((_, release) => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => release())),
+            MTL4CommitOptions commit => WorkEnd.EndAsync(end => commit.AddFeedbackHandler(feedback => end(feedback.Error is null ? unit : Errors.Closed))),
+            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => WorkEnd.EndAsync(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end(Errors.Closed))),
         };
 }
 
@@ -44,10 +41,11 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
         return unit;
     }
 
-    internal static Task<Fin<Unit>> EndAsync(Action<Action<Fin<Unit>>, Action> follow) {
+    internal static async Task<Fin<Unit>> EndAsync(Action<Action<Fin<Unit>>> follow) {
         TaskCompletionSource<Fin<Unit>> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        follow(outcome => ignore(ended.TrySetResult(outcome)), new WorkEnd(_ => ended.TrySetResult(Errors.Closed)).Watch().Dispose);
-        return ended.Task;
+        using NSData watch = new WorkEnd(_ => ended.TrySetResult(Errors.Closed)).Watch();
+        follow(outcome => ignore(ended.TrySetResult(outcome)));
+        return await ended.Task.ConfigureAwait(false);
     }
 
     private void Reached(Option<IMTLCommandBuffer> commands) {

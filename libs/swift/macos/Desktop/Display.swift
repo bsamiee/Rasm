@@ -183,9 +183,7 @@ public import Tagged
         }
     }
 
-    static func listed(
-        _ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
-    ) throws(DesktopError) -> [ID] {
+    static func listed(_ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError) throws(DesktopError) -> [ID] {
         var count: UInt32 = 0
         let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }
         let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
@@ -329,9 +327,7 @@ extension NSScreen {
 
     @MainActor public func display(bezelRadii: BezelRadii = .zero) -> Display? { display(under: DisplayObservation.system.preferences) { _ in bezelRadii } }
 
-    @MainActor fileprivate func display(
-        under preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling), bezelRadii: @MainActor (Display.ID) -> BezelRadii
-    ) -> Display? {
+    @MainActor fileprivate func display(under preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling), bezelRadii: @MainActor (Display.ID) -> BezelRadii) -> Display? {
         displayID.flatMap { id in
             DisplayObservation.system.sampling(id) { attachment in
                 let safe = safeAreaInsets

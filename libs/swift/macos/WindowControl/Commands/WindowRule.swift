@@ -13,8 +13,8 @@ public import Tagged
     public var subrole: String? = nil
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        UTF8Key(lhs.appBundleID) == UTF8Key(rhs.appBundleID) && UTF8Key(lhs.title) == UTF8Key(rhs.title)
-            && lhs.role.map(UTF8Key.init) == rhs.role.map(UTF8Key.init) && lhs.subrole.map(UTF8Key.init) == rhs.subrole.map(UTF8Key.init)
+        UTF8Key(lhs.appBundleID) == UTF8Key(rhs.appBundleID) && UTF8Key(lhs.title) == UTF8Key(rhs.title) && lhs.role.map(UTF8Key.init) == rhs.role.map(UTF8Key.init)
+            && lhs.subrole.map(UTF8Key.init) == rhs.subrole.map(UTF8Key.init)
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -86,9 +86,6 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
 
     public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = .milliseconds(50)) -> [WindowRule] {
         excludedApps.contains(target.appBundleID) || previous == target
-            ? []
-            : rules.filter { rule in
-                rule.evaluate(target, within: limit) == true && (previous.map { former in rule.evaluate(former, within: limit) == false } ?? true)
-            }
+            ? [] : rules.filter { rule in rule.evaluate(target, within: limit) == true && (previous.map { former in rule.evaluate(former, within: limit) == false } ?? true) }
     }
 }

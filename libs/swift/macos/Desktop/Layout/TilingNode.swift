@@ -246,9 +246,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [DIVIDERS]
 
-    func resizing(_ divider: Divider, to ratio: Double) -> Self {
-        reweighed(Dictionary(uniqueKeysWithValues: edits(of: divider, to: ratio).map { edit in (edit.path, edit.edited) }))
-    }
+    func resizing(_ divider: Divider, to ratio: Double) -> Self { reweighed(Dictionary(uniqueKeysWithValues: edits(of: divider, to: ratio).map { edit in (edit.path, edit.edited) })) }
 
     func restoring(_ divider: Divider, from original: Self) -> Self {
         let current = edits(of: divider, to: 0.5)

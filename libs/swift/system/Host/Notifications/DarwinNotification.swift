@@ -37,8 +37,7 @@ internal import notify
     struct Calls: Sendable {
         var user: @Sendable () -> uid_t = { geteuid() }
         var check: @Sendable (String, inout Int32) -> UInt32 = { name, token in unsafe notify_register_check(name, &token) }
-        var dispatch: @Sendable (String, inout Int32, @escaping @Sendable () -> Void) -> UInt32 = { name, token, deliver in
-            unsafe notify_register_dispatch(name, &token, .global()) { _ in deliver() }
+        var dispatch: @Sendable (String, inout Int32, @escaping @Sendable () -> Void) -> UInt32 = { name, token, deliver in unsafe notify_register_dispatch(name, &token, .global()) { _ in deliver() }
         }
         var state: @Sendable (Int32, inout UInt64) -> UInt32 = { token, state in unsafe notify_get_state(token, &state) }
         var publish: @Sendable (Int32, UInt64) -> UInt32 = { token, state in notify_set_state(token, state) }
@@ -104,9 +103,7 @@ internal import notify
         return name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
     }
 
-    fileprivate func observe(_ deliver: @escaping @Sendable () -> Void) throws(HostError) -> Token {
-        try Token(self) { name, id in calls.dispatch(name, &id, deliver) }
-    }
+    fileprivate func observe(_ deliver: @escaping @Sendable () -> Void) throws(HostError) -> Token { try Token(self) { name, id in calls.dispatch(name, &id, deliver) } }
 
     public static func deliveries(of names: Set<String>, bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(HostError) -> AsyncStream<Void> {
         try deliveries(of: names, bufferingPolicy: bufferingPolicy, through: Calls())

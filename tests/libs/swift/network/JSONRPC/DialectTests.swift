@@ -107,8 +107,12 @@ private enum WireRequest: Decodable, Sendable {
         expectNoDifference(try decoder.decode(buffer: &buffer).map { String(buffer: $0) }, "12345678")
     }
 
-    @Test(arguments: [("12345678", 8, ["12345678"]), ("1234567\r", 8, ["1234567\r"]), ("12345678\r", 8, nil), ("\n\r\n", 0, ["", ""]), ("\n\r\n", -1, ["", ""]), ("a", 0, nil), ("a", -1, nil), ("12345678\r\n", .max, ["12345678"])] as [(String, Int, [String]?)])
-    func theLastLineNeedsNoEndingAndAnyNumberIsALimit(bytes: String, limit: Int, lines: [String]?) throws {
+    @Test(
+        arguments: [
+            ("12345678", 8, ["12345678"]), ("1234567\r", 8, ["1234567\r"]), ("12345678\r", 8, nil), ("\n\r\n", 0, ["", ""]), ("\n\r\n", -1, ["", ""]), ("a", 0, nil), ("a", -1, nil),
+            ("12345678\r\n", .max, ["12345678"])
+        ] as [(String, Int, [String]?)]) func theLastLineNeedsNoEndingAndAnyNumberIsALimit(bytes: String, limit: Int, lines: [String]?) throws
+    {
         let read = Result { try decoded(bytes, .lines, limit: limit, finishing: true) }
         switch lines {
         case let lines?: expectNoDifference(try read.get(), lines)
@@ -117,9 +121,9 @@ private enum WireRequest: Decodable, Sendable {
     }
 
     @Test(arguments: [
-        "Content-Length: 4\r\n\r\n{}", "Content-Length: 2\r\n", "Content-Type: text/plain\r\n\r\n{}", "Content-Length: +2\r\n\r\n{}", "Content-Length: -2\r\n\r\n{}",
-        "Content-Length: \r\n\r\n{}", "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}", "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}",
-        "Content-Length: 99999999999999999999999999999\r\n\r\n{}", "Content-Type: text/plain; charset=latin1\r\nContent-Length: 2\r\n\r\n{}"
+        "Content-Length: 4\r\n\r\n{}", "Content-Length: 2\r\n", "Content-Type: text/plain\r\n\r\n{}", "Content-Length: +2\r\n\r\n{}", "Content-Length: -2\r\n\r\n{}", "Content-Length: \r\n\r\n{}",
+        "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}", "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}", "Content-Length: 99999999999999999999999999999\r\n\r\n{}",
+        "Content-Type: text/plain; charset=latin1\r\nContent-Length: 2\r\n\r\n{}"
     ]) func refusesAHeaderThatStatesNoOneLengthOrMoreThanFollows(bytes: String) throws {
         let refusal = try #require(throws: JSONRPCError.self) { try decoded(bytes, .contentLength, limit: 1 << 10, finishing: true) }
         #expect(refusal.is(\.decoding))
@@ -152,8 +156,8 @@ private enum WireRequest: Decodable, Sendable {
 
     @Test(arguments: [
         (Dialect.standard, #"{"jsonrpc":"2.0","id":7,"method":"subtract","params":{"left":9,"right":4}}"#, #"{"id":7,"jsonrpc":"2.0","result":5}"#),
-        (.standard, #"{"id":1,"method":"subtract"}"#, invalid), (.standard, #"{"jsonrpc":null,"id":1,"method":"subtract"}"#, invalid), (.standard, #"{"jsonrpc":"1.0","id":1,"method":"subtract"}"#, invalid),
-        (.versionless, #"{"id":7,"method":"subtract","params":{"left":9,"right":4}}"#, #"{"id":7,"result":5}"#),
+        (.standard, #"{"id":1,"method":"subtract"}"#, invalid), (.standard, #"{"jsonrpc":null,"id":1,"method":"subtract"}"#, invalid),
+        (.standard, #"{"jsonrpc":"1.0","id":1,"method":"subtract"}"#, invalid), (.versionless, #"{"id":7,"method":"subtract","params":{"left":9,"right":4}}"#, #"{"id":7,"result":5}"#),
         (.versionless, #"{"id":8,"method":"missing"}"#, #"{"error":{"code":-32601,"message":"Method not found: missing"},"id":8}"#),
         (.versionless, #"{"jsonrpc":"2.0","id":9,"method":"subtract"}"#, #"{"error":{"code":-32600,"message":"Invalid Request"},"id":null}"#)
     ]) func aServerAnswersInTheVersionOfItsDialectAlone(dialect: Dialect, call: String, reply: String) async throws {
@@ -252,18 +256,16 @@ private enum WireRequest: Decodable, Sendable {
     // --- [IDENTITY]
 
     @Test(arguments: [
-        (Dialect.standard, "-170141183460469231731687303715884105728", true), (.standard, "340282366920938463463374607431768211455", true), (.standard, "1.5", true),
-        (.standard, "1e60", false), (.standard, "true", false), (.standard, "[]", false), (.standard, "{}", false),
-        (.languageServer, "2147483647", true), (.languageServer, "2147483648", false), (.languageServer, "1.5", false), (.languageServer, "null", false),
-        (.modelContext, "340282366920938463463374607431768211455", true), (.modelContext, "1.5", false), (.modelContext, "null", false), (.modelContext, "1e60", false)
+        (Dialect.standard, "-170141183460469231731687303715884105728", true), (.standard, "340282366920938463463374607431768211455", true), (.standard, "1.5", true), (.standard, "1e60", false),
+        (.standard, "true", false), (.standard, "[]", false), (.standard, "{}", false), (.languageServer, "2147483647", true), (.languageServer, "2147483648", false), (.languageServer, "1.5", false),
+        (.languageServer, "null", false), (.modelContext, "340282366920938463463374607431768211455", true), (.modelContext, "1.5", false), (.modelContext, "null", false),
+        (.modelContext, "1e60", false)
     ]) func admitsEnvelopeIDsAccordingToDialectRules(dialect: Dialect, rawID: String, allowed: Bool) async throws {
         try await Session.run(dialect: dialect, dropping: allowed ? [] : nil) { session in
             session.transport.push(#"{"jsonrpc":"2.0","id":\#(rawID),"method":"subtract","params":{"left":9,"right":4}}"#)
             let reply = try await session.reply()
             let expected: (result: JSONValue?, id: JSONValue?, code: JSONValue?) =
-                allowed
-                ? (.integer(5), try JSONDecoder().decode(JSONValue.self, from: Data(rawID.utf8)), nil)
-                : (nil, dialect == .modelContext ? nil : .null, .integer(-32_600))
+                allowed ? (.integer(5), try JSONDecoder().decode(JSONValue.self, from: Data(rawID.utf8)), nil) : (nil, dialect == .modelContext ? nil : .null, .integer(-32_600))
             expectNoDifference([reply["result"], reply["id"], reply["error"]?["code"]], [expected.result, expected.id, expected.code])
             _ = try await session.closed()
         }
@@ -274,8 +276,9 @@ private enum WireRequest: Decodable, Sendable {
             [#""\u00e9""#, #""e\u0301""#].forEach { id in session.transport.push(#"{"jsonrpc":"2.0","id":\#(id),"method":"count","params":{"to":2}}"#) }
             let opening = [try await session.reply(), try await session.reply()]
             expectNoDifference(Set(opening.map(spelling(of:))), [composed, decomposed])
-            [#""method":"@effect/rpc/Interrupt","params":{"requestId":"e\u0301"}"#, #""method":"@effect/rpc/Ack","params":{"requestId":"\u00e9"}"#]
-                .forEach { fields in session.transport.push(#"{"jsonrpc":"2.0",\#(fields)}"#) }
+            [#""method":"@effect/rpc/Interrupt","params":{"requestId":"e\u0301"}"#, #""method":"@effect/rpc/Ack","params":{"requestId":"\u00e9"}"#].forEach { fields in
+                session.transport.push(#"{"jsonrpc":"2.0",\#(fields)}"#)
+            }
             let next = try await session.reply()
             session.transport.push(#"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"\u00e9"}}"#)
             let ended = try await session.ended(after: [next, session.reply()])
@@ -307,7 +310,9 @@ private enum WireRequest: Decodable, Sendable {
     }
 
     @Test func aRequestMatchesItsMethodByExactSpelling() async throws {
-        let replies = try await LineTransport.serving(dialect: .standard) { (_: ExactMethodRequest) in .value(9) } _: { wire in
+        let replies = try await LineTransport.serving(dialect: .standard) { (_: ExactMethodRequest) in
+            .value(9)
+        } _: { wire in
             [#"{"jsonrpc":"2.0","id":1,"method":"\u00e9"}"#, #"{"jsonrpc":"2.0","id":2,"method":"e\u0301"}"#].forEach(wire.push)
         }.get()
         let answers: [JSONValue?] = replies.map { reply in reply["result"] ?? reply["error"]?["code"] }
@@ -336,11 +341,11 @@ private enum WireRequest: Decodable, Sendable {
 
     @Test(arguments: [
         (#"{"jsonrpc":"2.0","id":1,"method":"missing"}"#, JSONValue.integer(1), -32_601), (#"{"jsonrpc":"2.0","id":1,"method":"subtract","params":{"left":1}}"#, .integer(1), -32_602),
-        (#"{"jsonrpc":"2.0","id":1,"method":"subtract","params":{"left":"bad","right":1}}"#, .integer(1), -32_602), (#"{"jsonrpc":"2.0","id":1,"method":"limited","params":{"_0":7}}"#, .integer(1), -32_602),
-        (#"{"jsonrpc":"2.0","id":1,"method":"corrupted","params":{}}"#, .integer(1), -32_602), (#"{"jsonrpc":"2.0","id":1,"method":"unreadable","params":{}}"#, .integer(1), -32_603),
-        (#"{"jsonrpc":"2.0","id":1,"method":"refuse","params":{"code":-7}}"#, .integer(1), -7), (#"{"jsonrpc":"2.0","method""#, .null, -32_700),
-        (#"{"jsonrpc":"2.0","id":"\q","method":"x"}"#, .null, -32_700), (#"{"jsonrpc":"2.0","id":01,"method":"x"}"#, .null, -32_700), (#"{"jsonrpc":"2.0"}"#, .null, -32_600),
-        (String(repeating: #"{"a":"#, count: 129) + "1" + String(repeating: "}", count: 129), .null, -32_600)
+        (#"{"jsonrpc":"2.0","id":1,"method":"subtract","params":{"left":"bad","right":1}}"#, .integer(1), -32_602),
+        (#"{"jsonrpc":"2.0","id":1,"method":"limited","params":{"_0":7}}"#, .integer(1), -32_602), (#"{"jsonrpc":"2.0","id":1,"method":"corrupted","params":{}}"#, .integer(1), -32_602),
+        (#"{"jsonrpc":"2.0","id":1,"method":"unreadable","params":{}}"#, .integer(1), -32_603), (#"{"jsonrpc":"2.0","id":1,"method":"refuse","params":{"code":-7}}"#, .integer(1), -7),
+        (#"{"jsonrpc":"2.0","method""#, .null, -32_700), (#"{"jsonrpc":"2.0","id":"\q","method":"x"}"#, .null, -32_700), (#"{"jsonrpc":"2.0","id":01,"method":"x"}"#, .null, -32_700),
+        (#"{"jsonrpc":"2.0"}"#, .null, -32_600), (String(repeating: #"{"a":"#, count: 129) + "1" + String(repeating: "}", count: 129), .null, -32_600)
     ]) func answersAFailureWithTheCodeOfItsKind(call: String, id: JSONValue, code: Int) async throws {
         try await Session.run(dialect: .standard, dropping: id == .null ? nil : []) { session in
             session.transport.push(call)
@@ -350,7 +355,9 @@ private enum WireRequest: Decodable, Sendable {
     }
 
     @Test func aRequestReadingOnlyAListIsRefusedAsInvalidParameters() async throws {
-        let replies = try await LineTransport.serving(dialect: .standard) { (_: UnkeyedRequest) in .value(1) } _: { wire in
+        let replies = try await LineTransport.serving(dialect: .standard) { (_: UnkeyedRequest) in
+            .value(1)
+        } _: { wire in
             wire.push(#"{"jsonrpc":"2.0","id":4,"method":"anything","params":{}}"#)
         }.get()
         let answers: [[JSONValue?]] = replies.map { reply in [reply["id"], reply["error"]?["code"]] }
@@ -384,10 +391,10 @@ private enum WireRequest: Decodable, Sendable {
         try await Peer.connect { connection, peer in
             async let mixed = connection.outcome(of: [1])
             peer.push(
-                #"{"jsonrpc":"2.0","id":\#(try await peer.nextID()),"error":{"_tag":"Cause","code":0,"message":"multi","data":[{"_tag":"Fail","error":"a"},{"_tag":"Die","defect":"b"},{"_tag":"Interrupt","fiberId":null}]}}"#)
+                #"{"jsonrpc":"2.0","id":\#(try await peer.nextID()),"error":{"_tag":"Cause","code":0,"message":"multi","data":[{"_tag":"Fail","error":"a"},{"_tag":"Die","defect":"b"},{"_tag":"Interrupt","fiberId":null}]}}"#
+            )
             let reasons = await mixed.failure?.errors.map(\.reason)
-            expectNoDifference(
-                reasons, [JSONRPCError.failed(message: "multi", .string("a")), .died(message: "multi", .string("b")), .interrupted].map(\.reason))
+            expectNoDifference(reasons, [JSONRPCError.failed(message: "multi", .string("a")), .died(message: "multi", .string("b")), .interrupted].map(\.reason))
         }
     }
 

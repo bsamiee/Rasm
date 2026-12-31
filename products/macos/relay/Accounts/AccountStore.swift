@@ -242,12 +242,9 @@ internal import Tracing
 
     // --- [EXECUTION]
 
-    private func withUrgentTurn<Value>(
-        _ provider: Provider, for model: AccountModel?, _ work: @MainActor (any ProviderClient) async throws(AccountError) -> Value
-    ) async throws(AccountError) -> Value {
-        let interrupted: [(account: AccountModel, run: AccountOperation.Run)] = models(provider).compactMap { other in
-            other === model || Task.isCancelled ? nil : other.refresh.map { (other, $0) }
-        }
+    private func withUrgentTurn<Value>(_ provider: Provider, for model: AccountModel?, _ work: @MainActor (any ProviderClient) async throws(AccountError) -> Value) async throws(AccountError) -> Value
+    {
+        let interrupted: [(account: AccountModel, run: AccountOperation.Run)] = models(provider).compactMap { other in other === model || Task.isCancelled ? nil : other.refresh.map { (other, $0) } }
         interrupted.forEach { $0.run.task.cancel() }
         defer { interrupted.filter { account, run in account.running == nil || account.running?.token == run.token }.forEach { checkUsage($0.account) } }
         return try await clients.withTurn(provider, work)
@@ -339,9 +336,9 @@ internal import Tracing
     private func readActiveLocked(_ client: any ProviderClient) async throws(AccountError) {
         let provider = client.provider
         defer { reschedule() }
-        do throws(AccountError) {
-            try await client.activeLogin(replacing: active(provider)?.account) { login throws(AccountError) in try accept(login, from: provider) }
-        } catch where error.isCancellation || Task.isCancelled {
+        do throws(AccountError) { try await client.activeLogin(replacing: active(provider)?.account) { login throws(AccountError) in try accept(login, from: provider) } } catch
+            where error.isCancellation || Task.isCancelled
+        {
             logger.debug("active account read canceled", metadata: ["provider": "\(provider, privacy: .public)"])
             throw error.isCancellation ? error : AccountError.cancelled
         } catch {
@@ -467,7 +464,7 @@ internal import Tracing
             connected = target
         case nil: connected = AccountModel(.init(account: Account(id: id, provider: client.provider, identity: identity)))
         }
-        try await file.save({ records(of: inserting(connected)) }) { accounts = inserting(connected) }
+        try await file.save({ records(of: inserting(connected)) }, publishing: { accounts = inserting(connected) })
         logger.notice("signed in account", metadata: connected.account.metadata())
         switch active(client.provider) {
         case .some: break
@@ -677,9 +674,7 @@ internal import Tracing
 
     private func records(of accounts: IdentifiedArrayOf<AccountModel>) -> IdentifiedArrayOf<AccountRecord> { IdentifiedArray(uniqueElements: accounts.map(\.record)) }
 
-    private func save() async {
-        do throws(AccountError) { try await file.save { records(of: accounts) } } catch { logger.error("accounts save failed", error: error) }
-    }
+    private func save() async { do throws(AccountError) { try await file.save { records(of: accounts) } } catch { logger.error("accounts save failed", error: error) } }
 
     // --- [FAILURES]
 

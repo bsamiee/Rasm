@@ -83,8 +83,7 @@ struct Shot: Sendable {
         func window(_ id: CGWindowID, ownedBy pid: pid_t) throws(WindowServerError) -> SCWindow? {
             let group = windows[id] ?? []
             let match = group.first { $0.owningApplication?.processID == pid }
-            let agrees = group.allSatisfy { candidate in
-                candidate.owningApplication.map { $0.processID == pid && candidate.frame == match?.frame && candidate.isOnScreen == match?.isOnScreen } ?? true
+            let agrees = group.allSatisfy { candidate in candidate.owningApplication.map { $0.processID == pid && candidate.frame == match?.frame && candidate.isOnScreen == match?.isOnScreen } ?? true
             }
             try WindowServerError.require(agrees, .absent)
             return match
@@ -102,9 +101,7 @@ struct Shot: Sendable {
     // --- [SELECTION]
 
     func requireCurrentOwners(using transport: ServerTransport) throws(WindowServerError) {
-        try owners.forEach { owner throws(WindowServerError) in
-            try WindowServerError.require(transport.processInstance(owner.pid) == owner, .noSuchProcess)
-        }
+        try owners.forEach { owner throws(WindowServerError) in try WindowServerError.require(transport.processInstance(owner.pid) == owner, .noSuchProcess) }
     }
 
     func confirm(_ current: IdentifiedArrayOf<WindowRecord>, selecting windows: [SCWindow] = []) throws(WindowServerError) {
@@ -174,9 +171,8 @@ struct Shot: Sendable {
         return try WindowServerError.require(result, or: .absent)
     }
 
-    private func capture(
-        _ filter: SCContentFilter, region: CGRect, source: Source, density: CGFloat, windows: [SCWindow], fallbackDisplays: [SCDisplay]
-    ) async throws(WindowServerError) -> Screenshot {
+    private func capture(_ filter: SCContentFilter, region: CGRect, source: Source, density: CGFloat, windows: [SCWindow], fallbackDisplays: [SCDisplay]) async throws(WindowServerError) -> Screenshot
+    {
         let (bounds, output) =
             switch source {
             case .window(let window): (window.frame, window.frame)

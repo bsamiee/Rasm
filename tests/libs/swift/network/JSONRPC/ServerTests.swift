@@ -71,9 +71,7 @@ struct Session: Sendable {
 
     struct Limited: Decodable, Sendable { init(from _: any Decoder) throws { throw Errno.outOfRange } }
 
-    struct Corrupted: Decodable, Sendable {
-        init(from decoder: any Decoder) throws { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "corrupted")) }
-    }
+    struct Corrupted: Decodable, Sendable { init(from decoder: any Decoder) throws { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "corrupted")) } }
 
     enum Event: Equatable, Sendable {
         case started(Int)
@@ -201,7 +199,8 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             let overflow = try await session.reply()
             expectNoDifference(
                 try canonical(overflow),
-                #"{"error":{"_tag":"Cause","code":0,"data":[{"_tag":"Fail","error":{"_tag":"JSONRPCError","message":"overflow 7","reason":"overflow","values":["7"]}}],"message":"overflow 7"},"id":2,"jsonrpc":"2.0"}"#)
+                #"{"error":{"_tag":"Cause","code":0,"data":[{"_tag":"Fail","error":{"_tag":"JSONRPCError","message":"overflow 7","reason":"overflow","values":["7"]}}],"message":"overflow 7"},"id":2,"jsonrpc":"2.0"}"#
+            )
             try session.call(15, "unreadable", [:])
             let foreign = cause(of: try await session.reply())
             expectNoDifference([foreign.id, foreign.reasons.first?["_tag"], foreign.reasons.first?["error"]?["_tag"]], [.integer(15), .string("Fail"), .string("Errno")])
@@ -229,8 +228,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func absentArgumentsKeepTheirPlaceInTheBatchAndTheDecodersUserInfo() throws {
         let decoder = JSONDecoder()
         decoder.userInfo[try #require(CodingUserInfoKey(rawValue: "marker"))] = "kept"
-        let batch = Data(
-            #"[{"jsonrpc":"2.0","id":1,"method":"inspect"},{"jsonrpc":"2.0","id":2,"method":"inspect","params":null},{"jsonrpc":"2.0","id":3,"method":"require"}]"#.utf8)
+        let batch = Data(#"[{"jsonrpc":"2.0","id":1,"method":"inspect"},{"jsonrpc":"2.0","id":2,"method":"inspect","params":null},{"jsonrpc":"2.0","id":3,"method":"require"}]"#.utf8)
         let requests = try decoder.read(batch) { decoder in
             try Envelope.members(from: decoder, dialect: .effect).members.compactMap { member -> Result<ObservedRequest, any Error>? in
                 switch member {
@@ -300,15 +298,20 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
         expectNoDifference(replies, [.array([invalidRequest, answer(2, .integer(2)), answer(1, .integer(1))])])
     }
 
-    @Test(arguments: [("[]", [invalidRequest]), (#"[{"jsonrpc":"2.0","method":"sum","params":[99]}]"#, [])]) private func aBatchWithoutCallsIsOneErrorOrSilence(batch: String, expected: [JSONValue]) async throws {
-        let replies = try await LineTransport.serving(dialect: .standard) { (request: SumRequest) in .value(request.sum) } _: { wire in wire.push(batch) }.get()
+    @Test(arguments: [("[]", [invalidRequest]), (#"[{"jsonrpc":"2.0","method":"sum","params":[99]}]"#, [])]) private func aBatchWithoutCallsIsOneErrorOrSilence(
+        batch: String, expected: [JSONValue]
+    ) async throws {
+        let replies = try await LineTransport.serving(dialect: .standard) { (request: SumRequest) in
+            .value(request.sum)
+        } _: { wire in
+            wire.push(batch)
+        }.get()
         expectNoDifference(replies, expected)
     }
 
     @Test func aStreamInterruptedInABatchLeavesTheAnswersBesideIt() async throws {
         try await Session.run { session in
-            session.transport.push(
-                #"[{"jsonrpc":"2.0","id":1,"method":"count","params":{"to":2}},{"jsonrpc":"2.0","id":2,"method":"subtract","params":{"left":5,"right":2}}]"#)
+            session.transport.push(#"[{"jsonrpc":"2.0","id":1,"method":"count","params":{"to":2}},{"jsonrpc":"2.0","id":2,"method":"subtract","params":{"left":5,"right":2}}]"#)
             let opening = try await session.reply()
             try session.control("@effect/rpc/Interrupt", 1)
             let answers = try await session.reply()
@@ -320,8 +323,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
 
     @Test func aDiscardedCallIsAnsweredBeforeItsWorkEndsAndHoldsItsIDUntilThen() async throws {
         try await Session.run(dropping: [.unexpected(.call)]) { session in
-            session.transport.push(
-                #"[{"jsonrpc":"2.0","id":7,"method":"wait","params":{"id":7},"discard":true},{"jsonrpc":"2.0","id":8,"method":"subtract","params":{"left":5,"right":2}}]"#)
+            session.transport.push(#"[{"jsonrpc":"2.0","id":7,"method":"wait","params":{"id":7},"discard":true},{"jsonrpc":"2.0","id":8,"method":"subtract","params":{"left":5,"right":2}}]"#)
             let answers = try await session.reply()
             let started = await session.event()
             try session.call(7, "subtract", ["left": .integer(1), "right": .integer(1)])
@@ -449,9 +451,8 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func aRepeatedRefusalCostsNothingAndTheNextOnePastTheAllowanceEndsThePeer() async throws {
         let refusal = #"{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"at capacity","data":{"_tag":"JSONRPCError","message":"at capacity","reason":"atCapacity","values":[]}}}"#
         let (started, finish, drops) = (Deferred<Void, Never>(), Deferred<Void, Never>(), AsyncStream<JSONRPCError>.makeStream())
-        let ended = try await LineTransport.serving(
-            dialect: .standard, configuration: .init(maxMessageBytes: 2 * (refusal.utf8.count + 2), maxConcurrentCalls: 1), dropping: drops.continuation
-        ) { (request: SumRequest) in
+        let ended = try await LineTransport.serving(dialect: .standard, configuration: .init(maxMessageBytes: 2 * (refusal.utf8.count + 2), maxConcurrentCalls: 1), dropping: drops.continuation) {
+            (request: SumRequest) in
             started.resolve()
             try await finish.value()
             return .value(request.sum)

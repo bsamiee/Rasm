@@ -54,9 +54,7 @@ struct MarkdownFormat {
     private func removal(around piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {
         let held = enclosing(piece, contents: contents).flatMap { content in marks(around: content, in: source) }
         let removed = held.map { marks in [marks.opening, marks.closing] } ?? []
-        return (
-            removed.map { range in .init(range: range, text: "") }, piece.shifted(by: -(removed.first?.length ?? 0)), -removed.reduce(0) { sum, range in sum + range.length }
-        )
+        return (removed.map { range in .init(range: range, text: "") }, piece.shifted(by: -(removed.first?.length ?? 0)), -removed.reduce(0) { sum, range in sum + range.length })
     }
 
     private func addition(to piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {

@@ -6,8 +6,8 @@ internal import CoreVideo
 internal import Desktop
 internal import Encoding
 internal import Foundation
-public import ImageIO
 @unsafe @preconcurrency public import IOSurface
+public import ImageIO
 @unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
 internal import VideoToolbox
@@ -113,9 +113,7 @@ public struct StreamedWindowFrame: Sendable {
                         CVBufferRemoveAllAttachments(target)
                         let status = VTPixelTransferSessionTransferImage(session, from: source, to: target)
                         let local = status == noErr ? CVBufferCopyAttachments(source, .shouldNotPropagate) as? [String: AnyObject] : nil
-                        local?.lazy.filter { !CVBufferHasAttachment(target, $0.key as CFString) }.forEach { key, value in
-                            CVBufferSetAttachment(target, key as CFString, value, .shouldNotPropagate)
-                        }
+                        local?.lazy.filter { !CVBufferHasAttachment(target, $0.key as CFString) }.forEach { key, value in CVBufferSetAttachment(target, key as CFString, value, .shouldNotPropagate) }
                         return status
                     }
                 }

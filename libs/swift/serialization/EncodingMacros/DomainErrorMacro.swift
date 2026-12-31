@@ -1,5 +1,4 @@
 internal import SwiftSyntax
-internal import SwiftSyntaxBuilder
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +36,8 @@ extension AnnotatedDeclaration<EnumDeclSyntax> {
 
     private func isAggregate(_ entry: EnumCaseElementSyntax) -> Bool {
         let name = target.name.unescaped
-        let parameters: [String] = target.genericParameterClause?.parameters.map { parameter in (parameter.specifier?.tokenKind == .keyword(.each) ? "repeateach" : "") + parameter.name.unescaped } ?? []
+        let parameters: [String] =
+            target.genericParameterClause?.parameters.map { parameter in (parameter.specifier?.tokenKind == .keyword(.each) ? "repeateach" : "") + parameter.name.unescaped } ?? []
         let owners = ["Self", name, "\(name)<\(parameters.joined(separator: ","))>"]
         let arrays = owners.flatMap { owner -> [String] in ["[\(owner)]", "Array<\(owner)>", "Swift.Array<\(owner)>", "Swift::Array<\(owner)>"] }
         let isSingle = entry.name.unescaped == "aggregate" && entry.parameters.count == 1

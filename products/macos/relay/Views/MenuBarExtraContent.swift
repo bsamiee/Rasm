@@ -139,8 +139,11 @@ private struct StatusRow: View {
         case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
         }
         Text(description(of: attempt)).fixedSize(horizontal: false, vertical: true)
-        Button { store.dismissSignIn(attempt) } label: { Image(systemName: "xmark").accessibilityHidden(true) }
-            .buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
+        Button {
+            store.dismissSignIn(attempt)
+        } label: {
+            Image(systemName: "xmark").accessibilityHidden(true)
+        }.buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
     private func description(of attempt: SignInAttempt) -> String {
@@ -167,14 +170,13 @@ struct AccountCards: View {
     private var removal: LoginStore? { removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil } }
 
     var body: some View {
-        VStack(spacing: theme.spacing.xl) {
-            ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable()
-        }.task(id: removal) { await confirmRemoval() }.onDisappear { removing = nil }
+        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable() }
+            .task(id: removal) { await confirmRemoval() }.onDisappear { removing = nil }
     }
 
     private func confirmRemoval() async {
         switch (removing, removal) {
-        case let (model?, store?):
+        case (let model?, let store?):
             let name = model.account.identifyingName
             let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
             let remove = Overlay.Answer("Remove Account", role: .destructive, value: { @MainActor @Sendable in menuBar.store.remove(model, from: store) })

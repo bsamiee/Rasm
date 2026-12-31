@@ -3,8 +3,8 @@ internal import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
 internal import ShadingLayout
-internal import simd
 internal import USDKit
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -155,8 +155,8 @@ extension SurfaceGraph {
         let inputs: OrderedDictionary<String, Value?> = [
             "diffuseColor": color(isSplit ? "preview_diffuse" : "preview_color"), "specularColor": color("preview_specular"), "useSpecularWorkflow": isSplit ? .integer(1) : nil,
             "metallic": isSplit ? nil : lane("preview_orm", 2), "roughness": lane("preview_orm", 1), "occlusion": lane("preview_orm", 0), "opacity": lane("preview_opacity", 0),
-            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": relief,
-            "emissiveColor": color("preview_emissive"), "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior).upperBound)
+            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": relief, "emissiveColor": color("preview_emissive"),
+            "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior).upperBound)
         ]
         let shader = add("Preview", "UsdPreviewSurface", .surface, inputs.compactMapValues(\.self))
         (surface, displacement) = (shader.outlet("surface", .surface), relief.map { _ in shader.outlet("displacement", .displacement) })
@@ -210,9 +210,7 @@ extension MaterialBake {
         let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) }
         try RenderingError.require(vertices.map { vertices in vertices.positions.count <= Int(Int32.max) } ?? true, .parameters)
         let isPacked = url.pathExtension.lowercased() == "usdz"
-        func half(from start: Double) -> (@Sendable (Double) -> Void)? {
-            report.map { report -> @Sendable (Double) -> Void in { (share: Double) -> Void in report(start + share / 2) } }
-        }
+        func half(from start: Double) -> (@Sendable (Double) -> Void)? { report.map { report -> @Sendable (Double) -> Void in { (share: Double) -> Void in report(start + share / 2) } } }
         return try await delivered(to: url) { staging async throws(RenderingError) in
             try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0), library.exchanged)
             try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: half(from: 0.5), lower)

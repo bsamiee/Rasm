@@ -72,9 +72,9 @@ extension FlowField {
 
     fileprivate func record(_ stated: chart_flow, on frame: ChartFrame, over size: CGSize) throws(RenderingError) -> chart_flow {
         let extent = SIMD2(vectors.across.upperBound - vectors.across.lowerBound, vectors.up.upperBound - vectors.up.lowerBound)
-        let isStraight = frame.layout == .rectangular && [frame.across.scale, frame.up.scale].allSatisfy { scale in
-            scale.transfer == .linear && scale.period == 0 && shading_value_scale_axis(scale).z == 0.5 && scale.lowest != scale.highest
-        }
+        let isStraight =
+            frame.layout == .rectangular
+            && [frame.across.scale, frame.up.scale].allSatisfy { scale in scale.transfer == .linear && scale.period == 0 && shading_value_scale_axis(scale).z == 0.5 && scale.lowest != scale.highest }
         try RenderingError.require(vectors.columns == nil && isStraight && extent.min() > 0, .parameters)
         let (isFalling, rise): (Bool, Double) = (vectors.rows == .falling, frame.up.highest - frame.up.lowest)
         let texels: SIMD2<Double> = SIMD2(Double(vectors.texture.width), Double(vectors.texture.height)) / extent
@@ -121,9 +121,7 @@ extension FlowField {
     }
 }
 
-extension chart_flow_drawing {
-    fileprivate func places(over size: SIMD2<Int>) -> Int { self.size(width: Float(size.x), height: Float(size.y), of: .arrows) / MemoryLayout<chart_arrow>.stride }
-}
+extension chart_flow_drawing { fileprivate func places(over size: SIMD2<Int>) -> Int { self.size(width: Float(size.x), height: Float(size.y), of: .arrows) / MemoryLayout<chart_arrow>.stride } }
 
 extension StreakLayer {
     public var authoredColors: [EffectColor] { colors.authoredColors }

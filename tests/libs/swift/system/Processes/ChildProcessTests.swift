@@ -424,16 +424,16 @@ private enum Departure: CaseIterable, Sendable {
             accepting: { status in
                 statuses.append(status)
                 return status == .exited(3)
-            }
-        ) { pipes async throws(ProcessError) in
-            try await ProcessError.catching {
-                let read = try await [pipes.standardOutput, pipes.standardError].prefix(ends).async.reduce(into: [String]()) { read, stream in
-                    read.append(String(decoding: try await stream.reduce(into: Data()) { data, chunk in data.append(chunk) }, as: UTF8.self))
+            },
+            body: { pipes async throws(ProcessError) in
+                try await ProcessError.catching {
+                    let read = try await [pipes.standardOutput, pipes.standardError].prefix(ends).async.reduce(into: [String]()) { read, stream in
+                        read.append(String(decoding: try await stream.reduce(into: Data()) { data, chunk in data.append(chunk) }, as: UTF8.self))
+                    }
+                    try hold.send(ends == 2 ? "\n" : "")
+                    return read
                 }
-                try hold.send(ends == 2 ? "\n" : "")
-                return read
-            }
-        }
+            })
         expectNoDifference(run.closureResult, Array(["out", "err"].prefix(ends)))
         expectNoDifference(statuses, ends == 2 ? [.exited(3)] : [])
     }
@@ -451,14 +451,14 @@ private enum Departure: CaseIterable, Sendable {
             streamsExhausted: { answer in
                 answers.append(answer)
                 return ended
-            }
-        ) { execution async throws(ProcessError) -> Int? in
-            try await ProcessError.catching {
-                try await [execution.standardOutput, execution.standardError].async.forEach { stream in try await stream.forEach { _ in } }
-                try hold.send(ended ? "\n" : "")
-            }
-            return nil
-        }
+            },
+            body: { execution async throws(ProcessError) -> Int? in
+                try await ProcessError.catching {
+                    try await [execution.standardOutput, execution.standardError].async.forEach { stream in try await stream.forEach { _ in } }
+                    try hold.send(ended ? "\n" : "")
+                }
+                return nil
+            })
         #expect(run.closureResult == nil)
         expectNoDifference(answers, [nil])
         expectNoDifference(statuses, ended ? [.exited(3)] : [])
@@ -484,13 +484,13 @@ private enum Departure: CaseIterable, Sendable {
             accepting: { status in
                 statuses.append(status)
                 return status == .exited(3)
-            }
-        ) { pipes async throws(ProcessError) in
-            let watch = TerminationStatus.observe(pipes.execution.processIdentifier, finishing: [])
-            _ = await watch.exit.wait()
-            await watch.end()
-            return try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } }
-        }
+            },
+            body: { pipes async throws(ProcessError) in
+                let watch = TerminationStatus.observe(pipes.execution.processIdentifier, finishing: [])
+                _ = await watch.exit.wait()
+                await watch.end()
+                return try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } }
+            })
         #expect(run.closureResult?.starts(with: "prefix\n".utf8) == true)
         expectNoDifference(run.terminationStatus, .exited(3))
         expectNoDifference(statuses, [.exited(3)])
@@ -539,8 +539,7 @@ private enum Departure: CaseIterable, Sendable {
             accepting: { status in
                 statuses.append(status)
                 return true
-            }
-        ) { pipes async throws(ProcessError) in try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } } }
+            }, body: { pipes async throws(ProcessError) in try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } } })
         expectNoDifference(run.closureResult, Data("ready\n".utf8))
         expectNoDifference(statuses, [])
     }
@@ -593,8 +592,8 @@ private enum Departure: CaseIterable, Sendable {
         try input.send("text\n")
         let command = shell("read -r line; echo why >&2; echo $line; \(ending)", inheriting: [hold.reader], shutDownWithin: .seconds(2))
         let session = try await command.session(
-            input: input.takeReader(), exitGrace: grace, diagnostics: { chunks in await chunks.results().reduce(into: Data()) { data, chunk in data.append(chunk[case: \.success] ?? Data()) } }
-        ) { _, chunks in await chunks.results().first { _ in true } }
+            input: input.takeReader(), exitGrace: grace, diagnostics: { chunks in await chunks.results().reduce(into: Data()) { data, chunk in data.append(chunk[case: \.success] ?? Data()) } },
+            { _, chunks in await chunks.results().first { _ in true } })
         expectNoDifference(session.value, .success(Data("text\n".utf8)))
         expectNoDifference(session.diagnostics, Data("why\n".utf8))
         expectNoDifference(session.status, status)

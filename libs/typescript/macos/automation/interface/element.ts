@@ -132,8 +132,7 @@ const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...cont
     attributeValue,
     Description: Schema.Struct(description),
     Frame,
-    intersects: ([[x, y], [width, height]]: typeof Frame.Type, [[left, top], [wide, high]]: typeof Frame.Type) =>
-        Math.max(x, left) < Math.min(x + width, left + wide) && Math.max(y, top) < Math.min(y + height, top + high),
+    intersects: ([[x, y], [width, height]]: typeof Frame.Type, [[left, top], [wide, high]]: typeof Frame.Type) => Math.max(x, left) < Math.min(x + width, left + wide) && Math.max(y, top) < Math.min(y + height, top + high),
     Locator,
     Point,
     Ref,

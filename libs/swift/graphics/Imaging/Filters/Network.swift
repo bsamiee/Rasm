@@ -45,9 +45,7 @@ extension ImageNetwork {
         try RenderingError.require(!isGraded || last >= 4 && last.isMultiple(of: 2), .unfit, at: "layers", stating: "A grade reads an even number of at least 4 pictures from the last layer")
     }
 
-    private func plan(
-        reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?
-    ) throws(RenderingError) -> Pass.Plan {
+    private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) throws(RenderingError) -> Pass.Plan {
         try requireStated(grading: grade != nil)
         let (shapes, weights) = (layers.map(\.shape), layers.flatMap(\.weights))
         return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in

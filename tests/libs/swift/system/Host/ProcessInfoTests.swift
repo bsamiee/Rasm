@@ -45,11 +45,12 @@ struct ProcessInfoTests {
         let token = NSObject()
         var ended: [Bool] = []
         await #expect(throws: Refusal()) {
-            try await ProcessInfo.processInfo.withActivity(options: .userInitiated, reason: "work", begin: { _, _ in token }, end: { held in ended.append(held === token) }) {
-                () async throws(Refusal) in
-                #expect(ended.isEmpty)
-                throw Refusal()
-            }
+            try await ProcessInfo.processInfo.withActivity(
+                options: .userInitiated, reason: "work", begin: { _, _ in token }, end: { held in ended.append(held === token) },
+                { () async throws(Refusal) in
+                    #expect(ended.isEmpty)
+                    throw Refusal()
+                })
         }
         expectNoDifference(ended, [true])
     }

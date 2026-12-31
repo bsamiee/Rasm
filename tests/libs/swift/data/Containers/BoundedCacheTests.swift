@@ -112,10 +112,11 @@ private let operations = Gen.oneOf(
 struct BoundedCacheTests {
     @Test(arguments: Release.allCases) private func releasesAfterUnlockingWithTheWinnerInPlace(release: Release) throws {
         let policies = Recorded<Int>()
-        let cache = Mutex(BoundedCache<Key, Key>(capacity: 1) { _, value in
-            policies.append(value.id)
-            return (1, false)
-        })
+        let cache = Mutex(
+            BoundedCache<Key, Key>(capacity: 1) { _, value in
+                policies.append(value.id)
+                return (1, false)
+            })
         let (released, inspected, worker) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0), DispatchGroup())
         let observed = Mutex<Bool?>(nil)
         let inspect: @Sendable () -> Void = {
@@ -187,8 +188,9 @@ struct BoundedCacheTests {
         expectNoDifference(row.next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, row.victim.map { [$0] })
     }
 
-    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)])
-    func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int?, costLimit: Int?) async {
+    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(
+        capacity: Int?, costLimit: Int?
+    ) async {
         await propertyCheck(
             input: operations,
             perform: { operations in

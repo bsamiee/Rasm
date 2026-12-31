@@ -129,8 +129,7 @@ extension Playback.Report {
         case .message(let message): (continues(with: message) ? self : Self(options: options)).merging(message, at: now)
         case .seek(let id, let target): playback == nil ? self : following(base, attempts + [seek(id, to: target)])
         case .sent(let id): following(base, attempts.map { attempt in attempt.id == id ? seek(id, to: attempt.target, sent: now) : attempt })
-        case .seekSucceeded(let id):
-            attempts.firstIndex { attempt in attempt.id == id }.map { index in following(attempts[index].trajectory, Array(attempts[(index + 1)...])) } ?? self
+        case .seekSucceeded(let id): attempts.firstIndex { attempt in attempt.id == id }.map { index in following(attempts[index].trajectory, Array(attempts[(index + 1)...])) } ?? self
         case .seekRefused(let id): following(base, attempts.filter { attempt in attempt.id != id })
         }
     }
@@ -175,8 +174,7 @@ extension Playback.Report {
             default: (self.base, self.attempts)
             }
         return report.following(
-            base?.following(rate: speed, at: now.date),
-            attempts.map { attempt in Seek(id: attempt.id, target: attempt.target, trajectory: attempt.trajectory.following(rate: speed, at: now.date)) })
+            base?.following(rate: speed, at: now.date), attempts.map { attempt in Seek(id: attempt.id, target: attempt.target, trajectory: attempt.trajectory.following(rate: speed, at: now.date)) })
     }
 
     // --- [SAMPLES]

@@ -77,9 +77,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), (manifest) => join(dirname(manifest), 'native'));
         const systemImages = new Map<string, DynamicLibrary>();
         const library = (image: string) =>
-            isAbsolute(image)
-                ? systemImages.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(installed)))
-                : bundledImages.getOrInsertComputed(directory === undefined ? image : join(directory, relative('@rpath', image)), (installed) => new ffi.DynamicLibrary(installed));
+            isAbsolute(image) ? systemImages.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(installed))) : bundledImages.getOrInsertComputed(directory === undefined ? image : join(directory, relative('@rpath', image)), (installed) => new ffi.DynamicLibrary(installed));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const bind = <const Definitions extends Record.ReadonlyRecord<string, Definition>>(definitions: Definitions) =>
             Struct.map(

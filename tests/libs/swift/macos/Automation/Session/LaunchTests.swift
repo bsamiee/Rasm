@@ -27,11 +27,13 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
     private func launched(_ initial: InstanceState, then updates: [InstanceState] = [], clock: HeldClock = .stopped, isAnswered: Bool) async -> (states: [InstanceState], roleReads: Int) {
         let (emitted, reads) = (Recorded<LaunchEvent>(), Recorded<Void>())
         let (states, state) = AsyncStream<InstanceState>.makeStream()
-        await ApplicationSession.launchState(initial: initial, updates: states, until: clock.now.advanced(by: .seconds(1)), clock: clock, emitting: { event in emitted.append(event) }) {
-            reads.append(())
-            updates.forEach { update in state.yield(update) }
-            return isAnswered
-        }
+        await ApplicationSession.launchState(
+            initial: initial, updates: states, until: clock.now.advanced(by: .seconds(1)), clock: clock, emitting: emitted.append,
+            readingRole: {
+                reads.append(())
+                updates.forEach { update in state.yield(update) }
+                return isAnswered
+            })
         return (emitted.elements.compactMap { event in event[case: \.state] }, reads.elements.count)
     }
 

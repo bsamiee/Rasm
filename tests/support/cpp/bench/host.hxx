@@ -15,8 +15,8 @@ namespace bench {
 
 struct Host {
     std::function<void()> describe;
-    std::optional<const Heap_recorder&> recorder{};
     std::function<std::string_view()> thermal_state{[] static { return std::string_view{}; }};
+    std::optional<const Heap_recorder&> recorder{};
     auto (*thread_counters)() -> std::function<Counters()>;
     std::optional<std::filesystem::path> capture_directory{};
 };

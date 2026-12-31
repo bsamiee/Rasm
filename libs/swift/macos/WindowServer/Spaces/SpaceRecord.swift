@@ -202,9 +202,7 @@ extension ServerConnection {
     }
 
     public func activeSpace(reading fields: SpaceRecord.Fields = []) throws(WindowServerError) -> SpaceRecord? {
-        try withQueryConnection { query throws(WindowServerError) in
-            try transport.activeSpace(query).flatMap { id throws(WindowServerError) in try listedSpace(id, on: query, reading: fields) }
-        }
+        try withQueryConnection { query throws(WindowServerError) in try transport.activeSpace(query).flatMap { id throws(WindowServerError) in try listedSpace(id, on: query, reading: fields) } }
     }
 
     private func listedSpace(_ id: SpaceRecord.ID, on query: Int32, reading fields: SpaceRecord.Fields) throws(WindowServerError) -> SpaceRecord? {
@@ -247,9 +245,7 @@ extension ServerConnection {
             try WindowServerError.require(SLSSpaceGetType != nil, .init(CGError.notImplemented))
             try WindowServerError.require(SLSSpaceSetType?(connection, id.rawValue, code), or: .init(CGError.notImplemented))
         }
-        try await clock.confirm(within: timeout) {
-            SpaceRecord.directType(of: id, on: connection)?.code == code && SpaceRecord.presence(of: id, on: connection) == true
-        }
+        try await clock.confirm(within: timeout) { SpaceRecord.directType(of: id, on: connection)?.code == code && SpaceRecord.presence(of: id, on: connection) == true }
     }
 
     public func setSpaceLevel(
@@ -260,9 +256,7 @@ extension ServerConnection {
             try WindowServerError.require(SpaceRecord.level(of: id, on: connection) != nil, .unanswered)
             try WindowServerError.require(SLSSpaceSetAbsoluteLevel?(connection, id.rawValue, level), or: .init(CGError.notImplemented))
         }
-        try await clock.confirm(within: timeout) {
-            SpaceRecord.level(of: id, on: connection) == level && SpaceRecord.presence(of: id, on: connection) == true
-        }
+        try await clock.confirm(within: timeout) { SpaceRecord.level(of: id, on: connection) == level && SpaceRecord.presence(of: id, on: connection) == true }
     }
 }
 

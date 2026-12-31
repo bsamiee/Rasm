@@ -64,19 +64,17 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
 
     public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
         passes { _, drawing in
-            [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in
-                let result: Result<Void, RenderingError> = MainActor.assumeIsolated {
-                    Result { () throws(RenderingError) in try encode(&graph, drawing) }
+            [
+                .recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in
+                    let result: Result<Void, RenderingError> = MainActor.assumeIsolated { Result { () throws(RenderingError) in try encode(&graph, drawing) } }
+                    try result.get()
                 }
-                try result.get()
-            }]
+            ]
         }
     }
 
     public static func encoder(on execution: MetalSurfaceExecutionPolicy, _ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
-        passes(on: execution) { _, drawing in
-            [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in try encode(&graph, drawing) }]
-        }
+        passes(on: execution) { _, drawing in [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in try encode(&graph, drawing) }] }
     }
 
     public static func passes(bundle: ShaderBundle? = nil, _ make: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]) -> Self {
@@ -90,9 +88,7 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     func make(_ frame: Frame, _ drawing: SurfaceDrawing<State>) throws(RenderingError) -> [Pass] {
         switch builder {
         case .main(let build):
-            let result: Result<[Pass], RenderingError> = MainActor.assumeIsolated {
-                Result { () throws(RenderingError) in try build(frame, drawing) }
-            }
+            let result: Result<[Pass], RenderingError> = MainActor.assumeIsolated { Result { () throws(RenderingError) in try build(frame, drawing) } }
             return try result.get()
         case .worker(_, let build): return try build(frame, drawing)
         }

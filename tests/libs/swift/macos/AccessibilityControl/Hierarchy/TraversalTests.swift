@@ -207,12 +207,13 @@ struct TraversalTests {
         calls.copyAttributes = { element, names, output in
             let index = chain.firstIndex(of: AXElementHandle(element)) ?? 0
             let parent: AnyObject? = chain.indices.contains(index + 1) ? chain[index + 1].element : AXValue.encode(top)
-            output = (names as? [String] ?? []).map { name -> AnyObject in
-                switch NSAccessibility.Attribute(rawValue: name) {
-                case .role: roles[index].rawValue as NSString
-                default: parent ?? NSNull()
-                }
-            } as CFArray
+            output =
+                (names as? [String] ?? []).map { name -> AnyObject in
+                    switch NSAccessibility.Attribute(rawValue: name) {
+                    case .role: roles[index].rawValue as NSString
+                    default: parent ?? NSNull()
+                    }
+                } as CFArray
             return .success
         }
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)

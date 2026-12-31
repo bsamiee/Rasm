@@ -20,11 +20,10 @@ struct WindowSettingsFile: Sendable {
             case (.array(let a), .array(let b)):
                 a.count == b.count && (a.elementsEqual(b) { first, second in compare(first, second, allowingReorder: allowingReorder) } || allowingReorder && a != b && counts(a) == counts(b))
             case (.object(let a), .object(let b)):
-                a.count == b.count && a.allSatisfy { key, field in
-                    b.index(forKey: key).map { index in
-                        UTF8Key(key) == UTF8Key(b[index].key) && compare(field, b[index].value, allowingReorder: allowingReorder)
-                    } == true
-                }
+                a.count == b.count
+                    && a.allSatisfy { key, field in
+                        b.index(forKey: key).map { index in UTF8Key(key) == UTF8Key(b[index].key) && compare(field, b[index].value, allowingReorder: allowingReorder) } == true
+                    }
             default: lhs == rhs
             }
         }
@@ -66,12 +65,12 @@ struct WindowSettingsFile: Sendable {
                 let written = after.map(Field.init)
                 switch value {
                 case _ where value.map(Field.init) == written: return before
-                case .object(let current)? where before.map(Field.init) != written && (before == nil || before?.object != nil) && (after == nil || after?.object != nil)
+                case .object(let current)?
+                where before.map(Field.init) != written && (before == nil || before?.object != nil) && (after == nil || after?.object != nil)
                     && !Field.changesCase(from: previous, to: applied, over: base):
                     let keys = Set(current.keys).union(previous.keys).union(applied.keys)
-                    return .object(Dictionary(uniqueKeysWithValues: keys.compactMap { key in
-                        restored(current[key], over: previous[key], replacing: applied[key], base: base?[key]).map { (key, $0) }
-                    }))
+                    return .object(
+                        Dictionary(uniqueKeysWithValues: keys.compactMap { key in restored(current[key], over: previous[key], replacing: applied[key], base: base?[key]).map { (key, $0) } }))
                 default: return value
                 }
             }
@@ -82,9 +81,7 @@ struct WindowSettingsFile: Sendable {
     let path: FilePath
     let defaults: WindowSettings
 
-    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
-        try storing { try stored().map { try readable($0, over: document(defaults)) } }
-    }
+    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? { try storing { try stored().map { try readable($0, over: document(defaults)) } } }
 
     @discardableResult func save(_ settings: WindowSettings, excludingDisplays ids: Set<UUID> = []) throws(WindowControlError) -> Revision {
         let (base, previous, written) = try storing {
@@ -101,8 +98,7 @@ struct WindowSettingsFile: Sendable {
                 case (.object(let fields)?, let edits):
                     try joined(fields, with: edits, over: prior, previous: current, changes: prior?.patch(to: updated, comparingValuesBy: Field.equal)) ?? .object([:])
                 case (let refused?, nil): refused
-                case (.some, .some):
-                    throw DecodingError.typeMismatch([String: JSONValue].self, .init(codingPath: [], debugDescription: "The stored settings cannot contain object edits."))
+                case (.some, .some): throw DecodingError.typeMismatch([String: JSONValue].self, .init(codingPath: [], debugDescription: "The stored settings cannot contain object edits."))
                 }
             }
             let previous: JSONValue
@@ -145,11 +141,8 @@ struct WindowSettingsFile: Sendable {
     private func changes(in patch: JSONValue, from original: JSONValue?, over base: JSONValue, defaults: WindowSettings, within wrap: (JSONValue) -> JSONValue) -> JSONValue? {
         switch patch {
         case .object(let fields) where !fields.isEmpty:
-            object(containing: fields.compactMapKeyedValues { key, value in
-                changes(in: value, from: original?[key], over: base, defaults: defaults) { inner in wrap(.object([key: inner])) }
-            })
-        case .array where original.map({ Field.compare($0, patch, allowingReorder: true) }) == true
-            && (try? settings(from: base.applying(wrap(patch)))) == defaults: nil
+            object(containing: fields.compactMapKeyedValues { key, value in changes(in: value, from: original?[key], over: base, defaults: defaults) { inner in wrap(.object([key: inner])) } })
+        case .array where original.map({ Field.compare($0, patch, allowingReorder: true) }) == true && (try? settings(from: base.applying(wrap(patch)))) == defaults: nil
         default: patch
         }
     }
@@ -217,8 +210,7 @@ struct WindowSettingsFile: Sendable {
             return incomplete ? (nil, patch) : (accepted, object(containing: parts.compactMapValues(\.refused)))
         case (.array(let held)?, .array(let fields))
         where held.count == fields.count
-            && (zip(held, fields).allSatisfy { observed, field in recognized(field, over: nil, as: observed).refused == nil }
-                || Field.counts(held) == Field.counts(fields)):
+            && (zip(held, fields).allSatisfy { observed, field in recognized(field, over: nil, as: observed).refused == nil } || Field.counts(held) == Field.counts(fields)):
             return (patch, nil)
         case (_, .null) where base != nil || value == .null: return (patch, nil)
         case (_, .object), (_, .array), (_, .null), (nil, _), (.null?, _), (.object?, _), (.array?, _): return (nil, patch)

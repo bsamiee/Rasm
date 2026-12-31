@@ -43,10 +43,16 @@ struct SysctlTests {
         var offered: [Int] = []
         var fact = Sysctl("tests")
         unsafe fact.query = { _, buffer, size in
-            unsafe buffer == nil ? (size = 8) : offered.append(size)
-            _ = unsafe buffer?.initializeMemory(as: UInt8.self, repeating: 0, count: size)
-            errno = ENOMEM
-            return unsafe buffer == nil || size >= needed ? 0 : -1
+            switch unsafe buffer {
+            case nil:
+                size = 8
+                return 0
+            case let buffer?:
+                offered.append(size)
+                _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+                errno = ENOMEM
+                return size >= needed ? 0 : -1
+            }
         }
         let read = Result { () throws(HostError) in try fact.string(limit: 32) }
         expectNoDifference(offered, rooms)

@@ -24,9 +24,7 @@ struct HiddenWindowRecord: Codable, Equatable, Sendable {
     var connection: Int32?
 
     func conflict(with window: WindowRecord?, isLiving: (ProcessInstance?) throws(WindowServerError) -> Bool = WindowServerSession.isLiving) -> WindowServerError? {
-        let isSameOwner = window.map { window in
-            id == window.id && pid == window.ownerPID && (connection ?? 0 == 0 || window.ownerConnection == 0 || connection == window.ownerConnection)
-        } == true
+        let isSameOwner = window.map { window in id == window.id && pid == window.ownerPID && (connection ?? 0 == 0 || window.ownerConnection == 0 || connection == window.ownerConnection) } == true
         let isAlive = Result { () throws(WindowServerError) in try isLiving(process?.pid == pid ? process : nil) }.success
         let isConfirmed = isAlive == true && connection ?? 0 != 0 && connection == window?.ownerConnectionID
         return isSameOwner && isAlive != false ? isConfirmed ? nil : .unanswered : .noSuchProcess
@@ -100,13 +98,13 @@ struct FrameBatch: Sendable {
         let targets = aimed.compactMap { _, target in target.success }
         let report =
             targets.isEmpty
-            ? FrameWriteReport()
-            : await session.connection.setFrames(targets, motion: motion, policy: policy, in: desktop.displays, clock: session.clock) { report in await onSettled(report) }
+            ? FrameWriteReport() : await session.connection.setFrames(targets, motion: motion, policy: policy, in: desktop.displays, clock: session.clock) { report in await onSettled(report) }
         return FrameWriteReport(outcomes: report.outcomes.merging(failures) { _, refusal in refusal }, restorationFailures: report.restorationFailures)
     }
 
     private func target(of request: FrameWriteRequest, in current: IdentifiedArrayOf<WindowRecord>?) throws(WindowServerError) -> FrameWriteRequest {
-        let owner = try WindowServerError.require(current == nil ? nil : desktop.windows[.init(rawValue: request.windowID)].flatMap { window in window.pid == request.pid ? window : nil }, or: .noSuchProcess)
+        let owner = try WindowServerError.require(
+            current == nil ? nil : desktop.windows[.init(rawValue: request.windowID)].flatMap { window in window.pid == request.pid ? window : nil }, or: .noSuchProcess)
         let source = try WindowServerSession.confirm(owner, in: current?[id: request.windowID])
         return FrameWriteRequest(source, to: request.targetFrame, animates: request.animates, mode: request.mode, placement: request.placement, expectedProcess: owner.process)
     }

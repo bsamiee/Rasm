@@ -160,9 +160,7 @@ extension ApplicationSession {
         return (try reply.mapError(AutomationError.init).get(), asked)
     }
 
-    func windows(of app: ElementSnapshot<ElementID>) -> OrderedSet<ElementID> {
-        OrderedSet(app.windowCandidates.elements + reconciliation.notifiedWindows.values.map { element in intern(element) })
-    }
+    func windows(of app: ElementSnapshot<ElementID>) -> OrderedSet<ElementID> { OrderedSet(app.windowCandidates.elements + reconciliation.notifiedWindows.values.map { element in intern(element) }) }
 
     func listedWindows(in app: (element: ElementSnapshot<ElementID>, asked: ContinuousClock.Instant), including windows: Set<ElementID>) -> (ids: Set<ElementID>, asked: ContinuousClock.Instant)? {
         switch (app.element.values[.windows]?.list, app.element.metadata.counts[.windows]) {
@@ -190,7 +188,8 @@ extension ApplicationSession {
 
     private func visit(
         _ visits: [Walk<ElementSnapshot<ElementID>>.Visit], page: AccessibilitySnapshot.Page?, room: Int
-    ) async throws(AutomationError) -> (answers: [(visit: Walk<ElementSnapshot<ElementID>>.Visit, reading: Walk<ElementSnapshot<ElementID>>.Reading)], unanswered: Int, asked: ContinuousClock.Instant) {
+    ) async throws(AutomationError) -> (answers: [(visit: Walk<ElementSnapshot<ElementID>>.Visit, reading: Walk<ElementSnapshot<ElementID>>.Reading)], unanswered: Int, asked: ContinuousClock.Instant)
+    {
         let resolvable = visits.compactMap { visit in elementReferences.handle(visit.id).map { element in (visit: visit, element: element) } }
         let asked = accessibility.currentInstant()
         let initial = await readBatch(resolvable.map { visit, element in (element, page?.collection == visit.id ? .page : visit.reach.request) }, startingAt: asked)
@@ -304,8 +303,8 @@ extension ApplicationSession {
         let generation = sequence
         let read = AccessibilitySnapshot(
             asked: asked, sequence: generation, elements: Array(walked.elements.values), roots: windows.elements + bars, windows: self.windows(reconciliation.rows, blocking: false),
-            documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: app.element.values[.focusedUIElement]?.element, truncated: walked.truncated, bars: menuBars,
-            listedWindows: listedWindows(in: app, including: Set(windows)), full: isPrioritized ? walked.prioritized : full,
+            documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: app.element.values[.focusedUIElement]?.element, truncated: walked.truncated,
+            bars: menuBars, listedWindows: listedWindows(in: app, including: Set(windows)), full: isPrioritized ? walked.prioritized : full,
             headers: isPrioritized ? walked.headers.union(full.subtracting(walked.prioritized)) : walked.headers, prioritized: isPrioritized, page: page)
         let (hosted, missing) = try await hostedWindows(in: read)
         let remoteWalked = try await walk(hosted.map { entry in (entry.id, .window, Int.max) }, page: page)
@@ -520,8 +519,7 @@ extension ApplicationSession {
         let at = Date.now
         let opened = sent[container.ref].flatMap { $0.kind == container.kind ? $0.opened : nil } ?? at
         sent[container.ref] = (container.kind, opened, nil)
-        let observation = try InterfaceSnapshot(
-            container, in: open, build: build, opener: openedBy[container.ref], opened: opened, at: at, locator: { ref in elementReferences.locators[ref] })
+        let observation = try InterfaceSnapshot(container, in: open, build: build, opener: openedBy[container.ref], opened: opened, at: at, locator: { ref in elementReferences.locators[ref] })
         sent[container.ref]?.snapshot = observation
         send(.observation(SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: observation, user: .current)))
     }
@@ -550,8 +548,7 @@ extension ApplicationSession {
         let reports = channels.live.stream(
             initial: sent.keys.sorted().compactMap { ref in
                 sent[ref]?.snapshot.map { snapshot in
-                    .observation(
-                        SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: snapshot, user: .current))
+                    .observation(SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: snapshot, user: .current))
                 }
             })
         await watch(.active)
@@ -684,8 +681,7 @@ extension ApplicationSession {
             let read = try await snapshot(of: try await application(), full: [scope], reaching: id)
             let sample = try AutomationError.require(read.elements.first { node in node.id == id && !node.invalidated }, or: .unanswered)
             let visible = sample.values[.visibleCharacterRange]?.characterRange.flatMap { range in range.isEmpty ? nil : range }
-            let styles: Result<[TextRun<Element>], AccessibilityError>? =
-                sample.canDisclose ? await Result { () async throws(AccessibilityError) in try await element.textRuns(in: visible) } : nil
+            let styles: Result<[TextRun<Element>], AccessibilityError>? = sample.canDisclose ? await Result { () async throws(AccessibilityError) in try await element.textRuns(in: visible) } : nil
             let reasked = accessibility.currentInstant()
             let current = try await styles == nil ? sample : self.read(element.rawValue, requesting: Self.contentRequest, startingAt: reasked).mapError(AutomationError.init).get()
             try requireOpen()

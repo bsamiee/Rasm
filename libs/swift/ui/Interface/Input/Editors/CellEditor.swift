@@ -53,16 +53,16 @@ public struct CellEditor: View {
                 maxWidth: CGFloat(columns) * (side ?? theme.spacing.lg)
             ).contentShape([.interaction, .focusEffect], .rect).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }.pointerDrag(
                 Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, shouldBegin: { contact in marks.indices.contains(place(at: contact.start)) }, onTransition: drag
-            ).onChange(of: [columns, marks.count], end).onChange(of: isEditable, end).onDisappear(perform: end).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move)
-                .onFieldKey([.space, .return]) { key in key.phase == .repeat || held.map(press) != nil }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
-                ForEach(marks.enumerated(), id: \.offset) { cell, mark in
-                    Button {
-                        press(cell)
-                    } label: {
-                        Text("Row \(cell / columns + 1), column \(cell % columns + 1)", bundle: .module)
-                    }.accessibilityValue(Text(verbatim: mark.name ?? "")).accessibilityAddTraits(mark.isFilled ? .isSelected : []).disabled(!isEditable)
+            ).onChange(of: [columns, marks.count], end).onChange(of: isEditable, end).onDisappear(perform: end).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move).onFieldKey(
+                [.space, .return]) { key in key.phase == .repeat || held.map(press) != nil }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
+                    ForEach(marks.enumerated(), id: \.offset) { cell, mark in
+                        Button {
+                            press(cell)
+                        } label: {
+                            Text("Row \(cell / columns + 1), column \(cell % columns + 1)", bundle: .module)
+                        }.accessibilityValue(Text(verbatim: mark.name ?? "")).accessibilityAddTraits(mark.isFilled ? .isSelected : []).disabled(!isEditable)
+                    }
                 }
-            }
         }
     }
 

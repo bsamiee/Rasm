@@ -137,12 +137,7 @@ material_design_weave_read(const material_design* design, const char* place MEAN
 
 [[gnu::nothrow]] MEANING("Places where two designs of one library differ, in the order of the first, up to capacity, with their count. None means equal documents. The text lives as long as the "
                          "library. A failure writes neither") scheduling_status
-material_design_changes_read(const material_design* design,
-    const material_design* other,
-    const char* _Nullable* _Nullable places,
-    size_t capacity,
-    size_t* count,
-    void* _Nullable* _Nullable error);
+material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity, size_t* count, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("One texture for each image of the graph in order. A null one, or none at all, takes the texture its slot holds. The program retains the library, textures and optional "
                          "Objective-C backing object. Submitted work retains the backing until completion") scheduling_status

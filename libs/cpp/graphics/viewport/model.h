@@ -50,9 +50,11 @@ typedef struct viewport_body {
     DEVICE_POINTER(packed_float3) normals MEANING("GPU address of three floats for the outward normal at each triangle corner, 0 for flat faces");
     DEVICE_POINTER(uint) slots MEANING("GPU address of the material slot of each triangle, 0 for one slot numbered 0");
     DEVICE_POINTER(uint) materials MEANING("GPU address of the material in each slot, 0 to count slots up from the body's own material");
-    DEVICE_POINTER(uint) parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
-                                       "a cut tells apart are bodies of their own");
-    DEVICE_POINTER(half4) colors MEANING("GPU address of four half floats for the color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
+    DEVICE_POINTER(uint)
+    parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
+                  "a cut tells apart are bodies of their own");
+    DEVICE_POINTER(half4)
+    colors MEANING("GPU address of four half floats for the color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
     packed_float3 x MEANING("Meters in the scene for one unit along the first axis of the body");
     packed_float3 y;
     packed_float3 z;

@@ -175,7 +175,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             };
             const expression = (path: string) => NxWorkspace.fileset('.', first === 'GLOB_RECURSE' ? posix.join(posix.dirname(path), '**', posix.basename(path)) : path);
             const inputs = paths.filter(external);
-            return [...filesets([file, ...modules].filter(external)), ...(pattern ? inputs.map(expression) : inputs.flatMap(source))];
+            return [...filesets([file, ...modules]), ...(pattern ? inputs.map(expression) : inputs.flatMap(source))];
         };
         const common = Array.difference(Array.dedupe(included.flatMap(externalInputs)), filesets(cmakeLists.shared));
         const elsewhere = Record.map(calls, (group) => Array.dedupe(group.flatMap(externalInputs)));

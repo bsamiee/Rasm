@@ -243,7 +243,9 @@ extension RenderingError {
 
     static func require(none refusal: Refusal?) throws(Self) { try refusal.map(Self.refused)?.raise() }
 
-    static func require(count: Int, within limits: ClosedRange<Int>, at place: String, of rows: String? = nil) throws(Self) { try require(none: Refusal.count(count, within: limits, at: place, of: rows)) }
+    static func require(count: Int, within limits: ClosedRange<Int>, at place: String, of rows: String? = nil) throws(Self) {
+        try require(none: Refusal.count(count, within: limits, at: place, of: rows))
+    }
 }
 
 extension RenderingError.Refusal {

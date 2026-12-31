@@ -33,8 +33,7 @@ private let menus: [(item: AttributeValue<Element>, positioned: [Int: Accessibil
 
 struct WindowRecordTests {
     private static let documents = WindowFilterPolicy(
-        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent"], anyOfTags: [.document, .floating],
-        excludeChildren: true)
+        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent"], anyOfTags: [.document, .floating], excludeChildren: true)
 
     @Test(arguments: [(Self.documents, [1]), (.standard, [1, 2, 3, 4])] as [(WindowFilterPolicy, [CGWindowID])]) func aPolicyAdmitsTheWindowsOfOneSpace(
         policy: WindowFilterPolicy, admitted: [CGWindowID]

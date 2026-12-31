@@ -11,9 +11,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func unit(_ serial: String? = nil) -> HIDConnection.Descriptor {
-    device(0x1234, 0x5678, input: [0x10: 7, 0x11: 20], output: [0x10: 7, 0x11: 20], feature: [0x11: 20], serial: serial)
-}
+private func unit(_ serial: String? = nil) -> HIDConnection.Descriptor { device(0x1234, 0x5678, input: [0x10: 7, 0x11: 20], output: [0x10: 7, 0x11: 20], feature: [0x11: 20], serial: serial) }
 
 private let command = report("10 02 40 03 @7", .output)
 private let reply = report("10 02 A5 @7")
@@ -53,9 +51,7 @@ private func exchange(receivedAfter receipt: Int, submittedAfter submission: Int
         connection.deliver("10 02 A5")
         fixture.clock.advance(by: .milliseconds(submission - receipt))
     }
-    return try await Conversation(with: unit(), [setter], on: fixture).open { connection in
-        try await connection.exchange(command, matching: [success], until: fixture.clock.now + .milliseconds(100))
-    }
+    return try await Conversation(with: unit(), [setter], on: fixture).open { connection in try await connection.exchange(command, matching: [success], until: fixture.clock.now + .milliseconds(100)) }
 }
 
 private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
@@ -94,8 +90,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
         }
     }
 
-    @Test(arguments: [(HIDPP.Centurion.Route.direct, "51 03 00 0F 28 @64", UInt8?.none), (.addressed(2), "50 02 03 00 0F 28 @64", 2)])
-    func centurionCountsItsFlagsAndLeavesItsAddressOut(route: HIDPP.Centurion.Route, packet: String, address: UInt8?) throws {
+    @Test(arguments: [(HIDPP.Centurion.Route.direct, "51 03 00 0F 28 @64", UInt8?.none), (.addressed(2), "50 02 03 00 0F 28 @64", 2)]) func centurionCountsItsFlagsAndLeavesItsAddressOut(
+        route: HIDPP.Centurion.Route, packet: String, address: UInt8?
+    ) throws {
         let message = try HIDPP.Centurion(report(packet), route: route)
         #expect(message.address == address)
         #expect(message.flags == 0)
@@ -112,8 +109,7 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
 
     @Test(arguments: refusedPatterns) func aMalformedReplyPatternIsRefusedBeforeSubmission(offset: Int, bytes: String, mask: String) async throws {
         let pattern = HIDReport.Reply.answer(id: command.id, length: 7, offset: offset, bytes: wire(bytes), mask: wire(mask))
-        try await Conversation(with: unit()).open { connection in
-            await #expect(throws: DeviceError.unsupportedReport) { try await connection.exchange(command, matching: [pattern], until: deadline) }
+        try await Conversation(with: unit()).open { connection in await #expect(throws: DeviceError.unsupportedReport) { try await connection.exchange(command, matching: [pattern], until: deadline) }
         }
     }
 
@@ -181,9 +177,7 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
         #expect(event.packet == reply.wireBytes)
     }
 
-    @Test(arguments: lateCompletions) func aCompletionAtOrAfterTheDeadlineFailsWithTheTimerStillBlocked(
-        receipt: Int, submission: Int, acknowledgment: Result<HIDReport, DeviceError>
-    ) async throws {
+    @Test(arguments: lateCompletions) func aCompletionAtOrAfterTheDeadlineFailsWithTheTimerStillBlocked(receipt: Int, submission: Int, acknowledgment: Result<HIDReport, DeviceError>) async throws {
         let (write, cause) = try await transaction { try await exchange(receivedAfter: receipt, submittedAfter: submission) }
         #expect(cause == .deadline)
         #expect(throws: DeviceError.unanswered) { try write.submission.get() }

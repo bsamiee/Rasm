@@ -143,8 +143,7 @@ extension WindowController {
         try WindowControlError.checkCancellation()
         inputs.isOnConsole = LoginSession.isOnConsole != false
         let router = EventTapRouter(
-            broadcast: events, policy: state.settings.input.eventTap,
-            context: TapContext(missionControlActive: state.isMissionControlActive, desktop: .init(state)),
+            broadcast: events, policy: state.settings.input.eventTap, context: TapContext(missionControlActive: state.isMissionControlActive, desktop: .init(state)),
             acceptsHeldKeys: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, clock: clock,
             raise: { [weak self] request async throws(WindowControlError) in try await self?.raise(request) ?? false })
         router.setCondition(.onConsole, isMet: inputs.isOnConsole)
@@ -271,7 +270,8 @@ extension WindowController {
         do throws(WindowControlError) {
             let evidence = inputs.keyboards?.evidence()
             let shortcuts = try await inputs.registrar?.configure(
-                bindings: settings.bindings, input: settings.input, eventTap: inputs.tap, layouts: inputs.layouts, onConsole: inputs.isOnConsole, compensating: compensating, whileCurrent: { evidence?() ?? true })
+                bindings: settings.bindings, input: settings.input, eventTap: inputs.tap, layouts: inputs.layouts, onConsole: inputs.isOnConsole, compensating: compensating,
+                whileCurrent: { evidence?() ?? true })
             (inputs.shortcutError, inputs.registrations) = await (nil, inputs.registrar?.registrationAvailability ?? [:])
             return shortcuts
         } catch {
@@ -347,15 +347,11 @@ extension WindowController {
             let tap = inputs.tap
             let isPending: @Sendable () -> Bool = { tap?.remaining(for: request) != nil }
             let window = isPending() ? state.current(request.window) : nil
-            let pointed = try window.flatMap { window throws(WindowControlError) -> WindowRecord? in
-                try WindowControlError.catching { try session?.pointed(window, at: request.location) }
-            }
+            let pointed = try window.flatMap { window throws(WindowControlError) -> WindowRecord? in try WindowControlError.catching { try session?.pointed(window, at: request.location) } }
             switch (window, session, pointed, tap?.remaining(for: request)) {
             case (let window?, let session?, let pointed?, let remaining?):
                 let (policy, isHandoff) = (state.policy, state.handsOffFocus(to: window))
-                try await WindowControlError.catching {
-                    try await session.focus(pointed, raises: true, isHandoff: isHandoff, under: policy, within: remaining, whileCurrent: isPending)
-                }
+                try await WindowControlError.catching { try await session.focus(pointed, raises: true, isHandoff: isHandoff, under: policy, within: remaining, whileCurrent: isPending) }
                 return isPending() && !stop.isResolved && !Task.isCancelled && acceptFocus(of: window)
             default: return false
             }
@@ -423,9 +419,7 @@ extension WindowController {
             case .anywhere: return true
             case .titlebar(let height):
                 let record = try WindowControlError.catching { try session?.connection.window(at: origin.location, reading: []) }
-                return record.map { record in
-                    record.acceptsPointerInput && origin.target?.matches(record) == true && (0...max(0, height)).contains(origin.location.y - record.bounds.minY)
-                } == true
+                return record.map { record in record.acceptsPointerInput && origin.target?.matches(record) == true && (0...max(0, height)).contains(origin.location.y - record.bounds.minY) } == true
             case .titleElement:
                 let titled = try await hit(at: origin.location)?.titled
                 return titled.flatMap { window in origin.target.map(window.matches) } == true
@@ -448,9 +442,8 @@ extension WindowController {
 }
 
 extension AsyncSequence where Self: Sendable, Failure == Never {
-    func desktopEvents<Input: Sendable>(
-        onDrop: @escaping @Sendable (Int) -> Void, mapping: @escaping @Sendable (Input) -> DesktopEvent
-    ) -> some AsyncSequence<DesktopEvent, Never> & Sendable where Element == (missed: Int, element: Input) {
+    func desktopEvents<Input: Sendable>(onDrop: @escaping @Sendable (Int) -> Void, mapping: @escaping @Sendable (Input) -> DesktopEvent) -> some AsyncSequence<DesktopEvent, Never> & Sendable
+    where Element == (missed: Int, element: Input) {
         flatMap { missed, element -> AsyncSyncSequence<[DesktopEvent]> in
             switch missed {
             case 0: return [mapping(element)].async
@@ -465,7 +458,7 @@ extension AsyncSequence where Self: Sendable, Failure == Never {
 extension DesktopState {
     func acceptsDragTarget(_ window: WindowRecord) -> Bool {
         let id = WindowSnapshot.ID(rawValue: window.id)
-        return windows[id]?.matches(window) == true && !isParked(id) && window.ownerPID != ProcessInfo.processInfo.processIdentifier && window.acceptsPointerInput
-            && !window.tags.contains(.fullscreen) && window.matches(visibleSpaces: activeSpaceByDisplay.values)
+        return windows[id]?.matches(window) == true && !isParked(id) && window.ownerPID != ProcessInfo.processInfo.processIdentifier && window.acceptsPointerInput && !window.tags.contains(.fullscreen)
+            && window.matches(visibleSpaces: activeSpaceByDisplay.values)
     }
 }

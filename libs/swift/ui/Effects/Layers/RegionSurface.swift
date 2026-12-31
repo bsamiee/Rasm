@@ -56,7 +56,9 @@ public struct RegionSurface: View {
             let (state, whole) = (drawing.state, CGRect(origin: .zero, size: drawing.state.size))
             let sheet = RegionSheet(groups: state.groups).settled(in: drawing.frame.context)
             let frame = drawing.frame.with { frame in (frame.bounds, frame.canvas) = (whole, state.part ?? whole) }
-            let page = try state.effects == nil ? drawing.target : graph.effectTexture(like: drawing.target, format: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let page =
+                try state.effects == nil
+                ? drawing.target : graph.effectTexture(like: drawing.target, format: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .shaderWrite, .renderTarget])
             try sheet.encode(EffectTextures(destination: page, session: drawing.session), in: frame, into: &graph)
             try state.effects?.encode(EffectTextures(source: page, destination: drawing.target, session: drawing.session), in: frame, into: &graph)
         }

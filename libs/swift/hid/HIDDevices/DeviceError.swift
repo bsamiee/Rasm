@@ -51,11 +51,12 @@ public import Foundation
     public static func == (left: Self, right: Self) -> Bool { left.reason == right.reason }
 
     public init(classifying error: any Error) {
-        self = switch error {
-        case let failure as Self: failure
-        case is CancellationError: .cancelled
-        case let failure as HIDDeviceError: .coreHID(failure)
-        default: .underlying(error)
-        }
+        self =
+            switch error {
+            case let failure as Self: failure
+            case is CancellationError: .cancelled
+            case let failure as HIDDeviceError: .coreHID(failure)
+            default: .underlying(error)
+            }
     }
 }

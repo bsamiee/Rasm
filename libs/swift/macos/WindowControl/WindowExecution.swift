@@ -102,14 +102,16 @@ extension WindowController {
     }
 
     private func withCommandTarget<Value>(_ operation: () async throws(WindowControlError) -> Value) async throws(WindowControlError) -> Value {
-        try await Self.withReadyDesktop(lock: lock, ready: { ready }, stopped: { stop.isResolved }) { isOneShot async throws(WindowControlError) in
-            switch (isOneShot, supplied) {
-            case (true, nil): try await observeTopology(in: liveSession())
-            default: ()
-            }
-            try WindowControlError.checkCancellation()
-            return try await operation()
-        }
+        try await Self.withReadyDesktop(
+            lock: lock, ready: { ready }, stopped: { stop.isResolved },
+            { isOneShot async throws(WindowControlError) in
+                switch (isOneShot, supplied) {
+                case (true, nil): try await observeTopology(in: liveSession())
+                default: ()
+                }
+                try WindowControlError.checkCancellation()
+                return try await operation()
+            })
     }
 
     // --- [SELECTION]

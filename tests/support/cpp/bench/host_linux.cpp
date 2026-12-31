@@ -1,5 +1,4 @@
 #include <benchmark/benchmark_api.h>
-#include <fcntl.h>
 #include <linux/perf_event.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -38,20 +37,15 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Descriptor {
-    std::optional<int> fd;
+struct Counter_file {
+    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file;
 
-    explicit Descriptor(int value) noexcept
-        : fd{value >= 0 ? std::optional{value} : std::nullopt} {}
+    explicit Counter_file(const std::filesystem::path& path) noexcept
+        : file{std::fopen(path.c_str(), "re")} {}
 
-    Descriptor(Descriptor&& other) noexcept
-        : fd{std::exchange(other.fd, std::nullopt)} {}
-
-    auto operator=(Descriptor&&) -> Descriptor& = delete;
-
-    ~Descriptor() { std::ranges::for_each(fd, ::close); }
-
-    auto read(std::span<char> room) const noexcept -> std::span<const char> { return room.first(static_cast<std::size_t>(std::max<ssize_t>(fd ? ::pread(*fd, room.data(), room.size(), 0) : -1, 0))); }
+    auto read(std::span<char> room) const noexcept -> std::span<const char> {
+        return room.first(static_cast<std::size_t>(std::max<ssize_t>(file ? ::pread(::fileno(file.get()), room.data(), room.size(), 0) : -1, 0)));
+    }
 
     auto number() const noexcept -> std::optional<std::int64_t> {
         std::array<char, 64> room{};
@@ -65,7 +59,7 @@ struct Hardware_event {
     perf_hw_id id;
     double Counters::* counter;
 
-    auto opened() const noexcept -> Descriptor {
+    auto opened() const noexcept -> std::optional<int> {
         const perf_event_attr attributes{
             .type = PERF_TYPE_HARDWARE,
             .size = sizeof(perf_event_attr),
@@ -74,7 +68,8 @@ struct Hardware_event {
             .exclude_kernel = 1,
             .exclude_hv = 1
         };
-        return Descriptor{static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, -1, PERF_FLAG_FD_CLOEXEC))};
+        const auto fd = static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, -1, PERF_FLAG_FD_CLOEXEC));
+        return fd >= 0 ? std::optional{fd} : std::nullopt;
     }
 };
 
@@ -86,7 +81,7 @@ constexpr std::array hardware_events{
 };
 
 struct Package {
-    Descriptor energy;
+    Counter_file energy;
     std::int64_t range;
     std::int64_t last;
     std::int64_t spent{};
@@ -98,7 +93,7 @@ auto packages() -> std::vector<Package> {
     std::error_code unlisted;
     return std::filesystem::directory_iterator{"/sys/class/powercap", unlisted}
            | std::views::transform([](const std::filesystem::directory_entry& zone) static -> std::optional<Package> {
-                 const auto open = [&zone](std::string_view name) { return Descriptor{::open((zone.path() / name).c_str(), O_RDONLY | O_CLOEXEC)}; };
+                 const auto open = [&zone](std::string_view name) { return Counter_file{zone.path() / name}; };
                  std::array<char, 64> room{};
                  const auto range = std::ranges::starts_with(open("name").read(room), std::string_view{"package-"}) ? open("max_energy_range_uj").number() : std::nullopt;
                  return range.and_then([&](std::int64_t wrap) -> std::optional<Package> {
@@ -125,14 +120,18 @@ auto spent(double held, Package& package) -> double {
 auto thread_counters() -> std::function<Counters()> {
     struct Meters {
         std::vector<Package> energy = packages();
-        std::vector<Descriptor> events = hardware_events | std::views::transform(&Hardware_event::opened) | std::ranges::to<std::vector>();
+        std::array<std::optional<int>, hardware_events.size()> events{};
+
+        Meters() { std::ranges::transform(hardware_events, events.begin(), &Hardware_event::opened); }
+
+        ~Meters() { std::ranges::for_each(events | std::views::join, ::close); }
     };
 
     return [meters = std::make_shared<Meters>()] {
         auto counters = std::ranges::fold_left(std::views::zip(hardware_events, meters->events), Counters{}, [](Counters held, const auto& row) static {
-            const auto& [event, descriptor] = row;
+            const auto& [event, fd] = row;
             std::array<std::uint64_t, 3> reading{};
-            const bool loaded = descriptor.fd && std::cmp_equal(::read(*descriptor.fd, reading.data(), sizeof(reading)), sizeof(reading));
+            const bool loaded = fd && std::cmp_equal(::read(*fd, reading.data(), sizeof(reading)), sizeof(reading));
             const auto [count, enabled, running] = reading;
             held.*event.counter = loaded && running != 0U ? static_cast<double>(count) * static_cast<double>(enabled) / static_cast<double>(running) : uncounted;
             return held;
@@ -146,7 +145,7 @@ auto describe_host() -> void {
 #ifdef BENCH_HEAP_LIBRARY
     benchmark::AddCustomContext("counting_environment", R"({"LD_PRELOAD":"$ORIGIN/../)" BENCH_HEAP_LIBRARY R"("})");
 #endif
-    const auto level = Descriptor{::open("/proc/sys/kernel/perf_event_paranoid", O_RDONLY | O_CLOEXEC)}.number();
+    const auto level = Counter_file{"/proc/sys/kernel/perf_event_paranoid"}.number();
     benchmark::AddCustomContext("perf_event_paranoid", level.transform([](std::int64_t held) static { return std::to_string(held); }).value_or("absent"));
 }
 
@@ -158,10 +157,8 @@ auto footprint_bytes() noexcept -> double {
 }
 
 auto reset_footprint() noexcept -> bool {
-    const int descriptor = ::open("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
-    constexpr char clear = '5';
-    const bool wrote = descriptor >= 0 && ::write(descriptor, &clear, 1UZ) == 1;
-    return descriptor >= 0 && ::close(descriptor) == 0 && wrote;
+    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file{std::fopen("/proc/self/clear_refs", "we")};
+    return file && std::fputc('5', file.get()) != EOF && std::fclose(file.release()) == 0;
 }
 
 }

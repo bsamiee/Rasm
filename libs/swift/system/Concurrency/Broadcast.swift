@@ -121,7 +121,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
         initial.forEach(subscriber.send)
         let recursive = isOnSourceQueue
         switch state.withLock({ held in held.subscribers?.add(subscriber, source: source, recursive: recursive) }) {
-        case let (id, starts)?:
+        case (let id, let starts)?:
             subscriber.onTermination { [weak self, sourceQueue] in sourceQueue.async { self?.unsubscribe(id) } }
             return starts
         case nil:
@@ -130,9 +130,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
         }
     }
 
-    private func onSourceQueue<Value, Failure: Error>(_ work: () throws(Failure) -> Value) throws(Failure) -> Value {
-        try isOnSourceQueue ? work() : sourceQueue.sync { Result(catching: work) }.get()
-    }
+    private func onSourceQueue<Value, Failure: Error>(_ work: () throws(Failure) -> Value) throws(Failure) -> Value { try isOnSourceQueue ? work() : sourceQueue.sync { Result(catching: work) }.get() }
 
     private func unsubscribe(_ id: UInt) {
         let (stop, removed) = state.withLock { held in
@@ -154,11 +152,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     private func enqueue(_ emission: (inout Subscribers?) -> Delivery?) -> (@Sendable () -> Void)? {
         let admitted: Void? = state.withLock { held in emission(&held.subscribers).map { delivery in held.deliveries.append(delivery) } }
-        return admitted.map { _ in
-            { @Sendable in
-                sequence(state: false) { owns in self.state.withLock { held in held.deliveries.next(&owns) } }.forEach(self.deliver)
-            }
-        }
+        return admitted.map { _ in { @Sendable in sequence(state: false) { owns in self.state.withLock { held in held.deliveries.next(&owns) } }.forEach(self.deliver) } }
     }
 
     private func deliver(_ delivery: Delivery) {

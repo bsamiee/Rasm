@@ -53,9 +53,7 @@ struct RecordingTests {
     @Test func aMarkerGoesToTheLastFrameShownBeforeItAndOnlyTheLastFrameIsWhole() throws {
         func date(_ milliseconds: Double) -> Date { Date.testEpoch.addingTimeInterval(milliseconds / 1000) }
         let image = try CGImage.drawn(width: 8, height: 4, fill: .white)
-        let kept = [0.0, 20, 30].map { shown in
-            RecordedFrame(image: image, at: date(shown), bounds: CGRect(x: 0, y: 0, width: 8, height: 4), changed: CGRect(x: 2, y: 1, width: 4, height: 2))
-        }
+        let kept = [0.0, 20, 30].map { shown in RecordedFrame(image: image, at: date(shown), bounds: CGRect(x: 0, y: 0, width: 8, height: 4), changed: CGRect(x: 2, y: 1, width: 4, height: 2)) }
         let markers = [-1.0, 10, 20, 31].enumerated().map { index, shown in (shown: date(shown), marker: Recording.KeyFrame.Marker.step(index: index, at: date(shown))) }
         let frames = selection(keeping: kept, markers: markers).frames(activation: .foreground)
         expectNoDifference(frames.map(\.markers.count), [2, 1, 1])

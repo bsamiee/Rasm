@@ -41,8 +41,8 @@ public import SwiftUI
         let stride = MemoryLayout<parameter_step>.stride + RecordArena.aligned(MemoryLayout<field_instruction>.size)
         let program = outline.map { outline in RecordRows([parameter_step(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline.shape]) } ?? RecordRows()
         return EffectDraw(
-            layer, members: elements.members(at: \.population.elements), payload: program, palette: authoredColors.map { ink in ink.resolved(in: frame.context) },
-            reach: .zero, refusal: frame.refusal(of: layer, by: unsafe effect_population_layer_fits))
+            layer, members: elements.members(at: \.population.elements), payload: program, palette: authoredColors.map { ink in ink.resolved(in: frame.context) }, reach: .zero,
+            refusal: frame.refusal(of: layer, by: unsafe effect_population_layer_fits))
     }
 }
 

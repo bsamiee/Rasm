@@ -34,22 +34,14 @@ internal import Testing
         expectNoDifference(active.withLock(\.peak), 2)
     }
 
-    @Test func theFirstFailureEndsTheRest() async {
-        await refusesFurtherWork { operation async throws(Refusal) in
-            _ = try await (0..<5).concurrentMap(maxConcurrent: 2, operation)
-        }
-    }
+    @Test func theFirstFailureEndsTheRest() async { await refusesFurtherWork { operation async throws(Refusal) in _ = try await (0..<5).concurrentMap(maxConcurrent: 2, operation) } }
 
     @Test func theFirstFailedEffectJoinsItsPeersBeforeThrowing() async {
-        await refusesFurtherWork { operation async throws(Refusal) in
-            try await (0..<5).concurrentForEach(maxConcurrent: 2, operation)
-        }
+        await refusesFurtherWork { operation async throws(Refusal) in try await (0..<5).concurrentForEach(maxConcurrent: 2, operation) }
     }
 
     @Test func aReturnedFailureKeepsItsPositionOnASlice() async {
-        let answers = await [7, 8, 9, 10][1...].concurrentMap(maxConcurrent: 2) { value -> Result<Int, Refusal> in
-            value == 9 ? .failure(Refusal("9")) : .success(value)
-        }
+        let answers = await [7, 8, 9, 10][1...].concurrentMap(maxConcurrent: 2) { value -> Result<Int, Refusal> in value == 9 ? .failure(Refusal("9")) : .success(value) }
         expectNoDifference(answers, [.success(8), .failure(Refusal("9")), .success(10)])
     }
 
@@ -60,8 +52,7 @@ internal import Testing
     }
 
     private func refusesFurtherWork(
-        _ run: @escaping @Sendable (@escaping @Sendable (Int) async throws(Refusal) -> Void) async throws(Refusal) -> Void,
-        sourceLocation: SourceLocation = #Testing::sourceLocation
+        _ run: @escaping @Sendable (@escaping @Sendable (Int) async throws(Refusal) -> Void) async throws(Refusal) -> Void, sourceLocation: SourceLocation = #Testing::sourceLocation
     ) async {
         let starts = Mutex<Set<Int>>([])
         let waiting = Deferred<Void, Never>()

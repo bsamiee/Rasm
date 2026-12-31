@@ -39,8 +39,8 @@ extension ProcessInstance {
     public func samples(since earliest: Date = .distantPast, in directory: URL? = nil) throws(FileError) -> [URL] {
         let entries = (directory ?? samplesDirectory).entries { file in file.lastPathComponent.hasSuffix(".sample.txt") }
         let written = try entries.map { file, status throws(FileError) in (file: file, stat: try status.get()) }
-        return written.compactMap { file, stat in
-            stat.flatMap { stat in stat.type == .regular && stat.modificationDate >= earliest ? (file: file, at: stat.modified) : nil }
-        }.sorted { first, second in (first.at, first.file.lastPathComponent) > (second.at, second.file.lastPathComponent) }.map(\.file)
+        return written.compactMap { file, stat in stat.flatMap { stat in stat.type == .regular && stat.modificationDate >= earliest ? (file: file, at: stat.modified) : nil } }.sorted {
+            first, second in (first.at, first.file.lastPathComponent) > (second.at, second.file.lastPathComponent)
+        }.map(\.file)
     }
 }

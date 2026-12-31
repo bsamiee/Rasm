@@ -98,30 +98,32 @@ extension LogEntry {
     @concurrent public static func history(
         of source: Source, since earliest: Date = .distantPast, limit: Int, matching filter: Filter = .notable, startingWith span: Duration = .seconds(600)
     ) async throws(ProcessError) -> [Self] {
-        limit <= 0 ? [] : try await withTaskExecutorPreference(queue) { () throws(ProcessError) -> [Self] in
-            try ProcessError.checkCancellation()
-            let matching = try source.predicate(filter)
-            try ProcessError.checkCancellation()
-            let (store, floor) = try source.store(since: earliest)
-            let now = Date.now
-            let span = max(.seconds(1), span)
-            try ProcessError.checkCancellation()
-            let oldest: Date? =
-                switch source {
-                case .process: floor
-                case _ where now.timeIntervalSince(floor) <= span / .seconds(1): floor
-                default: try ProcessError.catching { try store.getEntries(at: store.position(date: floor)).first { _ in true }?.date }
-                }
-            try ProcessError.checkCancellation()
-            return try oldest.map { oldest throws(ProcessError) in
-                try newest(limit, since: max(floor, oldest), until: now, over: span) { start, end in
-                    let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
-                    let entries = try store.getEntries(
-                        at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))
-                    return entries.lazy.prefix { entry in !Task.isCancelled && (end.map { end in entry.date < end } ?? true) }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
-                }
-            } ?? []
-        }
+        limit <= 0
+            ? []
+            : try await withTaskExecutorPreference(queue) { () throws(ProcessError) -> [Self] in
+                try ProcessError.checkCancellation()
+                let matching = try source.predicate(filter)
+                try ProcessError.checkCancellation()
+                let (store, floor) = try source.store(since: earliest)
+                let now = Date.now
+                let span = max(.seconds(1), span)
+                try ProcessError.checkCancellation()
+                let oldest: Date? =
+                    switch source {
+                    case .process: floor
+                    case _ where now.timeIntervalSince(floor) <= span / .seconds(1): floor
+                    default: try ProcessError.catching { try store.getEntries(at: store.position(date: floor)).first { _ in true }?.date }
+                    }
+                try ProcessError.checkCancellation()
+                return try oldest.map { oldest throws(ProcessError) in
+                    try newest(limit, since: max(floor, oldest), until: now, over: span) { start, end in
+                        let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
+                        let entries = try store.getEntries(
+                            at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))
+                        return entries.lazy.prefix { entry in !Task.isCancelled && (end.map { end in entry.date < end } ?? true) }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
+                    }
+                } ?? []
+            }
     }
 
     private static func written(since date: Date) -> NSPredicate { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), date]) }
@@ -165,9 +167,7 @@ extension LogEntry {
         }
     }
 
-    static func consume<Records: AsyncSequence>(
-        _ lines: Records, from source: Source, _ body: (Update) async throws(ProcessError) -> Void
-    ) async throws(ProcessError) where Records.Element == String {
+    static func consume<Records: AsyncSequence>(_ lines: Records, from source: Source, _ body: (Update) async throws(ProcessError) -> Void) async throws(ProcessError) where Records.Element == String {
         try await ProcessError.catching {
             let instance = source.instance
             var iterator = lines.makeAsyncIterator()

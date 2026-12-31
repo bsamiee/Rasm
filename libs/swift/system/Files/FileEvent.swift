@@ -82,9 +82,7 @@ public import System
             }
         }
 
-        fileprivate func advanced(to latest: FSEventStreamEventId) -> Self? {
-            id.isCursor ? Self(id: max(id, latest), scope: scope, exclusions: exclusions, selfEvents: selfEvents) : nil
-        }
+        fileprivate func advanced(to latest: FSEventStreamEventId) -> Self? { id.isCursor ? Self(id: max(id, latest), scope: scope, exclusions: exclusions, selfEvents: selfEvents) : nil }
     }
 
     public struct Batch: Sendable {
@@ -167,9 +165,7 @@ public import System
             let identifier: UUID?
 
             init(at mount: FilePath) throws(FileError) {
-                let (root, metadata) = try FileError.catching(at: mount) {
-                    (try mount.url.resourceValues(forKeys: [.isVolumeKey, .volumeUUIDStringKey]), try mount.stat(followTargetSymlink: false))
-                }
+                let (root, metadata) = try FileError.catching(at: mount) { (try mount.url.resourceValues(forKeys: [.isVolumeKey, .volumeUUIDStringKey]), try mount.stat(followTargetSymlink: false)) }
                 try FileError.require(root.isVolume == true && metadata.deviceID.rawValue != 0, .watchFailed([mount]))
                 (self.mount, device, inode) = (mount, metadata.deviceID.rawValue, metadata.inode)
                 database = FSEventsCopyUUIDForDevice(metadata.deviceID.rawValue).map { identifier in UUID(identifier) }
@@ -273,9 +269,7 @@ public import System
                 var context = unsafe FSEventStreamContext(version: 0, info: registration.context, retain: nil, release: nil, copyDescription: nil)
                 let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, eventIds in
                     let fields = unsafe Unmanaged<NSArray>.fromOpaque(eventPaths).takeUnretainedValue()
-                    let entries = (0..<count).map { index in
-                        unsafe (Fields(index < fields.count ? fields[index] as? NSDictionary : nil), Flags(rawValue: eventFlags[index]), eventIds[index])
-                    }
+                    let entries = (0..<count).map { index in unsafe (Fields(index < fields.count ? fields[index] as? NSDictionary : nil), Flags(rawValue: eventFlags[index]), eventIds[index]) }
                     unsafe Stream.callbacks[info]?.assumeIsolated { stream in stream.receive(entries) }
                 }
                 let paths = watch.paths.map(\.string) as CFArray
@@ -340,10 +334,11 @@ public import System
                 do throws(FileError) {
                     let watch = try Watch(target)
                     try FileError.require(latency >= .zero, .system(.invalidArgument, at: watch.roots.first))
-                    let opening = watch.scope.map { scope in
-                        let bound = watch.volume.map { FSEventsGetLastEventIdForDeviceBeforeTime($0.device, Date.now.timeIntervalSince1970) } ?? FSEventsGetCurrentEventId()
-                        return History(id: bound, scope: scope, exclusions: Set(watch.exclusions), selfEvents: selfEvents).opening(since: previous)
-                    } ?? Batch(events: [], needsRescan: true, history: nil)
+                    let opening =
+                        watch.scope.map { scope in
+                            let bound = watch.volume.map { FSEventsGetLastEventIdForDeviceBeforeTime($0.device, Date.now.timeIntervalSince1970) } ?? FSEventsGetCurrentEventId()
+                            return History(id: bound, scope: scope, exclusions: Set(watch.exclusions), selfEvents: selfEvents).opening(since: previous)
+                        } ?? Batch(events: [], needsRescan: true, history: nil)
                     session = try Session(watch, operations: attaching(watch, opening.history?.id, selfEvents, latency, self), continuation: continuation)
                     try FileError.require(watch.isMounted, .watchFailed(watch.roots))
                     publish(opening, departed: false)
@@ -429,7 +424,7 @@ public import System
 
         init(to file: URL) {
             switch FilePath(file).flatMap({ path in try? path.followingLinks() }) {
-            case let (path, links)?:
+            case (let path, let links)?:
                 roots = links.map { link in link.removingLastComponent() }.filter { folder in !folder.components.isEmpty }.map(\.url) + [path.url]
                 places = links + [path]
             case nil: (roots, places) = ([file.deletingLastPathComponent()], ["/"])
@@ -451,7 +446,8 @@ public import System
                 var incoming =
                     current == routes
                     ? batches
-                    : register(current.flatMap(\.roots)).filter { batch in batch.needsRescan || batch.events.contains { event in current.contains { route in route.isAffected(by: event) } } }.makeAsyncIterator()
+                    : register(current.flatMap(\.roots)).filter { batch in batch.needsRescan || batch.events.contains { event in current.contains { route in route.isAffected(by: event) } } }
+                        .makeAsyncIterator()
                 let batch = try await incoming?.next(isolation: actor)
                 (routes, batches) = (current, incoming)
                 return batch

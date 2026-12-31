@@ -57,8 +57,7 @@ private struct MarkPosition: Sendable {
             let last = new ?? first
             var look = first.look + progress * (last.look - first.look)
             look.z = min(look.z, 1) * (old == nil ? progress : new == nil ? 1 - progress : 1)
-            return look.x > 0 && look.z > 0
-                ? Self(shares: first.shares + progress * (last.shares - first.shares), look: look, shape: progress > 0 ? last.shape : first.shape, hit: last.hit) : nil
+            return look.x > 0 && look.z > 0 ? Self(shares: first.shares + progress * (last.shares - first.shares), look: look, shape: progress > 0 ? last.shape : first.shape, hit: last.hit) : nil
         }
     }
 
@@ -101,16 +100,19 @@ extension MarkLayer {
         let (geometry, shapes, place) = (pointer.geometry, shapes.map(\.held), SIMD2(Float(pointer.place.x), Float(pointer.place.y)))
         let width = outline.sRGB(in: pointer.context).w > 0 ? max(outlineWidth, 0) : 0
         let counted = try await cells?.counted(rows, giving: crowding, by: pointer)
-        let marked = try await shapes.isEmpty ? nil : rows.hit(since: earlier, progress: progress, by: pointer) { [atlas] point in
-            let (shape, center) = (shapes[point.shape % shapes.count], SIMD2<Float>(geometry.point(across: point.shares.x, up: point.shares.y)))
-            let isHidden = counted?.givesWay(to: SIMD2<Float>(geometry.values(right: center.x, down: center.y))) == true
-            let away = shape.ink > 0
-                ? atlas?.distance(
-                    to: shape, at: CGPoint(x: Double(place.x - center.x), y: Double(place.y - center.y)), radius: Double(point.radius), turn: Double(point.turn), outline: Double(width),
-                    reach: pointer.reach, isFilled: point.look.w > 0)
-                : point.distance(shape.distance(at: place - center, radius: point.radius, turned: point.turn), outline: width)
-            return isHidden ? nil : away
-        }
+        let marked =
+            try await shapes.isEmpty
+            ? nil
+            : rows.hit(since: earlier, progress: progress, by: pointer) { [atlas] point in
+                let (shape, center) = (shapes[point.shape % shapes.count], SIMD2<Float>(geometry.point(across: point.shares.x, up: point.shares.y)))
+                let isHidden = counted?.givesWay(to: SIMD2<Float>(geometry.values(right: center.x, down: center.y))) == true
+                let away =
+                    shape.ink > 0
+                    ? atlas?.distance(
+                        to: shape, at: CGPoint(x: Double(place.x - center.x), y: Double(place.y - center.y)), radius: Double(point.radius), turn: Double(point.turn), outline: Double(width),
+                        reach: pointer.reach, isFilled: point.look.w > 0) : point.distance(shape.distance(at: place - center, radius: point.radius, turned: point.turn), outline: width)
+                return isHidden ? nil : away
+            }
         return marked ?? counted?.hit
     }
 }

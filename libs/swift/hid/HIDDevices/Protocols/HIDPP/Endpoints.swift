@@ -24,11 +24,12 @@ public enum HIDPP: Sendable {
         public var payload: Data { report.bytes((offset + 2)..<(offset + 1 + Int(report[offset]))) }
 
         public init(_ report: HIDReport, route: Route) throws(DeviceError) {
-            let offset = switch (route, report.id?.rawValue) {
-            case (.direct, 0x51): 1
-            case (.addressed(let address), 0x50) where report.wireBytes.dropFirst().first == address: 2
-            default: throw .unsupportedRoute
-            }
+            let offset =
+                switch (route, report.id?.rawValue) {
+                case (.direct, 0x51): 1
+                case (.addressed(let address), 0x50) where report.wireBytes.dropFirst().first == address: 2
+                default: throw .unsupportedRoute
+                }
             let isComplete = report.wireBytes.count == 64 && (3..<(64 - offset)).contains(Int(report[offset]))
             try DeviceError.require(isComplete, .malformed(report.wireBytes, offset: offset))
             (self.report, self.offset) = (report, offset)
@@ -86,9 +87,7 @@ public enum HIDPP: Sendable {
 
     // --- [FRAMING]
 
-    static var usages: [HIDUsage] {
-        [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) }
-    }
+    static var usages: [HIDUsage] { [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) } }
 
     public static var collections: [HIDDiscovery.ReportCollection] { usages.map { .init(vendorID: 0x046D, usage: $0) } }
 
@@ -99,9 +98,7 @@ public enum HIDPP: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDPP.FeatureReading {
-    var target: HIDConnection.Target { reading.target }
-}
+extension HIDPP.FeatureReading { var target: HIDConnection.Target { reading.target } }
 
 extension HIDConnection {
     public func hidpp(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP {
@@ -118,9 +115,7 @@ extension HIDConnection {
 }
 
 extension HIDPP.Device {
-    func turn<Value: Sendable>(
-        until deadline: ContinuousClock.Instant, _ operation: @Sendable (HIDConnection.Turn) async throws(DeviceError) -> Value
-    ) async throws(DeviceError) -> Value {
+    func turn<Value: Sendable>(until deadline: ContinuousClock.Instant, _ operation: @Sendable (HIDConnection.Turn) async throws(DeviceError) -> Value) async throws(DeviceError) -> Value {
         try await connection.turn(to: target, until: deadline, operation)
     }
 }

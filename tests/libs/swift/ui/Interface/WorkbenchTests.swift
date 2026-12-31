@@ -75,9 +75,7 @@ struct WorkbenchTests {
         func adopt(_ tabs: [WorkbenchTab<String>]) { window.adopt(Dictionary(uniqueKeysWithValues: tabs.map { tab in (tab.id, tab.document) }), panels: panels) }
         adopt(layout.orderedTabs)
         let overlays = OverlayController(host: PanelHost(offscreen: .detached, answer: { _ in .alertFirstButtonReturn }))
-        let closing = WorkbenchWindow<WorkbenchTab<String>.ID, String>.Closing(overlays: overlays) { id in
-            layout = layout.owner(of: id).map { owner in layout.closing(id, in: owner.pane) } ?? layout
-        }
+        let closing = WorkbenchWindow<WorkbenchTab<String>.ID, String>.Closing(overlays: overlays) { id in layout = layout.owner(of: id).map { owner in layout.closing(id, in: owner.pane) } ?? layout }
         let close = try #require(window.requestClose(notes.id, closing))
         _ = await started.first { @Sendable _ in true }
         layout = layout.moving(notes.id, to: .group(2))

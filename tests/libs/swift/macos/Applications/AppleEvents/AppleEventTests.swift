@@ -92,7 +92,7 @@ private func reply(_ parameters: [(Int, NSAppleEventDescriptor)]) -> NSAppleEven
             (Int(kOSAErrorOffendingObject), NSAppleEventDescriptor(string: "target"))
         ])
         #expect(throws: ApplicationError.replied(AppleEventStatus(OSStatus(errAEEventNotHandled)), message: "refused", offending: "target")) {
-            try refused.answer(formatOffending: { value in value.stringValue }) { _ in () }
+            try refused.answer(formatOffending: { value in value.stringValue }, reading: { _ in () })
         }
     }
 

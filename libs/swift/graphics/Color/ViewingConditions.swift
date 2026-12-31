@@ -1,4 +1,3 @@
-internal import Encoding
 internal import MemberwiseInit
 internal import simd
 
@@ -278,7 +277,9 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
 
     // --- [DISTINCTION]
 
-    public func distance(from source: PerceptualColor, to target: PerceptualColor, method: PerceptualColor.Difference = .ok) -> Double { withGlare(source).deltaE(to: withGlare(target), method: method) }
+    public func distance(from source: PerceptualColor, to target: PerceptualColor, method: PerceptualColor.Difference = .ok) -> Double {
+        withGlare(source).deltaE(to: withGlare(target), method: method)
+    }
 
     public func step(from source: PerceptualColor, toward target: PerceptualColor, by step: Double) -> PerceptualColor {
         let (start, end) = (withGlare(source), withGlare(target))
@@ -292,8 +293,9 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
 
     public func overlay(_ ink: PerceptualColor, over surfaces: [PerceptualColor], minimumDistance: Double) -> PerceptualColor {
         let layers = surfaces.map { surface in (surface: surface, seen: withGlare(surface)) }
-        return firstAccepted(from: 0, to: 1, along: ink.withAlpha) { overlay in layers.allSatisfy { layer in layer.seen.deltaE(to: withGlare(overlay.composited(over: layer.surface))) >= minimumDistance } }
-            ?? ink.withAlpha(1)
+        return firstAccepted(from: 0, to: 1, along: ink.withAlpha) { overlay in
+            layers.allSatisfy { layer in layer.seen.deltaE(to: withGlare(overlay.composited(over: layer.surface))) >= minimumDistance }
+        } ?? ink.withAlpha(1)
     }
 }
 

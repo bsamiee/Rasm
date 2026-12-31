@@ -60,13 +60,10 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
         let linear = space == space.linear || extended && toneMapping != .off
         let (storage, tag): (MTLPixelFormat, PixelColorSpace) =
             switch format {
-            case .rgba16Float where requested.dynamicRange.isExtended && !extended && isOpaque && toneMapping == .off:
-                (.bgr10a2Unorm, requested.prefersDisplayP3 ? .displayP3 : .sRGB)
-            case .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr, .bgra10_xr_srgb:
-                format.xrPixels(peak: peak, space: space, linear: linear, isOpaque: isOpaque)
+            case .rgba16Float where requested.dynamicRange.isExtended && !extended && isOpaque && toneMapping == .off: (.bgr10a2Unorm, requested.prefersDisplayP3 ? .displayP3 : .sRGB)
+            case .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr, .bgra10_xr_srgb: format.xrPixels(peak: peak, space: space, linear: linear, isOpaque: isOpaque)
             case .bgra8Unorm_srgb where !extended && linear: (.bgra8Unorm, space)
-            case .bgra8Unorm, .bgra8Unorm_srgb, .rgb10a2Unorm, .bgr10a2Unorm:
-                extended ? (.rgba16Float, space.linear) : (format, space)
+            case .bgra8Unorm, .bgra8Unorm_srgb, .rgb10a2Unorm, .bgr10a2Unorm: extended ? (.rgba16Float, space.linear) : (format, space)
             default: (.rgba16Float, extended ? space.linear : space)
             }
         return PixelContract(drawablePixelFormat: storage, colorSpace: tag, dynamicRange: range, isDeep: requested.isDeep)

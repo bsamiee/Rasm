@@ -75,7 +75,7 @@ extension SystemSleep {
     }
 
     public static func assertions(of process: ProcessInstance) throws(HostError) -> [Assertion.Kind: [String]] {
-        try process.read(mapping: { code in .system(.process(process.pid), code) }) { () throws(HostError) in try assertions(of: process.pid, in: unsafe table(IOPMCopyAssertionsByProcess)) }
+        try process.read(mapping: { code in .system(.process(process.pid), code) }, { () throws(HostError) in try assertions(of: process.pid, in: unsafe table(IOPMCopyAssertionsByProcess)) })
     }
 
     static func assertions(of pid: pid_t, in table: NSDictionary) throws(HostError) -> [Assertion.Kind: [String]] {

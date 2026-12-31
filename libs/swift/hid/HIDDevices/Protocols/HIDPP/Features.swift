@@ -30,13 +30,14 @@ extension HIDPP {
         static func register(_ index: UInt8, on target: HIDConnection.Target) -> Self { Self(target: target, id: 0, index: index, flags: 0, version: nil) }
 
         func echo(of function: UInt8, _ arguments: some Collection<UInt8>) -> [UInt8?] {
-            let leading: (skipped: Int, count: Int) = switch (id, function) {
-            case (0, 1): (2, 3)
-            case (0x1B04, 2...3), (0x1815, 3): (0, 2)
-            case (0x2201, 1...2), (0x0007, 1...3), (0x1815, 1...2), (0x1815, 7): (0, 1)
-            case (0x2201, 3) where revision >= 1: (0, 3)
-            default: (0, 0)
-            }
+            let leading: (skipped: Int, count: Int) =
+                switch (id, function) {
+                case (0, 1): (2, 3)
+                case (0x1B04, 2...3), (0x1815, 3): (0, 2)
+                case (0x2201, 1...2), (0x0007, 1...3), (0x1815, 1...2), (0x1815, 7): (0, 1)
+                case (0x2201, 3) where revision >= 1: (0, 3)
+                default: (0, 0)
+                }
             return arguments.prefix(leading.count).enumerated().map { offset, byte in offset < leading.skipped ? nil : byte }
         }
 
@@ -103,9 +104,7 @@ extension HIDPP {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DeviceError {
-    var legacyRefusal: (address: UInt8, code: UInt8)? {
-        if case .refused(let report) = stage, report.id?.rawValue == 0x10, report[2] == 0x8F { (report[1], report[5]) } else { nil }
-    }
+    var legacyRefusal: (address: UInt8, code: UInt8)? { if case .refused(let report) = stage, report.id?.rawValue == 0x10, report[2] == 0x8F { (report[1], report[5]) } else { nil } }
 }
 
 extension HIDPP.Device {
@@ -126,15 +125,14 @@ extension HIDPP.Device {
 }
 
 extension HIDConnection.Turn {
-    func rows<Value: Sendable>(
-        count: UInt8, _ operation: @escaping @Sendable (UInt8) async throws(DeviceError) -> Value
-    ) async -> [Result<Value, DeviceError>] {
-        let rows = await Array((0..<count).async.map { index in
-            await Result { () async throws(DeviceError) -> Value in
-                try self.with { _ in () }
-                return try await operation(index)
-            }
-        })
+    func rows<Value: Sendable>(count: UInt8, _ operation: @escaping @Sendable (UInt8) async throws(DeviceError) -> Value) async -> [Result<Value, DeviceError>] {
+        let rows = await Array(
+            (0..<count).async.map { index in
+                await Result { () async throws(DeviceError) -> Value in
+                    try self.with { _ in () }
+                    return try await operation(index)
+                }
+            })
         return rows + repeatElement(.failure(DeviceError.cancelled), count: Int(count) - rows.count)
     }
 
@@ -142,9 +140,7 @@ extension HIDConnection.Turn {
         isRequested ? await Result(catching: operation) : nil
     }
 
-    func directory<Value: Sendable>(
-        _ subject: HIDConnection.Target, _ operation: (inout HIDPP.Directory) throws(DeviceError) -> Value
-    ) throws(DeviceError) -> Value {
+    func directory<Value: Sendable>(_ subject: HIDConnection.Target, _ operation: (inout HIDPP.Directory) throws(DeviceError) -> Value) throws(DeviceError) -> Value {
         try session(HIDPP.Session.self) { session throws(DeviceError) in
             var table = try DeviceError.require(session.devices[subject], or: .staleTarget)
             defer { session.devices[subject] = table }
@@ -210,9 +206,9 @@ extension HIDConnection.Turn {
         _ feature: HIDPP.Feature, _ function: UInt8, _ arguments: [UInt8] = [], for purpose: HIDConnection.Purpose = .query
     ) async throws(DeviceError) -> (submission: HIDConnection.Submission, report: HIDReport?, event: HIDConnection.Event?) {
         let (request, reply) = try exchange(.init(feature: feature, function: function, arguments: arguments))
-        do throws(DeviceError) {
-            return try await submit(request, to: feature.target, for: purpose, expecting: [purpose.operation == .send ? reply.observation : reply])
-        } catch .ambiguousReply { return try await issue(feature, function, arguments, for: purpose) }
+        do throws(DeviceError) { return try await submit(request, to: feature.target, for: purpose, expecting: [purpose.operation == .send ? reply.observation : reply]) } catch .ambiguousReply {
+            return try await issue(feature, function, arguments, for: purpose)
+        }
     }
 
     func exchange(_ command: HIDPP.Command, tag: UInt8 = 1) throws(DeviceError) -> (request: HIDReport, reply: HIDConnection.Expectation) {

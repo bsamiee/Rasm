@@ -272,7 +272,8 @@ struct TapRouterState: Sendable {
         systemGestures = next.gestureSenders == previous.gestureSenders ? systemGestures : retiredGestures()
         replay.withdraw { request in next.desktop.projection.windows[request.window.id].map(request.window.matches) != true }
         let closed = trigger.map { active in
-            previous.desktop.projection.radialInvocation == active.invocation && (next.desktop.projection.radialInvocation != active.invocation || previous.desktop.isLatched && !next.desktop.isLatched)
+            previous.desktop.projection.radialInvocation == active.invocation
+                && (next.desktop.projection.radialInvocation != active.invocation || previous.desktop.isLatched && !next.desktop.isLatched)
         }
         return isSecured || isNewlyCovered
             ? interrupt(releasingKeys: isSecured, keepingSwitcher: !isSecured && !next.missionControlActive && next.desktop.switcher != nil)
@@ -442,8 +443,7 @@ struct TapRouterState: Sendable {
         let motions: [DockSwipe.Motion?] = projection.bindings.keys.map(\.dockMotion)
         let isBound = projection.radialInvocation != nil || motions.contains(swipe.motion)
         return systemGestures.route(
-            swipe, at: sample.timestamp, decidingAt: now, isClaimable: claim != nil && systemGestures.interval > .zero && isBound && projection.enabled,
-            replay: &replay, copying: copying)
+            swipe, at: sample.timestamp, decidingAt: now, isClaimable: claim != nil && systemGestures.interval > .zero && isBound && projection.enabled, replay: &replay, copying: copying)
     }
 
     private mutating func routeRaise(_ sample: TapEventSample, at now: Duration, copying: () -> Data?) -> TapRouting {
@@ -561,7 +561,9 @@ struct TapRouterState: Sendable {
         case (let active?, _) where active.phase != .detached:
             let local = SystemShortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers.subtracting(active.hold.modifiers), capsLock: shortcut.capsLock)
             let command = (bindings.link(matching: shortcut) ?? bindings.link(matching: local))?.command
-            let action = open.map { opened in .cycle(slot: opened.slot, direction) } ?? heldSwitcherKey(SystemShortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers), binding: command, direction: direction)
+            let action =
+                open.map { opened in .cycle(slot: opened.slot, direction) }
+                ?? heldSwitcherKey(SystemShortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers), binding: command, direction: direction)
             switcher?.phase = action == .cancel || action == .commit ? .detached : active.phase
             return action.map { action in .acted(action, from: .keys(active.hold)) }
         case (nil, _), (.some, _): return nil
@@ -592,8 +594,8 @@ struct TapRouterState: Sendable {
 
     private func open(from button: MouseButton?, phase: Trigger.Phase, at sample: TapEventSample, isDoubleTap: Bool = false, click: Data? = nil) -> Trigger {
         Trigger(
-            invocation: UUID(), button: button, origin: sample.location, modifiers: sample.modifiers, beganAt: sample.timestamp, isDoubleTap: isDoubleTap, target: context.desktop.focused, phase: phase,
-            click: click)
+            invocation: UUID(), button: button, origin: sample.location, modifiers: sample.modifiers, beganAt: sample.timestamp, isDoubleTap: isDoubleTap, target: context.desktop.focused,
+            phase: phase, click: click)
     }
 
     private mutating func elapse(to sample: TapEventSample) -> [InputEvent] {

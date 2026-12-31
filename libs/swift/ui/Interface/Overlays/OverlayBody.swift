@@ -80,12 +80,9 @@ public struct InlineOverlay: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Overlay.Swipe {
-    func receiving(
-        _ sample: WheelSample, along axis: Axis, after wheel: WheelSequence<CGFloat>, layoutDirection: LayoutDirection
-    ) -> (wheel: WheelSequence<CGFloat>, dismisses: Bool, isConsumed: Bool) {
-        let next =
-            wheel.declines(sample)
-            ? nil : wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
+    func receiving(_ sample: WheelSample, along axis: Axis, after wheel: WheelSequence<CGFloat>, layoutDirection: LayoutDirection) -> (wheel: WheelSequence<CGFloat>, dismisses: Bool, isConsumed: Bool)
+    {
+        let next = wheel.declines(sample) ? nil : wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
         let travel = CGSize(along: axis, by: next?.position ?? 0)
         let isThrown = dismisses(at: travel, layoutDirection: layoutDirection)
         return (isThrown ? .idle : next?.sequence ?? wheel, isThrown, isThrown || next?.consumed == true)

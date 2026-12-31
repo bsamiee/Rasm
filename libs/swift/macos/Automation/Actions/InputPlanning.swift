@@ -146,7 +146,8 @@ extension ActionStep.Execution {
         }
         let reached = try await AutomationError.catching {
             try await Array(
-                path.async.map { point async throws(any Error) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?) in
+                path.async.map {
+                    point async throws(any Error) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?) in
                     switch point {
                     case .point(let sample): (sample, nil, [], nil)
                     case .element(let reference): try await reach(session.actionElement(reference), by: contact)
@@ -241,17 +242,15 @@ extension ActionStep.Execution {
                 }
             case (_, let drawing?):
                 ActionStep.PlannedStep(
-                    window: window, plan: .posting(window: drawing, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ActionStep.ReadBack(of: input, observing: policy.observations)), tried: tried,
-                    needsPromotion: focus != nil && focus?.drawing == nil)
+                    window: window, plan: .posting(window: drawing, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ActionStep.ReadBack(of: input, observing: policy.observations)),
+                    tried: tried, needsPromotion: focus != nil && focus?.drawing == nil)
             case (_, nil): throw AutomationError.absent
             }
         return try await deliver(ActionStep.PreparedStep(planned: planned, landing: landing, resolution: resolution, revealed: scrolls.last, aimed: aimed), records)
     }
 }
 
-extension AXUIElement {
-    var reportedWindow: CGWindowID? { get throws(AccessibilityError) { do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent { return nil } } }
-}
+extension AXUIElement { var reportedWindow: CGWindowID? { get throws(AccessibilityError) { do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent { return nil } } } }
 
 extension WindowRecord {
     func serves(_ process: pid_t) -> Bool { ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process) }

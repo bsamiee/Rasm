@@ -125,10 +125,12 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
             ], logger: Logger(label: "test") { _ in InMemoryLogHandler() })
         let (launches, launch) = AsyncStream<Void>.makeStream()
         let launched = Recorded<Void>()
-        let delegate = AppLifecycle.Delegate(preparing: {}) { _ in
-            launched.append(())
-            launch.yield()
-        }
+        let delegate = AppLifecycle.Delegate(
+            preparing: {},
+            launch: { _ in
+                launched.append(())
+                launch.yield()
+            })
         let notice = Notification(name: NSApplication.didFinishLaunchingNotification)
         let host: any NSApplicationDelegate = delegate
         host.applicationDidFinishLaunching?(notice)

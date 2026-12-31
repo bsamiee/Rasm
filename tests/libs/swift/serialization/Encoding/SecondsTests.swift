@@ -23,8 +23,7 @@ struct SecondsTests {
 
     @Test(arguments: [
         (#"{"interval": 1.5}"#, Timing(interval: .milliseconds(1_500))), (#"{"interval": 1, "limit": null}"#, Timing(interval: .seconds(1))),
-        (#"{"interval": 1, "limit": 2}"#, Timing(interval: .seconds(1), limit: .seconds(2))),
-        (#"{"interval": 5e-10}"#, Timing(interval: .nanoseconds(1))),
+        (#"{"interval": 1, "limit": 2}"#, Timing(interval: .seconds(1), limit: .seconds(2))), (#"{"interval": 5e-10}"#, Timing(interval: .nanoseconds(1))),
         (#"{"interval": -5e-10}"#, Timing(interval: .nanoseconds(-1)))
     ]) private func aLimitMayBeLeftOut(text: String, expected: Timing) throws { expectNoDifference(try JSONDecoder().decode(Timing.self, from: Data(text.utf8)), expected) }
 

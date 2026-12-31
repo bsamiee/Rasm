@@ -53,9 +53,7 @@ struct SolvedColorSchemeTests {
         return configuration
     }()
 
-    private static func conditions(white: PerceptualColor = .white) -> ViewingConditions {
-        ViewingConditions(white: white, adapting: 318.31, background: 0.2, surround: 0.2, adaptation: .discounted)
-    }
+    private static func conditions(white: PerceptualColor = .white) -> ViewingConditions { ViewingConditions(white: white, adapting: 318.31, background: 0.2, surround: 0.2, adaptation: .discounted) }
 
     private static func isolated(_ change: (inout SolvedColorScheme.Configuration) -> Void) throws -> SolvedColorScheme {
         var configuration = SolvedColorScheme.Configuration(
@@ -272,12 +270,10 @@ struct SolvedColorSchemeTests {
         #expect(abs(drawn - SIMD3(1.66049, -0.12455, -0.01815)).max() < 1e-4)
     }
 
-    @Test(
-        arguments: [
-            (Contrast.Preference.standard, [Contrast(wcag21: 7), Contrast(wcag21: 4.5), Contrast(wcag21: 3)], [0, 1, 2]),
-            (.increased, [Contrast(wcag21: 7), Contrast(wcag21: 7, apca: 0), Contrast(wcag21: 3), Contrast(wcag21: 4.5)], [0, 2, 3])
-        ]) func aChartSkipsTheLevelThatRepeatsAnEarlierTone(contrast: Contrast.Preference, levels: [Contrast], keys: [Int]) throws
-    {
+    @Test(arguments: [
+        (Contrast.Preference.standard, [Contrast(wcag21: 7), Contrast(wcag21: 4.5), Contrast(wcag21: 3)], [0, 1, 2]),
+        (.increased, [Contrast(wcag21: 7), Contrast(wcag21: 7, apca: 0), Contrast(wcag21: 3), Contrast(wcag21: 4.5)], [0, 2, 3])
+    ]) func aChartSkipsTheLevelThatRepeatsAnEarlierTone(contrast: Contrast.Preference, levels: [Contrast], keys: [Int]) throws {
         let scheme = try Self.isolated { configuration in
             (configuration.variant, configuration.contrast) = (.monochrome, contrast)
             (configuration.policy.chartContrast, configuration.policy.chartCandidateLimit) = (levels, levels.count)

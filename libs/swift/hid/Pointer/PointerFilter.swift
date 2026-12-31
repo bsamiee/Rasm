@@ -30,8 +30,8 @@ public struct PointerFilter: Equatable, Sendable {
 
         fileprivate var keys:
             (
-                type: String, support: String, algorithm: String, reportRate: String, resolution: String, driverCurves: String, userCurves: String, table: String,
-                destinations: [Destination: String], settings: [String]
+                type: String, support: String, algorithm: String, reportRate: String, resolution: String, driverCurves: String, userCurves: String, table: String, destinations: [Destination: String],
+                settings: [String]
             )
         {
             switch self {
@@ -192,18 +192,14 @@ public struct PointerFilter: Equatable, Sendable {
                 case (Int64(kIOHIDAccelerationAlgorithmTypeParametric), let curve): try curve.get()
                 case (Int64(kIOHIDAccelerationAlgorithmTypeDefault), .success(let curve?)): curve
                 case (Int64(kIOHIDAccelerationAlgorithmTypeDefault), _), (Int64(kIOHIDAccelerationAlgorithmTypeTable), _):
-                    try tables.firstNonNil { key in service(key)?.data }.map { bytes throws(PointerError) in
-                        try AccelerationCurve.table(AccelerationTable(parsing: bytes.bytes), index: index)
-                    }
+                    try tables.firstNonNil { key in service(key)?.data }.map { bytes throws(PointerError) in try AccelerationCurve.table(AccelerationTable(parsing: bytes.bytes), index: index) }
                 default: nil
                 }
             }
         }
 
         private func parameters(at index: Double) throws(PointerError) -> AccelerationCurve? {
-            let rows = [userCurves.value, registryCurves.value, service(subject.keys.driverCurves)].firstNonNil { value in
-                value?.array.flatMap { rows in rows.isEmpty ? nil : rows }
-            }
+            let rows = [userCurves.value, registryCurves.value, service(subject.keys.driverCurves)].firstNonNil { value in value?.array.flatMap { rows in rows.isEmpty ? nil : rows } }
             return try rows.map { rows throws(PointerError) in
                 let series = try rows.indexed().map { position, row throws(PointerError) in try ParametricCurve.row(row, at: position) }
                 return AccelerationCurve.parametric(try ParametricCurve(interpolating: series, at: index))
@@ -317,8 +313,7 @@ public struct PointerFilter: Equatable, Sendable {
         try withService { service throws(PointerError) in
             let selected = Self.observation(of: subject.keys.type, on: service).value?.string
             let addresses = Set(subject.addresses + [selected].compactMap(\.self).map(Address.service))
-            return Snapshot(
-                serviceID: serviceID, subject: subject, observations: Dictionary(uniqueKeysWithValues: addresses.map { address in (address, observation(at: address, on: service)) }))
+            return Snapshot(serviceID: serviceID, subject: subject, observations: Dictionary(uniqueKeysWithValues: addresses.map { address in (address, observation(at: address, on: service)) }))
         }
     }
 
@@ -378,15 +373,10 @@ public struct PointerFilter: Equatable, Sendable {
                 case .registry(let key):
                     withRegistryEntry { entry in .registry(IORegistryEntrySetCFProperties(entry, [key: value.propertyList] as CFDictionary)) } ?? .skipped(.service(serviceID, matches: 0))
                 }
-            },
-            observe: { address in
-                do throws(PointerError) { return try withService { service in observation(at: address, on: service) } } catch { return .unavailable(error) }
-            })
+            }, observe: { address in do throws(PointerError) { return try withService { service in observation(at: address, on: service) } } catch { return .unavailable(error) } })
     }
 
-    private func update(
-        _ subject: Subject, _ fields: [(address: Address, original: Observation, encoded: Value?, attempt: Update.Attempt)], observe: (Address) -> Observation
-    ) -> Update {
+    private func update(_ subject: Subject, _ fields: [(address: Address, original: Observation, encoded: Value?, attempt: Update.Attempt)], observe: (Address) -> Observation) -> Update {
         Update(
             serviceID: serviceID, subject: subject,
             fields: fields.map { address, original, encoded, attempt in Update.Field(address: address, original: original, encoded: encoded, attempt: attempt, observed: observe(address)) })
@@ -394,9 +384,7 @@ public struct PointerFilter: Equatable, Sendable {
 
     // --- [RESTORATION]
 
-    public func restore(_ update: Update) throws(PointerError) -> Update {
-        try withService { service throws(PointerError) in try restore(update, through: port(to: service)) }
-    }
+    public func restore(_ update: Update) throws(PointerError) -> Update { try withService { service throws(PointerError) in try restore(update, through: port(to: service)) } }
 
     func restore(_ update: Update, through port: Port) throws(PointerError) -> Update {
         try PointerError.require(update.serviceID == serviceID, .staleSnapshot)

@@ -200,9 +200,7 @@ struct WorkspaceNavigationView: View {
                 ViewThatFits(in: .horizontal) {
                     windows.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
                     windows.pickerStyle(.menu)
-                }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY).contextMenu {
-                    hiddenWorkspaces
-                }
+                }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY).contextMenu { hiddenWorkspaces }
             }
             workspaceBand.map { workspaceBand in
                 ViewThatFits(in: .horizontal) {

@@ -137,11 +137,8 @@ private let events: [(Event, String)] = [
     (.measured(WideOptional(signed: .min, unsigned: .max)), #"{"_tag":"measured","signed":-170141183460469231731687303715884105728,"unsigned":340282366920938463463374607431768211455}"#),
     (.turned(.left), #"{"_0":"left","_tag":"turned"}"#), (.listed([1, 2]), #"{"_0":[1,2],"_tag":"listed"}"#), (.labeled(Numbered(number: 3), note: "a"), #"{"_tag":"labeled","note":"a","number":3}"#),
     (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#),
-    (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#),
-    (.uniform(0.5), #"{"_tag":"uniform","within":0.5}"#),
-    (.sample(3, "px", 4), #"{"_0":3,"_2":4,"_tag":"sample","unit":"px"}"#),
-    (.retry(3), #"{"_tag":"retry","count":3}"#),
-    (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
+    (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#), (.uniform(0.5), #"{"_tag":"uniform","within":0.5}"#),
+    (.sample(3, "px", 4), #"{"_0":3,"_2":4,"_tag":"sample","unit":"px"}"#), (.retry(3), #"{"_tag":"retry","count":3}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -295,9 +292,7 @@ struct DecodingTests {
         }
 
         struct SiblingMismatch: Decodable {
-            init(from _: any Decoder) throws {
-                throw DecodingError.typeMismatch(Int.self, .init(codingPath: [StringCodingKey("sibling")], debugDescription: "Mismatch at sibling key"))
-            }
+            init(from _: any Decoder) throws { throw DecodingError.typeMismatch(Int.self, .init(codingPath: [StringCodingKey("sibling")], debugDescription: "Mismatch at sibling key")) }
         }
         struct EqualDepthProbe: Decodable {
             let value: SiblingMismatch?

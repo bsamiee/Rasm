@@ -35,9 +35,7 @@ final class DeviceWatch: Sendable {
 
     // --- [CHANGES]
 
-    func follow(
-        clock: some Clock<Duration>, applying change: @Sendable (HIDDiscovery.Change) async -> Void, refreshing refresh: @escaping @Sendable () async -> Bool
-    ) async throws(any Error) {
+    func follow(clock: some Clock<Duration>, applying change: @Sendable (HIDDiscovery.Change) async -> Void, refreshing refresh: @escaping @Sendable () async -> Bool) async throws(any Error) {
         let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         async let _: Void = updates.debounce(for: .milliseconds(250), clock: clock).forEach { _ in await self.settle(clock: clock, refresh) }
         defer {

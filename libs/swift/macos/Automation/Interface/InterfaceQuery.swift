@@ -50,8 +50,7 @@ public enum InterfaceQuery: Decodable, Sendable {
                 case .children: .children
                 case .descendants(let depth, let order): .descendants(depth: depth, order: order)
                 case .search(let keys, let visible, let direction, let start, let text, let immediate):
-                    .search(
-                        keys: keys.map(NSAccessibilitySearchKey.init(rawValue:)), visibleOnly: visible, direction: direction, start: start, text: text, immediateDescendantsOnly: immediate)
+                    .search(keys: keys.map(NSAccessibilitySearchKey.init(rawValue:)), visibleOnly: visible, direction: direction, start: start, text: text, immediateDescendantsOnly: immediate)
                 }
         }
     }
@@ -491,10 +490,7 @@ extension InterfaceQuery.Selection {
             default: prefix
             }
         let readsMetadata = selected && initial == nil && (!details.isEmpty || !checkingSettable.isEmpty)
-        let sampled =
-            readsMetadata
-            ? element.snapshotMetadata(
-                for: .init(attributes: [], details: details, checkingSettable: checkingSettable), from: projected, limit: arrayLimit) : nil
+        let sampled = readsMetadata ? element.snapshotMetadata(for: .init(attributes: [], details: details, checkingSettable: checkingSettable), from: projected, limit: arrayLimit) : nil
         let (metadata, omitted) = (sampled?.metadata, sampled?.truncated == true)
         let readsContent = metadata != nil || visit.childLimit != nil || (testedNames.elements + requested).contains { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) == nil }
         let (latest, protected) = initial == nil && readsContent ? try readProtection() : first
@@ -550,11 +546,7 @@ extension InterfaceQuery.Selection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AXUIElement {
-    func requiredFlag(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool {
-        try observation(of: attribute).requiredValue().flag.required()
-    }
-}
+extension AXUIElement { func requiredFlag(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool { try observation(of: attribute).requiredValue().flag.required() } }
 
 extension ApplicationSession {
 

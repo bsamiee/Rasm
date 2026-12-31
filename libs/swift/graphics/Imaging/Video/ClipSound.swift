@@ -211,8 +211,7 @@ extension ClipSound {
         }
         let (composition, volumes) = (AVMutableComposition(), AVMutableAudioMix())
         volumes.inputParameters = try lanes.map { lane throws(RenderingError) in
-            let line = try RenderingError.require(
-                composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid), or: .unreadable(nil, as: "a mix of sounds"))
+            let line = try RenderingError.require(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid), or: .unreadable(nil, as: "a mix of sounds"))
             line.segments = segments(of: lane.map(\.segment))
             let parameters = AVMutableAudioMixInputParameters(track: line)
             parameters.audioTimePitchAlgorithm = lane[0].sound.keepsPitch ? .spectral : .varispeed

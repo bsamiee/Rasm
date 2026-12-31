@@ -74,7 +74,8 @@ public struct TransitionStage: Sendable {
         let pixels = shading_color_pixel(space: frame.context.destination)
         let arriving = try graph.texture(of: destination, as: pixels, over: textures, in: frame)
         try transition.encode(
-            from: textures.content(), progress: progress, rate: rate, into: textures.destination, graph: &graph, to: arriving, pixels: (source: pixels, destination: pixels, output: pixels), in: frame, session: textures.session)
+            from: textures.content(), progress: progress, rate: rate, into: textures.destination, graph: &graph, to: arriving, pixels: (source: pixels, destination: pixels, output: pixels), in: frame,
+            session: textures.session)
     }
 }
 

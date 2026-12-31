@@ -78,9 +78,7 @@ extension ApplicationSession {
             private(set) var entries: [BatchEntry] = []
             private(set) var isBlocked = false
 
-            mutating func run(
-                _ steps: [ActionStep], batch: ActionPolicy.Batch, stepping: (Int) -> Void, attempting attempt: (Int, ActionStep) async -> BatchEntry, closed: () async -> Bool
-            ) async {
+            mutating func run(_ steps: [ActionStep], batch: ActionPolicy.Batch, stepping: (Int) -> Void, attempting attempt: (Int, ActionStep) async -> BatchEntry, closed: () async -> Bool) async {
                 while !isBlocked, !Task.isCancelled, entries.count < steps.count {
                     let index = entries.count
                     stepping(index)
@@ -190,7 +188,8 @@ extension ApplicationSession {
                 usage: EncodedResult(usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
                 powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
                 load: EncodedResult(load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
-                faults: EncodedResult(await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: at, limit: .max, matching: .matching(levels: [.fault])) }))
+                faults: EncodedResult(
+                    await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: at, limit: .max, matching: .matching(levels: [.fault])) }))
         }
     }
 
@@ -301,14 +300,16 @@ extension ApplicationSession {
 
     private nonisolated func run(_ step: ActionStep, clipboard: ElementReference?, environment: ActionStep.InputEnvironment<some Clock<Duration>>) async -> BatchEntry {
         let exits = channels.live.stream().compactMap { message in message.event?.change.exited.map { _ in () } }
-        return await BatchEntry.run(exits: exits, stops: channels.stopping.stream(), hasExited: { [instance] in instance.process.hasExited }) { [self] in
-            let run = await Result { () async throws(AutomationError) in try await perform(step, clipboard: clipboard, environment: environment) }
-            let isInterrupted = Task.isCancelled
-            return switch run {
-            case .success(let (outcome, opened)): BatchEntry(outcome: outcome, opened: opened, interrupted: isInterrupted)
-            case .failure(let failure): BatchEntry(outcome: .failure(failure), interrupted: isInterrupted)
-            }
-        }
+        return await BatchEntry.run(
+            exits: exits, stops: channels.stopping.stream(), hasExited: { [instance] in instance.process.hasExited },
+            executing: { [self] in
+                let run = await Result { () async throws(AutomationError) in try await perform(step, clipboard: clipboard, environment: environment) }
+                let isInterrupted = Task.isCancelled
+                return switch run {
+                case .success(let (outcome, opened)): BatchEntry(outcome: outcome, opened: opened, interrupted: isInterrupted)
+                case .failure(let failure): BatchEntry(outcome: .failure(failure), interrupted: isInterrupted)
+                }
+            })
     }
 
     private nonisolated func perform(
@@ -318,9 +319,7 @@ extension ApplicationSession {
         let process = instance.process.pid
         let previous = try RunningApplication.front.flatMap { front in front.process == instance.process ? nil : front }
         let before = try InteractionSnapshot(on: connection, reading: .all)
-        let ran = await Result { () async throws(AutomationError) in
-            try await ActionStep.Execution(step, on: self, among: before.windows, environment: environment).run(clipboard: clipboard)
-        }
+        let ran = await Result { () async throws(AutomationError) in try await ActionStep.Execution(step, on: self, among: before.windows, environment: environment).run(clipboard: clipboard) }
         let after = Result { () throws(AutomationError) in try InteractionSnapshot(on: connection) }
         let listed = after.map(\.windows).flatMapError { _ in Result { () throws(AutomationError) in try AutomationError.catching { try connection.windows(reading: []) } } }
         let isSurfaced = listed.map { windows in !windows.transients(of: process).isSubset(of: before.windows.transients(of: process)) }
@@ -332,7 +331,8 @@ extension ApplicationSession {
             switch after {
             case .success(let after):
                 await before.repairDisturbances(
-                    after: after, by: process, aimed: performed?.route?.number, granted: consented.union(presented), on: connection, within: environment.policy.inputTiming.settle, clock: environment.clock)
+                    after: after, by: process, aimed: performed?.route?.number, granted: consented.union(presented), on: connection, within: environment.policy.inputTiming.settle,
+                    clock: environment.clock)
             case .failure(let failure): (disturbances: [ActionStep.StepOutcome.Disturbance](), failure: Optional(failure))
             }
         }

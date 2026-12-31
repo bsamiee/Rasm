@@ -125,8 +125,7 @@ public struct AppIdentity: Sendable {
 
     public func store(_ value: any Sendable?, forKey key: ConfigKey) throws(HostingError) {
         try HostingError.require(identifier != UserDefaults.globalDomain, .unavailablePreferences(identifier))
-        let defaults = try HostingError.require(
-            identifier == Configuration.bundle().identifier ? UserDefaults.standard : UserDefaults(suiteName: identifier), or: .unavailablePreferences(identifier))
+        let defaults = try HostingError.require(identifier == Configuration.bundle().identifier ? UserDefaults.standard : UserDefaults(suiteName: identifier), or: .unavailablePreferences(identifier))
         try HostingError.require(value.map { value in CFPropertyListIsValid(value as AnyObject, .binaryFormat_v1_0) } ?? true, .source(CocoaError(.propertyListWriteInvalid)))
         defaults.set(value, forKey: key.description)
         syncPreferences(from: defaults)

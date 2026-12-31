@@ -58,7 +58,9 @@ private func abandon(_ lock: FilePath) throws {
         let path = try TemporaryFolder.current.path.appending("held.lock")
         try abandon(path)
         let taken = await Result { () async throws(FileError) in
-            try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10)))], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }) { () async throws(FileError) in true }
+            try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10)))], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }) { () async throws(FileError) in
+                true
+            }
         }
         expectNoDifference(taken[case: \.failure]?.errors.compactMap { error in error[case: \.alreadyLocked] } ?? [], Array(repeating: path, count: refusals))
     }
@@ -90,8 +92,9 @@ private func abandon(_ lock: FilePath) throws {
         #expect(try path.url.status() == nil)
     }
 
-    @Test(arguments: [(.seconds(Int64.max), nil), (.seconds(Int64.max) + .nanoseconds(1), .overflow)] as [(Duration, Errno?)])
-    func aWaitPastTheLastInstantIsRefusedBeforeItsLockIsTaken(limit: Duration, refusal: Errno?) async throws {
+    @Test(arguments: [(.seconds(Int64.max), nil), (.seconds(Int64.max) + .nanoseconds(1), .overflow)] as [(Duration, Errno?)]) func aWaitPastTheLastInstantIsRefusedBeforeItsLockIsTaken(
+        limit: Duration, refusal: Errno?
+    ) async throws {
         let path = try TemporaryFolder.current.path.appending("long.lock")
         let outcome = await Result { try await Lockfile.withLocks([Lockfile(path)], within: limit, clock: HeldClock.stopped) { true } }
         expectNoDifference(outcome[case: \.success], refusal == nil ? true : nil)
@@ -141,7 +144,7 @@ private func abandon(_ lock: FilePath) throws {
         let path = try TemporaryFolder.current.path.appending("held.lock")
         try abandon(path)
         let failure = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks([Lockfile(path)], within: .seconds(20), clock: HeldClock { _ in throw CancellationError() }, wallClock: { .testEpoch }) {}
+            try await Lockfile.withLocks([Lockfile(path)], within: .seconds(20), clock: HeldClock { _ in throw CancellationError() }, wallClock: { .testEpoch }, {})
         }
         expectNoDifference(failure?.is(\.cancelled), true)
     }
@@ -166,7 +169,7 @@ private func abandon(_ lock: FilePath) throws {
         try abandon(held)
         let clock = ReadingClock { _ = Result { try taken.removeDirectory() } }
         let failure = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks([Lockfile(held), Lockfile(taken)], within: .seconds(10), clock: clock, wallClock: { .testEpoch }) { Issue.record("Entered beside a held lock") }
+            try await Lockfile.withLocks([Lockfile(held), Lockfile(taken)], within: .seconds(10), clock: clock, wallClock: { .testEpoch }, { Issue.record("Entered beside a held lock") })
         }
         expectNoDifference(failure?.errors.map { error in [error[case: \.alreadyLocked], error[case: \.lockLost]] }, [[held, nil], [nil, taken]])
     }

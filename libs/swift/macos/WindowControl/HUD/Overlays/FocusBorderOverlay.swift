@@ -269,9 +269,7 @@ struct FocusBorderDrawing: Equatable {
                 }
             default: movement.stop()
             }
-        } catch .noSuchProcess, .absent {
-            hide(animated: false)
-        } catch {
+        } catch .noSuchProcess, .absent { hide(animated: false) } catch {
             movement.stop()
             logger.debug("Focus border movement unavailable: \(String(describing: error), privacy: .public)")
         }

@@ -46,9 +46,7 @@ func controlBytes(_ name: [Int32], into buffer: UnsafeMutableRawPointer?, size: 
     } catch where error == .noMemory && size > 0 { return size }
 }
 
-func listKernel<Element>(
-    of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32
-) throws(Errno) -> [Element] {
+func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let limit = Int(Int32.max) / stride
     try Errno.require(capacity <= limit, .overflow)

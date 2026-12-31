@@ -130,8 +130,8 @@ extension Warp {
         func record(at time: Double) -> imaging_warp_waves {
             imaging_warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
-                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float((phase - time * cyclesPerSecond).truncatingRemainder(dividingBy: 1)), decay: decay, turn: Float(turn.radians), radius: radius,
-                profile: profile, count: count, seed: shading_random_seed(seed: seed, stream: "wave-warp"))
+                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float((phase - time * cyclesPerSecond).truncatingRemainder(dividingBy: 1)), decay: decay,
+                turn: Float(turn.radians), radius: radius, profile: profile, count: count, seed: shading_random_seed(seed: seed, stream: "wave-warp"))
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
@@ -267,7 +267,8 @@ extension Warp {
             case .places(let plane, let isUpward): [WarpMap(plane, reading: .places, gain: isUpward ? imaging_warp_gain_exchanged : .identity, in: frame)]
             case _ where amount == .zero: []
             case _ where !(simd_abs(amount).max() < .infinity): [.refused(.refused(.init(.unfit, at: "strength", stating: "A displacement moves a picture by a finite length")), in: frame)]
-            case _ where !(texel.isNormal && texel > 0): [.refused(.refused(.init(.unfit, at: "sampleRadius", value: Double(sampleRadius), stating: "The radius a displacement samples is above 0")), in: frame)]
+            case _ where !(texel.isNormal && texel > 0):
+                [.refused(.refused(.init(.unfit, at: "sampleRadius", value: Double(sampleRadius), stating: "The radius a displacement samples is above 0")), in: frame)]
             case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
             case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
             case .offsets(let plane): [WarpMap(plane, reading: .offsets, gain: .moving(by: amount / side), farthest: farthest, in: frame)]

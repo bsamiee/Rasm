@@ -99,11 +99,8 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open, dwel
 
 @Test(
     arguments: [
-        ([(.began, 0), (.changed, 20), (.changed, 20), (.changed, 40)], true, [nil, nil, true, nil]),
-        ([(.began, -20), (.changed, -20)], true, [nil, false]),
-        ([(.began, 20), (.changed, 20)], false, [nil, nil]),
-        ([(.began, 20), (.ended, 0), (.changed, 20)], true, [nil, nil, nil]),
-        ([(.began, 20), (.ended, 10)], true, [nil, true]),
+        ([(.began, 0), (.changed, 20), (.changed, 20), (.changed, 40)], true, [nil, nil, true, nil]), ([(.began, -20), (.changed, -20)], true, [nil, false]),
+        ([(.began, 20), (.changed, 20)], false, [nil, nil]), ([(.began, 20), (.ended, 0), (.changed, 20)], true, [nil, nil, nil]), ([(.began, 20), (.ended, 10)], true, [nil, true]),
         ([(.began, 20), (.cancelled, 10), (.changed, 20)], true, [nil, nil, nil])
     ] as [([(NSEvent.Phase, CGFloat)], Bool, [Bool?])]) func aSwipeThatBeganOnTheStripTurnsTheNotchOnce(steps: [(NSEvent.Phase, CGFloat)], isInside: Bool, turns: [Bool?])
 {

@@ -145,8 +145,7 @@ public import ShadingLayout
                 process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0),
                 screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression), columns: UInt32(clamping: columns),
                 rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(), setter: arena.list(setter), lamp: lamp, light: light,
-                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
-                fields: lowered.flatMap { record in unsafe arena.chain(record.chain) }, time: Float(time))
+                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion, fields: lowered.flatMap { record in unsafe arena.chain(record.chain) }, time: Float(time))
         }
     }
 

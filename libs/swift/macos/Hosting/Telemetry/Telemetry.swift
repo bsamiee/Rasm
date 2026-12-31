@@ -55,9 +55,7 @@ struct Telemetry: Sendable {
         let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in
             ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity, maximumCauseDepth: logging.records.errorMaximumCauseDepth)
         }
-        settings.refusals.forEach { signal, key in
-            diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"])
-        }
+        settings.refusals.forEach { signal, key in diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"]) }
         var configuration = settings.configuration(
             serviceName: identity.identifier,
             resource: [
@@ -78,8 +76,7 @@ struct Telemetry: Sendable {
             }
         let backends = settings.lending(reporting: diagnostics) {
             makeOTelBackends(
-                configuration: configuration, exporting: settings.exported, diagnostics: diagnostics,
-                logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
+                configuration: configuration, exporting: settings.exported, diagnostics: diagnostics, logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
         }
         LoggingSystem.bootstrap({ [export = backends.logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
         switch backends.metrics {

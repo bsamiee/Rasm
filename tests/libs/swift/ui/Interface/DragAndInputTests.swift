@@ -85,9 +85,8 @@ struct DragAndInputTests {
         #expect(abs((lifted?.sample?.velocity.dx ?? .nan) - speed) < 1e-6)
     }
 
-    @Test(arguments: [(11, true, nil, nil), (15, false, .active, .ended), (nil, false, nil, .cancelled)] as [(CGFloat?, Bool, Drag.Phase?, Drag.Phase?)]) func aReleaseIsAClickUntilThePressHasTravelled(
-        x: CGFloat?, isClick: Bool, change: Drag.Phase?, end: Drag.Phase?
-    ) {
+    @Test(arguments: [(11, true, nil, nil), (15, false, .active, .ended), (nil, false, nil, .cancelled)] as [(CGFloat?, Bool, Drag.Phase?, Drag.Phase?)])
+    func aReleaseIsAClickUntilThePressHasTravelled(x: CGFloat?, isClick: Bool, change: Drag.Phase?, end: Drag.Phase?) {
         func contact(at x: CGFloat, _ timestamp: TimeInterval) -> Contact {
             Contact(start: CGPoint(x: 10, y: 10), location: CGPoint(x: x, y: 10), localLocation: .zero, velocity: .zero, timestamp: timestamp, duration: timestamp - 1, modifiers: [])
         }
@@ -120,9 +119,7 @@ struct DragAndInputTests {
         arguments: [(2, [1, 2, 3, 1, 0], [.possible, .began, .changed, .changed, .ended]), (2, [1, 0], [.possible, .failed]), (1, [1, 0, 1], [.began, .ended, .ended])]
             as [(Int, [Int], [NSGestureRecognizer.State])]) func aFirmPressBeginsAtItsStageAndEndsOnceAtItsRelease(minimum: Int, stages: [Int], states: [NSGestureRecognizer.State])
     {
-        let reached = stages.reductions(NSGestureRecognizer.State.possible) { state, stage in
-            state.following(stage > 0 ? .dragged : .up, isMet: stage >= minimum) ?? state
-        }
+        let reached = stages.reductions(NSGestureRecognizer.State.possible) { state, stage in state.following(stage > 0 ? .dragged : .up, isMet: stage >= minimum) ?? state }
         #expect(Array(reached.dropFirst()) == states)
     }
 

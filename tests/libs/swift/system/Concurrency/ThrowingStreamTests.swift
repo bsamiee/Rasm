@@ -84,10 +84,14 @@ internal import Testing
     @Test func replacingCleanupCanReenterAndARegistrationAfterFinishRunsImmediately() async {
         let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream()
         let calls = Recorded<String>()
-        continuation.onTermination = { [release = Snapshot(value: 1) {
-            continuation.yield(1)
-            calls.append("released")
-        }] _ in extendLifetime(release) }
+        continuation.onTermination = {
+            [
+                release = Snapshot(value: 1) {
+                    continuation.yield(1)
+                    calls.append("released")
+                }
+            ] _ in extendLifetime(release)
+        }
         continuation.onTermination = { _ in calls.append("finished") }
         continuation.finish()
         continuation.onTermination = { _ in calls.append("late") }

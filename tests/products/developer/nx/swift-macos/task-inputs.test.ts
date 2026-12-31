@@ -249,7 +249,11 @@ describe('inputs of packages', () => {
         const first = await read();
 
         expect(first.files.filter((file) => ['images/one.svg', 'tools/options.json', 'tools/catalog/subfolder/entry.json', '.config/metal.cfg', '.config/xcode/xcode.xcconfig'].includes(file)).toSorted()).toStrictEqual([
-            '.config/metal.cfg', '.config/xcode/xcode.xcconfig', 'images/one.svg', 'tools/catalog/subfolder/entry.json', 'tools/options.json',
+            '.config/metal.cfg',
+            '.config/xcode/xcode.xcconfig',
+            'images/one.svg',
+            'tools/catalog/subfolder/entry.json',
+            'tools/options.json',
         ]);
         expect(first.files).not.toContain('tools/catalog-notes/entry.json');
 

@@ -109,8 +109,8 @@ extension ImagingQueue {
             try await write(timeline, width: width, height: height, converting: strip, within: memory, pace: pace, progress: progress, draw: draw) { [self] frames async throws(RenderingError) in
                 let grant = try await memory.reserve(strip)
                 try await RasterRevision(picture(rendered: frames[0].texture)).export(
-                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext, atMost: strip,
-                    holding: grant)
+                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext,
+                    atMost: strip, holding: grant)
             }
             return names
         }

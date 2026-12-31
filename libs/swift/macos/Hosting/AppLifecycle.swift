@@ -53,10 +53,7 @@ public import UnixSignals
         private let prepared = Deferred<Void, Never>()
         private let reopen: @MainActor (NSApplication, Bool) -> Bool
 
-        init(
-            preparing prepare: @escaping @MainActor () -> Void, reopen: @escaping @MainActor (NSApplication, Bool) -> Bool = { _, _ in true },
-            launch: @escaping @MainActor (Delegate) async -> Void
-        ) {
+        init(preparing prepare: @escaping @MainActor () -> Void, reopen: @escaping @MainActor (NSApplication, Bool) -> Bool = { _, _ in true }, launch: @escaping @MainActor (Delegate) async -> Void) {
             (self.prepare, self.reopen, self.launch) = (prepare, reopen, launch)
         }
 
@@ -145,15 +142,17 @@ public import UnixSignals
             exit(EXIT_FAILURE)
         }
         let app = NSApplication.shared
-        let delegate = Delegate(preparing: { prepare(app) }, reopen: reopen) { delegate in
-            do throws(HostingError) {
-                try await host(delegate: delegate)
-                delegate.finish(terminate: { app.terminate(nil) }, reply: { app.reply(toApplicationShouldTerminate: true) })
-            } catch {
-                Logger(label: scope).critical("Application service failed", error: error)
-                exit(EXIT_FAILURE)
-            }
-        }
+        let delegate = Delegate(
+            preparing: { prepare(app) }, reopen: reopen,
+            launch: { delegate in
+                do throws(HostingError) {
+                    try await host(delegate: delegate)
+                    delegate.finish(terminate: { app.terminate(nil) }, reply: { app.reply(toApplicationShouldTerminate: true) })
+                } catch {
+                    Logger(label: scope).critical("Application service failed", error: error)
+                    exit(EXIT_FAILURE)
+                }
+            })
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
         exit(EXIT_SUCCESS)
@@ -168,8 +167,7 @@ public import UnixSignals
 
     func host(delegate: Delegate?) async throws(HostingError) {
         switch Result(catching: { () throws(HostingError) in try assemble(for: delegate) }) {
-        case .success(let (group, context)) where delegate?.attach(group) != false:
-            try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await group.run() } }
+        case .success(let (group, context)) where delegate?.attach(group) != false: try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await group.run() } }
         case .failure(let error) where delegate?.isStarting != false: throw error
         case .success, .failure: ()
         }

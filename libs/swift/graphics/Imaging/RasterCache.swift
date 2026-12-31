@@ -89,9 +89,7 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
             return (found?.raster, promoted.map { entry in insert(entry, forKey: key) } ?? Retired())
         }
 
-        private mutating func insert(_ entry: Entry, forKey key: Key) -> Retired {
-            Retired(rasters: entries.insert(entry, forKey: key).displaced.map { key, entry in (key, entry.raster) })
-        }
+        private mutating func insert(_ entry: Entry, forKey key: Key) -> Retired { Retired(rasters: entries.insert(entry, forKey: key).displaced.map { key, entry in (key, entry.raster) }) }
 
         mutating func store(_ raster: Raster, for key: Key, bytes: Int, keeping: Keeping, at now: Duration) -> Retired {
             let detached = runs.removeValue(forKey: key)
@@ -239,11 +237,11 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
 }
 
 extension RasterCache where Raster == CGImage {
-    public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) { self.init(limits, clock: clock) { image in Int(clamping: Int128(image.bytesPerRow) * Int128(image.height)) } }
+    public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) {
+        self.init(limits, clock: clock) { image in Int(clamping: Int128(image.bytesPerRow) * Int128(image.height)) }
+    }
 }
 
 extension RasterCache where Raster == any MTLTexture {
-    public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) {
-        self.init(limits, clock: clock) { texture in texture.residentByteCount }
-    }
+    public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) { self.init(limits, clock: clock) { texture in texture.residentByteCount } }
 }

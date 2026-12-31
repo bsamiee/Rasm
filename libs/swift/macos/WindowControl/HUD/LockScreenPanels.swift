@@ -100,9 +100,7 @@ internal import os
         }
     }
 
-    private func report(_ work: () throws(WindowServerError) -> Void) {
-        do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") }
-    }
+    private func report(_ work: () throws(WindowServerError) -> Void) { do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") } }
 
     // --- [PANELS]
 

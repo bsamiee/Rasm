@@ -329,9 +329,8 @@ extension ApplicationSession {
                             },
                             folding: { opening async throws(AutomationError) -> KeyFrameSelection in
                                 try await AutomationError.catching { try await stream.changes.reduce(into: opening) { held, change in try await held.take(change) } }
-                            }, finish: { stream.finish() },
-                            register: { id, sink async throws(AutomationError) in try await self.register(id, receiving: sink) }, unregister: { id in await self.unregister(id) }, completed: completed,
-                            run: run)
+                            }, finish: { stream.finish() }, register: { id, sink async throws(AutomationError) in try await self.register(id, receiving: sink) },
+                            unregister: { id in await self.unregister(id) }, completed: completed, run: run)
                     }
                 }
             }
@@ -367,8 +366,7 @@ extension ApplicationSession {
         let window = try AutomationError.require(selected.count == wanted.count ? selected.first : nil, or: .absent)
         let area = (requested.map { _ in selected.map(\.frame) } ?? plans.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
         let displays = content.displays.filter { display in display.frame.intersects(area) }
-        let framing = try Recording.Framing(
-            wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
+        let framing = try Recording.Framing(wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
         let (filter, display, viewport): (SCContentFilter, SCDisplay?, CGRect?) =
             switch (framing, displays.first, displays.count) {
             case (.window, _, _) where requested != nil: (SCContentFilter(desktopIndependentWindow: window), nil, nil)

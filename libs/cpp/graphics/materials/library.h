@@ -198,8 +198,8 @@ material_interface_verify(uint64_t digest);
     void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Every listed record: stages, fields and joins, and the parts they are made of, borrowed with their text, presets and fields until the last owner of the catalog releases it. "
-                         "Gives how many there are, which can be 0") size_t material_library_stages_read(
-    const material_library* library, const material_stage* _Nullable* _Nonnull stages);
+                         "Gives how many there are, which can be 0") size_t
+material_library_stages_read(const material_library* library, const material_stage* _Nullable* _Nonnull stages);
 
 [[gnu::nothrow]] MEANING("Materials and histories of several stages the listings ship, borrowed as the stages are. Gives how many there are, which can be 0") size_t material_library_chains_read(
     const material_library* library, const material_chain* _Nullable* _Nonnull chains);

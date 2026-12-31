@@ -107,9 +107,7 @@ public import SwiftUI
         let keys = try Self.keys(
             for: pieces(of: pictures.map(\.texture), over: extent, in: frame), of: pictures,
             by: { count throws(RenderingError) in try ring.device.buffer(of: UInt8.self, count: count, options: .storageModePrivate, label: "Effects.Pieces.Keys") })
-        let ticket = try await ring.submit(label: "Effects.Pieces.Sort", after: producers) { graph throws(RenderingError) in
-            try Self.sort(graph.pieces(lighting: pictures), into: keys, in: &graph)
-        }
+        let ticket = try await ring.submit(label: "Effects.Pieces.Sort", after: producers) { graph throws(RenderingError) in try Self.sort(graph.pieces(lighting: pictures), into: keys, in: &graph) }
         _ = try await ticket.completion()
         return with { sorted in sorted.pairing = .sorted(keys) }
     }

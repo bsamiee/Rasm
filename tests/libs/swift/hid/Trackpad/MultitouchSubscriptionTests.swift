@@ -95,9 +95,7 @@ private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Send
 
     @Test func aRefusedRegistrationLeavesItsDeviceFree() throws {
         let (device, native, received) = (MultitouchDevice(id: 904), Native(), Recorded<UInt64?>())
-        #expect(throws: TrackpadError.registrationFailed) {
-            try device.subscribe(makeReceiver: receiver(into: received)) { _ throws(TrackpadError) in throw .registrationFailed }
-        }
+        #expect(throws: TrackpadError.registrationFailed) { try device.subscribe(makeReceiver: receiver(into: received)) { _ throws(TrackpadError) in throw .registrationFailed } }
         try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) }.cancel()
         native.settle()
         expectNoDifference(native.log.elements, ["start", "stop", "unregister"])
@@ -111,10 +109,12 @@ private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Send
             entered.resolve()
             _ = release.wait()
         }
-        let old = try device.subscribe(makeReceiver: { deliveries.elements.count == 1 ? slow : receiver(into: received)() }) { delivery in
-            defer { deliveries.append(delivery) }
-            return native.stream(to: delivery)
-        }
+        let old = try device.subscribe(
+            makeReceiver: { deliveries.elements.count == 1 ? slow : receiver(into: received)() },
+            opening: { delivery in
+                defer { deliveries.append(delivery) }
+                return native.stream(to: delivery)
+            })
         let worker = Task.detached { deliveries.elements[0].receive { id in frame(2, of: id) } }
         try await entered.value()
         old.cancel()

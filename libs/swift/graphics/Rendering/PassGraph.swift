@@ -206,9 +206,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public mutating func machineLearningPass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        try run(label: label, usages: usages, or: .machineLearningEncoder, { commands in commands.makeMachineLearningCommandEncoder() }, MachineLearningPassScope.init) {
-            scope, _ throws(RenderingError) in try body(&scope)
-        }
+        try run(
+            label: label, usages: usages, or: .machineLearningEncoder, { commands in commands.makeMachineLearningCommandEncoder() }, MachineLearningPassScope.init,
+            { scope, _ throws(RenderingError) in try body(&scope) })
     }
 
     public mutating func frameworkPass<Value>(

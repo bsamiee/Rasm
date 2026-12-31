@@ -42,8 +42,8 @@ private let captures = [
     Capture(
         descriptor: bootKeyboard,
         packets: [
-            ("01 00 04 05 00 00 00 00", [.pressed(leftControl), .pressed(keyA), .pressed(keyB)]), ("01 00 05 04 04 00 00 00", []), ("01 00 05 04 00 00 00 00", []),
-            ("01 00 01 01 01 01 01 01", nil), ("00 00 00 00 00 00 00 00", [.released(keyA), .released(keyB), .released(leftControl)])
+            ("01 00 04 05 00 00 00 00", [.pressed(leftControl), .pressed(keyA), .pressed(keyB)]), ("01 00 05 04 04 00 00 00", []), ("01 00 05 04 00 00 00 00", []), ("01 00 01 01 01 01 01 01", nil),
+            ("00 00 00 00 00 00 00 00", [.released(keyA), .released(keyB), .released(leftControl)])
         ]), Capture(descriptor: repeatedKey, packets: [("03", [.pressed(keyA), .pressed(keyA)]), ("02", [.released(keyA)]), ("00", [.released(keyA)])]),
     Capture(descriptor: consumerArray, packets: [("02", [.pressed(acBack)]), ("00", [.released(acBack)])])
 ]
@@ -174,9 +174,7 @@ struct KeyboardReportTests {
         }
         let decoder = try KeyboardReport.Decoder(HIDConnection.Descriptor(bytes: bytes(bootKeyboard)), elements: leds)
         expectNoDifference(decoder.capsLockLEDs.map(\.id), leds.map(\.id))
-        let writes = try [true, false].map { isOn in
-            if case .write(let bytes) = try decoder.capsLock(isOn, on: leds[1].id) { bytes } else { [HIDConnection.Element.ID: Data]() }
-        }
+        let writes = try [true, false].map { isOn in if case .write(let bytes) = try decoder.capsLock(isOn, on: leds[1].id) { bytes } else { [HIDConnection.Element.ID: Data]() } }
         expectNoDifference(writes, [[leds[1].id: Data([1])], [leds[1].id: Data([0])]])
         #expect(throws: DeviceError.unsupportedReport) { try decoder.capsLock(true, on: .init(UUID())) }
     }

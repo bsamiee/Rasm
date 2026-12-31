@@ -46,11 +46,15 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
     });
     installed.nested(suite);
     return {
-        calls: () => readFileSync(log, 'utf-8').split('\0\n').slice(0, -1).map((row) => {
-            const [folder = '', mode = '', ...args] = row.split('\0');
-            const values = (flag: string) => args.filter((_, index) => args[index - 1] === flag);
-            return { folder, mode, args, values };
-        }),
+        calls: () =>
+            readFileSync(log, 'utf-8')
+                .split('\0\n')
+                .slice(0, -1)
+                .map((row) => {
+                    const [folder = '', mode = '', ...args] = row.split('\0');
+                    const values = (flag: string) => args.filter((_, index) => args[index - 1] === flag);
+                    return { folder, mode, args, values };
+                }),
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
         measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(benchExecutor, { ...suite, project }, overrides),
         report: async () => {
@@ -145,8 +149,6 @@ describe(benchExecutor, () => {
         const { success } = await measured({}, 'SmoothnessHost');
 
         expect(success).toBe(true);
-        expect(calls().map(({ folder, args, mode }) => ({ folder, mode, command: args[0], product: args.slice(-3) }))).toStrictEqual([
-            { folder: join(installed.root, 'tests/benchmarks/swift'), mode: '', command: 'run', product: ['-c', 'release', 'SmoothnessHost'] },
-        ]);
+        expect(calls().map(({ folder, args, mode }) => ({ folder, mode, command: args[0], product: args.slice(-3) }))).toStrictEqual([{ folder: join(installed.root, 'tests/benchmarks/swift'), mode: '', command: 'run', product: ['-c', 'release', 'SmoothnessHost'] }]);
     });
 });

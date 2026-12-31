@@ -314,7 +314,7 @@ class PdfDocument {
                     pdf.insertPage(index, pdf.addObject(Record.fromEntries(entries)));
                 });
             const form = rebuilt.get('AcroForm');
-            ['Fields', 'CO']
+            (form.isDictionary() ? ['Fields', 'CO'] : [])
                 .filter((key) => form.get(key).isArray())
                 .forEach((key) => {
                     form.put(

@@ -26,9 +26,7 @@ struct FieldReading: PictureSource {
     var isMoving: Bool { drivers.contains(.clock) }
     var name: String { "\(type(of: source)).\(reading)" }
 
-    static func == (left: Self, right: Self) -> Bool {
-        left.cells == right.cells && AnyHashable(left.source) == AnyHashable(right.source) && AnyHashable(left.reading) == AnyHashable(right.reading)
-    }
+    static func == (left: Self, right: Self) -> Bool { left.cells == right.cells && AnyHashable(left.source) == AnyHashable(right.source) && AnyHashable(left.reading) == AnyHashable(right.reading) }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(AnyHashable(source))

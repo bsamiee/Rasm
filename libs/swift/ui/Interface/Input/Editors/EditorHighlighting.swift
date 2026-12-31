@@ -101,7 +101,7 @@ internal import Foundation
     private func render(_ work: Work) async {
         let outcome = awaited == work.id ? await highlight(work) : nil
         switch outcome {
-        case let (highlight, blocks)? where awaited == work.id:
+        case (let highlight, let blocks)? where awaited == work.id:
             awaited = nil
             parsed = blocks.map { blocks in (work.request.provider, blocks) } ?? parsed
             cache[work.request] = highlight

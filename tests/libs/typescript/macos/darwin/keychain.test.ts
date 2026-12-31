@@ -75,11 +75,7 @@ const fixture = Effect.fnUntraced(function* (initial: readonly Item[] = [], refu
             },
         },
     });
-    return {
-        keychain,
-        items,
-        store: (attributes?: typeof Keychain.Attributes.Type) => Layer.build(Keychain.layerKeyValueStore(SERVICE, attributes)).pipe(Effect.provideService(Keychain, keychain), Effect.map(Context.get(KeyValueStore.KeyValueStore))),
-    };
+    return { keychain, items, store: (attributes?: typeof Keychain.Attributes.Type) => Layer.build(Keychain.layerKeyValueStore(SERVICE, attributes)).pipe(Effect.provideService(Keychain, keychain), Effect.map(Context.get(KeyValueStore.KeyValueStore))) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

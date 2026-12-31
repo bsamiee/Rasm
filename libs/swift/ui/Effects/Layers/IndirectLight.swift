@@ -47,8 +47,7 @@ public import Rendering
 
 extension effect_indirect_light {
     public func plan(of scene: any MTLTexture, reading pictures: [effect_indirect_light_role: any MTLTexture] = [:], into results: [effect_indirect_light_role: any MTLTexture]) -> Pass.Plan {
-        unsafe Pass.Plan(
-            effect_indirect_light_plan, self, reading: .pictures(pictures.merging([.scene: scene]) { _, scene in scene }), writing: .pictures(results), library: EffectLibrary.planLibrary)
+        unsafe Pass.Plan(effect_indirect_light_plan, self, reading: .pictures(pictures.merging([.scene: scene]) { _, scene in scene }), writing: .pictures(results), library: EffectLibrary.planLibrary)
     }
 }
 

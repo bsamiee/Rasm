@@ -11,7 +11,9 @@ extension imaging_diffraction {
         withUnsafePointer(to: self) { star in
             withUnsafePointer(to: view) { view in
                 let capacity = unsafe imaging_diffraction_rows_write(star, view, reach, share, nil, 0)
-                return unsafe [SIMD4<Float>](unsafeUninitializedCapacity: capacity) { rows, count in count = unsafe imaging_diffraction_rows_write(star, view, reach, share, rows.baseAddress, rows.count) }
+                return unsafe [SIMD4<Float>](unsafeUninitializedCapacity: capacity) { rows, count in
+                    count = unsafe imaging_diffraction_rows_write(star, view, reach, share, rows.baseAddress, rows.count)
+                }
             }
         }
     }

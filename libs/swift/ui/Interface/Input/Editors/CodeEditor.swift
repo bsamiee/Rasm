@@ -57,7 +57,8 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
             color.setFill()
             switch self {
             case .bar: edge.fill()
-            case .dashes: stride(from: edge.minY, to: edge.maxY, by: max(1, edge.width * 2)).forEach { y in NSRect(x: edge.minX, y: y, width: edge.width, height: min(edge.width, edge.maxY - y)).fill() }
+            case .dashes:
+                stride(from: edge.minY, to: edge.maxY, by: max(1, edge.width * 2)).forEach { y in NSRect(x: edge.minX, y: y, width: edge.width, height: min(edge.width, edge.maxY - y)).fill() }
             case .wedge:
                 let (base, tip) = isRightToLeft ? (edge.minX, edge.maxX) : (edge.maxX, edge.minX)
                 let path = NSBezierPath()
@@ -67,8 +68,7 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
                 path.close()
                 path.fill()
             case .dot: NSBezierPath(ovalIn: line).fill()
-            case .symbol(let name):
-                NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(in: line)
+            case .symbol(let name): NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(in: line)
             case .text(let text): (text as NSString).draw(at: line.origin, withAttributes: [.font: font, .foregroundColor: color])
             }
         }
@@ -203,8 +203,8 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 
     func measureMarks() {
         let shown = host?.behavior.gutter == nil ? [] : rows(in: bounds)
-        markWidths = shown.map { row in marks(on: row.line).map { mark in mark.shape.size(font: font, metrics: metrics).width.rounded(.up) } }.reduce(shown.isEmpty ? [] : markWidths) { widest, widths in
-            (0..<max(widest.count, widths.count)).map { index in max(index < widest.count ? widest[index] : 0, index < widths.count ? widths[index] : 0) }
+        markWidths = shown.map { row in marks(on: row.line).map { mark in mark.shape.size(font: font, metrics: metrics).width.rounded(.up) } }.reduce(shown.isEmpty ? [] : markWidths) {
+            widest, widths in (0..<max(widest.count, widths.count)).map { index in max(index < widest.count ? widest[index] : 0, index < widths.count ? widths[index] : 0) }
         }
     }
 
@@ -315,8 +315,7 @@ private struct BoundSession<Content: View>: View {
     @State private var bound: (session: EditorSession, text: String, proposed: EditorDocumentVersion?)?
 
     var body: some View {
-        ZStack { bound.map { bound in content(bound.session) } }.onChange(
-            of: Exchange(version: bound?.session.document.version, proposed: bound?.proposed, text: text), initial: true, exchange)
+        ZStack { bound.map { bound in content(bound.session) } }.onChange(of: Exchange(version: bound?.session.document.version, proposed: bound?.proposed, text: text), initial: true, exchange)
     }
 
     private func exchange() {

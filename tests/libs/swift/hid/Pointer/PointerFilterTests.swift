@@ -11,9 +11,7 @@ private let filter = PointerFilter(serviceID: 7)
 private let curves = PointerFilter.Address.registry("UserPointerAccelCurvesKey")
 private let index = PointerFilter.Address.service(kIOHIDMouseAccelerationTypeKey)
 private let selector = PointerFilter.Address.service(kIOHIDPointerAccelerationTypeKey)
-private let initial: [PointerFilter.Address: PointerFilter.Observation] = [
-    curves: .absent, index: .value(.integer(32_768)), selector: .value(.string(kIOHIDMouseAccelerationTypeKey))
-]
+private let initial: [PointerFilter.Address: PointerFilter.Observation] = [curves: .absent, index: .value(.integer(32_768)), selector: .value(.string(kIOHIDMouseAccelerationTypeKey))]
 private let snapshot = PointerFilter.Snapshot(serviceID: 7, subject: .tracking, observations: initial)
 private let lookups: [(ids: [UInt64?], found: Result<Int, PointerError>)] = [
     ([1, 2], .success(0)), ([], .failure(.service(1, matches: 0))), ([nil, 2], .failure(.service(1, matches: 0))), ([1, 1], .failure(.service(1, matches: 2)))
@@ -89,8 +87,9 @@ struct PointerFilterTests {
 
     // --- [RESTORATION]
 
-    @Test(arguments: [(nil, .service(true), 32_768), (57_344, .skipped(.conflict(index)), 57_344)] as [(Int64?, PointerFilter.Update.Attempt, Int64)])
-    func aRestorationSparesALaterValue(later: Int64?, attempt: PointerFilter.Update.Attempt, value: Int64) throws {
+    @Test(arguments: [(nil, .service(true), 32_768), (57_344, .skipped(.conflict(index)), 57_344)] as [(Int64?, PointerFilter.Update.Attempt, Int64)]) func aRestorationSparesALaterValue(
+        later: Int64?, attempt: PointerFilter.Update.Attempt, value: Int64
+    ) throws {
         let service = Service()
         let update = try filter.apply(.init(index: 0.6875), replacing: snapshot, through: service.port)
         expectNoDifference(update.fields.map(\.encoded), [.integer(45_056)])

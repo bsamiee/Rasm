@@ -1,5 +1,5 @@
-public import AppKit
 internal import Algorithms
+public import AppKit
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
@@ -15,9 +15,7 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         fileprivate let windows: [CGWindowID]
 
         public func settle(within timeout: Duration = .milliseconds(250), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
-            try await clock.confirm(within: timeout) { [self] in
-                windows.allSatisfy { window in SpaceRecord.membership(of: window, on: space.connection, backend: space.backend) == [space.id] }
-            }
+            try await clock.confirm(within: timeout) { [self] in windows.allSatisfy { window in SpaceRecord.membership(of: window, on: space.connection, backend: space.backend) == [space.id] } }
         }
     }
 

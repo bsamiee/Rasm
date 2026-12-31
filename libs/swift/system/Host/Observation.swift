@@ -19,9 +19,7 @@ final class Registration: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AsyncStream where Element: Sendable {
-    init<Owner: Sendable, Failure: Error>(
-        bufferingPolicy: Continuation.BufferingPolicy, observing register: (Continuation) throws(Failure) -> [Owner]
-    ) throws(Failure) {
+    init<Owner: Sendable, Failure: Error>(bufferingPolicy: Continuation.BufferingPolicy, observing register: (Continuation) throws(Failure) -> [Owner]) throws(Failure) {
         let (stream, continuation) = Self.makeStream(bufferingPolicy: bufferingPolicy)
         let owners = try register(continuation)
         continuation.onTermination = { _ in extendLifetime(owners) }

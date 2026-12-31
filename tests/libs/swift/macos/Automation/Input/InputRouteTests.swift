@@ -141,15 +141,13 @@ struct InputRouteTests {
         let host = await ActionStep.InputEnvironment<ContinuousClock>.Host(reading: nil, displays: false)
         var generator = SeededGenerator(seed: 1)
         let raised = try environment.assemble([input], clickState: held.clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in throw .refused }
-        let ended = try await held.route.post(
-            raised, for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (held.window, held.receiver), ending: held.release, matching: { _ in true })
+        let ended = try await held.route.post(raised, for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (held.window, held.receiver), ending: held.release, matching: { _ in true })
         return ended.posted
     }
 
     @Test(
-        arguments: [
-            (.button(.left), .button(.left), [.leftMouseDown, .leftMouseUp]), (.wheel(by: SIMD2(3, -8), unit: .pixel), .wheel(by: .zero, unit: .pixel), [.scrollWheel, .scrollWheel])
-        ] as [(InputContact, InputContact, [CGEventType])]) func aLiftInALaterStepEndsThePressOnceFromItsOwnSource(press: InputContact, release: InputContact, types: [CGEventType]) async throws
+        arguments: [(.button(.left), .button(.left), [.leftMouseDown, .leftMouseUp]), (.wheel(by: SIMD2(3, -8), unit: .pixel), .wheel(by: .zero, unit: .pixel), [.scrollWheel, .scrollWheel])]
+            as [(InputContact, InputContact, [CGEventType])]) func aLiftInALaterStepEndsThePressOnceFromItsOwnSource(press: InputContact, release: InputContact, types: [CGEventType]) async throws
     {
         let held = try await hold(press)
         let posted = try await lift(release, ending: held)

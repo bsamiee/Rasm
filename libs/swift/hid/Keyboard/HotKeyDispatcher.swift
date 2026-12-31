@@ -38,16 +38,14 @@ internal import Synchronization
                 unregister = unsafe reference.map { reference in { @MainActor in unsafe UnregisterEventHotKey(reference) } }
                 return status
             },
-            local: { receive in
-                NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in receive(event) ? nil : event }.map { token in { @MainActor in NSEvent.removeMonitor(token) } }
+            local: { receive in NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in receive(event) ? nil : event }.map { token in { @MainActor in NSEvent.removeMonitor(token) } }
             },
             tracking: { drain in
                 CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { _, _ in MainActor.assumeIsolated { drain() } }.map { observer in
                     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
                     return { @MainActor in CFRunLoopObserverInvalidate(observer) }
                 }
-            }, nextEvent: { dequeue in NSApplication.shared.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: dequeue) },
-            heldModifiers: { PhysicalKeys.heldModifiers },
+            }, nextEvent: { dequeue in NSApplication.shared.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: dequeue) }, heldModifiers: { PhysicalKeys.heldModifiers },
             repeating: { fire in
                 let (delay, interval) = (NSEvent.keyRepeatDelay, NSEvent.keyRepeatInterval)
                 let isTimed = [delay, interval].allSatisfy { seconds in seconds.isFinite && seconds > 0 }

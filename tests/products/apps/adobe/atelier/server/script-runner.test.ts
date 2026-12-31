@@ -63,7 +63,14 @@ const install = (
     const identity = { url: new URL(`file:///Applications/${name}.app/`), identifier: product, name };
     return {
         application: ApplicationCatalog.Application.make({ ...identity, product, version: Option.some(version), channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' }),
-        watched: Instance.Watched.make({ ...identity, instance: Instance.fields.instance.make(generation), language: 'en', referenceScope: '00000000-0000-4000-8000-000000000042', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }), listeningPorts: Result.succeed([]) }),
+        watched: Instance.Watched.make({
+            ...identity,
+            instance: Instance.fields.instance.make(generation),
+            language: 'en',
+            referenceScope: '00000000-0000-4000-8000-000000000042',
+            state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }),
+            listeningPorts: Result.succeed([]),
+        }),
         dictionaries,
         evaluate,
     };

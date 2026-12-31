@@ -15,9 +15,7 @@ public struct UserActivity: ~Copyable, Sendable {
     private let declare: @Sendable (inout IOPMAssertionID) -> IOReturn
     private var assertion: PowerAssertion
 
-    init(
-        reason: String, declare: @escaping @Sendable (inout IOPMAssertionID) -> IOReturn, releaseID: @escaping @Sendable (IOPMAssertionID) -> IOReturn
-    ) throws(HostError) {
+    init(reason: String, declare: @escaping @Sendable (inout IOPMAssertionID) -> IOReturn, releaseID: @escaping @Sendable (IOPMAssertionID) -> IOReturn) throws(HostError) {
         try HostError.require(reason.count <= 128, .outOfRange(.sleepAssertion(reason), Double(reason.count)))
         var assertion = PowerAssertion(reason: reason, releaseID: releaseID)
         try assertion.acquire(declare)

@@ -21,7 +21,6 @@ public struct DecelerationCurve: Equatable, Sendable {
     public func arrival(at displacement: Double, initialVelocity: Double) -> (time: Double, velocity: Double)? {
         let limit = initialVelocity / decayConstant
         let fraction = limit.isFinite ? displacement / limit : displacement / initialVelocity * decayConstant
-        return displacement.isFinite && initialVelocity.isFinite && initialVelocity != 0 && (0..<1).contains(fraction)
-            ? (-log1p(-fraction) / decayConstant, initialVelocity * (1 - fraction)) : nil
+        return displacement.isFinite && initialVelocity.isFinite && initialVelocity != 0 && (0..<1).contains(fraction) ? (-log1p(-fraction) / decayConstant, initialVelocity * (1 - fraction)) : nil
     }
 }

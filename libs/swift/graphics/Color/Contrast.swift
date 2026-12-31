@@ -126,9 +126,7 @@ extension Contrast {
 
         public func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
 
-        private func probe(
-            _ color: PerceptualColor, at point: Double, _ checks: [(algorithm: Algorithm, minimum: Double)], distinction: (PerceptualColor) -> Double = { _ in .infinity }
-        ) -> Probe {
+        private func probe(_ color: PerceptualColor, at point: Double, _ checks: [(algorithm: Algorithm, minimum: Double)], distinction: (PerceptualColor) -> Double = { _ in .infinity }) -> Probe {
             let tightest = measurements(of: color, checks).min { lhs, rhs in lhs.margin < rhs.margin }
             let margin = tightest?.margin ?? (surfaces == nil ? 0 : .infinity)
             return Probe(point: point, solution: Solution(color: color, margin: margin), rank: min(margin, distinction(color)), isLighter: tightest?.isLighter)
@@ -148,9 +146,8 @@ extension Contrast {
                 case .darker: [0]
                 case .lighter: [1]
                 }
-            return search(from: initial, toward: destinations, landmarks: landmarks) { lightness in
-                probe(seed.adjusted(in: target) { color in color.lightness = lightness }, at: lightness, checks)
-            }.solution
+            return search(from: initial, toward: destinations, landmarks: landmarks) { lightness in probe(seed.adjusted(in: target) { color in color.lightness = lightness }, at: lightness, checks) }
+                .solution
         }
 
         func solve<Failure: Error>(
@@ -191,13 +188,9 @@ extension Contrast {
             func summit(_ first: Double, _ near: Probe, _ far: Probe, _ last: Double, narrowings: Int) throws(Failure) -> Probe {
                 let climbs = near.rank < far.rank
                 let point = climbs ? last - share * (last - near.point) : first + share * (far.point - first)
-                return if narrowings == 0 || [first, near.point, far.point, last].contains(point) {
-                    climbs ? far : near
-                } else if climbs {
+                return if narrowings == 0 || [first, near.point, far.point, last].contains(point) { climbs ? far : near } else if climbs {
                     try summit(near.point, far, probe(point), last, narrowings: narrowings - 1)
-                } else {
-                    try summit(first, probe(point), near, far.point, narrowings: narrowings - 1)
-                }
+                } else { try summit(first, probe(point), near, far.point, narrowings: narrowings - 1) }
             }
 
             func nearest(toward end: Double) throws(Failure) -> Probe {
@@ -218,7 +211,7 @@ extension Contrast {
                 }
                 let ordered = (samples + peaks).sorted(by: isNearer)
                 return switch ordered.adjacentPairs().first(where: { _, far in far.rank >= 1 }) {
-                case let (failed, passed)?: try refined(from: failed.point, to: (passed.point, passed), along: probe) { sample in sample.rank >= 1 }
+                case (let failed, let passed)?: try refined(from: failed.point, to: (passed.point, passed), along: probe) { sample in sample.rank >= 1 }
                 case nil: ordered.max { lhs, rhs in lhs.rank < rhs.rank } ?? initial
                 }
             }
@@ -254,15 +247,11 @@ extension PerceptualColor {
 
     public func withContrast(
         _ minimum: Contrast, against backdrops: [Self], in gamut: Gamut? = nil, toward direction: Contrast.Direction? = nil, backing: Self? = nil, view: @escaping (Self) -> Self = \.self
-    ) -> Contrast.Solution {
-        Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).solve(minimum, from: self, in: gamut, toward: direction)
-    }
+    ) -> Contrast.Solution { Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).solve(minimum, from: self, in: gamut, toward: direction) }
 
     public func tones(
         _ minimums: [Contrast], against backdrops: [Self], in gamut: Gamut = .sRGB, hueShift: Double = 0, backing: Self? = nil, view: @escaping (Self) -> Self = \.self
-    ) -> [Contrast.Solution] {
-        Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).tones(minimums, from: self, in: gamut, hueShift: hueShift)
-    }
+    ) -> [Contrast.Solution] { Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).tones(minimums, from: self, in: gamut, hueShift: hueShift) }
 }
 
 func refined<Value, Failure: Error>(

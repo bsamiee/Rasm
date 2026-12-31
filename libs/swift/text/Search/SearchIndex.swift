@@ -75,9 +75,7 @@ public actor SearchMeaning<Entry: Sendable> {
         let directions = model.map { model -> [[Double]?] in
             let rows = IteratorSequence(index.rows.makeIterator()).lazy.prefix { _ in !Task.isCancelled }
             return rows.map { row -> [Double]? in
-                titles.value(forKey: UTF8Key(row.candidate.source)) {
-                    model.embedding.lockedVector(for: row.candidate.source).flatMap { Self.direction($0, dimension: model.dimension) }
-                }
+                titles.value(forKey: UTF8Key(row.candidate.source)) { model.embedding.lockedVector(for: row.candidate.source).flatMap { Self.direction($0, dimension: model.dimension) } }
             }
         }
         switch (model, directions, Task.isCancelled) {

@@ -38,8 +38,7 @@ struct CodeDiagnosticIndex: Equatable, Sendable {
     private let reaches: [Int]
 
     init(_ diagnostics: [CodeDiagnostic] = [], in length: Int = 0) {
-        ordered = diagnostics.compactMap { diagnostic in
-            diagnostic.range.clamped(in: length).map { range in CodeDiagnostic(range: range, severity: diagnostic.severity, message: diagnostic.message) }
+        ordered = diagnostics.compactMap { diagnostic in diagnostic.range.clamped(in: length).map { range in CodeDiagnostic(range: range, severity: diagnostic.severity, message: diagnostic.message) }
         }.sorted { left, right in left.range.location < right.range.location }
         reaches = ordered.map(\.range.upperBound).reductions { reach, end in max(reach, end) }
     }

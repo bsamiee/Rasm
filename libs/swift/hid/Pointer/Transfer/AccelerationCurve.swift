@@ -31,9 +31,7 @@ public struct AccelerationCurve: Equatable, Sendable {
     let isTabulated: Bool
 
     init(through points: [SIMD2<Double>]) {
-        segments = chain(CollectionOfOne(SIMD2<Double>.zero), points).adjacentPairs().map { start, end in
-            Segment(origin: start, coefficients: SIMD4((end.y - start.y) / (end.x - start.x), 0, 0, 0))
-        }
+        segments = chain(CollectionOfOne(SIMD2<Double>.zero), points).adjacentPairs().map { start, end in Segment(origin: start, coefficients: SIMD4((end.y - start.y) / (end.x - start.x), 0, 0, 0)) }
         isTabulated = true
     }
 

@@ -9,7 +9,9 @@ internal import Testing
 struct WorkbenchPaneTests {
     private enum SaveError: Error { case full }
 
-    @MainActor private func closing(_ panel: WorkbenchPaneDescriptor, answer: WorkbenchPaneDescriptor.CloseAnswer? = nil) async -> (closes: Bool, offered: [WorkbenchPaneDescriptor.CloseAnswer]?, reports: Int) {
+    @MainActor private func closing(
+        _ panel: WorkbenchPaneDescriptor, answer: WorkbenchPaneDescriptor.CloseAnswer? = nil
+    ) async -> (closes: Bool, offered: [WorkbenchPaneDescriptor.CloseAnswer]?, reports: Int) {
         var offered: [WorkbenchPaneDescriptor.CloseAnswer]?
         var reports = 0
         let closes = await panel.permitsClose { question in
@@ -54,11 +56,12 @@ struct WorkbenchPaneTests {
             isDirty = true
             return true
         }
-        let closes = await WorkbenchPaneDescriptor.permitsClose({ WorkbenchPaneDescriptor(title: "Draft", isDirty: isDirty, shouldClose: edit) }) { _ in
-            asked += 1
-            return .cancel
-        } report: { _ in
-        }
+        let closes = await WorkbenchPaneDescriptor.permitsClose(
+            { WorkbenchPaneDescriptor(title: "Draft", isDirty: isDirty, shouldClose: edit) },
+            ask: { _ in
+                asked += 1
+                return .cancel
+            }, report: { _ in })
         #expect((closes, asked) == (false, 1))
     }
 }

@@ -55,9 +55,9 @@ extension MultitouchContact {
         func position(_ point: mt_point) -> CGPoint { CGPoint(x: Double(point.x), y: Double(point.y)) }
         func velocity(_ point: mt_point) -> CGVector { CGVector(dx: Double(point.x), dy: Double(point.y)) }
         self.init(
-            pathID: touch.path_index, fingerID: touch.finger_id, handID: touch.hand_id, state: State(rawValue: UInt32(bitPattern: touch.state)),
-            position: position(touch.normalized.position), velocity: velocity(touch.normalized.velocity), majorAxis: Double(touch.major_axis), minorAxis: Double(touch.minor_axis),
-            angle: Double(touch.angle), zTotal: Double(touch.z_total), zDensity: Double(touch.z_density), forceGrams: Double(touch.force),
-            absolutePosition: position(touch.absolute.position), absoluteVelocity: velocity(touch.absolute.velocity), flags: touch.flags, secondaryAngle: Double(touch.secondary_angle))
+            pathID: touch.path_index, fingerID: touch.finger_id, handID: touch.hand_id, state: State(rawValue: UInt32(bitPattern: touch.state)), position: position(touch.normalized.position),
+            velocity: velocity(touch.normalized.velocity), majorAxis: Double(touch.major_axis), minorAxis: Double(touch.minor_axis), angle: Double(touch.angle), zTotal: Double(touch.z_total),
+            zDensity: Double(touch.z_density), forceGrams: Double(touch.force), absolutePosition: position(touch.absolute.position), absoluteVelocity: velocity(touch.absolute.velocity),
+            flags: touch.flags, secondaryAngle: Double(touch.secondary_angle))
     }
 }

@@ -89,9 +89,7 @@ extension DesktopState {
         }
     }
 
-    mutating func snap(
-        _ window: WindowSnapshot, into zoned: (selection: ZonePreview.Selection, frame: CGRect), on display: Display, history: FrameHistoryPolicy = .record
-    ) -> [DesktopEffect] {
+    mutating func snap(_ window: WindowSnapshot, into zoned: (selection: ZonePreview.Selection, frame: CGRect), on display: Display, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
         let writes = commitFrames([window.id: zoned.frame], on: display, history: history)
         (zones, zoneTabs) = writes.isEmpty ? joining(window, zoned.selection) : (zones, zoneTabs)
         managed[window.id, default: ManagedWindow()].pendingZones = writes.isEmpty ? nil : zoned.selection
@@ -105,9 +103,7 @@ extension DesktopState {
         return (remembered, zoneTabs.compactMapValues { group in group.retaining { id in id != window.id } }.merging(joined) { _, joined in joined })
     }
 
-    private func appZone(of window: WindowSnapshot, on surface: ZoneSurfaceKey) -> AppZoneKey {
-        AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole)
-    }
+    private func appZone(of window: WindowSnapshot, on surface: ZoneSurfaceKey) -> AppZoneKey { AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole) }
 
     func rememberedZones(for window: WindowSnapshot, on display: Display) -> (selection: ZonePreview.Selection, frame: CGRect)? {
         let surface = surfaceKey(for: display)
@@ -139,7 +135,8 @@ extension DesktopState {
         }
     }
 
-    private mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied", bundle: .module)) -> [DesktopEffect] {
+    private mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied", bundle: .module)) -> [DesktopEffect]
+    {
         zones = (zones.layouts[layout.id] == layout ? zones : zones.registering(layout)).assigning(layout.id, to: surface)
         let rects = resolvedRects(of: surface)
         zoneTabs = zoneTabs.filter { slot, _ in slot.surface != surface || rects.indices.contains(slot.zoneIndex) && rects[slot.zoneIndex].isFiniteNonEmpty }
@@ -216,7 +213,8 @@ extension DesktopState {
                 prior.configuration.registeredUUID.flatMap { id in next.first { display in display.configuration.registeredUUID == id } }.flatMap { display in
                     display.id == prior.id ? nil : (prior.id, display.id)
                 }
-            }) { first, _ in first }
+            }
+        ) { first, _ in first }
         windows = renumbered.isEmpty ? windows : windows.mapValues { window in window.with { window in window.displayID = renumbered[window.displayID] ?? window.displayID } }
         stash.indices.forEach { index in stash[index].displayID = renumbered[stash[index].displayID] ?? stash[index].displayID }
         managedSurfaces = surfaces
@@ -278,6 +276,8 @@ extension DesktopState {
 
 extension ZoneLayout {
     fileprivate func isSameDesign(as other: Self?) -> Bool {
-        other.map { other in (id, name, kind, sensitivityRadius, spacing) == (other.id, other.name, other.kind, other.sensitivityRadius, other.spacing) && overlappingAlgorithm == other.overlappingAlgorithm } == true
+        other.map { other in
+            (id, name, kind, sensitivityRadius, spacing) == (other.id, other.name, other.kind, other.sensitivityRadius, other.spacing) && overlappingAlgorithm == other.overlappingAlgorithm
+        } == true
     }
 }

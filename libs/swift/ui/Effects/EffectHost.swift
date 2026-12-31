@@ -150,18 +150,21 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 case .live: budget.activity.frameInterval
                 @unknown default: budget.activity.frameInterval
                 }
-            let shown = context.with { shown in
-                (shown.time, shown.frameTiming) = (clock.time(at: moment), ticks ? playback.timing(at: moment, every: interval) : nil)
-            }
+            let shown = context.with { shown in (shown.time, shown.frameTiming) = (clock.time(at: moment), ticks ? playback.timing(at: moment, every: interval) : nil) }
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
                     ResolvedEffects(
-                        interaction: interaction, environment: environment, failures: failures, chain: chain, context: shown, budget: budget, clock: clock, scene: playback.scene.insetBy(dx: -margin, dy: -margin),
-                        layer: layer?.offsetBy(dx: margin, dy: margin), grids: playback.grids, drivers: drivers, steps: playback.demand.steps, isShown: isActive && (play == nil || !live.isEmpty),
-                        runs: runs) { demand in playback.take(demand, ticking: runs && demand.ticks) })
+                        interaction: interaction, environment: environment, failures: failures, chain: chain, context: shown, budget: budget, clock: clock,
+                        scene: playback.scene.insetBy(dx: -margin, dy: -margin), layer: layer?.offsetBy(dx: margin, dy: margin), grids: playback.grids, drivers: drivers, steps: playback.demand.steps,
+                        isShown: isActive && (play == nil || !live.isEmpty), runs: runs
+                    ) { demand in playback.take(demand, ticking: runs && demand.ticks) })
             }.padding(-margin)
         }
-        let measured = timeline.onGeometryChange(for: CGRect.self) { [space] proxy in proxy.bounds(lit: space) } action: { bounds in playback.scene = bounds }
+        let measured = timeline.onGeometryChange(for: CGRect.self) { [space] proxy in
+            proxy.bounds(lit: space)
+        } action: { bounds in
+            playback.scene = bounds
+        }
         let hovered = measured.surfaceInteractionDemand(isActive && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in playback.point(sample, in: unit(of: sample.location)) }
         let dragged = hovered.simultaneousGesture(dragging, isEnabled: tracksDrag)
         let tapped = dragged.simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: runs && inputEnabled && play?.onTap == true)
@@ -231,7 +234,8 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
         let padded = passes.map { step in isShown ? step : .disabled } + repeatElement(.disabled, count: max(0, steps - passes.count))
         content.modifier(InlinePasses(steps: padded[...], size: scene.size)).background { surfaces(.background, of: resolution, in: shown) }.overlay {
             surfaces(.overlay, of: resolution, in: shown).allowsHitTesting(false)
-        }.onChange(of: resolution.demand, initial: true) { _, demand in publish(demand) }.onChange(of: resolution.passes.flatMap(\.refusals), initial: true) { _, refusals in failures?.found(refusals) }
+        }.onChange(of: resolution.demand, initial: true) { _, demand in publish(demand) }.onChange(of: resolution.passes.flatMap(\.refusals), initial: true) { _, refusals in failures?.found(refusals)
+        }
     }
 
     private func surfaces(_ placement: EffectPass.Placement, of resolution: EffectResolution, in context: EffectContext) -> some View {
@@ -270,10 +274,12 @@ private struct EffectSurface: View {
                 try encode(drawing.textures, drawing.frame.viewed(in: scene, showing: drawing.state.layer), &graph)
             }
             let content = MetalSurfaceContent(
-                state: Drawn(id: pass.id, effect: pass.effect, scene: scene, layer: layer), program: program, cadence: stated == .display && !isRunning && pass.effect.drivers.contains(.clock) ? .demand : stated)
+                state: Drawn(id: pass.id, effect: pass.effect, scene: scene, layer: layer), program: program,
+                cadence: stated == .display && !isRunning && pass.effect.drivers.contains(.clock) ? .demand : stated)
             let time = isRunning && content.cadence == .display ? clock : clock.holding(context.time)
-            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context.restricted(to: pass.effect.authoredColors), by: time).environment(\.showsSurfaces, isDrawn)
-                .opacity(isDrawn ? limit?.mix.value ?? 1 : 0)
+            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context.restricted(to: pass.effect.authoredColors), by: time).environment(
+                \.showsSurfaces, isDrawn
+            ).opacity(isDrawn ? limit?.mix.value ?? 1 : 0)
             switch pass.mask {
             case nil: surface
             case let mask?: surface.mask { Rectangle().visualEffect { view, _ in view.applying(mask, isEnabled: true) } }

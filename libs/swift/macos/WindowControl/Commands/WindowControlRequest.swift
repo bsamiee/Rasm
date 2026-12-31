@@ -155,19 +155,18 @@ extension WindowCommand {
             object = tags.merging(frame.compactMapValues(\.self)) { tag, _ in tag }
         case nil: object = tags.merging(stated) { tag, _ in tag }
         }
-        do throws(WindowControlError) {
-            return try .decoded(from: .object(object))
-        } catch {
-            let retry: (String, JSONValue)? = switch error {
-            case .malformedRequest(.typeMismatch(let type, let context)) where type == String.self:
-                context.codingPath.last.flatMap { key in
-                    let name = key.stringValue
-                    let owner = path.count == 3 && name != "name" ? ["by"] : []
-                    let literal = fields[name].map(JSONValue.string)
-                    return literal != stated[name] && context.codingPath.dropLast().map(\.stringValue) == owner ? literal.map { (name, $0) } : nil
+        do throws(WindowControlError) { return try .decoded(from: .object(object)) } catch {
+            let retry: (String, JSONValue)? =
+                switch error {
+                case .malformedRequest(.typeMismatch(let type, let context)) where type == String.self:
+                    context.codingPath.last.flatMap { key in
+                        let name = key.stringValue
+                        let owner = path.count == 3 && name != "name" ? ["by"] : []
+                        let literal = fields[name].map(JSONValue.string)
+                        return literal != stated[name] && context.codingPath.dropLast().map(\.stringValue) == owner ? literal.map { (name, $0) } : nil
+                    }
+                default: nil
                 }
-            default: nil
-            }
             let (name, literal) = try WindowControlError.require(retry, or: error)
             return try decoded(path, stating: stated.merging([name: literal]) { _, replacement in replacement }, spelled: fields)
         }

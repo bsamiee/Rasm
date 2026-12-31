@@ -107,9 +107,9 @@ public struct MarkdownView<Picture: View>: View {
                 let style = MarkdownStyle(syntax: palette, highlight: highlight, isCurrent: isCurrent, toggle: onToggle == nil ? nil : toggle, picture: picture)
                 MarkdownNodesView(nodes: section.nodes, spacing: theme.spacing.sm, style: style)
             }
-        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).environment(\.openURL, isCurrent ? openURL : OpenURLAction { _ in .discarded }).onChange(
-            of: request
-        ) { _, request in rendering.show(request) }.onAppear { rendering.show(request) }.onDisappear(perform: rendering.detach)
+        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).environment(\.openURL, isCurrent ? openURL : OpenURLAction { _ in .discarded }).onChange(of: request) {
+            _, request in rendering.show(request)
+        }.onAppear { rendering.show(request) }.onDisappear(perform: rendering.detach)
     }
 
     private func box(at offset: Int) -> Range<String.Index>? {
@@ -272,8 +272,8 @@ private struct MarkdownTableView<Picture: View>: View {
                     MarkdownLine(node: cell.node ?? .empty, picture: picture).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.column.alignment, vertical: .top)).textRole(
                         cell.row > 0 ? .reading : .headline
                     ).accessibilityAddTraits(cell.row > 0 ? [] : .isHeader).accessibilityCustomContent(
-                        AccessibilityCustomContentKey(Text(cell.column.title), id: "column"),
-                        cell.row > 0 ? Text("Row \(cell.row), column \(cell.column.id + 1)", bundle: .module) : nil, importance: .high)
+                        AccessibilityCustomContentKey(Text(cell.column.title), id: "column"), cell.row > 0 ? Text("Row \(cell.row), column \(cell.column.id + 1)", bundle: .module) : nil,
+                        importance: .high)
                 }
             }
         }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).onGeometryChange(for: CGFloat.self) { geometry in

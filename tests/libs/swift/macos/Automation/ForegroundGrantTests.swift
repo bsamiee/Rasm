@@ -64,7 +64,7 @@ private final class HeldList: Sendable {
 
     @Test func onlyWhatIsInFrontMayComeForwardUntilTheBodyEnds() async throws {
         let held = HeldList([1])
-        let hold = try await grant(held).holding(excluding: { _ in false }) { held.listed }
+        let hold = try await grant(held).holding(excluding: { _ in false }, { held.listed })
         expectNoDifference(hold.value.get(), [17, 23])
         expectNoDifference(hold.released, nil)
         expectNoDifference(held.removed, [1, 23, 17])
@@ -76,9 +76,9 @@ private final class HeldList: Sendable {
         let (limits, limit) = Call<Duration, Void>.held()
         let (bodies, body) = Call<Int, Void>.held()
         let grant = grant(held, HeldClock(pause: limit))
-        async let first = grant.holding(excluding: { _ in false }) { try await body(1) }
+        async let first = grant.holding(excluding: { _ in false }, { try await body(1) })
         let (firstLimit, firstBody) = try (#require(await limits.first { _ in true }), #require(await bodies.first { _ in true }))
-        async let second = grant.holding(excluding: { _ in false }) { try await body(2) }
+        async let second = grant.holding(excluding: { _ in false }, { try await body(2) })
         let (secondLimit, secondBody) = try (#require(await limits.first { _ in true }), #require(await bodies.first { _ in true }))
         firstLimit.answer()
         firstBody.answer()
@@ -105,7 +105,7 @@ private final class HeldList: Sendable {
                 [empty].filter { _ in held.listed.isEmpty }.forEach { empty in empty.finish() }
             }, running: list.running, observe: list.observe)
         let grant = ForegroundGrant(lockedAt: path, limit: .seconds(30), clock: HeldClock(pause: limits.dependency), list: observed)
-        async let hold = grant.holding(excluding: { _ in false }) { try await body(1) }
+        async let hold = grant.holding(excluding: { _ in false }, { try await body(1) })
         let running = try #require(await bodies.first { _ in true })
         try #require(await limits.calls.first { _ in true }).answer()
         _ = await emptied.first { _ in true }

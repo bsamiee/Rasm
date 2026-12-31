@@ -118,8 +118,8 @@ public actor ApplicationSession {
 
         func continues(as later: Self) -> Bool {
             let (prior, next) = (observation, later.observation)
-            return instance == later.instance && language == later.language && prior.container == next.container && prior.opened == next.opened && prior.kind == next.kind
-                && prior.build == next.build && prior.truncated == next.truncated && (!next.truncated || Set(prior.controls.keys) == Set(next.controls.keys))
+            return instance == later.instance && language == later.language && prior.container == next.container && prior.opened == next.opened && prior.kind == next.kind && prior.build == next.build
+                && prior.truncated == next.truncated && (!next.truncated || Set(prior.controls.keys) == Set(next.controls.keys))
         }
     }
 
@@ -169,17 +169,13 @@ public actor ApplicationSession {
         static func retire(_ sessions: [Self]) async -> [AutomationError] {
             sessions.forEach { $0.observer.invalidate() }
             return await withTaskCancellationShield {
-                await sessions.concurrentMap { session in
-                    await session.observer.retirement().compactMap { _, answer in session.unconfirmed(answer).map { AutomationError($0) } }
-                }.flatMap(\.self)
+                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.unconfirmed(answer).map { AutomationError($0) } } }.flatMap(\.self)
             }
         }
 
         func receives(_ name: NSAccessibility.Notification) -> Bool { !ended.isResolved && observer.receives(name) }
 
-        mutating func update(
-            _ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil
-        ) async -> [AccessibilityError] {
+        mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil) async -> [AccessibilityError] {
             let wanted = Set(names)
             let missing = names.filter { name in !receives(name) && (retryUnsupported || !isUnsupported(name)) }
             let retiring: [NSAccessibility.Notification] = replies.keys.filter { name in !wanted.contains(name) }
@@ -354,9 +350,7 @@ public actor ApplicationSession {
     var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
     var openCommandDocuments: OrderedSet<URL> = []
 
-    init(
-        _ instance: RunningApplication, installation: Installation?, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant
-    ) throws(AccessibilityError) {
+    init(_ instance: RunningApplication, installation: Installation?, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant) throws(AccessibilityError) {
         (self.instance, self.connection, self.policy, self.foregroundGrant) = (instance, connection, policy, foregroundGrant)
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
         let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }

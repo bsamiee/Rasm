@@ -65,7 +65,9 @@ internal import ShadingLayout
             let held = Dictionary(uniqueKeysWithValues: read)
             return times.compactMap { time in held[time] }
         case nil:
-            let back = try ages.map { age throws(RenderingError) in try RenderingError.require(Int(exactly: (age * clock.stepsPerSecond).rounded()).flatMap { ticks in ticks >= 0 ? ticks : nil }, or: .unmet(.parameters)) }
+            let back = try ages.map { age throws(RenderingError) in
+                try RenderingError.require(Int(exactly: (age * clock.stepsPerSecond).rounded()).flatMap { ticks in ticks >= 0 ? ticks : nil }, or: .unmet(.parameters))
+            }
             let (room, limit) = (min(back.last ?? 0, Int(Int32.max)) + 2, picture.device.recommendedMaxWorkingSetSize)
             let bytes = Double(room) * Double(picture.width * picture.height * MemoryLayout<SIMD4<Float16>>.stride)
             try RenderingError.require(bytes <= Double(limit), .workingSet(bytes: Int(min(bytes, 0x1p62)), limit: Int(clamping: limit)))
@@ -87,7 +89,9 @@ internal import ShadingLayout
             Self.self, for: .init(clock, placed.delay, placed.halvings, placed.format.rawValue, frame.context.destination), over: [picture.width, picture.height], clock: clock, to: frame.context.time,
             retakes: true, into: &graph,
             make: { allocator throws(RenderingError) in
-                let streams = try (0..<Int(placed.delay)).map { _ throws(RenderingError) in try allocator.stream { stream throws(RenderingError) in try placed.plan(of: picture, into: picture, on: stream) } }
+                let streams = try (0..<Int(placed.delay)).map { _ throws(RenderingError) in
+                    try allocator.stream { stream throws(RenderingError) in try placed.plan(of: picture, into: picture, on: stream) }
+                }
                 let shown = try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Echo.Shown") }
                 return (shown: shown, streams: streams)
             },

@@ -81,7 +81,8 @@ public import SwiftUI
         }
         return EffectDraw(
             effect_flare(lamps: UInt32(seen.count)), payload: RecordRows(seen) + RecordRows(flares.flatMap(\.elements)),
-            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: excess ?? (flares.contains(where: \.readsTextures) ? .textureInputs : nil))
+            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true,
+            refusal: excess ?? (flares.contains(where: \.readsTextures) ? .textureInputs : nil))
     }
 
     // --- [TEXTURES]
@@ -112,8 +113,7 @@ public import SwiftUI
     private func trace(_ flares: [ImageFlare], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (survey, part) = (frame.survey, frame.part ?? (.init(), .init()))
         let scene = try survey.flatMap { survey throws(RenderingError) in try textures.standing(Self.self, [imaging_flare_role.scene: .rgba16Float], size: survey.small, in: graph)[.scene] }
-        try textures.filter(in: frame, into: &graph) {
-            input, output, graph throws(RenderingError) in
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let kept = survey?.isTaken == true ? try scene.map { scene throws(RenderingError) in try ImagePresentation.copy(input, into: scene) } ?? [] : []
             let path = try textures.with { held in held.destination = output }.path(from: input, passes: flares.count) { count throws(RenderingError) in
                 try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }

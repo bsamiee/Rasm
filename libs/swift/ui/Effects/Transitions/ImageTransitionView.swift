@@ -183,8 +183,8 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
                 let pass = spatial?.layer(at: time, in: frame, to: destination, separation: step)
                 pages(at: time, over: proxy.size, by: pass?.refusal == nil ? pass : nil, apart: pass?.refusal == nil ? step : 0, pictured: destination != nil).onChange(
                     of: pass?.refusal, initial: true
-                ) { _, refusal in failures?.found([refusal].compactMap(\.self)) }.onChange(of: flight.flatMap { flight in flight.share(at: time) >= 1 ? flight.id : nil }, initial: true) { _, arrived in
-                    arrived.map { id in settle(id, time) }
+                ) { _, refusal in failures?.found([refusal].compactMap(\.self)) }.onChange(of: flight.flatMap { flight in flight.share(at: time) >= 1 ? flight.id : nil }, initial: true) {
+                    _, arrived in arrived.map { id in settle(id, time) }
                 }
             }
         }.clipped()
@@ -200,8 +200,9 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
         return ZStack {
             ForEach(shown, id: \.key) { item in
                 let (isCurrent, isSource) = (item.key == visible, item.key == first.key)
-                Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup().opacity(isSource ? opacity.from : opacity.to).offset(y: isCurrent ? 0 : step)
-                    .blendMode(pass == nil && !isSource ? .plusLighter : .normal).allowsHitTesting(isCurrent).accessibilityHidden(!isCurrent).transition(.identity)
+                Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup().opacity(isSource ? opacity.from : opacity.to).offset(
+                    y: isCurrent ? 0 : step
+                ).blendMode(pass == nil && !isSource ? .plusLighter : .normal).allowsHitTesting(isCurrent).accessibilityHidden(!isCurrent).transition(.identity)
             }
         }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass != nil) }.frame(
             height: size.height, alignment: .top)
@@ -249,9 +250,7 @@ public struct ImageReplacement: Transition {
 
     public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
 
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value))
-    }
+    public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -261,9 +260,7 @@ extension PairedTransition {
 
     @MainActor public var replacement: ImageReplacement { ImageReplacement(transition: self) }
 
-    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1))
-    }
+    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)) }
 }
 
 extension EffectPolicy { @MainActor fileprivate func drawsTransitions(in budget: EffectBudget) -> Bool { motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade } }

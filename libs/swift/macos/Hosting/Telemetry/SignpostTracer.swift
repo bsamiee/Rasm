@@ -35,7 +35,7 @@ final class SignpostTracer: Tracer {
 
         func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
             switch intervals {
-            case let (points, metrics)?:
+            case (let points, let metrics)?:
                 points.signposter.endInterval("span", points.state)
                 metrics.signposter.endInterval("span", metrics.state)
             case nil: break

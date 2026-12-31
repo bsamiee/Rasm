@@ -84,8 +84,9 @@ struct SelectionTests {
         expectNoDifference((0..<3).map { index in grid.frame(at: index).minX }, origins)
     }
 
-    @Test(arguments: [(.leftToRight, [0, nil, 1], [1, 4]), (.rightToLeft, [2, nil, 1], [1, 4])] as [(LayoutDirection, [Int?], [Int])])
-    func aGridMapsPointsAndMarqueesIgnoringGutters(direction: LayoutDirection, hits: [Int?], marquee: [Int]) {
+    @Test(arguments: [(.leftToRight, [0, nil, 1], [1, 4]), (.rightToLeft, [2, nil, 1], [1, 4])] as [(LayoutDirection, [Int?], [Int])]) func aGridMapsPointsAndMarqueesIgnoringGutters(
+        direction: LayoutDirection, hits: [Int?], marquee: [Int]
+    ) {
         let grid = GridArrangement(width: 330, metrics: GridMetrics(minimumCellWidth: 96, aspectRatio: 1, spacing: 12), layoutDirection: direction)
         let points = [CGPoint(x: 10, y: 50), CGPoint(x: 108, y: 50), CGPoint(x: 120, y: 50)]
         expectNoDifference(points.map { point in grid.indices(meeting: CGRect(origin: point, size: .zero), in: 0..<6).first }, hits)

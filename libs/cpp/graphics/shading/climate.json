@@ -27,7 +27,13 @@
             "chloride": 5.0,
             "sulfide": 2e-10
         },
-        "london_smoke": { "base": "london", "source": "London while it burned coal. Soot of 314 tons a square mile in a year, 1924. Sulfur dioxide of nearly 200 ug/m3 to 1880 (Brimblecombe 1977), settling at 0.8 of that by ISO 9223. Hydrogen sulfide assumed at the 1 ppb towns stay below today", "dust": 340.0, "sulfur": 160.0, "sulfide": 1e-9 },
+        "london_smoke": {
+            "base": "london",
+            "source": "London while it burned coal. Soot of 314 tons a square mile in a year, 1924. Sulfur dioxide of nearly 200 ug/m3 to 1880 (Brimblecombe 1977), settling at 0.8 of that by ISO 9223. Hydrogen sulfide assumed at the 1 ppb towns stay below today",
+            "dust": 340.0,
+            "sulfur": 160.0,
+            "sulfide": 1e-9
+        },
         "rome": {
             "source": "WMO normals 1991 to 2020 for Ciampino, sunshine of Rome Urbe. Wind, and rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust, sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.7295,
@@ -154,7 +160,23 @@
             "chloride": 0.5,
             "sulfide": 2e-10
         },
-        "cellar": { "source": "Assumed", "latitude": 0.8727, "temperature": 285.15, "temperature_season": 2.0, "temperature_day": 0.2, "temperature_spread": 0.5, "humidity": 0.85, "humidity_season": 0.05, "wind": 0.05, "roughness": 0.001, "rain_rate": 1.0, "dust": 5.0, "sulfur": 1.0, "chloride": 0.5, "sulfide": 2e-10 },
+        "cellar": {
+            "source": "Assumed",
+            "latitude": 0.8727,
+            "temperature": 285.15,
+            "temperature_season": 2.0,
+            "temperature_day": 0.2,
+            "temperature_spread": 0.5,
+            "humidity": 0.85,
+            "humidity_season": 0.05,
+            "wind": 0.05,
+            "roughness": 0.001,
+            "rain_rate": 1.0,
+            "dust": 5.0,
+            "sulfur": 1.0,
+            "chloride": 0.5,
+            "sulfide": 2e-10
+        },
         "rural": {
             "source": "Air of a farmed plain as ISO 9223 divides it. All but temperature, humidity, rain, sulfur and chloride assumed, its rain driven as at Heathrow. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.87,

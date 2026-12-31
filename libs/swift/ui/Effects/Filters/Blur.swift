@@ -88,8 +88,7 @@ extension imaging_blur_frame {
     init(_ frame: EffectFrame, of picture: any MTLTexture) {
         let format = picture.pixelFormat
         self.init(
-            pixel: Float(frame.pixelSize.width), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries,
-            exact: format == .rgba32Float ? 1 : 0)
+            pixel: Float(frame.pixelSize.width), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries, exact: format == .rgba32Float ? 1 : 0)
     }
 }
 

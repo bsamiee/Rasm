@@ -26,8 +26,8 @@ internal import SwiftUI
 
     private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
         imaging_coherent_lines(
-            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: Float(frame.pixels(width)), threshold: threshold,
-            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: Float(frame.pixels(smoothing))), origin: .init(), whole: .init())
+            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: Float(frame.pixels(width)),
+            threshold: threshold, softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: Float(frame.pixels(smoothing))), origin: .init(), whole: .init())
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
@@ -36,9 +36,7 @@ internal import SwiftUI
         let source = try textures.content()
         let lines = lines(in: frame, over: frame.context.working(for: source)).held
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, along: form, into: output))]
-        }
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, along: form, into: output))] }
     }
 }
 
@@ -116,7 +114,9 @@ internal import SwiftUI
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(record(), payload: RecordRows(layers), palette: [ink, paper].map { color in color.resolved(in: frame.context) }, picture: map?.holding(.data), refusal: excess ?? (isStraight ? nil : .textureInputs))
+        EffectDraw(
+            record(), payload: RecordRows(layers), palette: [ink, paper].map { color in color.resolved(in: frame.context) }, picture: map?.holding(.data),
+            refusal: excess ?? (isStraight ? nil : .textureInputs))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -139,7 +139,8 @@ internal import SwiftUI
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let standing = Read(relief: map.map { _ in input }, grounds: grounds.map { ground in (form: ground.form.map { _ in input }, area: ground.area.map { _ in input }) })
             let key = ComputeEffectSession.Identity(input.pixelFormat, spaced.map(\.spacing))
-            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, drawing, stream throws(RenderingError) in
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
+                step, led, own, drawing, stream throws(RenderingError) in
                 let own = own ?? standing
                 let given: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: own.relief]
                 var guided = record

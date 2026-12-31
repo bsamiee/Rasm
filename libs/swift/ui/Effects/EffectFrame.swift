@@ -57,10 +57,11 @@ extension EffectFrame {
     func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
 
     public func reads(passes: Int = 1) -> Int {
-        let count = placement.map { first, size, drawn in
-            let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
-            return seen.x * seen.y
-        } ?? 0
+        let count =
+            placement.map { first, size, drawn in
+                let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
+                return seen.x * seen.y
+            } ?? 0
         let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
         let range = budget.readsPerPixel
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
@@ -76,9 +77,8 @@ extension EffectFrame {
 
     func placing(_ part: CGRect) -> Self { with { frame in frame.bounds = part.offsetBy(dx: bounds.minX, dy: bounds.minY) } }
 
-    @safe func refusal<Record: BitwiseCopyable>(
-        of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool
-    ) -> RenderingError? {
+    @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError?
+    {
         var refusal = unsafe scheduling_refusal()
         let fits = isMeasured && withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
         return unsafe fits || !isMeasured ? nil : RenderingError(refusal)
@@ -110,9 +110,7 @@ extension EffectFrame {
         }
     }
 
-    var layer: MTLRegion? {
-        placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil }
-    }
+    var layer: MTLRegion? { placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil } }
 
     func part(_ window: PictureWindows.Window) -> Self {
         let pixel = pixelSize
@@ -142,9 +140,7 @@ extension EffectFrame {
 
     func over(_ canvas: CGRect) -> Self { with { frame in frame.canvas = canvas } }
 
-    func sharing(_ mix: Varying, taken: Bool) -> Self {
-        with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() }
-    }
+    func sharing(_ mix: Varying, taken: Bool) -> Self { with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() } }
 
     func sharing(_ taken: EffectShare) -> Self { with { frame in frame.share = Share(value: taken.value, isSpatial: taken.picture != nil) } }
 

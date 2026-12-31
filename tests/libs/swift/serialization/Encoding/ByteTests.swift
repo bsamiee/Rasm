@@ -15,9 +15,7 @@ struct HexTests {
         expectNoDifference(try Data(hexEncoded: hex), Data(text.utf8))
     }
 
-    @Test func preservesLeadingZerosInSinglePassHexEncoding() {
-        expectNoDifference(AnySequence([UInt8(0), 15, 255]).hexEncodedString(), "000fff")
-    }
+    @Test func preservesLeadingZerosInSinglePassHexEncoding() { expectNoDifference(AnySequence([UInt8(0), 15, 255]).hexEncodedString(), "000fff") }
 
     @Test func readsBackEveryByteInEitherCase() async {
         await propertyCheck(
@@ -25,8 +23,10 @@ struct HexTests {
             sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [("0", .oddLength(1)), ("g00", .oddLength(3)), ("0g", .unexpectedByte(UInt8(ascii: "g"), offset: 1)), ("\u{FF21}\u{FF22}", .unexpectedByte(0xEF, offset: 0))] as [(String, CodingError)])
-    func refusesTextThatIsNotHex(text: String, expected: CodingError) {
+    @Test(
+        arguments: [("0", .oddLength(1)), ("g00", .oddLength(3)), ("0g", .unexpectedByte(UInt8(ascii: "g"), offset: 1)), ("\u{FF21}\u{FF22}", .unexpectedByte(0xEF, offset: 0))]
+            as [(String, CodingError)]) func refusesTextThatIsNotHex(text: String, expected: CodingError)
+    {
         let failure = #expect(throws: CodingError.self) { try [UInt8](hexEncoded: text) }
         expectNoDifference(failure?.reason, expected.reason)
     }

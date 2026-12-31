@@ -68,7 +68,8 @@ struct DragSession: Editable, Equatable, Sendable {
         let zone: () -> Target? = { event.zonePreview.flatMap { preview in zoned(preview, in: state) } }
         let edge: () -> Target? = {
             event.snapPreview.flatMap { snap in
-                (event.snapDisplay ?? state.display(id: snap.displayID)).flatMap { display in display.id == snap.displayID && state.display(id: display.id) == display ? display : nil }.flatMap { display in
+                (event.snapDisplay ?? state.display(id: snap.displayID)).flatMap { display in display.id == snap.displayID && state.display(id: display.id) == display ? display : nil }.flatMap {
+                    display in
                     state.windows[windowID].flatMap { window in state.placement(of: .region(rect: snap.region), for: window, on: display) }.map { placement in
                         Target.place(placement, across: [], on: display)
                     }
@@ -97,8 +98,7 @@ struct DragSession: Editable, Equatable, Sendable {
             case .zone(let zone, _):
                 ZonePreviewSnapshot(
                     on: zone.display, zoneRects: zone.zones.rects, activeIndices: Set(zone.indices), spannedIndices: zone.indices.count > 1 ? Set(zone.indices) : [], window: window, isSnapping: true)
-            case .place(let placement, let selections, let display):
-                ZonePreviewSnapshot(of: placement.frame, spanning: selections.count > 1, on: display, among: state.displays, window: window)
+            case .place(let placement, let selections, let display): ZonePreviewSnapshot(of: placement.frame, spanning: selections.count > 1, on: display, among: state.displays, window: window)
             case .tile(let plan, let guide):
                 ZonePreviewSnapshot(on: plan.display, zoneRects: [plan.previewFrame], activeIndices: [0], window: window, isSnapping: true).with { snapshot in snapshot.guide = guide }
             case .stash, nil: nil

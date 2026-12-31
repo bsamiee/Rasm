@@ -43,9 +43,8 @@ internal import Testing
         expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted(), before)
     }
 
-    @Test(arguments: [(FilePath.CopyOptions.data, 8), ([.data, .noFollowSource], 4), ([.data, .clone], 4), (.stat, 0)] as [(FilePath.CopyOptions, UInt64)]) func countsWhatATreeCopiesWithoutTheFoldersInIt(
-        options: FilePath.CopyOptions, bytes: UInt64
-    ) async throws {
+    @Test(arguments: [(FilePath.CopyOptions.data, 8), ([.data, .noFollowSource], 4), ([.data, .clone], 4), (.stat, 0)] as [(FilePath.CopyOptions, UInt64)])
+    func countsWhatATreeCopiesWithoutTheFoldersInIt(options: FilePath.CopyOptions, bytes: UInt64) async throws {
         let folder = try TemporaryFolder.current.path
         let source = folder.appending("source")
         try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
@@ -130,8 +129,9 @@ internal import Testing
         #expect(manager.fractionCompleted == 1)
     }
 
-    @Test(arguments: [((1 << 53) - 1, 1 << 53), (1 << 53, (1 << 52) + 1), (UInt64(Int.max), 1 << 53)] as [(UInt64, Int)])
-    func progressOverAnySizeCountsInUnitsAFractionCanTellApart(bytes: UInt64, units: Int) {
+    @Test(arguments: [((1 << 53) - 1, 1 << 53), (1 << 53, (1 << 52) + 1), (UInt64(Int.max), 1 << 53)] as [(UInt64, Int)]) func progressOverAnySizeCountsInUnitsAFractionCanTellApart(
+        bytes: UInt64, units: Int
+    ) {
         let manager = ProgressManager(totalCount: nil)
         let progress = CopyProgress(manager, bytes: bytes, files: 1) { .zero }
         expectNoDifference(manager.totalCount, units)
@@ -143,8 +143,9 @@ internal import Testing
 
     // --- [OVERLAP]
 
-    @Test(arguments: [("file", "file", .data), ("file", "hard", .data), ("first", "second", [.data, .noFollow]), ("file", "hard", [.data, .move, .recursive])] as [(String, String, FilePath.CopyOptions)])
-    func refusesAnotherNameOfItsSource(source: String, destination: String, options: FilePath.CopyOptions) async throws {
+    @Test(
+        arguments: [("file", "file", .data), ("file", "hard", .data), ("first", "second", [.data, .noFollow]), ("file", "hard", [.data, .move, .recursive])] as [(String, String, FilePath.CopyOptions)]
+    ) func refusesAnotherNameOfItsSource(source: String, destination: String, options: FilePath.CopyOptions) async throws {
         let folder = try TemporaryFolder.current.path
         let file = folder.appending("file")
         try Data("text".utf8).write(to: file.url)
@@ -166,8 +167,9 @@ internal import Testing
         expectNoDifference(try FileManager.default.subpathsOfDirectory(atPath: source.string).sorted(), ["nested", "nested/file"])
     }
 
-    @Test(arguments: [("output/a", "source/b", true), ("output/a", "source/b", false), ("source/b", "output/a", false)])
-    func aFileIsNeverWrittenOverAnotherEntryOfItsTree(link: String, kept: String, isHard: Bool) async throws {
+    @Test(arguments: [("output/a", "source/b", true), ("output/a", "source/b", false), ("source/b", "output/a", false)]) func aFileIsNeverWrittenOverAnotherEntryOfItsTree(
+        link: String, kept: String, isHard: Bool
+    ) async throws {
         let folder = try TemporaryFolder.current.path
         let (file, name) = (folder.appending(kept).url, folder.appending(link).url)
         try folder.appending("source/a").url.writeAtomically(Data("new".utf8))

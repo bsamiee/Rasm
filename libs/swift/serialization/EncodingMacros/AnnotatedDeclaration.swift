@@ -6,9 +6,7 @@ internal import SwiftSyntaxMacros
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct CodingDiagnostic: DiagnosticMessage {
-    enum ID: String {
-        case invalidDeclaration, nestedPrivate, missingConfiguration, invalidAttribute, invalidTag, invalidCasing, duplicateTag, duplicateKey, anonymousDefault, unsupportedPattern
-    }
+    enum ID: String { case invalidDeclaration, nestedPrivate, missingConfiguration, invalidAttribute, invalidTag, invalidCasing, duplicateTag, duplicateKey, anonymousDefault, unsupportedPattern }
 
     let id: ID
     let message: String
@@ -26,9 +24,7 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
     let members: [DeclSyntax]
     let context: any MacroExpansionContext
 
-    init(
-        _ declaration: some DeclGroupSyntax, named type: some TypeSyntaxProtocol, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) {
+    init(_ declaration: some DeclGroupSyntax, named type: some TypeSyntaxProtocol, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
         let scopes: [any DeclGroupSyntax] = [declaration] + owners
         let restrictions = scopes.dropLast().compactMap { scope -> TokenSyntax? in scope.modifiers.visibility }
@@ -61,14 +57,10 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
 // --- [DIAGNOSTICS]
 
 extension Diagnostic {
-    init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String, notes: [Note] = []) {
-        self.init(node: node, message: CodingDiagnostic(id: id, message: message), notes: notes)
-    }
+    init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String, notes: [Note] = []) { self.init(node: node, message: CodingDiagnostic(id: id, message: message), notes: notes) }
 }
 
-extension DiagnosticsError {
-    init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String) { self.init(diagnostics: [Diagnostic(id, at: node, message)]) }
-}
+extension DiagnosticsError { init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String) { self.init(diagnostics: [Diagnostic(id, at: node, message)]) } }
 
 // --- [CONDITIONS]
 

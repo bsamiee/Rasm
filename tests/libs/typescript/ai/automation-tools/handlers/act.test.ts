@@ -19,7 +19,11 @@ import { FakeApplication } from '#/fake-application';
 
 const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ markers: Schema.Array(Schema.Json) })));
 const decodeSteps = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ index: Schema.Int, outcome: Schema.Struct({ proof: Schema.optionalKey(Schema.String), $error: Schema.optionalKey(Schema.Struct({ reason: Schema.String })) }) })));
-const settledAs = (steps: unknown) => Effect.map(decodeSteps(steps), Array.map(({ index, outcome: { proof, $error } }) => [index, proof ?? $error?.reason]));
+const settledAs = (steps: unknown) =>
+    Effect.map(
+        decodeSteps(steps),
+        Array.map(({ index, outcome: { proof, $error } }) => [index, proof ?? $error?.reason]),
+    );
 const sentAs = Action.Step.match({ key: ({ key, edge, at }): readonly unknown[] => [key, edge, at], pointer: ({ pointer, edge, by }) => [pointer, edge, by], press: ({ at }) => [at], hold: Struct.get('modifiers') });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -164,17 +168,15 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
     Effect.gen(function* () {
         const recorded = yield* Ref.make<readonly unknown[]>([]);
         const hidden = Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] });
-        const { call } = yield* open({
-            client: {
-                act: ({ steps, record }) => Ref.updateAndGet(recorded, Array.append(record?.movie?.href)).pipe(
-                    Effect.map((requests) => ({ ...proved(steps, { proof: 'delivered' }), ...(requests.length === 2 && { frames: Result.succeed([]), state: hidden }) })),
-                ),
-            },
-        });
+        const { call } = yield* open({ client: { act: ({ steps, record }) => Ref.updateAndGet(recorded, Array.append(record?.movie?.href)).pipe(Effect.map((requests) => ({ ...proved(steps, { proof: 'delivered' }), ...(requests.length === 2 && { frames: Result.succeed([]), state: hidden }) }))) } });
         yield* call('applications', opening);
         const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }, { key: 'escape' }, { key: 'b' }], record: false, movie: '/synthetic/run.mov' });
         assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov', undefined]);
-        assert.deepStrictEqual(value['recordingGaps'], [{ steps: [0], reason: 'noFrames' }, { steps: [1, 2], reason: 'noFrames' }, { steps: [3], reason: 'noSource' }]);
+        assert.deepStrictEqual(value['recordingGaps'], [
+            { steps: [0], reason: 'noFrames' },
+            { steps: [1, 2], reason: 'noFrames' },
+            { steps: [3], reason: 'noSource' },
+        ]);
         assertUndefined(value['movies']);
         assertUndefined(value['frames']);
     }),
@@ -208,20 +210,20 @@ it.effect('reads again after a press its own container and each one opened since
     withSupervisor(function* (settle) {
         const [during, scopes] = yield* Effect.all([Ref.make(Effect.void), Ref.make<readonly unknown[]>([])]);
         const elements = [container(1, 'main', { title: 'Canvas', children: [control(2, 'add', { text: 'Add' })] }), container(3, 'layers', { title: 'Layers', children: [] })];
-        const { call, publish } = yield* open({
-            read: (scope) => Ref.update(scopes, Array.append(scope)).pipe(Effect.as({ sequence: 5, elements: scope._tag === 'application' ? elements : [] })),
-            client: { act: ({ steps }) => Effect.as(Effect.flatten(Ref.get(during)), proved(steps, { proof: 'accepted' })) },
-        });
+        const { call, publish } = yield* open({ read: (scope) => Ref.update(scopes, Array.append(scope)).pipe(Effect.as({ sequence: 5, elements: scope._tag === 'application' ? elements : [] })), client: { act: ({ steps }) => Effect.as(Effect.flatten(Ref.get(during)), proved(steps, { proof: 'accepted' })) } });
         const happen = (sequence: number, change: InstanceEvent['change']) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }));
         const opened = (ref: number) => ({ _tag: 'opened', container: ref, kind: 'window', buttons: [], text: [] }) as const;
         yield* call('applications', opening);
         yield* Ref.set(scopes, []);
         yield* Ref.set(during, Effect.andThen(Effect.all([happen(3, { _tag: 'closed', container: 1, kind: 'window' }), happen(4, opened(3)), happen(8, opened(4))]), settle));
         yield* call('act', { steps: [{ at: 2 }] });
-        assert.sameDeepMembers([...(yield* Ref.get(scopes))], [
-            { _tag: 'container', ref: 1 },
-            { _tag: 'container', ref: 4 },
-        ]);
+        assert.sameDeepMembers(
+            [...(yield* Ref.get(scopes))],
+            [
+                { _tag: 'container', ref: 1 },
+                { _tag: 'container', ref: 4 },
+            ],
+        );
     }),
 );
 
@@ -279,11 +281,7 @@ it.effect.each([
         const [session, requests] = yield* Effect.all([Ref.make({ watched: instance, children: [control(2, 'view', { text: 'View' })] }), Ref.make<readonly (readonly unknown[])[]>([])]);
         const { call, list } = yield* open({
             read: () => Effect.map(Ref.get(session), (current) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: current.children })] })),
-            client: {
-                watch: () => Effect.map(Ref.get(session), Struct.get('watched')),
-                intern: ({ locators }) => Effect.succeed(locators.map(() => 8)),
-                act: ({ steps }) => Ref.update(requests, Array.appendAll(steps.map((step) => sentAs(step)))).pipe(Effect.as(proved(steps, { proof: 'accepted' }))),
-            },
+            client: { watch: () => Effect.map(Ref.get(session), Struct.get('watched')), intern: ({ locators }) => Effect.succeed(locators.map(() => 8)), act: ({ steps }) => Ref.update(requests, Array.appendAll(steps.map((step) => sentAs(step)))).pipe(Effect.as(proved(steps, { proof: 'accepted' }))) },
         });
         yield* call('applications', opening);
         yield* call('inspect');
@@ -343,7 +341,10 @@ it.effect.each([
         const { value, content } = yield* call('act', { steps: [{ key: 'a' }, { pointer: [25, 60] }], record: true });
         assert.strictEqual(yield* Ref.get(operated), 1);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
-        assert.deepStrictEqual(value['steps'], [{ index: 0, outcome: { proof: 'delivered' } }, { index: 1, outcome: expected }]);
+        assert.deepStrictEqual(value['steps'], [
+            { index: 0, outcome: { proof: 'delivered' } },
+            { index: 1, outcome: expected },
+        ]);
         assert.deepStrictEqual(value['recordingGaps'], [{ steps: [1], reason: 'linkedSource' }]);
     }),
 );
@@ -454,7 +455,13 @@ it.effect.each([
 );
 
 it.effect.each([
-    { refused: 'a release at another target', steps: [{ key: 'a', at: 3, edge: 'down' }, { key: 'a', at: 10, edge: 'up' }] },
+    {
+        refused: 'a release at another target',
+        steps: [
+            { key: 'a', at: 3, edge: 'down' },
+            { key: 'a', at: 10, edge: 'up' },
+        ],
+    },
     {
         refused: 'a second press of the button it holds',
         steps: [
@@ -477,8 +484,26 @@ it.effect.each([
 );
 
 it.effect.each([
-    { place: 'between the edges of a held key', steps: [{ key: 'a', edge: 'down' }, { pointer: [150, 245], space: 'screen' }, { key: 'a', edge: 'up' }], strokes: 0, sent: [3] },
-    { place: 'after its release', steps: [{ key: 'a', edge: 'down' }, { key: 'a', edge: 'up' }, { pointer: [150, 245], space: 'screen' }], strokes: 1, sent: [2] },
+    {
+        place: 'between the edges of a held key',
+        steps: [
+            { key: 'a', edge: 'down' },
+            { pointer: [150, 245], space: 'screen' },
+            { key: 'a', edge: 'up' },
+        ],
+        strokes: 0,
+        sent: [3],
+    },
+    {
+        place: 'after its release',
+        steps: [
+            { key: 'a', edge: 'down' },
+            { key: 'a', edge: 'up' },
+            { pointer: [150, 245], space: 'screen' },
+        ],
+        strokes: 1,
+        sent: [2],
+    },
 ])('hands the linked source a stroke $place $strokes times', ({ steps, strokes, sent }) =>
     Effect.gen(function* () {
         const operated = yield* Ref.make(0);

@@ -94,9 +94,7 @@ internal import System
     }
 
     public convenience init(contentsOf url: URL, in library: MaterialLibrary) throws(RenderingError) {
-        let text = try [url].withSecurityScope { () throws(RenderingError) in
-            try RenderingError.bridging(as: { .libraryNotFound(url, $0) }) { try String(contentsOf: url, encoding: .utf8) }
-        }
+        let text = try [url].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: { .libraryNotFound(url, $0) }) { try String(contentsOf: url, encoding: .utf8) } }
         try self.init(text, in: library, relativeTo: url.deletingLastPathComponent())
     }
 
@@ -311,8 +309,7 @@ extension MaterialDesign {
         public static func set(_ place: String, _ numbers: [Double]) -> Self {
             stated(place) { statement, place throws(RenderingError) in
                 let value: JSONValue = numbers.count == 1 ? .stated(numbers[0]) : .array(numbers.map(JSONValue.stated))
-                return try place.hasPrefix("variants.")
-                    ? [statement.merged(["value": value, "follows": .bool(false)], at: place)] : [Self(place: place, kind: .lanes, content: .numbers(numbers))]
+                return try place.hasPrefix("variants.") ? [statement.merged(["value": value, "follows": .bool(false)], at: place)] : [Self(place: place, kind: .lanes, content: .numbers(numbers))]
             }
         }
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, kind: .text, content: .value(value)) }

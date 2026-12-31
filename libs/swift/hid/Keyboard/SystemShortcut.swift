@@ -49,9 +49,7 @@ internal import MemberwiseInit
         self.init([.keyDown, .keyUp].contains(event.type) ? CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) : nil, event.flags, functionHeld: functionHeld)
     }
 
-    public init?(event: NSEvent, functionHeld: Bool = false) {
-        self.init([.keyDown, .keyUp].contains(event.type) ? event.keyCode : nil, CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
-    }
+    public init?(event: NSEvent, functionHeld: Bool = false) { self.init([.keyDown, .keyUp].contains(event.type) ? event.keyCode : nil, CGEventFlags(event.modifierFlags), functionHeld: functionHeld) }
 
     private init?(_ pressed: CGKeyCode?, _ flags: CGEventFlags, functionHeld: Bool) {
         switch pressed {

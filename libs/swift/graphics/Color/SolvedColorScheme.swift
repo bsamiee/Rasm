@@ -123,8 +123,8 @@ public struct SolvedColorScheme: Hashable, Sendable {
                 case .monochrome: ({ color in color.chroma = 0 }, { color in color.chroma = 0 })
                 }
             return Self(
-                light: light.adjusted(in: gamut, canvas).withAlpha(1), dark: dark.adjusted(in: gamut, canvas).withAlpha(1), accent: accent.adjusted(in: gamut, ink), success: success.adjusted(in: gamut, ink),
-                warning: warning.adjusted(in: gamut, ink), destructive: destructive.adjusted(in: gamut, ink), info: info.adjusted(in: gamut, ink))
+                light: light.adjusted(in: gamut, canvas).withAlpha(1), dark: dark.adjusted(in: gamut, canvas).withAlpha(1), accent: accent.adjusted(in: gamut, ink),
+                success: success.adjusted(in: gamut, ink), warning: warning.adjusted(in: gamut, ink), destructive: destructive.adjusted(in: gamut, ink), info: info.adjusted(in: gamut, ink))
         }
     }
 
@@ -265,8 +265,7 @@ public struct SolvedColorScheme: Hashable, Sendable {
 
     private func corrected(_ modes: [Mode]) throws(ColorError) -> Self {
         let seeds = configuration.seeds
-        let extreme = modes.reduce(configuration) { held, mode in
-            held.replacing(seeds[canvas: mode].adjusted(in: configuration.gamut) { color in color.lightness = mode == .light ? 1 : 0 }, for: mode)
+        let extreme = modes.reduce(configuration) { held, mode in held.replacing(seeds[canvas: mode].adjusted(in: configuration.gamut) { color in color.lightness = mode == .light ? 1 : 0 }, for: mode)
         }
         return try modes.reduce(Self(deriving: extreme).verified()) { held, mode in held.restored(mode, to: seeds[canvas: mode]) }
     }
@@ -278,7 +277,12 @@ public struct SolvedColorScheme: Hashable, Sendable {
         }
         func trial(_ lightness: Double) -> Self { Self(deriving: moved(lightness)) }
         func hosted() -> Self {
-            let start = firstAccepted(from: first, to: last) { lightness in lightness } where: { lightness in Derivation.areFeasible(in: moved(lightness)) } ?? first
+            let start =
+                firstAccepted(from: first, to: last) { lightness in
+                    lightness
+                } where: { lightness in
+                    Derivation.areFeasible(in: moved(lightness))
+                } ?? first
             let nearest = trial(start)
             return nearest.isVerified ? nearest : refined(from: start, to: (last, self), along: trial) { scheme in scheme.isVerified }
         }
@@ -583,9 +587,7 @@ private struct Derivation {
             func fits(_ color: PerceptualColor?) -> Bool { color?.inGamut(gamut) == true }
             let requested = lightness == 0 ? black : color(target.colorfulness)
             let nearest: PerceptualColor? =
-                if fits(requested) || target.colorfulness == 0 {
-                    requested
-                } else {
+                if fits(requested) || target.colorfulness == 0 { requested } else {
                     switch color(0) {
                     case let neutral where fits(neutral): refined(from: target.colorfulness, to: (0, neutral), along: color, where: fits)
                     case let neutral: neutral

@@ -113,8 +113,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         }
         return stops.isEmpty
             ? []
-            : (0..<max(count, 0)).compactMap { index in
-                index > 0 && index == count - 1 ? knots.last?.color : sample(at: (travelled.last ?? 0) * (count > 1 ? Double(index) / Double(count - 1) : 0.5))
+            : (0..<max(count, 0)).compactMap { index in index > 0 && index == count - 1 ? knots.last?.color : sample(at: (travelled.last ?? 0) * (count > 1 ? Double(index) / Double(count - 1) : 0.5))
             }
     }
 
@@ -154,8 +153,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
                 return try location > start.location && location < end.location ? projected(mixed(left, right, ratio: ratio), at: location) : nil
             }
             func departs(_ sample: Sample?, _ start: Sample, _ end: Sample) throws(Failure) -> Bool {
-                let distance = try sample.map { sample throws(Failure) in
-                    try sample.color.visibleDistance(to: chord(start, end, (sample.location - start.location) / (end.location - start.location)))
+                let distance = try sample.map { sample throws(Failure) in try sample.color.visibleDistance(to: chord(start, end, (sample.location - start.location) / (end.location - start.location)))
                 }
                 return distance.map { distance in distance > limit } ?? false
             }
@@ -170,7 +168,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             }
             func visit(_ start: Sample, _ end: Sample, _ known: Sample? = nil, budget: Int) throws(Failure) {
                 switch try budget > 1 ? division(start, end, known) : nil {
-                case let (center, lower, upper)?:
+                case (let center, let lower, let upper)?:
                     try visit(start, center, lower, budget: budget / 2)
                     try visit(center, end, upper, budget: budget - budget / 2)
                 case nil: outputs.append(try emission(start))
@@ -212,7 +210,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             let linear = color.linear(.displayP3)
             return (color, try complete([linear.x, linear.y, linear.z, color.alpha].map { value in CGFloat(value) }))
         }
-        let samples: [Sample] = try sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment, projection: isDirect ? direct : converted) { start, end, ratio throws(ProjectionFailure) in
+        let samples: [Sample] = try sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment, projection: isDirect ? direct : converted) {
+            start, end, ratio throws(ProjectionFailure) in
             func mixture() -> [CGFloat] { zip(start.components, end.components).map { from, to in from + (to - from) * CGFloat(ratio) } }
             return try isDirect ? start.color.mixed(with: end.color, ratio: ratio, in: .linear, premultiplied: false) : represented(complete(mixture()), headroom: nil)
         } emission: { sample throws(ProjectionFailure) in

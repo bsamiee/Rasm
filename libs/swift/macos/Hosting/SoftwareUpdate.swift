@@ -141,9 +141,7 @@ public struct SoftwareUpdate: Service {
         bundle: Bundle = .main, configuration: Configuration = .init(), logger: Logger? = nil,
         userDriver: @escaping @MainActor @Sendable (Bundle, any SPUStandardUserDriverDelegate) -> any SPUUserDriver = { host, delegate in SPUStandardUserDriver(hostBundle: host, delegate: delegate) },
         configure: @escaping @MainActor @Sendable (SPUUpdater) -> Void = { _ in }
-    ) {
-        (self.bundle, self.configuration, self.logger, self.userDriver, self.configure) = (bundle, configuration, logger, userDriver, configure)
-    }
+    ) { (self.bundle, self.configuration, self.logger, self.userDriver, self.configure) = (bundle, configuration, logger, userDriver, configure) }
 
     public static var automatic: Self { Self(configuration: .automatic) }
 

@@ -36,8 +36,9 @@ struct SearchErrorTests {
             ([7], "7", ["c"], .success(7), 0), ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"])), 1),
             ([7, 8], nil, ["c"], .failure(SearchError(subject: "window", reason: .ambiguous, query: nil, candidates: ["#7", "#8"])), 0)
         ] as [([Int], String?, [String], Result<Int, SearchError>, Int)]) func singlesOutOneMatch(
-        matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>, expectedEvaluations: Int
-    ) {
+            matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>, expectedEvaluations: Int
+        )
+    {
         var evaluations = 0
         let outcome = SearchError.single(
             matches, subject: "window", query: query,

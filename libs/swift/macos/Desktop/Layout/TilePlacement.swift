@@ -131,8 +131,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
     var balanced: TilingNode<WindowID> {
         switch node {
         case .stack: node
-        case .container(let container):
-            container.rebuilt { index, _ in .init(children[index].balanced, weight: children[index].minimum[keyPath: container.arrangement.axis.length]) }
+        case .container(let container): container.rebuilt { index, _ in .init(children[index].balanced, weight: children[index].minimum[keyPath: container.arrangement.axis.length]) }
         }
     }
 }
@@ -180,9 +179,7 @@ extension TilingNode {
                 case let window?: root.candidates(at: point, bordering: window, touching: edge, windowFrame: windowFrame, tolerance: tolerance)
                 case nil: root.candidates(at: point, along: edge?.axis, tolerance: tolerance, reachFraction: reachFraction)
                 }
-            let nearest: TilePlacement<WindowID>.Candidate? = candidates.reduce(nil) { best, candidate in
-                candidate.distance <= min(candidate.reach, best?.distance ?? .infinity) ? candidate : best
-            }
+            let nearest: TilePlacement<WindowID>.Candidate? = candidates.reduce(nil) { best, candidate in candidate.distance <= min(candidate.reach, best?.distance ?? .infinity) ? candidate : best }
             return nearest.map { nearest in Divider(nearest.pair, among: Set(root.node.windowIDs)) }
         }
     }

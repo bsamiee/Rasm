@@ -46,9 +46,8 @@ struct WindowIdentityTests {
         await table.finish()
     }
 
-    @Test(
-        arguments: [(nil, .success(nil)), (.window, .failure(.notOpen)), (.process, .failure(.cancelled))] as [(Revocation?, Result<Bool?, AccessibilityError>)]
-    ) private func aLookupRevokedWhileItsAppAnswersFindsNothing(revocation: Revocation?, expected: Result<Bool?, AccessibilityError>) async throws {
+    @Test(arguments: [(nil, .success(nil)), (.window, .failure(.notOpen)), (.process, .failure(.cancelled))] as [(Revocation?, Result<Bool?, AccessibilityError>)])
+    private func aLookupRevokedWhileItsAppAnswersFindsNothing(revocation: Revocation?, expected: Result<Bool?, AccessibilityError>) async throws {
         let process = ProcessInstance(pid: 701, started: 100)
         let revoke = Mutex<@Sendable () -> Void>({})
         let calls = HostCalls(
@@ -58,12 +57,13 @@ struct WindowIdentityTests {
                 let run = revoke.withLock { revoke in revoke }
                 run()
                 let absent: AnyObject? = AXValue.encode(AXError.noValue)
-                output = (names as? [String] ?? []).map { name -> AnyObject in
-                    switch NSAccessibility.Attribute(rawValue: name) {
-                    case .windows: [] as NSArray
-                    default: absent ?? NSNull()
-                    }
-                } as CFArray
+                output =
+                    (names as? [String] ?? []).map { name -> AnyObject in
+                        switch NSAccessibility.Attribute(rawValue: name) {
+                        case .windows: [] as NSArray
+                        default: absent ?? NSNull()
+                        }
+                    } as CFArray
                 return .success
             })
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)

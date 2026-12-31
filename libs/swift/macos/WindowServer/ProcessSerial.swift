@@ -123,7 +123,9 @@ internal import MemberwiseInit
             record.store(CGPoint(x: 300_000, y: 300_000), at: 0x20)
             record[0x3A] = 0x10
         }
-        try WindowServerError.withCleanup { () throws(WindowServerError) in try post(.leftMouseDown, to: windowID, write) } cleanup: { () throws(WindowServerError) in
+        try WindowServerError.withCleanup { () throws(WindowServerError) in
+            try post(.leftMouseDown, to: windowID, write)
+        } cleanup: { () throws(WindowServerError) in
             try post(.leftMouseUp, to: windowID, write)
         }
     }

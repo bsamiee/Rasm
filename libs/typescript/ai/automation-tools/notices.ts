@@ -31,7 +31,13 @@ const notices = Layer.effectDiscard(
             Stream.filter(client.isLive),
             Stream.mapEffect((received) => {
                 const { instance, change } = received.event;
-                const listed = change._tag === 'exited' ? Effect.succeed(client.listed(instance)) : Effect.map(Effect.option(client.instances.get), Option.flatMap((rows) => rows.get(instance)));
+                const listed =
+                    change._tag === 'exited'
+                        ? Effect.succeed(client.listed(instance))
+                        : Effect.map(
+                              Effect.option(client.instances.get),
+                              Option.flatMap((rows) => rows.get(instance)),
+                          );
                 return Effect.map(listed, (row) => ({ ...received, live: Option.getOrUndefined(row) }));
             }),
         );
@@ -42,11 +48,15 @@ const notices = Layer.effectDiscard(
             const url = live?.url ?? prior?.url;
             const unresponsive = prior?.unresponsive ?? Option.none();
             const keep = (entry: Application) => HashMap.set(before.applications, instance, entry);
-            const applications = Change.matchOrElse(change, {
-                started: (row) => keep({ name: row.name ?? row.identifier ?? name, url: row.url ?? url, unresponsive }),
-                status: ({ status }) => keep({ name, url, unresponsive: status._tag === 'unresponsive' ? Option.orElse(unresponsive, () => Option.some(at)) : Option.none() }),
-                exited: ({ termination }) => termination.reportPending === true ? keep({ name, url, unresponsive: Option.none() }) : HashMap.remove(before.applications, instance),
-            }, () => before.applications);
+            const applications = Change.matchOrElse(
+                change,
+                {
+                    started: (row) => keep({ name: row.name ?? row.identifier ?? name, url: row.url ?? url, unresponsive }),
+                    status: ({ status }) => keep({ name, url, unresponsive: status._tag === 'unresponsive' ? Option.orElse(unresponsive, () => Option.some(at)) : Option.none() }),
+                    exited: ({ termination }) => (termination.reportPending === true ? keep({ name, url, unresponsive: Option.none() }) : HashMap.remove(before.applications, instance)),
+                },
+                () => before.applications,
+            );
             const message = { application: name ?? instance, instance, change, unresponsiveSince: Change.isAnyOf(['status', 'reported', 'sampled'])(change) ? unresponsive : Option.none() };
             return [{ ...before, applications }, [{ ...received, before, url, wasUnresponsive: Option.isSome(unresponsive), message }]] as const;
         };
@@ -58,17 +68,30 @@ const notices = Layer.effectDiscard(
         const attachments = Stream.zipLatest(Stream.changes(server.states(TargetState.Current)), identities);
         const attach = ({ applications }: NoticeState, [targets, rows]: Stream.Success<typeof attachments>) => {
             const known = rows.filter((row) => !HashMap.has(applications, row.instance) && targets.some((target) => target.isAttached(row)));
-            return { targets, applications: HashMap.setMany(applications, known.map(({ instance, name, identifier, url }) => [instance, { name: name ?? identifier, url, unresponsive: Option.none() }] as const)) };
+            return {
+                targets,
+                applications: HashMap.setMany(
+                    applications,
+                    known.map(({ instance, name, identifier, url }) => [instance, { name: name ?? identifier, url, unresponsive: Option.none() }] as const),
+                ),
+            };
         };
         const stream = Stream.merge(events, attachments).pipe(
             Stream.mapAccum(
                 (): NoticeState => ({ applications: HashMap.empty(), targets: [] }),
-                (before, received) => 'event' in received ? observe(before, received) : [attach(before, received), []] as const,
+                (before, received) => ('event' in received ? observe(before, received) : ([attach(before, received), []] as const)),
             ),
             Stream.mapEffect(({ message, ...received }) => Effect.map(Effect.orDie(encodeNotice(message)), (notice) => ({ ...received, notice }))),
         );
         yield* server.deliver(stream, (received, state) => {
-            const { event: { instance, sequence, at, change }, watch, before: { applications, targets }, url, wasUnresponsive, notice } = received;
+            const {
+                event: { instance, sequence, at, change },
+                watch,
+                before: { applications, targets },
+                url,
+                wasUnresponsive,
+                notice,
+            } = received;
             const target = Context.get(state, TargetState.Current);
             const isTarget = HashSet.has(target.leased, instance);
             const current = Context.get(state, ApplicationInterface.Current);
@@ -76,7 +99,11 @@ const notices = Layer.effectDiscard(
             const isRead = (container: number) => Option.exists(outline, (each) => each.hasRead(container, sequence));
             const notify = ({ otherAgent = false, state: next = state, ...options }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) => {
                 const selected = Context.get(next, TargetState.Current);
-                const originOf = (ref: number) => Option.map(Option.flatMap(outline, (each) => each.locator(ref)), (locator) => ({ _tag: 'element' as const, locator }));
+                const originOf = (ref: number) =>
+                    Option.map(
+                        Option.flatMap(outline, (each) => each.locator(ref)),
+                        (locator) => ({ _tag: 'element' as const, locator }),
+                    );
                 const shown = references(change, Option.some(instance)).map(([, ref]) => ref);
                 return Option.some({ state: shown.length === 0 ? next : Context.add(next, TargetState.Current, selected.issue(instance, shown, { watch, originOf })), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...options } });
             };
@@ -106,7 +133,10 @@ const notices = Layer.effectDiscard(
                         const { images } = Context.get(state, ShownImages.Current);
                         const next = state.pipe(
                             Context.add(TargetState.Current, target.removeInstances([instance])),
-                            Context.add(ApplicationInterface.Current, Option.filter(current, (each) => each.instance !== instance)),
+                            Context.add(
+                                ApplicationInterface.Current,
+                                Option.filter(current, (each) => each.instance !== instance),
+                            ),
                             Context.add(ShownImages.Current, new ShownImages({ images: images.filter((each) => each.instance !== instance) })),
                         );
                         return isExpected ? Option.some({ state: next }) : notify({ state: next, ...(!isPending && { key: instance }), otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });

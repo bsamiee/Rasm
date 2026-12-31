@@ -61,8 +61,7 @@ private func sounding() -> SCStreamConfiguration {
         code: SCStreamError.Code, isMovie: Bool, isOrdinary: Bool
     ) async {
         let failure = SCStreamError(code)
-        isMovie
-            ? output.recordingOutput(SCRecordingOutput(configuration: recording(), delegate: output), didFailWithError: failure) : output.stream(idleStream(for: output), didStopWithError: failure)
+        isMovie ? output.recordingOutput(SCRecordingOutput(configuration: recording(), delegate: output), didFailWithError: failure) : output.stream(idleStream(for: output), didStopWithError: failure)
         let ended = await Result { () async throws(WindowServerError) -> Bool in
             var changes = output.changes.makeAsyncIterator()
             return try await changes.next(isolation: #isolation) == nil

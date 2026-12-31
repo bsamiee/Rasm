@@ -98,12 +98,7 @@ describe('package-schemes sync generator', () => {
     });
 
     it('lists the shared header target once and moves only whole hosted suites out of the default plan', async ({ workspace, swiftpm, tree }) => {
-        const alternate = [
-            testTarget('MaterialsMetalTests'),
-            { ...testTarget('EffectsMetalTests'), selectedTests: ['Effects/shade()'] },
-            { ...testTarget('VisionTests'), enabled: false },
-            testTarget('PlainMetalTests'),
-        ];
+        const alternate = [testTarget('MaterialsMetalTests'), { ...testTarget('EffectsMetalTests'), selectedTests: ['Effects/shade()'] }, { ...testTarget('VisionTests'), enabled: false }, testTarget('PlainMetalTests')];
         workspace.write({
             ...swiftpm({
                 'Package.swift': `let package = Package(name: "Fixture", products: [

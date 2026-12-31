@@ -89,9 +89,7 @@ public final class HIDConnection: Identifiable, Sendable {
 
     // --- [ACQUISITION]
 
-    fileprivate func acquire<Prepared: Sendable>(
-        _ presence: HIDDiscovery.Presence, _ access: Access<Prepared>?, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> Prepared? {
+    fileprivate func acquire<Prepared: Sendable>(_ presence: HIDDiscovery.Presence, _ access: Access<Prepared>?, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Prepared? {
         let ready = Deferred<Prepared?, DeviceError>()
         state.withLock { state in
             state.opening = Task {
@@ -112,9 +110,7 @@ public final class HIDConnection: Identifiable, Sendable {
         try DeviceError.require(watch.now() < deadline, .deadline)
     }
 
-    private func prepare<Prepared: Sendable>(
-        _ presence: HIDDiscovery.Presence, _ access: Access<Prepared>?, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> Prepared? {
+    private func prepare<Prepared: Sendable>(_ presence: HIDDiscovery.Presence, _ access: Access<Prepared>?, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Prepared? {
         let admit: @Sendable () throws(DeviceError) -> Void = { () throws(DeviceError) in try self.admit(until: deadline) }
         let seizes = if case .seized = access { true } else { false }
         try DeviceError.require(!seizes || !attachment.key.isCollection, .unsupportedRoute)
@@ -179,9 +175,7 @@ public final class HIDConnection: Identifiable, Sendable {
             let (close, transport) = state.withLock { ($0.close.take(), $0.transport.take()) }
             defer { extendLifetime(transport) }
             try await close?()
-        }.mapError { cause in
-            lastWrite.map { .cleanup(lastWrite: $0, cause: cause) } ?? cause
-        }
+        }.mapError { cause in lastWrite.map { .cleanup(lastWrite: $0, cause: cause) } ?? cause }
         watch.registry.state.withLock { $0.openings[attachment.key.service] = nil }
         released.resolve(with: refusal)
     }
@@ -197,10 +191,13 @@ public final class HIDConnection: Identifiable, Sendable {
             done.resolve(with: await closed.wait())
         }
         let pending = DeviceError.closePending { [closed] () async throws(DeviceError) in try await closed.value() }
-        let ending = isOpening ? nil : await DeviceError.failure { () async throws(DeviceError) in
-            try DeviceError.require(!queue.isStalled, pending)
-            do throws(DeviceError) { try await queue.bounded(done, isInterruptible: false, until: watch.now().advanced(by: interval)) } catch .deadline { throw pending }
-        }
+        let ending =
+            isOpening
+            ? nil
+            : await DeviceError.failure { () async throws(DeviceError) in
+                try DeviceError.require(!queue.isStalled, pending)
+                do throws(DeviceError) { try await queue.bounded(done, isInterruptible: false, until: watch.now().advanced(by: interval)) } catch .deadline { throw pending }
+            }
         try DeviceError([interruption, ending])?.raise()
     }
 
@@ -217,17 +214,14 @@ extension HIDDiscovery {
     }
 
     public func withConnection<Prepared: Sendable, Value: Sendable>(
-        to attachment: Attachment, access: HIDConnection.Access<Prepared>, until deadline: ContinuousClock.Instant,
-        _ body: @Sendable (HIDConnection, Prepared) async throws(DeviceError) -> Value
+        to attachment: Attachment, access: HIDConnection.Access<Prepared>, until deadline: ContinuousClock.Instant, _ body: @Sendable (HIDConnection, Prepared) async throws(DeviceError) -> Value
     ) async throws(DeviceError) -> Value {
-        try await connected(to: attachment, access: access, until: deadline) { connection, prepared async throws(DeviceError) in
-            try await body(connection, DeviceError.require(prepared, or: .closed))
+        try await connected(to: attachment, access: access, until: deadline) { connection, prepared async throws(DeviceError) in try await body(connection, DeviceError.require(prepared, or: .closed))
         }
     }
 
     private func connected<Prepared: Sendable, Value: Sendable>(
-        to attachment: Attachment, access: HIDConnection.Access<Prepared>?, until deadline: ContinuousClock.Instant,
-        _ body: @Sendable (HIDConnection, Prepared?) async throws(DeviceError) -> Value
+        to attachment: Attachment, access: HIDConnection.Access<Prepared>?, until deadline: ContinuousClock.Instant, _ body: @Sendable (HIDConnection, Prepared?) async throws(DeviceError) -> Value
     ) async throws(DeviceError) -> Value {
         let interval = watch.now().duration(to: deadline)
         try DeviceError.checkCancellation()
@@ -244,11 +238,15 @@ extension HIDDiscovery {
             do throws(DeviceError) {
                 return try await withTaskCancellationHandler { () async throws(DeviceError) in
                     try await body(connection, connection.acquire(presence, access, until: deadline))
-                } onCancel: { connection.stop(.cancelled) }
+                } onCancel: {
+                    connection.stop(.cancelled)
+                }
             } catch {
                 connection.acknowledge(error.stage)
                 throw error
             }
-        } cleanup: { () async throws(DeviceError) in try await connection.finish(within: interval) }
+        } cleanup: { () async throws(DeviceError) in
+            try await connection.finish(within: interval)
+        }
     }
 }

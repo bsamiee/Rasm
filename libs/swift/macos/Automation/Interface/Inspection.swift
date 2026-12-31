@@ -79,8 +79,8 @@ extension InterfaceQuery {
                 attributes: fields.decode(forKey: .attributes), relationships: fields.decode(forKey: .relationships), excludedAttributes: fields.decode(forKey: .excludedAttributes),
                 excludedRoles: fields.decode(forKey: .excludedRoles), maxDepth: fields.decode(forKey: .maxDepth), maxNodes: fields.decode(forKey: .maxNodes),
                 maxArrayCount: fields.decode(forKey: .maxArrayCount), arrayOffsets: fields.decode(forKey: .arrayOffsets),
-                details: names.map { try ElementSnapshotRequest.Details(named: $0.subtracting([CodingKeys.allAttributes])) },
-                includingAllAttributes: names?.contains(CodingKeys.allAttributes) == true, checkingSettable: fields.decode(forKey: .checkingSettable), xml: fields.decode(forKey: .xml))
+                details: names.map { try ElementSnapshotRequest.Details(named: $0.subtracting([CodingKeys.allAttributes])) }, includingAllAttributes: names?.contains(CodingKeys.allAttributes) == true,
+                checkingSettable: fields.decode(forKey: .checkingSettable), xml: fields.decode(forKey: .xml))
         }
 
         fileprivate func hierarchyRequest(for root: Root, policy: SessionPolicy) throws(AutomationError) -> Hierarchy<Element>.Request {

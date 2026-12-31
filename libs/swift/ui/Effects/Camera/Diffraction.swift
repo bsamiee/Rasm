@@ -72,8 +72,6 @@ internal import ShadingLayout
             [.plan(star.plan(into: spread))]
         }
         let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: share, lanes: .light).held
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.held, version: spread.revision, into: output))]
-        }
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.held, version: spread.revision, into: output))] }
     }
 }

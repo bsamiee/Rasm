@@ -44,14 +44,12 @@ public struct RasterRevision: Hashable, Sendable {
 
     public init(_ image: CGImage) { self.init(image, holds: .color) }
 
-    init(
-        _ image: CGImage, holds content: field_picture_content, orientation: CGImagePropertyOrientation = .up, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]
-    ) {
+    init(_ image: CGImage, holds content: field_picture_content, orientation: CGImagePropertyOrientation = .up, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]) {
         let options: [CIImageOption: Any] = content == .color ? [:] : [.colorSpace: NSNull()]
         let source = CIImage(cgImage: image, options: options).oriented(orientation)
-        self.init(
-            bounds: source.extent, colorSpace: content == .color ? image.colorSpace : nil, layout: BitmapLayout(holding: image), tags: tags, auxiliaryImages: auxiliaryImages
-        ) { region in source.cropped(to: region) }
+        self.init(bounds: source.extent, colorSpace: content == .color ? image.colorSpace : nil, layout: BitmapLayout(holding: image), tags: tags, auxiliaryImages: auxiliaryImages) { region in
+            source.cropped(to: region)
+        }
     }
 
     public init(_ picture: ImageTexture, layout: BitmapLayout? = nil) throws(RenderingError) { try self.init(picture.image(), layout: layout) }
@@ -96,9 +94,7 @@ public struct RasterRevision: Hashable, Sendable {
 
     @concurrent public func preview(
         longestSide: Int, in topLeftRegion: CGRect? = nil, layout: BitmapLayout? = nil, colorSpace: CGColorSpace? = nil, context: CIContext? = nil, within memory: PixelBudget = .memory
-    ) async throws(RenderingError) -> CGImage {
-        try await preview(longestSide: longestSide, in: topLeftRegion, layout: layout, colorSpace: colorSpace, context: context, within: memory, holding: nil)
-    }
+    ) async throws(RenderingError) -> CGImage { try await preview(longestSide: longestSide, in: topLeftRegion, layout: layout, colorSpace: colorSpace, context: context, within: memory, holding: nil) }
 
     func preview(
         longestSide: Int, in topLeftRegion: CGRect?, layout: BitmapLayout?, colorSpace: CGColorSpace?, context: CIContext?, within memory: PixelBudget, holding reservation: Reservation?

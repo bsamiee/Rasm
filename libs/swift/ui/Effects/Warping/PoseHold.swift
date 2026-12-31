@@ -24,8 +24,7 @@ internal import ShadingLayout
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try RenderingError.require(none: refusals(in: frame))
-        try poses.allSatisfy { pose in pose.frames == 1 }
-            ? graph.transferEffect(textures.content(), into: textures.destination, context: frame.context) : held(textures, in: frame, into: &graph)
+        try poses.allSatisfy { pose in pose.frames == 1 } ? graph.transferEffect(textures.content(), into: textures.destination, context: frame.context) : held(textures, in: frame, into: &graph)
     }
 
     private func held(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

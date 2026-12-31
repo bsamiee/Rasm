@@ -94,7 +94,8 @@ private struct RecordDeclaration: Decodable {
     let parameters: [RecordParameter]
 
     static func layout(reading text: Data) throws(RenderingError) -> RecordLayout {
-        let declaration = try RenderingError.bridging(as: { error in .refused(.init(.malformed, stating: "The listing cannot be read: \(error)")) }) { try JSONDecoder().decode(Self.self, from: text) }
+        let declaration = try RenderingError.bridging(
+            as: { error in .refused(.init(.malformed, stating: "The listing cannot be read: \(error)")) }, { try JSONDecoder().decode(Self.self, from: text) })
         return try declaration.layout(of: declaration.root).described(by: declaration.parameters)
     }
 

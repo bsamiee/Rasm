@@ -147,9 +147,7 @@ extension HIDConnection {
         }
     }
 
-    func receive(
-        timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)?, receipt: Receipt? = nil, _ decode: () throws(DeviceError) -> (HIDReport, HIDReportID?)
-    ) {
+    func receive(timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)?, receipt: Receipt? = nil, _ decode: () throws(DeviceError) -> (HIDReport, HIDReportID?)) {
         let receipt = receipt ?? beginReceipt()
         do throws(DeviceError) {
             let (report, receivedID) = try decode()
@@ -168,9 +166,8 @@ extension HIDConnection {
                 let settled = found.notification == nil ? registry.settle(report, on: .interrupt, from: origin, among: receipt.replies) : nil
                 let sample = receipt.replies.first { $0.expectation.isSample && $0.exchange.origin.connection == id && $0.expectation.accepts(report) }
                 let target = settled?.exchange.target ?? found.target
-                let source = found.isReply ? nil : target.flatMap { target in
-                    descriptor.application(of: report).map { Event.Source(target: target, application: $0, id: report.id, channel: found.channel) }
-                }
+                let source =
+                    found.isReply ? nil : target.flatMap { target in descriptor.application(of: report).map { Event.Source(target: target, application: $0, id: report.id, channel: found.channel) } }
                 let timing = source.map { Event.Timing($0, timestamp, timebase: timebase, ordinal: receipt.ordinal, after: state.capture.timing[$0]) }
                 let event = Event(
                     connectionID: id, ordinal: receipt.ordinal, receivedAt: receipt.receivedAt, receivedID: receivedID, target: target,
@@ -191,9 +188,7 @@ extension HIDConnection {
 
     private func occurrence(_ input: Event.Input) -> Event {
         let receivedAt = watch.now()
-        return state.withLock { state in
-            Event(connectionID: id, ordinal: state.capture.next(), receivedAt: receivedAt, input: input)
-        }
+        return state.withLock { state in Event(connectionID: id, ordinal: state.capture.next(), receivedAt: receivedAt, input: input) }
     }
 
     private func deliver(_ event: Event, when isSelected: (Selection) -> Bool) {

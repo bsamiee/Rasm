@@ -57,9 +57,7 @@ extension ConformanceMacro {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [String] {
-    fileprivate var distinct: [String] { indices.filter { !self[..<$0].contains(self[$0]) }.map { self[$0] } }
-}
+extension [String] { fileprivate var distinct: [String] { indices.filter { !self[..<$0].contains(self[$0]) }.map { self[$0] } } }
 
 // --- [WITNESSES]
 

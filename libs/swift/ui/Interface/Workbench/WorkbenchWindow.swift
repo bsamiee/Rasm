@@ -58,9 +58,7 @@ private let logger = Logger(label: "Interface.Workbench")
 
     func adopt(_ subjects: [ID: Subject], panels: [ID: WorkbenchPaneDescriptor]) {
         let previous = opened
-        opened = subjects.mapKeyedValues { id, subject in
-            previous[id].flatMap { $0.subject == subject ? $0 : nil } ?? Opened(subject: subject, occurrence: Occurrence(id: id, opening: UUID()))
-        }
+        opened = subjects.mapKeyedValues { id, subject in previous[id].flatMap { $0.subject == subject ? $0 : nil } ?? Opened(subject: subject, occurrence: Occurrence(id: id, opening: UUID())) }
         self.panels = panels
         previous.values.filter { occurrence(of: $0.occurrence.id) != $0.occurrence }.forEach { retired in withdraw(retired.occurrence.id)?.task.cancel() }
     }
@@ -136,17 +134,20 @@ private let logger = Logger(label: "Interface.Workbench")
 
     private func permitsClose(_ occurrence: Occurrence, asking overlays: OverlayController?) async -> Bool {
         let overlays = overlays ?? window.map { _ in OverlayController() }
-        return await WorkbenchPaneDescriptor.permitsClose({ self.panel(of: occurrence) }) { question in
-            switch overlays {
-            case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers, on: window)
-            case nil:
-                logger.warning("A pane stays open, as neither its window nor an overlay controller is there to ask with", metadata: ["pane": "\(String(localized: question.title))"])
-                return nil
-            }
-        } report: { error in
-            _ = await overlays?.ask(
-                LocalizedStringResource("“\(String(localized: panel(of: occurrence)?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
-                answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
-        }
+        return await WorkbenchPaneDescriptor.permitsClose(
+            { self.panel(of: occurrence) },
+            ask: { question in
+                switch overlays {
+                case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers, on: window)
+                case nil:
+                    logger.warning("A pane stays open, as neither its window nor an overlay controller is there to ask with", metadata: ["pane": "\(String(localized: question.title))"])
+                    return nil
+                }
+            },
+            report: { error in
+                _ = await overlays?.ask(
+                    LocalizedStringResource("“\(String(localized: panel(of: occurrence)?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
+                    answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
+            })
     }
 }

@@ -128,9 +128,10 @@ struct LayoutsAndFeedbackTests {
     }
 
     @Test(
-        arguments: [([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, []),
-            ([.greatestFiniteMagnitude, .greatestFiniteMagnitude], .greatestFiniteMagnitude, 1, [100, 200])]
-            as [([Double], Double?, Double, [CGFloat])]) func segmentsShareTheFilledPixelsOfAMeter(values: [Double], capacity: Double?, fill: Double, boundaries: [CGFloat])
+        arguments: [
+            ([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, []),
+            ([.greatestFiniteMagnitude, .greatestFiniteMagnitude], .greatestFiniteMagnitude, 1, [100, 200])
+        ] as [([Double], Double?, Double, [CGFloat])]) func segmentsShareTheFilledPixelsOfAMeter(values: [Double], capacity: Double?, fill: Double, boundaries: [CGFloat])
     {
         let reading = MeterReading(values: values, capacity: capacity)
         expectNoDifference(reading.fill, fill)

@@ -40,10 +40,11 @@ public struct ChartAxis: Equatable, Sendable {
         let (low, high) = (scale.coordinate(of: scale.lowest), scale.coordinate(of: scale.highest))
         return scale.transfer == .linear
             ? Self(from: lowest - rest, to: highest + rest)
-            : Self(scale.with { wide in
-                wide.lowest = shading_value_scale_at_coordinate(scale, low - (high - low) * Float(share))
-                wide.highest = shading_value_scale_at_coordinate(scale, high + (high - low) * Float(share))
-            })
+            : Self(
+                scale.with { wide in
+                    wide.lowest = shading_value_scale_at_coordinate(scale, low - (high - low) * Float(share))
+                    wide.highest = shading_value_scale_at_coordinate(scale, high + (high - low) * Float(share))
+                })
     }
 }
 

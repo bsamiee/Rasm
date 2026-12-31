@@ -212,9 +212,7 @@ public struct KeyboardLayout: Equatable, Sendable {
 
     // --- [INPUT_SOURCES]
 
-    @MainActor public static func current(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> Self? {
-        layouts(from: source, keyboardType: keyboardType).first
-    }
+    @MainActor public static func current(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> Self? { layouts(from: source, keyboardType: keyboardType).first }
 
     @MainActor public static func layouts(from source: Source = .selectedOrASCII, keyboardType: CGEventSourceKeyboardType? = nil) -> [Self] {
         candidates(from: source, keyboardType: keyboardType).layouts

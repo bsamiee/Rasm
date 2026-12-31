@@ -27,8 +27,7 @@ extension imaging_canvas {
         try RenderingError.require(!record.readsContent, .requiredInput)
         let (reading, levels) = (try imaging_field_role.followed.resources(following: pictures), UInt32(picture.mipmapLevelCount))
         return unsafe Pass.Plan(imaging_field_plan, reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { arena in
-            unsafe imaging_field_picture(
-                canvas: self, window: window, across: across, down: down, holds: texel, lane: lane, levels: levels, fields: UnsafeRawPointer(arena.copy(record.chain)))
+            unsafe imaging_field_picture(canvas: self, window: window, across: across, down: down, holds: texel, lane: lane, levels: levels, fields: UnsafeRawPointer(arena.copy(record.chain)))
         }
     }
 }

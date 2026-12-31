@@ -107,8 +107,9 @@ struct SplitTreeTests {
         expectNoDifference([opened, back].map { layout in layout.groups[2]?.selected }, [preview, notes])
     }
 
-    @Test(arguments: [(nil, ["Plan", "Draft"]), (.forward, ["Draft"]), (.back, ["Plan"])] as [(NavigationDirection?, [String])])
-    func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(direction: NavigationDirection?, closes: [String]) {
+    @Test(arguments: [(nil, ["Plan", "Draft"]), (.forward, ["Draft"]), (.back, ["Plan"])] as [(NavigationDirection?, [String])]) func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(
+        direction: NavigationDirection?, closes: [String]
+    ) {
         let asked = WorkbenchTab("Notes")
         let help = WorkbenchTab("Help")
         let group = WorkbenchTabGroup([WorkbenchTab("Plan"), asked, WorkbenchTab("Log", kind: .pinned), help, WorkbenchTab("Draft")])

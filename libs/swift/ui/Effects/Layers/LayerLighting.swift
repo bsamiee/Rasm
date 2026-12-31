@@ -200,7 +200,8 @@ internal import simd
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
         let lit = lamps.filter { lamp in lamp.intensity > 0 }.map { lamp in lamp.record(in: scene) }
         let light = effect_layer_light(
-            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white, lamps: 0)
+            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
+            lamps: 0)
         return (light, lit)
     }
 }
@@ -253,9 +254,9 @@ private struct SurfaceLighting: ViewModifier {
         let placed = lighting.placed(in: size, following: reducesHighlights ? .idle : interaction)
         return content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.coordinateSpace(.named(space)).environment(
             \.sceneLighting, SceneLighting(lighting: placed, size: size, space: space)
-        ).simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($isHeld) { _, isHeld, _ in isHeld = true }.onChanged(follow), isEnabled: reach != nil
-        ).onChange(of: isHeld) { _, isHeld in grab = isHeld ? grab : nil }
+        ).simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($isHeld) { _, isHeld, _ in isHeld = true }.onChanged(follow), isEnabled: reach != nil).onChange(
+            of: isHeld
+        ) { _, isHeld in grab = isHeld ? grab : nil }
     }
 
     private func follow(_ drag: DragGesture.Value) {
@@ -264,7 +265,7 @@ private struct SurfaceLighting: ViewModifier {
         let next = started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved(to: place)) : nil }
         grab = Grab(lamp: next)
         switch next {
-        case let (index, lamp)?: lighting.lamps[index] = lamp
+        case (let index, let lamp)?: lighting.lamps[index] = lamp
         case nil: break
         }
     }

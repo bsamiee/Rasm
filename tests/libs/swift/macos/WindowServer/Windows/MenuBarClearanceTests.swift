@@ -36,11 +36,13 @@ struct MenuBarClearanceTests {
         ]
         let reads = Recorded<Void>()
         let (changes, change) = ThrowingStream<Void, WindowServerError>.makeStream()
-        let updates = MenuBarClearanceMonitor.updates(on: changes, every: .seconds(3), clock: HeldClock(), isCurrent: { display in display != displays[2] }) {
-            reads.append(())
-            let reading = script[min(reads.elements.count, script.count) - 1]
-            return (sources: [reading.source], values: reading.values)
-        }
+        let updates = MenuBarClearanceMonitor.updates(
+            on: changes, every: .seconds(3), clock: HeldClock(), isCurrent: { display in display != displays[2] },
+            read: {
+                reads.append(())
+                let reading = script[min(reads.elements.count, script.count) - 1]
+                return (sources: [reading.source], values: reading.values)
+            })
         let deliveries = try await updates.prefix(2).reduce(into: 0) { count, _ in count += 1 }
         change.finish()
         expectNoDifference(deliveries, 2)

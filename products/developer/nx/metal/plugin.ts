@@ -42,8 +42,9 @@ const plugin = Plugin({
             const targets = new Map(
                 manifest.targets.map((target) => {
                     const folder = posix.join(target.path, 'Metal');
-                    const metal = target.files.some((file) => file.startsWith(`${folder}/`)) ? [folder] : [];
-                    return [target.name, { ...target, folder: manifest.folder, manifest: manifest.inputs, metal }] as const;
+                    const files = target.files.filter((file) => file.startsWith(`${folder}/`));
+                    const metal = files.some((file) => ['.h', '.hxx', '.metal'].includes(posix.extname(file))) ? [folder] : [];
+                    return [target.name, { ...target, folder: manifest.folder, manifest: manifest.inputs, metal, responses: files.filter((file) => posix.extname(file) === '.cfg') }] as const;
                 }),
             );
             const targetsNamed = (names: readonly string[]) => Array.flatMapNullishOr(names, (name) => targets.get(name));
@@ -75,10 +76,9 @@ const plugin = Plugin({
             .map((entry) => {
                 const members = new Set(reachable([entry], 'outgoing', true));
                 const linked = dependencyOrder.filter((target) => members.has(target));
-                const inherited = new Set(linked.filter(({ compilationConditions }) => compilationConditions.includes('METAL_SHADER_LIBRARY')).flatMap(direct).filter(isNative));
+                const inherited = new Set(linked.flatMap((target) => (target.compilationConditions.includes('METAL_SHADER_LIBRARY') ? direct(target) : [])).filter(isNative));
                 const owned = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
                 const nativeTargets = Traversal.from([...owned, ...inherited], direct).filter(isNative);
-                const configuration = entry.metal.map((folder) => posix.join(folder, 'compile.cfg')).filter((file) => entry.files.includes(file));
                 const headerRoots = nativeTargets.filter(({ path }) => !includes.some((root) => NxWorkspace.isContained(posix.relative(root, path)))).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
                 const searchFolders = Array.dedupe([...entry.metal, ...headerRoots, ...linked.flatMap(Struct.get('metal')), ...nativeTargets.flatMap(Struct.get('headerSearchPaths')), ...includes]);
                 return {
@@ -88,8 +88,8 @@ const plugin = Plugin({
                     units: Array.dedupe([...entry.shaders, ...owned.flatMap(Struct.get('shaders'))]).toSorted(),
                     includes: searchFolders,
                     pkgConfig: Array.dedupe(nativeTargets.flatMap(Struct.get('pkgConfig'))),
-                    options: [...Array.dedupe(nativeTargets.flatMap(Struct.get('preprocessorDefinitions'))), ...configuration.map((file) => `@${file}`)],
-                    manifests: Array.dedupe([...[entry, ...linked].flatMap(Struct.get('manifest')), ...configuration.map((file) => NxWorkspace.fileset(file))]),
+                    options: [...Array.dedupe(nativeTargets.flatMap(Struct.get('preprocessorDefinitions'))), ...entry.responses.map((file) => `@${file}`)],
+                    manifests: Array.dedupe([...[entry, ...linked].flatMap(Struct.get('manifest')), ...entry.responses.map((file) => NxWorkspace.fileset(file))]),
                     headers: searchFolders.map(inputs),
                 };
             });

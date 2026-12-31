@@ -68,11 +68,12 @@ extension HIDPP {
         init(_ state: any Switchable, _ requested: [FieldChange]) { (self.state, self.requested) = (state, requested) }
 
         init(_ diversion: Diversion) throws(DeviceError) {
-            (state, requested) = switch diversion {
-            case .wheel(let change, let state): (state, change.fields)
-            case .thumbwheel(let change, let state): (state, change.fields)
-            case .control(let change, let state): (state, change.remap == nil && change.persistent == nil ? change.fields(of: state.control) : [])
-            }
+            (state, requested) =
+                switch diversion {
+                case .wheel(let change, let state): (state, change.fields)
+                case .thumbwheel(let change, let state): (state, change.fields)
+                case .control(let change, let state): (state, change.remap == nil && change.persistent == nil ? change.fields(of: state.control) : [])
+                }
             try DeviceError.require(!requested.isEmpty, .unsupportedReport)
         }
     }
@@ -244,8 +245,7 @@ extension HIDPP.Device {
     }
 
     public func withReporting<Value: Sendable>(
-        _ changes: [HIDPP.Diversion], until deadline: ContinuousClock.Instant, restorationTimeout: Duration,
-        _ body: @Sendable (UInt64) async throws(DeviceError) -> Value
+        _ changes: [HIDPP.Diversion], until deadline: ContinuousClock.Instant, restorationTimeout: Duration, _ body: @Sendable (UInt64) async throws(DeviceError) -> Value
     ) async throws(DeviceError) -> Value {
         let installations = try changes.map { change throws(DeviceError) in try HIDPP.Installation(change) }
         try DeviceError.require(!changes.isEmpty && restorationTimeout > .zero, .unsupportedReport)
@@ -263,8 +263,12 @@ extension HIDPP.Device {
             return try await withTaskCancellationHandler { () async throws(DeviceError) in
                 try DeviceError.checkCancellation()
                 return try await body(installedThrough)
-            } onCancel: { connection.release(scope, error: .cancelled) }
-        } cleanup: { () async throws(DeviceError) in try await connection.finish(scope) }
+            } onCancel: {
+                connection.release(scope, error: .cancelled)
+            }
+        } cleanup: { () async throws(DeviceError) in
+            try await connection.finish(scope)
+        }
     }
 }
 
@@ -337,9 +341,7 @@ extension HIDConnection.Turn {
         try session(HIDPP.Session.self) { session throws(DeviceError) in try body(&session.claims) }
     }
 
-    func observesLinks() throws(DeviceError) -> Bool {
-        try with { state in (state.session as? HIDPP.Session)?.claims.observesLinks == true && state.observes(0x10) }
-    }
+    func observesLinks() throws(DeviceError) -> Bool { try with { state in (state.session as? HIDPP.Session)?.claims.observesLinks == true && state.observes(0x10) } }
 
     fileprivate func install(_ installation: HIDPP.Installation, over live: any HIDPP.Switchable, scope: UUID) async throws(DeviceError) {
         let ids = try session(HIDPP.Session.self) { $0.input }.filter { live.eventLengths.contains(HIDPP.length($0)) }

@@ -54,9 +54,8 @@ extension Installation {
     private func startingApplications() throws(ApplicationError) -> [RunningApplication] {
         let path: FilePath? = try ApplicationError.catching(
             executable.flatMap { file throws(FileError) in try FileError.ifPresent(file) { try file.canonical().localPath } }, as: ApplicationError.file)
-        let processes = try path.map { path throws(ApplicationError) in
-            try ApplicationError.catching(ProcessInstance.all(in: .user()) { executable in executable == path }, as: ApplicationError.system)
-        } ?? []
+        let processes =
+            try path.map { path throws(ApplicationError) in try ApplicationError.catching(ProcessInstance.all(in: .user()) { executable in executable == path }, as: ApplicationError.system) } ?? []
         let instances = try processes.map { process throws(ApplicationError) in try RunningApplication.present { () throws(ApplicationError) in try RunningApplication(process) } }
         return instances.compactMap(\.self).filter { runs($0.application) }
     }
@@ -147,8 +146,7 @@ extension Installation {
     }
 
     static func opened<Application: Sendable, C: Clock<Duration>>(
-        until deadline: ContinuousClock.Instant? = nil, clock: C = ContinuousClock(),
-        by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) throws(ApplicationError) -> Void
+        until deadline: ContinuousClock.Instant? = nil, clock: C = ContinuousClock(), by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) throws(ApplicationError) -> Void
     ) async throws(ApplicationError) -> Application where C.Instant == ContinuousClock.Instant {
         try ApplicationError.checkDeadline(deadline, clock: clock)
         let opened = Deferred<Application, ApplicationError>()

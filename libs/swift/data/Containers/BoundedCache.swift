@@ -70,8 +70,7 @@ public struct BoundedCache<Key: Hashable, Value> {
         case (true, true):
             neighbors = (node, node)
             pinnedCost += charge
-        case (true, false) where (count < countLimit || links[0].newer != 0) && !exceedsLimit(pinnedCost + charge):
-            neighbors = link(node)
+        case (true, false) where (count < countLimit || links[0].newer != 0) && !exceedsLimit(pinnedCost + charge): neighbors = link(node)
         default:
             displaced.append((key, value))
             return (displaced, displaced[...])

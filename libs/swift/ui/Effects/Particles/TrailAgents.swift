@@ -54,8 +54,7 @@ internal import ShadingLayout
         try RenderingError.require(count: count, within: 1...Int(UInt32.max), at: "count", of: "agents")
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, reading: [effect_trails_role: Pass.Plan.Resource] = [:], from starts: LoweredRecord? = nil) -> Pass.Plan {
-            let walk = effect_trails_step(
-                trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(count))
+            let walk = effect_trails_step(trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(count))
             return Pass.Plan(size: size, reading: reading, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
                 let sites = starts.map { starts in unsafe starts.bytes.withUnsafeBytes { data in unsafe data.loadUnaligned(as: shading_scatter_settings.self) } } ?? shading_scatter_settings()
                 return unsafe (starts?.chain ?? Data()).withUnsafeBytes { chain in

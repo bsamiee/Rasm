@@ -184,8 +184,7 @@ public import VectorLayout
         _ body: (UnsafePointer<material_instance>?, UnsafePointer<material_domain>?, UnsafePointer<material_environment>?) throws(RenderingError) -> Answer
     ) throws(RenderingError) -> Answer {
         defer { extendLifetime((self, domain, instance, environment)) }
-        return try RecordArena.with { arena throws(RenderingError) in
-            try unsafe body(arena.lowered(instance, in: library), arena.lowered(domain, in: library), arena.lowered(environment, in: library))
+        return try RecordArena.with { arena throws(RenderingError) in try unsafe body(arena.lowered(instance, in: library), arena.lowered(domain, in: library), arena.lowered(environment, in: library))
         }
     }
 

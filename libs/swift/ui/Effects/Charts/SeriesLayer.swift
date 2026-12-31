@@ -108,9 +108,7 @@ extension SeriesLayer {
         let spans: [Range<Int>]
         let made: (joints: any MTLBuffer, distances: any MTLBuffer, counts: any MTLBuffer, runs: any MTLBuffer, paths: any MTLBuffer)
 
-        func ribbons(of index: Int) -> Range<Int> {
-            key.isSegmented ? spans[index].lowerBound / 2..<spans[index].upperBound / 2 : index * Int(plan.runs)..<(index + 1) * Int(plan.runs)
-        }
+        func ribbons(of index: Int) -> Range<Int> { key.isSegmented ? spans[index].lowerBound / 2..<spans[index].upperBound / 2 : index * Int(plan.runs)..<(index + 1) * Int(plan.runs) }
     }
 
     private func groups(of paths: [Path]) -> [(key: Batch.Key, paths: [Path])] {
@@ -188,12 +186,8 @@ extension SeriesLayer {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
         let paths = lines.enumerated().map { index, line in Path(line, at: index, on: page) }
         let batches = try groups(of: paths).map { key, paths throws(RenderingError) -> Batch in try reduced(key, paths, on: page, graph: &graph) }
-        let filled = bands.compactMap { band -> (band: Band, batch: Batch)? in
-            batches.first { batch in batch.paths.contains { path in path.index == band.upper } }.map { batch in (band, batch) }
-        }
-        let parts: [(batch: Batch, slice: Range<Int>, first: Int)] = batches.flatMap { batch in
-            batch.slices.map { slice in (batch, slice, batch.paths[slice.lowerBound].index) }
-        }
+        let filled = bands.compactMap { band -> (band: Band, batch: Batch)? in batches.first { batch in batch.paths.contains { path in path.index == band.upper } }.map { batch in (band, batch) } }
+        let parts: [(batch: Batch, slice: Range<Int>, first: Int)] = batches.flatMap { batch in batch.slices.map { slice in (batch, slice, batch.paths[slice.lowerBound].index) } }
         let fills = try filled.map { band, batch throws(RenderingError) -> Pass in try fill(band, in: batch, on: page) }
         let strokes = try parts.sorted { one, other in one.first < other.first }.map { batch, slice, _ throws(RenderingError) -> Pass in try stroked(slice, of: batch, on: page, graph: &graph) }
         return fills + strokes

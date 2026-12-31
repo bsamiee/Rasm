@@ -43,9 +43,7 @@ auto cleaned(benchmark::State& state, denoising_quality quality) -> void {
             std::unique_ptr<denoising_filter, std::constant_wrapper<denoising_filter_destroy>> filter{};
             return test::metal::present(ready ? plane() : nil, test::metal::Compute_failure::texture, "Cannot allocate denoising resources")
                 .transform_error(detail)
-                .and_then([&](id<MTLTexture> _Nonnull target) {
-                    return call<denoising_filter_create>(queue, std::out_ptr(filter)).transform([&] { return target; });
-                })
+                .and_then([&](id<MTLTexture> _Nonnull target) { return call<denoising_filter_create>(queue, std::out_ptr(filter)).transform([&] { return target; }); })
                 .and_then([&](id<MTLTexture> _Nonnull target) {
                     test::metal::write_texels(image, test::metal::sampled(extent.width, extent.height, noisy(extent.width, level, spread)));
                     test::metal::write_texels(albedo, std::vector(extent.pixels(), gray(level)));

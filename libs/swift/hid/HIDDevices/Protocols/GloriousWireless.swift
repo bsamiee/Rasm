@@ -41,6 +41,4 @@ public struct GloriousWireless: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection {
-    public func gloriousWireless() throws(DeviceError) -> GloriousWireless { try peripheral(GloriousWireless.self) }
-}
+extension HIDConnection { public func gloriousWireless() throws(DeviceError) -> GloriousWireless { try peripheral(GloriousWireless.self) } }

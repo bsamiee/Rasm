@@ -28,9 +28,7 @@ internal import System
     @Init(default: nil) let socket: URL?
     let open: @Sendable (Peer) async throws(JSONRPCError) -> Void
 
-    public static func socket(_ url: URL) -> Self {
-        Self(socket: url) { peer async throws(JSONRPCError) in try await NIOAsyncChannel<ByteBuffer, ByteBuffer>.connect(to: url).open(peer) }
-    }
+    public static func socket(_ url: URL) -> Self { Self(socket: url) { peer async throws(JSONRPCError) in try await NIOAsyncChannel<ByteBuffer, ByteBuffer>.connect(to: url).open(peer) } }
 
     public static func process(
         _ configuration: Configuration, exitGrace: Duration = .seconds(5), errorLimit: Int = 4 << 10, standardError report: @escaping @Sendable (_ line: String) -> Void = { _ in }
@@ -60,7 +58,11 @@ struct StreamOutput: Sendable {
             let completed = done ? written : nil
             completed?.resolve(with: error == 0 ? .success(()) : .failure(Errno(rawValue: error)))
         }
-        try await withTaskCancellationHandler { await written.wait() } onCancel: { channel.close(flags: .stop) }.get()
+        try await withTaskCancellationHandler {
+            await written.wait()
+        } onCancel: {
+            channel.close(flags: .stop)
+        }.get()
     }
 
     func close() async {
@@ -94,9 +96,7 @@ struct Wire: Sendable {
 
 extension Peer {
     func run(from input: ThrowingStream<Data, Errno>, to output: StreamOutput, processIdentifier: ProcessIdentifier? = nil) async throws(JSONRPCError) {
-        try await run(wire.messages(in: input.map(ByteBuffer.init(data:))), processIdentifier: processIdentifier) { [wire] message in
-            try await output.write(wire.dialect.framing.framed(message))
-        }
+        try await run(wire.messages(in: input.map(ByteBuffer.init(data:))), processIdentifier: processIdentifier) { [wire] message in try await output.write(wire.dialect.framing.framed(message)) }
     }
 }
 
@@ -140,7 +140,11 @@ extension NIOAsyncChannel<ByteBuffer, ByteBuffer> {
                         let written = channel.eventLoop.makePromise(of: Void.self)
                         written.futureResult.whenFailure { error in departure.resolve(with: .failure(JSONRPCError(error))) }
                         channel.writeAndFlush(framing.framed(message), promise: written)
-                        try await withTaskCancellationHandler { try await written.futureResult.get() } onCancel: { channel.close(promise: nil) }
+                        try await withTaskCancellationHandler {
+                            try await written.futureResult.get()
+                        } onCancel: {
+                            channel.close(promise: nil)
+                        }
                     }
                 }
             }.get()

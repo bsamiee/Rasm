@@ -39,13 +39,9 @@ extension HIDConnection {
         return protocols.first { $0.recognizes(descriptor) }?.init(descriptor)
     }
 
-    func recognized<Session: HIDConnection.Session>(_: Session.Type) throws(DeviceError) -> Session {
-        try DeviceError.require(state.withLock(\.session) as? Session, or: .unsupportedRoute)
-    }
+    func recognized<Session: HIDConnection.Session>(_: Session.Type) throws(DeviceError) -> Session { try DeviceError.require(state.withLock(\.session) as? Session, or: .unsupportedRoute) }
 
-    func peripheral<Device: Peripheral>(_: Device.Type) throws(DeviceError) -> Device {
-        Device(target: target, session: try recognized(Device.Session.self), connection: self)
-    }
+    func peripheral<Device: Peripheral>(_: Device.Type) throws(DeviceError) -> Device { Device(target: target, session: try recognized(Device.Session.self), connection: self) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -237,6 +237,4 @@ internal import Synchronization
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MaterialLibrary {
-    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: shading_light_rig.self)]?.presets ?? [:] }
-}
+extension MaterialLibrary { public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: shading_light_rig.self)]?.presets ?? [:] } }

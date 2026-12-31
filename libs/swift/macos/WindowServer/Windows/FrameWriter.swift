@@ -59,9 +59,7 @@ public enum FrameWriteMode: Sendable {
     @Init(default: nil) public let placement: WindowPlacement?
     @Init(default: nil) package let expectedProcess: ProcessInstance?
 
-    public init(
-        _ window: WindowRecord, to frame: CGRect, animates: Bool = true, mode: FrameWriteMode? = nil, placement: WindowPlacement? = nil, expectedProcess: ProcessInstance? = nil
-    ) {
+    public init(_ window: WindowRecord, to frame: CGRect, animates: Bool = true, mode: FrameWriteMode? = nil, placement: WindowPlacement? = nil, expectedProcess: ProcessInstance? = nil) {
         self.init(
             windowID: window.id, pid: window.ownerPID, targetFrame: frame, ownerConnection: window.ownerConnection, animates: animates, mode: mode, placement: placement,
             expectedProcess: expectedProcess)
@@ -240,9 +238,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
             _ turn: UUID, for requests: [FrameWriteRequest], control: Element?, running start: () -> Task<FrameWriteReport, Never>?
         ) throws(WindowServerError) -> Task<FrameWriteReport, Never>? {
             try WindowServerError.require(draining == nil, .cancelled)
-            let claims = requests.map { request in
-                (Target(id: request.windowID, control: control), (turn: turn, owner: request.owner))
-            }
+            let claims = requests.map { request in (Target(id: request.windowID, control: control), (turn: turn, owner: request.owner)) }
             let task = start()
             latest.merge(claims) { _, next in next }
             turns.updateValue(task, forKey: turn)
@@ -288,9 +284,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
         try WindowServerError.require(isCurrent(request, in: batch), .cancelled)
     }
 
-    private func isCurrent(_ request: FrameWriteRequest, in batch: Batch) -> Bool {
-        state.withLock { $0.latest[Target(id: request.windowID, control: batch.accessor.control)]?.turn } == batch.turn
-    }
+    private func isCurrent(_ request: FrameWriteRequest, in batch: Batch) -> Bool { state.withLock { $0.latest[Target(id: request.windowID, control: batch.accessor.control)]?.turn } == batch.turn }
 
     private func landing(_ written: Result<Landing, WindowServerError>, of request: FrameWriteRequest, in batch: Batch) -> Landing {
         switch written {
@@ -372,8 +366,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
                 let observed = await reconcile(owned, of: process, in: batch, after: narrowed)
                 let failure = await isHeld ? resume(process, in: batch) : nil
                 return FrameWriteReport(
-                    outcomes: observed.merging(failures(replaced, in: batch, .noSuchProcess).mapValues(\.outcome)) { observed, _ in observed },
-                    restorationFailures: failure.map { [pid: $0] } ?? [:])
+                    outcomes: observed.merging(failures(replaced, in: batch, .noSuchProcess).mapValues(\.outcome)) { observed, _ in observed }, restorationFailures: failure.map { [pid: $0] } ?? [:])
             }
         } catch { return FrameWriteReport(outcomes: failures(requests, in: batch, error).mapValues(\.outcome)) }
     }
@@ -405,9 +398,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
         func write(_ requests: [FrameWriteRequest], steppingFrom previous: [CGWindowID: CGRect]? = nil) async -> [CGWindowID: Landing] {
             await apply(requests, of: process, in: batch) { [self] request throws(WindowServerError) in try place(request, in: batch, steppingFrom: previous?[request.windowID]) }
         }
-        let (still, moving) = requests.partitioned { request in
-            motion != .instant && request.animates && batch.starts[request.windowID].map { start in start != request.targetFrame } == true
-        }
+        let (still, moving) = requests.partitioned { request in motion != .instant && request.animates && batch.starts[request.windowID].map { start in start != request.targetFrame } == true }
         var landings = await write(still)
         var (active, previous) = (moving, batch.starts)
         var steps = motion.steps(clock: clock).makeAsyncIterator()
@@ -510,7 +501,9 @@ package struct ApplicationAssistance: Hashable, Sendable {
         let batch = try Batch(turn: UUID(), policy: .init(), displays: [], starts: [:], accessor: accessor.incumbent(for: pid))
         _ = try state.withLock { held throws(WindowServerError) in try held.admit(batch.turn, for: [request], control: accessor.control) { nil } }
         defer { retire(batch.turn) }
-        do throws(WindowServerError) { return try WindowServerError.require(place(request, in: batch).outcome[case: \.applied], or: .unanswered) } catch where FrameWriteOutcome.failure(error).needsReadBack {
+        do throws(WindowServerError) { return try WindowServerError.require(place(request, in: batch).outcome[case: \.applied], or: .unanswered) } catch
+            where FrameWriteOutcome.failure(error).needsReadBack
+        {
             let failure = error
             let observation = withTaskCancellationShield {
                 Result { () throws(WindowServerError) -> CGRect in
@@ -529,15 +522,16 @@ package struct ApplicationAssistance: Hashable, Sendable {
     private func place(_ request: FrameWriteRequest, in batch: Batch, steppingFrom previous: CGRect? = nil) throws(WindowServerError) -> Landing {
         let mode = request.mode ?? batch.policy.mode
         let current = try previous == nil && mode == .automatic ? batch.accessor.frame(request.windowID, request.pid) : previous
-        let actions = mode.actions(from: current, to: request.targetFrame, in: batch.displays, tolerance: batch.policy.readBackTolerance, isLanding: previous == nil)
-            .filter { action in batch.accessor.canResize != false || action == .position(request.targetFrame.origin) }
+        let actions = mode.actions(from: current, to: request.targetFrame, in: batch.displays, tolerance: batch.policy.readBackTolerance, isLanding: previous == nil).filter { action in
+            batch.accessor.canResize != false || action == .position(request.targetFrame.origin)
+        }
         let refusal = actions.enumerated().firstNonNil { index, action in
             WindowServerError.failure { () throws(WindowServerError) in try send(action, to: request, in: batch) }.map { index == 0 ? $0 : .recoveryPending([$0]) }
         }
         try refusal?.raise()
-        do throws(WindowServerError) {
-            return try previous != nil || (actions.isEmpty && request.placement == nil) ? .settled(.applied(request.targetFrame)) : confirm(request, in: batch)
-        } catch where !actions.isEmpty {
+        do throws(WindowServerError) { return try previous != nil || (actions.isEmpty && request.placement == nil) ? .settled(.applied(request.targetFrame)) : confirm(request, in: batch) } catch
+            where !actions.isEmpty
+        {
             switch error.cause {
             case .readBack, .unanswered, .unansweredMayHaveRun, .recoveryPending: throw error
             default: throw .recoveryPending(error.errors)
@@ -563,7 +557,8 @@ package struct ApplicationAssistance: Hashable, Sendable {
         let shown = try observe(request, in: batch)
         let isUnchanged = !batch.policy.settlingDelays.isEmpty && batch.awaitsSize(of: request, showing: shown)
         let asksWhetherItResizes = isUnchanged && request.placement != nil && batch.accessor.canResize == nil
-        let canResize = try asksWhetherItResizes
+        let canResize =
+            try asksWhetherItResizes
             ? WindowServerError.catching(try batch.accessor.isSettable(.size, request.windowID, request.pid)) { (error: WindowServerError) in error.adding([.readBack(.rect(shown))]) } : true
         return try isUnchanged && canResize ? .pending(shown, progressed: false) : .settled(.applied(settle(shown, for: request, in: batch)))
     }
@@ -591,9 +586,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     // --- [ENHANCED_INTERFACE]
 
-    private func suspend(
-        _ process: ApplicationAssistance, through worker: ProcessRequests?, for requests: [FrameWriteRequest], in batch: Batch
-    ) async throws(WindowServerError) -> Bool {
+    private func suspend(_ process: ApplicationAssistance, through worker: ProcessRequests?, for requests: [FrameWriteRequest], in batch: Batch) async throws(WindowServerError) -> Bool {
         try await process.withLock { () async throws(WindowServerError) -> Bool in
             let isEligible = await !isAssistiveTechnologyActive() && requests.contains { isCurrent($0, in: batch) }
             let isHeld = try await isEligible ? switchOff(process, through: worker, in: batch) : false
@@ -632,9 +625,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     private func resume(_ process: ApplicationAssistance, in batch: Batch) async -> WindowServerError? {
         do throws(WindowServerError) {
-            try await process.withLock { () async throws(WindowServerError) in
-                try await process.leave(batch.turn, deferring: isAssistiveTechnologyActive())?.restore(through: batch.accessor)
-            }
+            try await process.withLock { () async throws(WindowServerError) in try await process.leave(batch.turn, deferring: isAssistiveTechnologyActive())?.restore(through: batch.accessor) }
             return nil
         } catch where error.cause == .noSuchProcess {
             process.relinquish()

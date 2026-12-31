@@ -14,9 +14,7 @@ struct Stall: Sendable {
 
     func release() { released.resolve() }
 
-    fileprivate func hold() async throws {
-        try await (taken.resolve() ? released : nil)?.value()
-    }
+    fileprivate func hold() async throws { try await (taken.resolve() ? released : nil)?.value() }
 }
 
 struct LineTransport: Sendable {
@@ -105,13 +103,9 @@ struct Peer: Sendable {
 
 func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "result": result]) }
 
-func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] {
-    ["jsonrpc": .string("2.0"), "method": .string("@effect/rpc/\(method)"), "params": .object(["requestId": id ?? .null])]
-}
+func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] { ["jsonrpc": .string("2.0"), "method": .string("@effect/rpc/\(method)"), "params": .object(["requestId": id ?? .null])] }
 
-func canonical(_ value: JSONValue) throws -> String {
-    String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self)
-}
+func canonical(_ value: JSONValue) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
 
 extension HeldClock {
     static func passing(_ durations: [Duration]) -> HeldClock { HeldClock { duration in try await (durations.contains(duration) ? nil : Deferred<Void, Never>())?.value() } }

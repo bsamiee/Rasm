@@ -95,8 +95,8 @@ extension ApplicationSession {
         let parents = rows.compactMapValues(\.parent)
         let presentedMenus: [CGWindowID: Set<CGWindowID>] = Dictionary(
             grouping: open.values.filter { menus && $0.kind == .menu && !$0.closed }.flatMap { menu -> [(host: CGWindowID, menu: CGWindowID)] in
-                let lineage = Swift.sequence(first: menu) { current in (current.parent ?? self.openedBy[current.ref]?.container).flatMap { self.open[$0] ?? self.bars[$0] } }.dropFirst()
-                    .prefix(open.count + bars.count)
+                let lineage = Swift.sequence(first: menu) { current in (current.parent ?? self.openedBy[current.ref]?.container).flatMap { self.open[$0] ?? self.bars[$0] } }.dropFirst().prefix(
+                    open.count + bars.count)
                 return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
             }, by: \.host
         ).mapValues { Set($0.map(\.menu)) }

@@ -281,10 +281,9 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
             node.addEventListener('pointerdown', () => send(Message.PressedPointer()), { signal });
             node.addEventListener('dblclick', (event) => Option.match(readDoubleClick(event), dispatch), { signal });
             node.addEventListener('focusin', (event) => Option.match(readFocus(event), dispatch), { signal });
-            send(Message.Resized({ size: { width: node.clientWidth, height: node.clientHeight } }));
         }),
     );
-    return SynchronousStream.merge<typeof Message.Type>([keys, SynchronousStream.unwrap(events), Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })), gestures]);
+    return Stream.prepend(SynchronousStream.merge<typeof Message.Type>([keys, SynchronousStream.unwrap(events), Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })), gestures]), [Message.Resized({ size: { width: node.clientWidth, height: node.clientHeight } })]);
 });
 
 // --- [COMPONENT]

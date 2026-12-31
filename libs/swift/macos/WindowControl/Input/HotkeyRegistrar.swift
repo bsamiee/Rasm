@@ -22,24 +22,20 @@ internal import os
     var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(WindowControlError) -> Void
     var keyMappings: @MainActor (Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]?
     var replaceKeyMappings: @MainActor ([HIDUsage: UserKeyMappings.Change], Bool, () throws(KeyboardError) -> Void) throws(KeyboardError) -> Void
-    var register: @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKey.Phase) -> Void) throws(KeyboardError) -> (
-        availability: @MainActor () -> GlobalHotKey.Availability, cancel: @MainActor () -> Void
-    )
+    var register:
+        @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKey.Phase) -> Void) throws(KeyboardError) -> (
+            availability: @MainActor () -> GlobalHotKey.Availability, cancel: @MainActor () -> Void
+        )
     var retryUnavailable: @MainActor () -> Void = {}
 
     static let carbon = Self(
         reservedShortcuts: { () throws(KeyboardError) in try SystemShortcut.reserved }, runLoopMode: { RunLoop.current.currentMode ?? .default },
         symbolicHotKeys: { () throws(WindowControlError) in
-            try WindowControlError.catching {
-                try ServerConnection.symbolicHotKeys.mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) }
-            }
-        },
-        isSymbolicHotKeyEnabled: { id throws(WindowControlError) in
-            try WindowControlError.require(ServerConnection.isSymbolicHotKeyEnabled(id), or: .graphics(GraphicsStatus(.notImplemented)))
-        }, setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
+            try WindowControlError.catching { try ServerConnection.symbolicHotKeys.mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) } }
+        }, isSymbolicHotKeyEnabled: { id throws(WindowControlError) in try WindowControlError.require(ServerConnection.isSymbolicHotKeyEnabled(id), or: .graphics(GraphicsStatus(.notImplemented))) },
+        setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
         keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.allKeyboards.observedDestinations(of: sources) },
-        replaceKeyMappings: { changes, allowingUnset, beforeWrite throws(KeyboardError) in
-            _ = try UserKeyMappings.allKeyboards.apply(changes, allowingUnset: allowingUnset, beforeWrite: beforeWrite)
+        replaceKeyMappings: { changes, allowingUnset, beforeWrite throws(KeyboardError) in _ = try UserKeyMappings.allKeyboards.apply(changes, allowingUnset: allowingUnset, beforeWrite: beforeWrite)
         },
         register: { shortcut, handler throws(KeyboardError) in
             let registration = try GlobalHotKey(.shortcut(shortcut), handler: handler)
@@ -94,10 +90,11 @@ internal import os
 
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
         let admitsInput = acceptsInput
-        return Dictionary(uniqueKeysWithValues: registered.map { shortcut, entry in
-            let availability = entry.availability()
-            return (shortcut, !admitsInput && [.registered, .appLocalWhileTracking].contains(availability) ? .suspended : availability)
-        })
+        return Dictionary(
+            uniqueKeysWithValues: registered.map { shortcut, entry in
+                let availability = entry.availability()
+                return (shortcut, !admitsInput && [.registered, .appLocalWhileTracking].contains(availability) ? .suspended : availability)
+            })
     }
 
     // --- [BINDINGS]
@@ -131,9 +128,7 @@ internal import os
         return BindingStore(bindings: registered.values.map(\.link))
     }
 
-    private func stage(
-        _ desired: [BindingLink<SystemShortcut>], revalidating: Bool, cacheTTL: Duration
-    ) throws(WindowControlError) -> OrderedDictionary<SystemShortcut, Registration> {
+    private func stage(_ desired: [BindingLink<SystemShortcut>], revalidating: Bool, cacheTTL: Duration) throws(WindowControlError) -> OrderedDictionary<SystemShortcut, Registration> {
         let reusable = registered.filter { _, entry in entry.isLive }
         let checked = desired.filter { link in !link.allowsReservedShortcut && (revalidating || reusable[link.trigger]?.link != link) }
         let taken = checked.isEmpty ? [] : try reservedShortcuts(cacheTTL: cacheTTL)
@@ -159,9 +154,7 @@ internal import os
 
     private func register(_ link: BindingLink<SystemShortcut>) throws(WindowControlError) -> Registration {
         let generation = UUID()
-        let token = try WindowControlError.catching {
-            try client.register(link.trigger) { [weak self] phase in self?.deliver(phase, for: link.trigger, generation: generation) }
-        }
+        let token = try WindowControlError.catching { try client.register(link.trigger) { [weak self] phase in self?.deliver(phase, for: link.trigger, generation: generation) } }
         return Registration(link: link, generation: generation, availability: token.availability, cancel: token.cancel)
     }
 
@@ -180,9 +173,7 @@ internal import os
         entries.values.filter { entry in current[entry.link.trigger]?.generation != entry.generation }.forEach { entry in entry.retire() }
     }
 
-    private func commit(
-        _ staged: OrderedDictionary<SystemShortcut, Registration>, cancellingHolds: Bool = false, replacing availability: [SystemShortcut: GlobalHotKey.Availability]? = nil
-    ) {
+    private func commit(_ staged: OrderedDictionary<SystemShortcut, Registration>, cancellingHolds: Bool = false, replacing availability: [SystemShortcut: GlobalHotKey.Availability]? = nil) {
         let before = availability ?? registrationAvailability
         let previous = exchange(&registered, with: [:])
         registered = staged.mapValues { entry in
@@ -217,9 +208,7 @@ internal import os
 
     // --- [KEYBOARDS]
 
-    func setKeyboardServicePresent(_ isPresent: Bool) throws(WindowControlError) {
-        commit(registered, cancellingHolds: try hyperKey.setServicePresent(isPresent))
-    }
+    func setKeyboardServicePresent(_ isPresent: Bool) throws(WindowControlError) { commit(registered, cancellingHolds: try hyperKey.setServicePresent(isPresent)) }
 
     func remap(_ desired: HyperKeyPolicy?, onConsole: Bool = true, whileCurrent isCurrent: @Sendable () -> Bool = { true }) throws(WindowControlError) {
         commit(registered, cancellingHolds: try hyperKey.remap(desired, onConsole: onConsole, whileCurrent: isCurrent))
@@ -252,7 +241,8 @@ internal import os
     private func press(_ entry: Registration) -> InputEvent? {
         let (tap, id, shortcut) = (eventTap, eventTap?.id, entry.link.trigger)
         let isTaken = tap.map { tap in tap.capturedKey(shortcut.keyCode) || tap.pressSecured(shortcut) } == true
-        let isEligible = !isTaken && acceptsInput && client.runLoopMode() != .eventTracking && entry.availability() == .registered && tap === eventTap && tap?.id == id
+        let isEligible =
+            !isTaken && acceptsInput && client.runLoopMode() != .eventTracking && entry.availability() == .registered && tap === eventTap && tap?.id == id
             && registered[shortcut].map { current in !current.isHeld && entry.isSamePress(as: current) } == true
         return isEligible ? InputEvent.hotKey(entry.link, phase: .pressed).targeted(at: tap?.desktop.focused) : nil
     }
@@ -283,6 +273,4 @@ internal import os
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Set<SystemShortcut> {
-    fileprivate func overlaps(_ shortcut: Element) -> Bool { contains { other in other.matches(shortcut) || shortcut.matches(other) } }
-}
+extension Set<SystemShortcut> { fileprivate func overlaps(_ shortcut: Element) -> Bool { contains { other in other.matches(shortcut) || shortcut.matches(other) } } }

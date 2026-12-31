@@ -124,8 +124,7 @@ extension ClipEncoding.Range {
 
     fileprivate func requireStated() throws(RenderingError) {
         let (peak, average) = (peak ?? .greatestFiniteMagnitude, average ?? 0)
-        try RenderingError.require(
-            peak.isFinite && peak > 0 && average >= 0 && average <= peak, .invalid, at: "range", stating: "The light of a clip has a peak above 0 and an average up to it")
+        try RenderingError.require(peak.isFinite && peak > 0 && average >= 0 && average <= peak, .invalid, at: "range", stating: "The light of a clip has a peak above 0 and an average up to it")
         try RenderingError.require(display.map { display in display.count == 24 } ?? true, .malformed, at: "range", stating: "The volume of a mastering display takes 24 bytes")
     }
 }
@@ -196,7 +195,9 @@ extension ClipEncoding.Format {
         try RenderingError.require(encoding.quality.isFinite, .invalid, at: "quality", stating: "The quality of a clip is a share from 0 to 1")
         let share = Float(min(max(encoding.quality, 0), 1)) as NSNumber
         let rate = try encoding.bitsPerSecond.map { bits throws(RenderingError) in
-            try RenderingError.require(Int32(exactly: bits).flatMap { bits in bits > 0 ? bits as NSNumber : nil }, or: .refused(.init(.invalid, at: "bitsPerSecond", value: bits, stating: "A clip takes a whole number of bits a second above 0")))
+            try RenderingError.require(
+                Int32(exactly: bits).flatMap { bits in bits > 0 ? bits as NSNumber : nil },
+                or: .refused(.init(.invalid, at: "bitsPerSecond", value: bits, stating: "A clip takes a whole number of bits a second above 0")))
         }
         var hints: [CFString: AnyObject] = [kVTCompressionPropertyKey_ExpectedFrameRate: timeline.framesPerSecond as NSNumber]
         hints[kVTCompressionPropertyKey_TargetQualityForAlpha] = type == .hevcWithAlpha ? share : nil
@@ -241,7 +242,8 @@ extension ClipEncoding.Stereo {
             func stated(_ value: Double?, times scale: Double, at place: String, in range: ClosedRange<Double>) throws(RenderingError) -> NSNumber? {
                 try value.map { value throws(RenderingError) in
                     let scaled = (value * scale).rounded()
-                    try RenderingError.require(range.contains(scaled), .outside((range.lowerBound / scale)...(range.upperBound / scale)), at: "stereo.\(place)", stating: "\(value) is no \(place) a stereo clip states")
+                    try RenderingError.require(
+                        range.contains(scaled), .outside((range.lowerBound / scale)...(range.upperBound / scale)), at: "stereo.\(place)", stating: "\(value) is no \(place) a stereo clip states")
                     return NSNumber(value: scaled)
                 }
             }

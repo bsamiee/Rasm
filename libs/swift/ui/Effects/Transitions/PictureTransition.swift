@@ -162,8 +162,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.scene == rhs.scene && lhs.geometry.matches(rhs.geometry)
-            && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
+        lhs.scene == rhs.scene && lhs.geometry.matches(rhs.geometry) && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
             && (lhs.measuresPoints, lhs.followsLayoutDirection) == (rhs.measuresPoints, rhs.followsLayoutDirection)
     }
 }

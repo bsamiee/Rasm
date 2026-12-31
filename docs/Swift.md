@@ -129,7 +129,7 @@ Each setting has one owning file:
 |  [06]   | Deployment target of Xcode targets                            | `xcode.xcconfig`                                                 |
 |  [07]   | Deployment target of SwiftPM packages                         | `.macOS(.v<N>)` of each manifest                                 |
 |  [08]   | Metal debug information in Xcode builds                       | `xcode.xcconfig` `MTL_ENABLE_DEBUG_INFO`                         |
-|  [09]   | Metal compiler and analyzer flags                             | `.config/metal.cfg`, then the target’s `Metal/compile.cfg`       |
+|  [09]   | Metal compiler and analyzer flags                             | `.config/metal.cfg`, then the target’s `Metal/**/*.cfg`          |
 |  [10]   | Debug optimization, bundle id, signing, Sparkle               | `app.xcconfig`                                                   |
 |  [11]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
 |  [12]   | Version of one app                                            | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
@@ -213,7 +213,7 @@ Metal compilation:
 - `MetalCompiler` keeps `metal-air` under `METAL_AIR_CACHE_DIR` or the Darwin user cache, with a folder per toolchain, SDK build, deployment target, compiler flags and target
 - Each run lists the files every shader reads with `metal -MM` and names its AIR object by their content, so it compiles only the objects the cache lacks and an interrupted build resumes
 - Debug records line tables and sources in both builds. Release omits them by default. Xcode overrides both through `MTL_ENABLE_DEBUG_INFO`
-- Target-specific flags go in `Metal/compile.cfg`, read after `metal.cfg` by both builds. Effects uses `-Os` there
+- SwiftPM and Nx read every `.cfg` under the target’s `Metal/` folder in path order after `metal.cfg`. Effects sets `-Os` in `Metal/compile.cfg`
 - `metal.cfg` selects the Metal language revision and arithmetic defaults. The deployment target selects the minimum OS
 
 ### [04.1]-[SHADER_INPUTS]
@@ -445,7 +445,7 @@ Cases that cost sessions time:
 - Wrong dialect in a compiled Clang target -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
 - Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
-- Metal accepts only one `--config` -> pass the shared configuration there and the target’s `Metal/compile.cfg` as compiler arguments through `@file`
+- Metal accepts only one `--config` -> pass the shared configuration there and each target response file through `@file`
 - Settings needed by both SwiftPM and Xcode -> use the package or target Metal configuration. SwiftPM does not load the Xcode overrides
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate
 - `ALWAYS_SEARCH_USER_PATHS` row deleted as a default -> keep it, as its xcspec default differs

@@ -116,8 +116,8 @@ public struct SearchMatcher: Sendable {
         isEmpty
             ? Hit(.title)
             : hit(
-                in: candidate.title.text, starts: { candidate.title.starts }, letters: { candidate.titleLetters }, keywords: candidate.keywords.indices, keyword: { index, _ in candidate.keywords[index] },
-                subtitle: { _ in candidate.subtitle }, tracing: false)
+                in: candidate.title.text, starts: { candidate.title.starts }, letters: { candidate.titleLetters }, keywords: candidate.keywords.indices,
+                keyword: { index, _ in candidate.keywords[index] }, subtitle: { _ in candidate.subtitle }, tracing: false)
     }
 
     private func match(_ candidate: SearchableCandidate, breaker: WordBreaker) -> Match? {
@@ -144,7 +144,9 @@ public struct SearchMatcher: Sendable {
         nearestPhrase(in: title, starts: starts, tracing: tracing)
             ?? (words.isEmpty
                 ? phrase(beside: keywords, keyword: { keyword($0, false).text }, subtitle: { subtitle(false)?.text }, tracing: tracing)
-                : spread(over: FoldedCandidate.Field(text: title, starts: starts()), titleLetters: letters, keywords: keywords, keyword: { keyword($0, true) }, subtitle: { subtitle(true) }, tracing: tracing))
+                : spread(
+                    over: FoldedCandidate.Field(text: title, starts: starts()), titleLetters: letters, keywords: keywords, keyword: { keyword($0, true) }, subtitle: { subtitle(true) },
+                    tracing: tracing))
     }
 
     private func nearestPhrase(in title: String, starts: () -> [String.Index], tracing: Bool) -> Hit? {
@@ -200,15 +202,18 @@ public struct SearchMatcher: Sendable {
         }
         let title = consume(field, tracing: tracing)
         func settled(as tier: Tier, subtitle: RangeSet<String.Index> = RangeSet()) -> Hit? { pending.isEmpty ? Hit(tier, title: title, subtitle: subtitle) : nil }
-        let named = settled(as: .words) ?? keywords.firstNonNil { index -> Hit? in
-            _ = consume(keyword(index), tracing: false)
-            return settled(as: .keywords)
-        }
+        let named =
+            settled(as: .words)
+            ?? keywords.firstNonNil { index -> Hit? in
+                _ = consume(keyword(index), tracing: false)
+                return settled(as: .keywords)
+            }
         let spelled = named ?? (letters.isEmpty || !admits(titleLetters()) ? nil : nearestLetters(in: field, tracing: tracing))
-        return spelled ?? subtitle().flatMap { field -> Hit? in
-            let ranges = consume(field, tracing: tracing)
-            return settled(as: .subtitle, subtitle: ranges)
-        }
+        return spelled
+            ?? subtitle().flatMap { field -> Hit? in
+                let ranges = consume(field, tracing: tracing)
+                return settled(as: .subtitle, subtitle: ranges)
+            }
     }
 
     private func nearestLetters(in field: FoldedCandidate.Field, tracing: Bool) -> Hit? {

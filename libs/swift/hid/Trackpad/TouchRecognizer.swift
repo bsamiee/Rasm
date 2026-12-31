@@ -150,9 +150,7 @@ public import Pointer
             last = (anchor.centroid, time)
         }
 
-        func advance(
-            _ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, accepted: Event?, configuration: Configuration, admitting: (Event) -> Bool
-        ) -> (Phase, Event?) {
+        func advance(_ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, accepted: Event?, configuration: Configuration, admitting: (Event) -> Bool) -> (Phase, Event?) {
             let shape = Shape(contacts)
             let translation = CGVector(dx: shape.centroid.x - anchor.centroid.x, dy: shape.centroid.y - anchor.centroid.y)
             let distance: Double = hypot(translation.dx, translation.dy)
@@ -173,16 +171,18 @@ public import Pointer
                     centroid: shape.centroid, translation: translation, axis: next.axis ?? dominant, scale: scale, rotation: rotation, velocity: velocity)
             }
             let candidates = accepted == nil && isStable ? Array(configuration.recognitionOrder.uniqued()) : []
-            let recognized = accepted.map { event($0.gesture, .changed) } ?? candidates.firstNonNil { gesture in
-                let (extent, threshold): (Double, Double) =
-                    switch gesture {
-                    case .pinch: (abs(scale - 1), configuration.pinchThreshold)
-                    case .rotation: (abs(rotation ?? 0), configuration.rotationThresholdRadians)
-                    case .swipe: (distance, configuration.swipeThreshold)
-                    }
-                let proposal = event(gesture, .began)
-                return threshold > 0 && extent >= threshold && admitting(proposal) ? proposal : nil
-            }
+            let recognized =
+                accepted.map { event($0.gesture, .changed) }
+                ?? candidates.firstNonNil { gesture in
+                    let (extent, threshold): (Double, Double) =
+                        switch gesture {
+                        case .pinch: (abs(scale - 1), configuration.pinchThreshold)
+                        case .rotation: (abs(rotation ?? 0), configuration.rotationThresholdRadians)
+                        case .swipe: (distance, configuration.swipeThreshold)
+                        }
+                    let proposal = event(gesture, .began)
+                    return threshold > 0 && extent >= threshold && admitting(proposal) ? proposal : nil
+                }
             return accepted?.gesture == .rotation && rotation == nil ? (.lockedOut, accepted?.ending(.cancelled(.selectionChanged), at: frame)) : (.tracking(next, recognized), recognized)
         }
     }
@@ -212,9 +212,7 @@ public import Pointer
         fingers[identity].flatMap { finger in finger.isSelected ? (finger.first, finger.observedAt, finger.maximumDrift) : nil }
     }
 
-    public mutating func process(
-        _ frame: MultitouchDevice.Frame, allowsStart: ([MultitouchContact]) -> Bool = { _ in true }, admitting: (Event) -> Bool = { _ in true }
-    ) -> Event? {
+    public mutating func process(_ frame: MultitouchDevice.Frame, allowsStart: ([MultitouchContact]) -> Bool = { _ in true }, admitting: (Event) -> Bool = { _ in true }) -> Event? {
         switch lastFrame {
         case _ where frame.deviceID != deviceID: return nil
         case let previous? where (frame.timestamp, frame.number) <= previous: return nil

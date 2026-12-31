@@ -380,7 +380,7 @@ Clang tooling:
 - Task hashes cover presets, root and project-wide list files, modules each member loads, toolchains, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
 - External sources and file globs follow their CMake declarations
 - Toolchain files and triplets of every preset enter each hash, so configuring another preset keeps it
-- `check` hashes headers alone of the projects its own depends on
+- `check` hashes dependency headers and the CMake files that define their compile options
 - `build` caches the project's own folder under the output directories a preset states, else its build folder without CMake's own files
 - Port `build` configures a preset installing the port, uncached, as vcpkg caches ports itself
 

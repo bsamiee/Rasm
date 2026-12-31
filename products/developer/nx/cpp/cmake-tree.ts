@@ -449,9 +449,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             );
             const environment = Record.map(mergedEnv('configure', name), (text) => (text === null ? undefined : expand(text)));
             const env = (key: string) => (Record.has(environment, key) ? environment[key] : variables[key]);
-            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']]
-                .filter(Predicate.isString)
-                .map((toolchain) => [resolve(binary, toolchain), resolve(sourceDir, toolchain)].find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true) ?? resolve(sourceDir, toolchain));
+            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']].filter(Predicate.isString).map((toolchain) => [resolve(binary, toolchain), resolve(sourceDir, toolchain)] as const);
             return [name, { binary, cache, env, environment, files, generator: presetField('configure', name, 'generator') ?? env('CMAKE_GENERATOR'), install: field('installDir') }] as const;
         }),
     );
@@ -488,7 +486,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         const portsByName = new Map(availablePorts.toReversed().map((port) => [port.name, port] as const));
         const relative = (path: string) => NxWorkspace.relativize(workspaceRoot, resolve(sourceDir, path));
         const installed = relative(cacheVariable(name, 'VCPKG_INSTALLED_DIR') ?? join(binary, 'vcpkg_installed'));
-        const toolchains = Array.dedupe((yield* Effect.forEach([...files, ...triplets], (toolchain) => Cache.get(includes, toolchain), UNBOUNDED)).flat());
+        const selected = files.map(([candidate, fallback]) => (statSync(candidate, { throwIfNoEntry: false })?.isFile() === true ? candidate : fallback));
+        const toolchains = Array.dedupe((yield* Effect.forEach([...selected, ...triplets], (toolchain) => Cache.get(includes, toolchain), UNBOUNDED)).flat());
         return {
             installed,
             manifests: manifests.map(({ file }) => relative(file)),
@@ -507,7 +506,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     });
     return {
         inputs: [...presetFiles.filter(NxWorkspace.isContained).map((file) => ({ fileset: NxWorkspace.fileset(file), includeIgnored: true })), ...IDENTITY.map((env) => ({ env })), { runtime: 'cmake --version' }],
-        installed: presetFiles.map((file) => join(workspaceRoot, file)),
+        installed: Array.dedupe([...presetFiles.map((file) => join(workspaceRoot, file)), ...effective.values().flatMap(({ files }) => files.map(([candidate]) => candidate))]),
         workflows: (system: keyof typeof HOSTS) => {
             const configures = [...kinds.configure.keys()].filter((name) => visible('configure', name, HOSTS[system]));
             const defaultsFor = (kind: Exclude<Step, 'configure'>) => {

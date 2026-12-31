@@ -36,6 +36,4 @@ extension imaging_lens_focus: @retroactive Animatable {
     }
 }
 
-extension imaging_lens {
-    func stopped(over raster: SIMD2<Int>) -> Self { imaging_lens_stopped(self, UInt32(clamping: max(1, raster.x)), UInt32(clamping: max(1, raster.y))) }
-}
+extension imaging_lens { func stopped(over raster: SIMD2<Int>) -> Self { imaging_lens_stopped(self, UInt32(clamping: max(1, raster.x)), UInt32(clamping: max(1, raster.y))) } }

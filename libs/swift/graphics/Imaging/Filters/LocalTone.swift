@@ -53,8 +53,7 @@ extension imaging_tone_by_area {
         whole: shading_kernel_origin = .init(), reading: [imaging_local_tone_role: any MTLTexture], writing: [imaging_local_tone_role: any MTLTexture]
     ) -> Pass.Plan {
         unsafe Pass.Plan(imaging_local_tone_plan, sampling: reading, writing: writing) { arena in
-            unsafe Self(
-                tone: tone, gains: arena.buffer(gains), gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)
+            unsafe Self(tone: tone, gains: arena.buffer(gains), gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)
         }
     }
 }

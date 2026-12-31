@@ -44,8 +44,8 @@ extension Collection<Display> {
 
     public func home(of frame: CGRect, minimumShare: Double = 0.5) -> Display? {
         frame.isFiniteNonEmpty
-            ? holder(of: frame).flatMap { holder in holder.rank[0] > frame.width * frame.height * minimumShare ? holder.display : nil }
-                ?? first { display in display.isUsable && display.isMain } ?? usable.arranged(.rows, by: \.bounds).first : nil
+            ? holder(of: frame).flatMap { holder in holder.rank[0] > frame.width * frame.height * minimumShare ? holder.display : nil } ?? first { display in display.isUsable && display.isMain }
+                ?? usable.arranged(.rows, by: \.bounds).first : nil
     }
 
     private func holder(of frame: CGRect, preferring preferred: Display.ID? = nil) -> (display: Display, rank: [CGFloat])? {
@@ -53,9 +53,9 @@ extension Collection<Display> {
     }
 
     private func highest(_ rank: (Display) -> [CGFloat]?) -> (display: Display, rank: [CGFloat])? {
-        usable.compactMap { display in
-            rank(display).map { rank -> (display: Display, rank: [CGFloat]) in (display, rank + [display.isMain ? 1 : 0, -CGFloat(display.id.rawValue)]) }
-        }.max { first, second in first.rank.lexicographicallyPrecedes(second.rank) }
+        usable.compactMap { display in rank(display).map { rank -> (display: Display, rank: [CGFloat]) in (display, rank + [display.isMain ? 1 : 0, -CGFloat(display.id.rawValue)]) } }.max {
+            first, second in first.rank.lexicographicallyPrecedes(second.rank)
+        }
     }
 
     // --- [STEPPING]

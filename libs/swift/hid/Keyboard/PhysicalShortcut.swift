@@ -23,9 +23,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
         }
     }
 
-    public init?(_ shortcut: SystemShortcut) {
-        self.init(keyCodes: [shortcut.keyCode], modifiers: NSEvent.ModifierFlags(shortcut.flags))
-    }
+    public init?(_ shortcut: SystemShortcut) { self.init(keyCodes: [shortcut.keyCode], modifiers: NSEvent.ModifierFlags(shortcut.flags)) }
 
     public var systemShortcut: SystemShortcut? {
         switch (keyCodes.count, keyCodes.first) {
@@ -46,9 +44,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
         hasher.combine(modifiers.rawValue)
     }
 
-    public static func normalizedModifiers(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
-        NSEvent.ModifierFlags(CGEventFlags(flags).normalizedModifiers).intersection(trackedModifiers)
-    }
+    public static func normalizedModifiers(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags { NSEvent.ModifierFlags(CGEventFlags(flags).normalizedModifiers).intersection(trackedModifiers) }
 
     fileprivate static func modifier(for code: UInt16) -> NSEvent.ModifierFlags? {
         switch Key.Special.byCode[code] {
@@ -74,9 +70,7 @@ package struct PhysicalKeys: Equatable, Sendable {
     package var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
     package var shortcut: PhysicalShortcut? { PhysicalShortcut(keyCodes: keyCodes, modifiers: modifiers) }
 
-    package static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.lastModifiers == rhs.lastModifiers && lhs.pressed.elementsEqual(rhs.pressed, by: ==)
-    }
+    package static func == (lhs: Self, rhs: Self) -> Bool { lhs.lastModifiers == rhs.lastModifiers && lhs.pressed.elementsEqual(rhs.pressed, by: ==) }
 
     @discardableResult package mutating func updateModifiers(keyCode: UInt16, flags: NSEvent.ModifierFlags, isFlagsChanged: Bool) -> NSEvent.ModifierFlags {
         let previous = modifiers

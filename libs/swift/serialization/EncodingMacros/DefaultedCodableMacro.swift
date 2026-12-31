@@ -1,6 +1,5 @@
 internal import SwiftDiagnostics
 internal import SwiftSyntax
-internal import SwiftSyntaxBuilder
 internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------

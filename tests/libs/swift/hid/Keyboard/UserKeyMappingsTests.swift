@@ -51,8 +51,7 @@ private let edits = [
     Edit(changes: unmapped, reads: [nil], outcome: .failure(.mappingUnavailable)), Edit(changes: unmapped, allowsUnset: true, reads: [nil, []], outcome: .failure(.mappingConflict(nil))),
     Edit(changes: unmapped, allowsUnset: true, reads: [[], nil], outcome: .failure(.mappingConflict(nil))), Edit(changes: unmapped, reads: [before], outcome: .failure(.mappingConflict(capsLock))),
     Edit(changes: [capsLock: .init(replacement: [keyboardPage])], reads: [before], outcome: .failure(.malformedMapping(keyboardPage))),
-    Edit(reads: [[Row(source: 0x7_0000_0039, destination: nil)]], outcome: .failure(.malformedMapping(capsLock))),
-    Edit(reads: [before, before + [stray]], outcome: .failure(.mappingConflict(f18))),
+    Edit(reads: [[Row(source: 0x7_0000_0039, destination: nil)]], outcome: .failure(.malformedMapping(capsLock))), Edit(reads: [before, before + [stray]], outcome: .failure(.mappingConflict(f18))),
     Edit(reads: [before, [original, Row(source: 0x7_0000_00E4, destination: 0x7_0000_006E, extra: "edit"), kept]], outcome: .failure(.mappingConflict(rightControl))),
     Edit(reads: [before, before], isAccepted: false, outcome: .failure(.mappingRefused), written: [after]),
     Edit(reads: [before, before, nil], outcome: .failure(.mappingReadback(previous: [capsLock: [escape]], cause: .mappingUnavailable)), written: [after]),
@@ -99,8 +98,9 @@ struct UserKeyMappingsTests {
         expectNoDifference(try UserKeyMappings.destinations(of: [source], in: before.map(\.entry))[capsLock], [escape])
     }
 
-    @Test(arguments: [(0x7_0000_0039, capsLock), (0x1_0007_0000_0039, nil), (0x7_0001_0039, nil)] as [(UInt64, HIDUsage?)])
-    func aPackedUsageNeedsBothHalvesToFit(mapping: UInt64, usage: HIDUsage?) { expectNoDifference(HIDUsage(mapping: mapping), usage) }
+    @Test(arguments: [(0x7_0000_0039, capsLock), (0x1_0007_0000_0039, nil), (0x7_0001_0039, nil)] as [(UInt64, HIDUsage?)]) func aPackedUsageNeedsBothHalvesToFit(mapping: UInt64, usage: HIDUsage?) {
+        expectNoDifference(HIDUsage(mapping: mapping), usage)
+    }
 
     @Test(.timeLimit(.minutes(1))) func arrivalsReportEachMatchThenTheFailureWithoutOpening() async throws {
         let discovery = HIDDiscovery(registry: HIDDiscovery.Registry())

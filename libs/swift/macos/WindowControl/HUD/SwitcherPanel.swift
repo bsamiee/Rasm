@@ -143,18 +143,20 @@ struct SwitcherPanelView: View {
                 footer(count: items.count)
             }.padding(theme.spacing.contentPadding).frame(maxWidth: .infinity, maxHeight: .infinity).defaultFocus($field, defaultField).onChange(of: state.input, initial: true) { _, _ in
                 field = defaultField
-            }.onChange(of: layout.columns, initial: true) { _, columns in dispatch(.columns(columns)) }.onChange(of: state.id, initial: true) { _, _ in
-                (edit, visible) = (nil, [])
-            }.onChange(of: state.queryOrdinal) { _, ordinal in
+            }.onChange(of: layout.columns, initial: true) { _, columns in dispatch(.columns(columns)) }.onChange(of: state.id, initial: true) { _, _ in (edit, visible) = (nil, []) }.onChange(
+                of: state.queryOrdinal
+            ) { _, ordinal in
                 let acknowledged = edit.flatMap { draft in draft.session == state.id && draft.ordinal == ordinal ? draft : nil }
                 edit = acknowledged == nil ? edit : nil
                 switch selected {
                 case let candidate? where acknowledged?.submits == true: dispatch(.activate(candidate.target))
                 case .some, nil: ()
                 }
-            }.onChange(of: field) { _, focused in (focused == .search && state.input.hold != nil ? dispatch : nil)?(.search) }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in
-                hovered = hovered.flatMap { target in offered.contains(target) ? target : nil }
-            }.task(id: requests) { await refresh(requests) }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) { dispatch(.cancel) }
+            }.onChange(of: field) { _, focused in (focused == .search && state.input.hold != nil ? dispatch : nil)?(.search) }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(
+                of: state.profile.slot
+            ) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in hovered = hovered.flatMap { target in offered.contains(target) ? target : nil } }.task(id: requests) {
+                await refresh(requests)
+            }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) { dispatch(.cancel) }
         }.environment(\.themeAccent, accent)
     }
 
@@ -288,9 +290,9 @@ struct SwitcherPanelView: View {
             case (true, _) where press.phase == .down: profiles.first { profile in profile.digit == press.key }.map { profile in .profile(profile.slot) }
             case (false, _) where press.phase == .down && state.input.hold == nil:
                 selected.flatMap { candidate in
-                    candidate.windowActions.first { action in
-                        action.presentation.shortcut.map { shortcut in shortcut.key == press.key && shortcut.modifiers == press.heldModifiers } == true
-                    }.map { action in .perform(action, on: candidate.target) }
+                    candidate.windowActions.first { action in action.presentation.shortcut.map { shortcut in shortcut.key == press.key && shortcut.modifiers == press.heldModifiers } == true }.map {
+                        action in .perform(action, on: candidate.target)
+                    }
                 }
             default: nil
             }
@@ -454,9 +456,8 @@ private struct SwitcherActions: View {
             } label: {
                 HStack(spacing: theme.spacing.xxs) {
                     Text(title)
-                    (showsKeys ? shortcut : nil).map { shortcut in Text(verbatim: shortcut.modifiers.modifiers.symbols + shortcut.key.character.uppercased()) }?.foregroundStyle(
-                        theme.colors.secondary
-                    ).accessibilityHidden(true)
+                    (showsKeys ? shortcut : nil).map { shortcut in Text(verbatim: shortcut.modifiers.modifiers.symbols + shortcut.key.character.uppercased()) }?.foregroundStyle(theme.colors.secondary)
+                        .accessibilityHidden(true)
                 }
             }
         }

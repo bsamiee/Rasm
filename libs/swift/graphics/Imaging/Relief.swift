@@ -93,7 +93,6 @@ extension imaging_erosion {
         reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         var record = self
         record.continuations = UInt32(clamping: rows.count)
-        return Pass.Plan(
-            unsafe imaging_erosion_plan, record, size: levels.extent, reading: reading, writing: results.resources, making: making, library: .imaging)
+        return Pass.Plan(unsafe imaging_erosion_plan, record, size: levels.extent, reading: reading, writing: results.resources, making: making, library: .imaging)
     }
 }

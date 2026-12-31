@@ -122,6 +122,4 @@ public final class RotatingFile: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Stat {
-    fileprivate var birth: Duration? { st_birthtim.tv_sec == 0 && st_birthtim.tv_nsec == 0 ? nil : Duration(st_birthtim) }
-}
+extension Stat { fileprivate var birth: Duration? { st_birthtim.tv_sec == 0 && st_birthtim.tv_nsec == 0 ? nil : Duration(st_birthtim) } }

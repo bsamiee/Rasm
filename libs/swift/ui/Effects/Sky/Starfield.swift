@@ -268,5 +268,7 @@ extension SurfaceEffect where Self == Starfield {
     public static var starFlight: Self { Self(flight: 0.7, shutter: 0.08) }
     public static var nakedEye: Self { Self(stars: .magnitudes(-1.5...6.5), expectedCount: 1350, halo: Starfield.Halo(share: 0.1, radius: 0.0016), view: .degrees(60)) }
     public static var deepField: Self { Self(stars: .magnitudes(-2...8, slope: 0.34), expectedCount: 7_000, instrument: .hubble, view: .degrees(0.1)) }
-    public static var globularCluster: Self { Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: Starfield.Halo(share: 0.08), view: .degrees(0.3)) }
+    public static var globularCluster: Self {
+        Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: Starfield.Halo(share: 0.08), view: .degrees(0.3))
+    }
 }

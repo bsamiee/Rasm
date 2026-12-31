@@ -333,8 +333,38 @@ it.effect('labels each window of a document with the controls of its own process
         const first = showing({ ...window, document: id });
         const second = Instance.Watched.make({ ...showing({ ...window, number: 9, document: id }), instance: Instance.fields.instance.make('321@654') });
         const trees = new Map([
-            [first.instance, container(1, 'left', { title: 'Board', window: 7, children: [control(2, 'brush', { text: 'Brush', frame: [[110, 210], [40, 20]] })] })],
-            [second.instance, container(1, 'right', { title: 'Board', window: 9, children: [control(3, 'pen', { text: 'Pen', frame: [[290, 210], [40, 20]] })] })],
+            [
+                first.instance,
+                container(1, 'left', {
+                    title: 'Board',
+                    window: 7,
+                    children: [
+                        control(2, 'brush', {
+                            text: 'Brush',
+                            frame: [
+                                [110, 210],
+                                [40, 20],
+                            ],
+                        }),
+                    ],
+                }),
+            ],
+            [
+                second.instance,
+                container(1, 'right', {
+                    title: 'Board',
+                    window: 9,
+                    children: [
+                        control(3, 'pen', {
+                            text: 'Pen',
+                            frame: [
+                                [290, 210],
+                                [40, 20],
+                            ],
+                        }),
+                    ],
+                }),
+            ],
         ]);
         const requested = yield* Ref.make<readonly (readonly [string, unknown])[]>([]);
         const { call } = yield* open({
@@ -349,8 +379,32 @@ it.effect('labels each window of a document with the controls of its own process
         assert.deepStrictEqual(
             new Map(yield* Ref.get(requested)),
             new Map<string, unknown>([
-                [first.instance, [{ frame: [[110, 210], [40, 20]], label: '2', window: 7 }]],
-                [second.instance, [{ frame: [[290, 210], [40, 20]], label: '3', window: 9 }]],
+                [
+                    first.instance,
+                    [
+                        {
+                            frame: [
+                                [110, 210],
+                                [40, 20],
+                            ],
+                            label: '2',
+                            window: 7,
+                        },
+                    ],
+                ],
+                [
+                    second.instance,
+                    [
+                        {
+                            frame: [
+                                [290, 210],
+                                [40, 20],
+                            ],
+                            label: '3',
+                            window: 9,
+                        },
+                    ],
+                ],
             ]),
         );
     }),

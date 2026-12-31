@@ -69,8 +69,9 @@ extension HIDConnection {
 
             func positions(of usage: HIDUsage) -> (first: Int, last: Int)? {
                 let matches = usages.compactMap { group -> Int? in
-                    usage.usage.flatMap { value in group.page == usage.page && value >= group.first ? group.positions.lowerBound + Int(value - group.first) : nil }
-                        .flatMap { index in group.positions.contains(index) && (!isVariable || index < count) ? index : nil }
+                    usage.usage.flatMap { value in group.page == usage.page && value >= group.first ? group.positions.lowerBound + Int(value - group.first) : nil }.flatMap { index in
+                        group.positions.contains(index) && (!isVariable || index < count) ? index : nil
+                    }
                 }
                 return matches.first.flatMap { first in matches.last.map { last in (first, isVariable && last == usageCount - 1 ? count - 1 : last) } }
             }
@@ -110,10 +111,9 @@ extension HIDConnection {
         private let declared: [HIDUsage]
 
         init(
-            bytes: Data, vendorID: UInt32? = nil, productID: UInt32? = nil, usages: [HIDUsage] = [], usbInterfaceNumber: UInt8? = nil, standardType: Int? = nil,
-            keyboardLayoutValue: Int? = nil, primaryUsage: HIDUsage? = nil, transport: HIDDeviceTransport? = nil, versionNumber: UInt64? = nil, locationID: UInt64? = nil,
-            isBuiltIn: Bool? = nil, localizationCode: HIDDeviceLocalizationCode? = nil, product: String? = nil, manufacturer: String? = nil, modelNumber: String? = nil,
-            serialNumber: String? = nil, uniqueID: String? = nil
+            bytes: Data, vendorID: UInt32? = nil, productID: UInt32? = nil, usages: [HIDUsage] = [], usbInterfaceNumber: UInt8? = nil, standardType: Int? = nil, keyboardLayoutValue: Int? = nil,
+            primaryUsage: HIDUsage? = nil, transport: HIDDeviceTransport? = nil, versionNumber: UInt64? = nil, locationID: UInt64? = nil, isBuiltIn: Bool? = nil,
+            localizationCode: HIDDeviceLocalizationCode? = nil, product: String? = nil, manufacturer: String? = nil, modelNumber: String? = nil, serialNumber: String? = nil, uniqueID: String? = nil
         ) {
             var parser = Parser()
             parser.read(bytes.bytes)
@@ -136,13 +136,9 @@ extension HIDConnection {
             return innermost.map { sequence(first: $0) { [collections] child in child.parent.map { collections[$0] } }.reversed() } ?? []
         }
 
-        public func payloadLength(_ type: HIDReportType, id: HIDReportID?) -> Int? {
-            coverage[Layout(type: type, id: id)].map { bits in bits / 8 + (bits.isMultiple(of: 8) ? 0 : 1) }
-        }
+        public func payloadLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { coverage[Layout(type: type, id: id)].map { bits in bits / 8 + (bits.isMultiple(of: 8) ? 0 : 1) } }
 
-        public func wireLength(_ type: HIDReportType, id: HIDReportID?) -> Int? {
-            payloadLength(type, id: id).map { $0 + (id == nil ? 0 : 1) }
-        }
+        public func wireLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { payloadLength(type, id: id).map { $0 + (id == nil ? 0 : 1) } }
 
         var inputIDs: [HIDReportID?] { coverage.keys.filter { $0.type == .input }.map(\.id) }
 
@@ -156,9 +152,7 @@ extension HIDConnection {
             try DeviceError.require(report.wireBytes.count == length, .malformed(report.wireBytes, offset: min(length, report.wireBytes.count)))
         }
 
-        func supports(_ usage: HIDUsage) -> Bool {
-            declared.contains { $0.page == usage.page && (usage.usage == nil || $0.usage == usage.usage) }
-        }
+        func supports(_ usage: HIDUsage) -> Bool { declared.contains { $0.page == usage.page && (usage.usage == nil || $0.usage == usage.usage) } }
     }
 }
 
@@ -182,12 +176,13 @@ extension HIDConnection.Descriptor {
                     width = prefix & 3 == 3 ? 4 : Int(prefix & 3)
                     try Failure.require(prefix != 0xFE, Failure(offset: offset, cause: .unsupported))
                     try Failure.require(bytes.byteCount - offset > width, Failure(offset: offset, cause: .truncated))
-                    value = switch width {
-                    case 0: 0
-                    case 1: UInt32(bytes.load(fromByteOffset: offset + 1, as: UInt8.self))
-                    case 2: UInt32(bytes.load(fromByteOffset: offset + 1, as: UInt16.self, .littleEndian))
-                    default: bytes.load(fromByteOffset: offset + 1, as: UInt32.self, .littleEndian)
-                    }
+                    value =
+                        switch width {
+                        case 0: 0
+                        case 1: UInt32(bytes.load(fromByteOffset: offset + 1, as: UInt8.self))
+                        case 2: UInt32(bytes.load(fromByteOffset: offset + 1, as: UInt16.self, .littleEndian))
+                        default: bytes.load(fromByteOffset: offset + 1, as: UInt32.self, .littleEndian)
+                        }
                 }
             }
 
@@ -207,9 +202,7 @@ extension HIDConnection.Descriptor {
 
             func require(_ condition: Bool, _ cause: Failure.Cause) throws(Failure) { try Failure.require(condition, Failure(offset: offset, cause: cause)) }
 
-            func require<Value>(_ value: Value?, or cause: Failure.Cause) throws(Failure) -> Value {
-                try Failure.require(value, or: Failure(offset: offset, cause: cause))
-            }
+            func require<Value>(_ value: Value?, or cause: Failure.Cause) throws(Failure) -> Value { try Failure.require(value, or: Failure(offset: offset, cause: cause)) }
         }
 
         struct Globals {
@@ -345,19 +338,23 @@ extension HIDConnection.Descriptor {
             let (end, sumOverflow) = start.addingReportingOverflow(width)
             let logicalMaximum = globals.logicalMaximum?.maximum(after: globals.logicalMinimum)
             let physicalMaximum = globals.physicalMaximum?.maximum(after: globals.physicalMinimum)
-            let cause: Failure.Cause? = switch (globals.logicalMinimum, logicalMaximum, globals.physicalMinimum, physicalMaximum) {
-            case _ where productOverflow || sumOverflow: .overflow
-            case _ where width == 0 || item.width == 0: .invalidExtent
-            case let (lower?, upper?, _, _) where upper < lower: .invalidRange
-            case let (_, _, lower?, upper?) where upper < lower: .invalidRange
-            default: nil
-            }
-            let accepted: [Field] = cause != nil || invalid.contains(key) ? [] : [
-                Field(
-                    type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum,
-                    logicalMaximum: logicalMaximum, physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit,
-                    unitExponent: globals.exponent, flags: item.value, usagePage: globals.page, usages: locals.entries)
-            ]
+            let cause: Failure.Cause? =
+                switch (globals.logicalMinimum, logicalMaximum, globals.physicalMinimum, physicalMaximum) {
+                case _ where productOverflow || sumOverflow: .overflow
+                case _ where width == 0 || item.width == 0: .invalidExtent
+                case (let lower?, let upper?, _, _) where upper < lower: .invalidRange
+                case (_, _, let lower?, let upper?) where upper < lower: .invalidRange
+                default: nil
+                }
+            let accepted: [Field] =
+                cause != nil || invalid.contains(key)
+                ? []
+                : [
+                    Field(
+                        type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum,
+                        logicalMaximum: logicalMaximum, physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent,
+                        flags: item.value, usagePage: globals.page, usages: locals.entries)
+                ]
             failure = failure ?? cause.map { Failure(offset: item.offset, cause: $0) }
             invalid.formUnion(cause.map { _ in [key] } ?? [])
             fields.append(contentsOf: accepted)

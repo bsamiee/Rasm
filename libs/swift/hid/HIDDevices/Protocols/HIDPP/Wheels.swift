@@ -174,9 +174,7 @@ extension HIDPP.Device {
 
     public func setWheel(
         _ change: HIDPP.Wheel.Change, expecting wheel: HIDPP.Wheel, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Wheel, HIDPP.Wheel.Change> {
-        try await set(change, change.fields, expecting: wheel, until: deadline)
-    }
+    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Wheel, HIDPP.Wheel.Change> { try await set(change, change.fields, expecting: wheel, until: deadline) }
 
     public func thumbwheel(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Thumbwheel {
         try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.thumbwheel() }
@@ -184,9 +182,7 @@ extension HIDPP.Device {
 
     public func setThumbwheel(
         _ change: HIDPP.Thumbwheel.Change, expecting wheel: HIDPP.Thumbwheel, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Thumbwheel, HIDPP.Thumbwheel.Change> {
-        try await set(change, change.fields, expecting: wheel, until: deadline)
-    }
+    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Thumbwheel, HIDPP.Thumbwheel.Change> { try await set(change, change.fields, expecting: wheel, until: deadline) }
 
     public func smartShift(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.SmartShift {
         try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.smartShift() }

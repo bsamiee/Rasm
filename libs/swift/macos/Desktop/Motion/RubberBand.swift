@@ -12,9 +12,7 @@ internal import MemberwiseInit
     public var limit: Double? = nil
 
     public func offset(for overscroll: Double, dimension: Double) -> Double {
-        reach(across: dimension).flatMap { reach in
-            overscroll == 0 || overscroll.isNaN ? nil : copysign(min(reach.nextDown, 1 / (1 / (resistance * abs(overscroll)) + 1 / reach)), overscroll)
-        } ?? 0
+        reach(across: dimension).flatMap { reach in overscroll == 0 || overscroll.isNaN ? nil : copysign(min(reach.nextDown, 1 / (1 / (resistance * abs(overscroll)) + 1 / reach)), overscroll) } ?? 0
     }
 
     public func inverseOffset(for visualOffset: Double, dimension: Double) -> Double {

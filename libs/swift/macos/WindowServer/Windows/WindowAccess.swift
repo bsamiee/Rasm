@@ -105,8 +105,8 @@ struct WindowAccess: Sendable {
     }
 
     private static func hosted(
-        by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant,
-        processes: WindowProcesses? = nil, target: (element: Element, id: CGWindowID)? = nil
+        by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant, processes: WindowProcesses? = nil,
+        target: (element: Element, id: CGWindowID)? = nil
     ) -> Self {
         @Sendable func access<Value: Sendable>(
             _ id: CGWindowID?, _ pid: pid_t, call: AccessibilityCall = .read, _ body: @escaping @Sendable (AXUIElement, ProcessRequests) throws(AccessibilityError) -> Value
@@ -131,7 +131,8 @@ struct WindowAccess: Sendable {
                     let (position, size) = try (read.value(.position)?.point, read.value(.size)?.size)
                     return position.flatMap { position in size.map { CGRect(origin: position, size: $0) } }
                 }.flatMap(\.self)
-            }, isSettable: { attribute, id, pid throws(WindowServerError) in
+            },
+            isSettable: { attribute, id, pid throws(WindowServerError) in
                 try WindowServerError.require(access(id, pid) { window, _ throws(AccessibilityError) in try window.isSettable(attribute) }, or: .absent)
             },
             send: { action, id, pid throws(WindowServerError) in

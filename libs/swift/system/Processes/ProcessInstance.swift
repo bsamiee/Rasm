@@ -58,9 +58,7 @@ extension ProcessInstance.Record {
             hasEnded: Int32(process.p_stat) == SZOMB || process.p_flag & P_WEXIT != 0)
     }
 
-    func living(as user: uid_t? = nil) -> ProcessInstance? {
-        instance.pid > 0 && !hasEnded && (user.map { user in self.user == (user, user) } ?? true) ? instance : nil
-    }
+    func living(as user: uid_t? = nil) -> ProcessInstance? { instance.pid > 0 && !hasEnded && (user.map { user in self.user == (user, user) } ?? true) ? instance : nil }
 }
 
 extension ProcessInstance: RawRepresentable, CustomStringConvertible {
@@ -197,9 +195,7 @@ extension ProcessInstance {
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
-        try unsafe listKernel(of: kinfo_proc.self) { buffer, size throws(Errno) in
-            try unsafe controlBytes([CTL_KERN, KERN_PROC, selector, id], into: buffer, size: size)
-        }
+        try unsafe listKernel(of: kinfo_proc.self) { buffer, size throws(Errno) in try unsafe controlBytes([CTL_KERN, KERN_PROC, selector, id], into: buffer, size: size) }
     }
 
     // --- [EXECUTION]

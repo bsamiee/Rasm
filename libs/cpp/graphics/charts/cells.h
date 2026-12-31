@@ -431,7 +431,7 @@ struct Lattice {
         return uint2(cell.x < remaining ? held.first + cell.x : cell.x - remaining, cell.y);
     }
 
-    auto coverage(const chart_frame frame, const float2 point, const int2 at, const float shown, const chart_edge edge) const thread -> float {
+    auto coverage(const thread chart_frame& frame, const float2 point, const int2 at, const float shown, const thread chart_edge& edge) const thread -> float {
         const chart_contour contour = chart_lattice_edge(held, frame, point.x, point.y, float(at.x), float(at.y), shown, edge);
         return Shape_contour{contour.distance, float2(contour.slope), contour.width}.area();
     }

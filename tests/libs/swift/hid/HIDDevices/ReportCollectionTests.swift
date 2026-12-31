@@ -34,9 +34,8 @@ struct ReportCollectionTests {
         #expect(HIDDiscovery.ReportCollection.USBNode.service(parents: parents).interfaceNumber == number)
     }
 
-    @Test(arguments: invalidCallbacks) func invalidCallbackMetadataIsRefusedBeforeABorrowedByteIsRead(
-        status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, error: DeviceError
-    ) {
+    @Test(arguments: invalidCallbacks) func invalidCallbackMetadataIsRefusedBeforeABorrowedByteIsRead(status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, error: DeviceError)
+    {
         #expect(throws: error) {
             try HIDDiscovery.ReportCollection.report(status: status, type: type, rawID: rawID, count: count, capacity: capacity, descriptor: numbered) { _ in
                 Issue.record("Borrowed storage was read")
@@ -59,7 +58,5 @@ struct ReportCollectionTests {
         #expect(throws: DeviceError.malformed(wire(packet).prefix(count), offset: count)) { try received(packet, count: count, capacity: capacity) }
     }
 
-    @Test func aPacketOfAnotherReportKeepsItsBytesWithTheFailure() {
-        #expect(throws: DeviceError.malformed(wire("10 02 A5 @20"), offset: 0)) { try received("10 02 A5 @20", count: 20) }
-    }
+    @Test func aPacketOfAnotherReportKeepsItsBytesWithTheFailure() { #expect(throws: DeviceError.malformed(wire("10 02 A5 @20"), offset: 0)) { try received("10 02 A5 @20", count: 20) } }
 }

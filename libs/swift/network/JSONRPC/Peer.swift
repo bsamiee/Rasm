@@ -143,9 +143,7 @@ final class Peer: Sendable {
 
     private func endInput() async {
         update { $0.endInput() }.forEach { $0() }
-        let departed = await Result { () async throws(JSONRPCError) in
-            try await wire.clock.expiring(after: grace) { [departure] () async throws(JSONRPCError) in await departure.outcome() }
-        }
+        let departed = await Result { () async throws(JSONRPCError) in try await wire.clock.expiring(after: grace) { [departure] () async throws(JSONRPCError) in await departure.outcome() } }
         switch departed {
         case .success(.success?) where completion.resolve(): onDrop?(.closed)
         case .failure(let error) where completion.resolve(): onDrop?(error)

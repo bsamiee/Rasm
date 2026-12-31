@@ -76,8 +76,9 @@ struct PixelContractTests {
 
     // --- [STORAGE]
 
-    @Test(arguments: [(.RGBX16, false, 8), (.rgbXh, true, 8), (.rgbXf, true, 16)] as [(CIFormat, Bool, Int)])
-    func aPictureWithoutAlphaIsChargedForTheLaneItSkips(format: CIFormat, isLinear: Bool, bytesPerPixel: Int) async throws {
+    @Test(arguments: [(.RGBX16, false, 8), (.rgbXh, true, 8), (.rgbXf, true, 16)] as [(CIFormat, Bool, Int)]) func aPictureWithoutAlphaIsChargedForTheLaneItSkips(
+        format: CIFormat, isLinear: Bool, bytesPerPixel: Int
+    ) async throws {
         let space = try #require(CGColorSpace(name: isLinear ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3))
         let picture = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 3, height: 2))
         await #expect(throws: RenderingError.unmet(.capacity(6, limit: 5))) {

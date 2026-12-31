@@ -99,8 +99,9 @@ extension Installation.AppIntent {
     private static func applicationExtensions(in folder: URL) throws(ApplicationError) -> [Bundle] {
         try ApplicationError.catching {
             let entries = try FileError.ifPresent(folder) { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []
-            return try entries.filter { entry in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }
-                .sorted { first, second in first.lastPathComponent < second.lastPathComponent }.compactMap { entry in Bundle(url: entry) }
+            return try entries.filter { entry in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }.sorted { first, second in
+                first.lastPathComponent < second.lastPathComponent
+            }.compactMap { entry in Bundle(url: entry) }
         }
     }
 

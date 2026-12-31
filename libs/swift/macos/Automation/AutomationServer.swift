@@ -157,8 +157,7 @@ extension AutomationRequest {
         ) async throws(AutomationError) -> JSONRPC::Server.Response { try await .value(sessions.withSession(for: process, matching: matching, retaining: retaining, value)) }
         switch self {
         case .subscribe: return await Self.subscribe(matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
-        case .installations(let name):
-            return try await .value(AutomationError.catching { try await ClaimedListing(Installation.listing(named: name).filter(isClaimed)) })
+        case .installations(let name): return try await .value(AutomationError.catching { try await ClaimedListing(Installation.listing(named: name).filter(isClaimed)) })
         case .installation(let url): return try await .value(AutomationError.catching { try await ClaimedInstallation(claimed(url), includingAppIntents: true) })
         case .pasteboard(let content): return try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
@@ -371,7 +370,8 @@ private struct ScaledImage: Encodable, Sendable {
 public enum AutomationServer: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Sendable {
         public static func defaultSessionPolicy() -> SessionPolicy {
-            SessionPolicy(accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.flatMap { executable in FilePath(executable) }.map { executable in (executable, [recoveryArgument]) })
+            SessionPolicy(
+                accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.flatMap { executable in FilePath(executable) }.map { executable in (executable, [recoveryArgument]) })
         }
 
         public var listeningPortLifetime: Duration = .seconds(2)
@@ -382,9 +382,7 @@ public enum AutomationServer: Sendable {
 
     private static let recoveryArgument = "--recover-foreground"
 
-    @MainActor public static func main(configuration: Configuration = Configuration()) -> Never {
-        CommandLine.arguments.contains(recoveryArgument) ? recover() : serve(configuration)
-    }
+    @MainActor public static func main(configuration: Configuration = Configuration()) -> Never { CommandLine.arguments.contains(recoveryArgument) ? recover() : serve(configuration) }
 
     private static func recover() -> Never {
         switch Result(catching: SessionRegistry.recoverForeground) {

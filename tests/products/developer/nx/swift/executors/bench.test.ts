@@ -13,29 +13,22 @@ import { expect, vi } from 'vitest';
 const project = 'MetalBenchmarks';
 const packagePath = 'tests/benchmarks/swift';
 const reportFile = 'reports/MetalBenchmarks.bench.json';
-const graph = {
-    nodes: { [project]: { name: project, type: 'lib', data: { root: 'tests/benchmarks/swift/Benchmarks/MetalBenchmarks', metadata: { host: 'metal' }, targets: { bench: { executor: '@rasm/nx-swift:bench' } } } } },
-    dependencies: { [project]: [] },
-} satisfies ProjectGraph;
+const graph = { nodes: { [project]: { name: project, type: 'lib', data: { root: 'tests/benchmarks/swift/Benchmarks/MetalBenchmarks', metadata: { host: 'metal' }, targets: { bench: { executor: '@rasm/nx-swift:bench' } } } } }, dependencies: { [project]: [] } } satisfies ProjectGraph;
 const task = { graph, project, target: 'bench' };
 const histogram = (metric: string, phase = 'timed') => `${phase}/Current_run.MetalBenchmarks.Renderer_4-passes-timed_2073600-pixels.${metric}.histogram.samples.tsv`;
 const time = 'gpu_ns \n512\n768\n';
 const refusal = 'refused: thermal state 3 is above nominal\nrefused: Low Power Mode is on\n';
 const decodeReport = Schema.decodeSync(Comparison.Json);
 
-const it = test.extend('measure', ({ workspace, benchmarks }) => (files: Readonly<Record<string, string>>, { stdout = '', stderr = '', status = 0 } = {}) => {
-    ['XCODE_XCCONFIG_FILE', 'MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'].forEach((variable) => {
-        vi.stubEnv(variable, undefined);
-    });
-    workspace
-        .write({
-            ...benchmarks,
-            '.gitignore': `${benchmarks['.gitignore']}reports/\n`,
-            [reportFile]: 'previous run',
-            ...Record.mapKeys({ stdout, stderr, status: String(status), ...files }, (path) => join(packagePath, path)),
-        })
-        .commands({
-            swift: `set -eu
+const it = test.extend('measure', ({ workspace, benchmarks }) =>
+    (files: Readonly<Record<string, string>>, { stdout = '', stderr = '', status = 0 } = {}) => {
+        ['XCODE_XCCONFIG_FILE', 'MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'].forEach((variable) => {
+            vi.stubEnv(variable, undefined);
+        });
+        workspace
+            .write({ ...benchmarks, '.gitignore': `${benchmarks['.gitignore']}reports/\n`, [reportFile]: 'previous run', ...Record.mapKeys({ stdout, stderr, status: String(status), ...files }, (path) => join(packagePath, path)) })
+            .commands({
+                swift: `set -eu
 case "$*" in
     -print-target-info) printf '%s\\n' '{"compilerVersion":"Swift fixture","target":{"unversionedTriple":"arm64-apple-macosx"},"paths":{"runtimeResourcePath":"/toolchain/swift"}}' ;;
     *" dump-package") printf '%s\\n' '{"platforms":[{"platformName":"macos","version":"27.0"}]}' ;;
@@ -47,12 +40,12 @@ case "$*" in
         esac ;;
     *) exit 64 ;;
 esac`,
-            system_profiler: `printf '%s\\n' '{"SPDisplaysDataType":[{"sppci_model":"Fixture GPU","sppci_cores":"12"}]}'`,
-        })
-        .nested(task)
-        .committed();
-    return workspace.capture(() => benchExecutor({ base: 'main', packagePath, outputPath: 'reports', target: project }, workspace.context(task)));
-});
+                system_profiler: `printf '%s\\n' '{"SPDisplaysDataType":[{"sppci_model":"Fixture GPU","sppci_cores":"12"}]}'`,
+            })
+            .nested(task)
+            .committed();
+        return workspace.capture(() => benchExecutor({ base: 'main', packagePath, outputPath: 'reports', target: project }, workspace.context(task)));
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,9 +53,7 @@ it.for([
     { status: 0, stdout: refusal, stderr: '' },
     { status: 75, stdout: '', stderr: refusal },
 ])('reports every host refusal before interpreting exit $status, even with samples on disk', async (outcome, { measure, workspace }) => {
-    await expect(measure({ [histogram('gpu_ns')]: time }, outcome)).rejects.toMatchObject({
-        errors: [{ reason: { _tag: 'Refused', detail: 'timed benchmark run refused by its host', findings: ['thermal state 3 is above nominal', 'Low Power Mode is on'] } }],
-    });
+    await expect(measure({ [histogram('gpu_ns')]: time }, outcome)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', detail: 'timed benchmark run refused by its host', findings: ['thermal state 3 is above nominal', 'Low Power Mode is on'] } }] });
     expect(existsSync(join(workspace.root, reportFile))).toBe(false);
 });
 

@@ -64,7 +64,8 @@ internal import Synchronization
         }
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let key = ComputeEffectSession.Identity(input.pixelFormat, placed.size, placed.proportion)
-            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, shown, stream throws(RenderingError) in
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
+                step, led, own, shown, stream throws(RenderingError) in
                 var set = placed
                 set.course = guides.course(work.course, at: step)
                 return set.plan(of: input, led: led, reading: own ?? laid.mapValues { _ in input }, into: shown, on: stream, step: stream.map { _ in step.index })
@@ -117,7 +118,8 @@ internal import Synchronization
         }
 
         private static let widest = 1 << 14
-        private static let known = Mutex(BoundedCache<Self, Drawn?>(capacity: 16, costLimit: 128 << 20) { _, drawn in (drawn.map { drawn in drawn.image.bytesPerRow * drawn.image.height } ?? 0, false) })
+        private static let known = Mutex(
+            BoundedCache<Self, Drawn?>(capacity: 16, costLimit: 128 << 20) { _, drawn in (drawn.map { drawn in drawn.image.bytesPerRow * drawn.image.height } ?? 0, false) })
 
         let glyphs: Glyphs
         let side: Int
@@ -202,7 +204,8 @@ internal import Synchronization
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let key = ComputeEffectSession.Identity(input.pixelFormat, set.size, set.aspect)
             let standing = laid.mapValues { _ in input }.merging(held.text) { _, text in text }
-            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, shown, stream throws(RenderingError) in
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
+                step, led, own, shown, stream throws(RenderingError) in
                 var page = set
                 page.course = guides.course(set.course, at: step)
                 return page.plan(of: input, from: held.characters, led: led, reading: own ?? standing, into: shown, on: stream, step: stream.map { _ in step.index })

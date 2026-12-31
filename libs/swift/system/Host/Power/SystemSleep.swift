@@ -145,7 +145,11 @@ extension SystemSleep {
         let query = HostQuery.powerManagement
         let connection = connect()
         try HostError.require(connection != IO_OBJECT_NULL, .absent(query))
-        try HostError.withCleanup { () throws(HostError) in try query.check(sleep(connection)) } cleanup: { () throws(HostError) in try query.check(close(connection)) }
+        try HostError.withCleanup { () throws(HostError) in
+            try query.check(sleep(connection))
+        } cleanup: { () throws(HostError) in
+            try query.check(close(connection))
+        }
     }
 
     // --- [POWER_CHANGES]
@@ -154,9 +158,8 @@ extension SystemSleep {
         acknowledgment: Acknowledgment = .automatic, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy = .bufferingNewest(16)
     ) throws(HostError) -> AsyncStream<PowerChange> { try powerChanges(acknowledgment: acknowledgment, bufferingPolicy: bufferingPolicy, through: Calls()) }
 
-    static func powerChanges(
-        acknowledgment: Acknowledgment, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy, through calls: Calls
-    ) throws(HostError) -> AsyncStream<PowerChange> {
+    static func powerChanges(acknowledgment: Acknowledgment, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy, through calls: Calls) throws(HostError) -> AsyncStream<PowerChange>
+    {
         try AsyncStream(
             bufferingPolicy: bufferingPolicy,
             observing: { continuation throws(HostError) -> [Registration] in

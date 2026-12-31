@@ -50,21 +50,16 @@ private let gestures: [Gesture] = [
         steps: [
             begin, .change(at: 1_020, owner: "list"), end, .momentum(.began, at: 1_130, owner: "list"), .momentum(.changed, at: 1_500, owner: "list"),
             Step(timing: .momentum(.ended, at: 1_600), owner: "list"), .momentum(.changed, at: 1_610, owner: nil)
-        ]),
-    Gesture(testDescription: "momentum at the handoff deadline stays with the list", steps: handoff + [.momentum(.began, at: 1_100, owner: "list")]),
+        ]), Gesture(testDescription: "momentum at the handoff deadline stays with the list", steps: handoff + [.momentum(.began, at: 1_100, owner: "list")]),
     Gesture(testDescription: "momentum one nanosecond past the deadline has no owner", steps: handoff + [.momentum(.began, at: 1_100.000_001, owner: nil)]),
     Gesture(
         testDescription: "a negative handoff still admits momentum at the lift", policy: WheelRoutingPolicy(momentumHandoff: .milliseconds(-5)),
         steps: handoff + [.momentum(.began, at: 1_000, owner: "list")]),
-    Gesture(
-        testDescription: "a second gesture before momentum replaces the owner",
-        steps: [begin, end, .start(.began, at: 1_080, owner: "map", replacing: "list"), .change(at: 1_100, owner: "map")]),
+    Gesture(testDescription: "a second gesture before momentum replaces the owner", steps: [begin, end, .start(.began, at: 1_080, owner: "map", replacing: "list"), .change(at: 1_100, owner: "map")]),
     Gesture(
         testDescription: "a declined replacement clears the owner it asked about",
         steps: [begin, Step(timing: .direct(.began, at: 1_080), offered: nil, priorOwners: ["list"]), Step(timing: .direct(.ended, at: 1_100))]),
-    Gesture(
-        testDescription: "a cancelled gesture hands nothing to momentum",
-        steps: [begin, Step(timing: .direct(.cancelled, at: 1_020), owner: "list"), .momentum(.began, at: 1_030, owner: nil)]),
+    Gesture(testDescription: "a cancelled gesture hands nothing to momentum", steps: [begin, Step(timing: .direct(.cancelled, at: 1_020), owner: "list"), .momentum(.began, at: 1_030, owner: nil)]),
     Gesture(
         testDescription: "an orphan change starts a gesture that a stationary contact alone does not",
         steps: [Step(timing: .direct(.stationary, at: 990)), .start([.stationary, .changed], at: 1_000, owner: "list"), .change(at: 1_020, owner: "list")]),

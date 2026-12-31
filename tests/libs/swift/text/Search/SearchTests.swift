@@ -51,25 +51,25 @@ struct SearchTests {
     }
 
     @Test(arguments: [
-        ("app", "en", ["App", "app.fill", "Apple Terminal", "Plus App", "Big Apple", "Kidnapper"]), ("ntw", "en", ["New Tab Window", "Antiwar Poster"]),
-        ("設定", "ja", ["設定", "設定を開く", "日本語設定"]), ("\u{4EAC}\u{90FD}", "ja", ["\u{53E4}\u{90FD}\u{4EAC}\u{90FD}", "\u{6771}\u{4EAC}\u{90FD}\u{5E81}"])
+        ("app", "en", ["App", "app.fill", "Apple Terminal", "Plus App", "Big Apple", "Kidnapper"]), ("ntw", "en", ["New Tab Window", "Antiwar Poster"]), ("設定", "ja", ["設定", "設定を開く", "日本語設定"]),
+        ("\u{4EAC}\u{90FD}", "ja", ["\u{53E4}\u{90FD}\u{4EAC}\u{90FD}", "\u{6771}\u{4EAC}\u{90FD}\u{5E81}"])
     ]) func ranksWordBoundariesBeforeInteriors(query: String, language: String, titles: [String]) {
         let lang = Locale(identifier: language)
         expectNoDifference(SearchMatcher(query, locale: lang).ranked(titles.reversed()) { SearchableCandidate(title: $0) }, titles)
         expectNoDifference(SearchIndex(titles.reversed(), locale: lang) { SearchableCandidate(title: $0) }.ranked(query), titles)
     }
 
-    @Test(arguments: [
-        ("new win", SearchMatcher.Matching.phrase, "New Window", true), ("new win", .phrase, "Window, New", false), ("new win", .words, "Window, New", true),
-        ("nw", .words, "New Window", false), ("nw", .fuzzy, "New Window", true), ("open open", .words, "Open Window", false), ("open open", .words, "Open Open", true),
-        ("app-fill", .words, "app.fill", true), ("c++", .words, "C++ Guide", true), ("⌘", .words, "Press ⌘", true)
-    ] as [(String, SearchMatcher.Matching, String, Bool)]) func matchesByModeAndSeparators(query: String, matching: SearchMatcher.Matching, title: String, matches: Bool) {
-        expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).matches(title), matches)
-    }
+    @Test(
+        arguments: [
+            ("new win", SearchMatcher.Matching.phrase, "New Window", true), ("new win", .phrase, "Window, New", false), ("new win", .words, "Window, New", true), ("nw", .words, "New Window", false),
+            ("nw", .fuzzy, "New Window", true), ("open open", .words, "Open Window", false), ("open open", .words, "Open Open", true), ("app-fill", .words, "app.fill", true),
+            ("c++", .words, "C++ Guide", true), ("⌘", .words, "Press ⌘", true)
+        ] as [(String, SearchMatcher.Matching, String, Bool)]) func matchesByModeAndSeparators(query: String, matching: SearchMatcher.Matching, title: String, matches: Bool)
+    { expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).matches(title), matches) }
 
     @Test(arguments: [
-        ("ab", "a____a_b", 5, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("win new", "New Window", 0, ["New", "Win"]),
-        ("cafe", "  Ｃａｆé   Menu  ", 2, ["Ｃａｆé"]), ("strasse", "Straße", 0, ["Straße"]), ("cafe", "Cafe\u{301}", 0, ["Cafe\u{301}"])
+        ("ab", "a____a_b", 5, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("win new", "New Window", 0, ["New", "Win"]), ("cafe", "  Ｃａｆé   Menu  ", 2, ["Ｃａｆé"]), ("strasse", "Straße", 0, ["Straße"]),
+        ("cafe", "Cafe\u{301}", 0, ["Cafe\u{301}"])
     ]) func emphasizesTightestAndFoldedSourceSubstrings(query: String, title: String, offset: Int, parts: [String]) {
         let match = SearchMatcher(query, locale: locale).match(SearchableCandidate(title: title))
         expectNoDifference(emphasized(title, match?.title), parts)
@@ -132,7 +132,8 @@ struct SearchIndexTests {
         let text = Gen.element(of: ["a", "B", "1", " ", ".", "\u{E9}", "e\u{301}", "ｂ", "+"]).array(of: 0...6).map { parts in parts.compactMap(\.self).joined() }
         let candidate = zip(text, text.array(of: 0...2), text).map { title, keywords, subtitle in SearchableCandidate(title: title, keywords: keywords, subtitle: subtitle) }
         await propertyCheck(
-            input: candidate.array(of: 0...8), text, Gen.element(of: [[], [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]] as [String.CompareOptions]), Gen.element(of: [nil, 0, 2, 5] as [Int?]),
+            input: candidate.array(of: 0...8), text, Gen.element(of: [[], [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]] as [String.CompareOptions]),
+            Gen.element(of: [nil, 0, 2, 5] as [Int?]),
             perform: { candidates, query, folding, limit in
                 let (folding, limit) = (folding ?? [], limit.flatMap(\.self))
                 let rows = Array((candidates + candidates.prefix(2)).enumerated())
@@ -171,7 +172,8 @@ struct SearchIndexTests {
         let matcher = SearchMatcher("qx", locale: locale, matching: .phrase)
 
         func rank(within threshold: Double, limit: Int? = nil, query: [Double]? = wanted, where include: (String) -> Bool = { _ in true }) -> [String] {
-            let meaning: ((Int) -> Double?)? = threshold >= 0 ? { row in directions[row].flatMap { stated in query.flatMap { SearchMeaning<String>.separation(of: stated, from: $0, within: threshold) } } } : nil
+            let meaning: ((Int) -> Double?)? =
+                threshold >= 0 ? { row in directions[row].flatMap { stated in query.flatMap { SearchMeaning<String>.separation(of: stated, from: $0, within: threshold) } } } : nil
             return index.ranked(matcher, over: rows.indices, limit: limit, where: include, meaning: meaning)
         }
 

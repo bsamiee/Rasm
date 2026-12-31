@@ -21,8 +21,8 @@ extension VisualEffect {
         let (origin, size) = (proxy.frame(in: space).origin, proxy.size)
         let place = UnitPoint(x: (position.x - origin.x) / max(size.width, 1), y: (position.y - origin.y) / max(size.height, 1))
         let light = Limited<LayerBody>.pointerLight(
-            at: place, reach: radius / max(min(size.width, size.height), 1), color: color, border: border, fill: fill, falloff: falloff,
-            presence: context.reduceHighlightingEffects ? 0 : presence, outline: outline)
+            at: place, reach: radius / max(min(size.width, size.height), 1), color: color, border: border, fill: fill, falloff: falloff, presence: context.reduceHighlightingEffects ? 0 : presence,
+            outline: outline)
         return surfaceEffect(light, in: proxy, context: context)
     }
 }

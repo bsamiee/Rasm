@@ -59,13 +59,9 @@ internal import Testing
     }
 
     @Test(arguments: [
-        (1, ["A1", "A2"], ["A2"], [0]),
-        (1, ["Press", "A1", "Release", "B1"], ["Press", "Release", "B1"], [0, 1, 0]),
-        (1, ["A1", "B1", "Release", "B2"], ["Release", "B2"], [1, 0]),
-        (1, ["A1", "B1", "C1"], ["C1"], [2]),
-        (2, ["A1", "Release", "B1", "A2"], ["Release", "B1", "A2"], [0, 0, 0])
-    ])
-    func reportsEvictionAtTheFirstSurvivingEvent(capacity: Int, input: [String], expected: [String], gaps: [Int]) async {
+        (1, ["A1", "A2"], ["A2"], [0]), (1, ["Press", "A1", "Release", "B1"], ["Press", "Release", "B1"], [0, 1, 0]), (1, ["A1", "B1", "Release", "B2"], ["Release", "B2"], [1, 0]),
+        (1, ["A1", "B1", "C1"], ["C1"], [2]), (2, ["A1", "Release", "B1", "A2"], ["Release", "B1", "A2"], [0, 0, 0])
+    ]) func reportsEvictionAtTheFirstSurvivingEvent(capacity: Int, input: [String], expected: [String], gaps: [Int]) async {
         let broadcast = Broadcast<String>()
         let events = broadcast.stream(bufferingNewest: capacity, coalescingBy: { $0.count == 2 ? $0.first : nil })
         input.forEach(broadcast.yield)
@@ -225,9 +221,7 @@ internal import Testing
                     throw Refusal("start")
                 }
                 refusal.resolve(Refusal("unexpected success"))
-            } catch {
-                refusal.resolve(error)
-            }
+            } catch { refusal.resolve(error) }
         }
         _ = await entered.outcome()
         let independent = broadcast.stream()

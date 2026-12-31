@@ -186,14 +186,18 @@ struct SwitcherThumbnailDemand: Equatable {
     private func advance(_ quality: SwitcherThumbnail.Quality) {
         let isIdle = running[quality] == nil && missing == nil
         let next = isIdle ? demand?.value.requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) } : nil
-        running[quality] = next.map { request in
-            let id = UUID()
-            return (id, request, Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
-                let outcome = await self?.outcome(of: request)
-                try Task.checkCancellation()
-                self?.finish(id, request, with: outcome)
-            })
-        } ?? running[quality]
+        running[quality] =
+            next.map { request in
+                let id = UUID()
+                return (
+                    id, request,
+                    Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
+                        let outcome = await self?.outcome(of: request)
+                        try Task.checkCancellation()
+                        self?.finish(id, request, with: outcome)
+                    }
+                )
+            } ?? running[quality]
     }
 
     private func outcome(of request: SwitcherThumbnail) async -> Result<Outcome, PrivacyError>? {

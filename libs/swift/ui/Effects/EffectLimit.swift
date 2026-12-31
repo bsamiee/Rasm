@@ -19,9 +19,8 @@ public import ShadingLayout
     var scalesReach: Bool { !keepsReach && blend == .normal && mix.control == nil }
 
     func within(_ outer: Self?) -> Self {
-        outer.map { outer in
-            Self(mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space, keepsReach: keepsReach || outer.keepsReach)
-        } ?? self
+        outer.map { outer in Self(mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space, keepsReach: keepsReach || outer.keepsReach) }
+            ?? self
     }
 }
 
@@ -55,9 +54,7 @@ extension Limited: WrappedEffect { var layer: EffectLayer { .limit(limit) } }
 
 extension Limited: Equatable where Base: Equatable {}
 
-extension Limited: SurfaceEffect where Base: SurfaceEffect {
-    public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] }
-}
+extension Limited: SurfaceEffect where Base: SurfaceEffect { public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] } }
 
 extension Limited: FiniteSurfaceEffect where Base: SurfaceEffect {
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { limit.mix.drivers.contains(.clock) ? nil : base.windows(in: frame) }
@@ -88,7 +85,9 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
 
     private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
 
-    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try isShown ? base.reach(in: frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)) + maskReach(in: frame) : .zero }
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        try isShown ? base.reach(in: frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)) + maskReach(in: frame) : .zero
+    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let limited = textures.with { held in held.limit = limit.within(textures.limit) }

@@ -41,7 +41,9 @@ public final class Connection<Failure: Error>: Service {
         try converting { () throws(JSONRPCError) in try peer.update { held throws(JSONRPCError) in try held.start() } }
         let exchanged = await withGracefulShutdownHandler {
             await Result { () async throws(JSONRPCError) in try await transport.open(peer) }
-        } onGracefulShutdown: { [self] in close() }
+        } onGracefulShutdown: { [self] in
+            close()
+        }
         switch exchanged {
         case .success: close()
         case .failure(.cancelled) where Task.isCancelled: peer.close(ending: .cancelled)

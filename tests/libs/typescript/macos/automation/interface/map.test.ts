@@ -291,12 +291,7 @@ describe('InterfaceMap.observe', () => {
 
     it('stores no path, URL or file name of any open document, whichever of them a label spells', () => {
         const documents = ['/tmp/work/draft.canvas', 'file:///tmp/work/draft.canvas', '/tmp/work/Blue Harbor.CANVAS', 'file:///tmp/work/Blue%20Harbor.CANVAS', 'https://example.com/Review.PDF'];
-        const stored = {
-            'Open draft': 'Open <private>',
-            'Blue Harbor in file:///tmp/work/Blue%20Harbor.CANVAS': '<private> in <private>',
-            'drafts on canvas': 'drafts on canvas',
-            ...Record.fromIterableWith([...documents, 'Review.PDF'], (text) => [text, '<private>']),
-        };
+        const stored = { 'Open draft': 'Open <private>', 'Blue Harbor in file:///tmp/work/Blue%20Harbor.CANVAS': '<private> in <private>', 'drafts on canvas': 'drafts on canvas', ...Record.fromIterableWith([...documents, 'Review.PDF'], (text) => [text, '<private>']) };
         const { containers } = observedMap([observation({ documents, controls: Record.map(stored, (_, text) => ({ ...BUTTON_SHAPE, label: { text } })) })]);
         assert.deepStrictEqual(
             Record.map(containers, ({ controls }) => Record.map(controls, ({ label }) => Option.map(label, Struct.get('text')))),
@@ -388,11 +383,22 @@ describe(InterfaceMap, () => {
         const address = { container: DIALOG, control: UNITS };
         const proof = Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: { _tag: 'window', number: 7 } }));
         const later = (read: InterfaceSnapshot, minutes: number, build: Option.Option<string>) => Struct.assign(read, { build, opened: DateTime.add(read.at, { minutes }), at: DateTime.add(read.at, { minutes }) });
-        const [, described] = observedMap([observation({ container: MENU, kind: 'menu', controls: { [CLOSE]: CLOSE_ITEM } }), dialog]).recordRoute({ address, outcome: proof }).rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
+        const [, described] = observedMap([observation({ container: MENU, kind: 'menu', controls: { [CLOSE]: CLOSE_ITEM } }), dialog])
+            .recordRoute({ address, outcome: proof })
+            .rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
         const versioned = described.observePointer(customPointer('draw', 'digest-a'));
-        const unversioned = observedMap([layout, dialog].map((read) => later(read, 5, Option.none())), versioned);
+        const unversioned = observedMap(
+            [layout, dialog].map((read) => later(read, 5, Option.none())),
+            versioned,
+        );
         const restored = observedMap([later(dialog, 9, Option.some(BUILDS[0]))], unversioned);
-        const shown = (map: InterfaceMap) => ({ coverage: Struct.omit(map.coverage, ['unopened']), labels: Option.map(map.cachedContainers, Struct.get('labels')), route: map.route(address), tools: map.toolsWithCursor('digest-a'), options: optionFacts(map.rememberOptions(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]))[0]).map(Struct.get('label')) });
+        const shown = (map: InterfaceMap) => ({
+            coverage: Struct.omit(map.coverage, ['unopened']),
+            labels: Option.map(map.cachedContainers, Struct.get('labels')),
+            route: map.route(address),
+            tools: map.toolsWithCursor('digest-a'),
+            options: optionFacts(map.rememberOptions(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]))[0]).map(Struct.get('label')),
+        });
         assert.deepStrictEqual<unknown>(shown(unversioned), { coverage: { containers: { window: 1, dialog: 1 }, earlier: 1 }, labels: Option.some([]), route: Option.none(), tools: Option.none(), options: ['RECTANGLE_TOOL', 'PEN_TOOL'] });
         assert.deepStrictEqual<unknown>(shown(restored), { coverage: { containers: { menu: 1, dialog: 1 }, earlier: 1 }, labels: Option.some(['Close']), route: Option.some('window'), tools: Option.some({ draw: 1 }), options: ['RECTANGLE_TOOL', 'Pen Tool'] });
         assert.deepStrictEqual(restored.application.builds, [BUILDS[0]]);

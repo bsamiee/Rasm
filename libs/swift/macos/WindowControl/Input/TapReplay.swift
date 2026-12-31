@@ -52,9 +52,7 @@ struct TapReplay: Sendable {
 
     var deadline: Duration? { decisions.values.lazy.compactMap(\.request?.deadline).min() }
 
-    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool {
-        decisions[request.id]?.request == request && request.deadline.map { deadline in now < deadline } != false
-    }
+    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool { decisions[request.id]?.request == request && request.deadline.map { deadline in now < deadline } != false }
 
     func isRaising(_ id: UUID) -> Bool { decisions[id]?.request != nil }
 

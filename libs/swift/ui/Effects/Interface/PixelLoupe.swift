@@ -46,8 +46,7 @@ internal import SwiftUI
         let shown = (placed.map(\.edge.picture) + [picture]).shared
         let edge = placed.map(\.edge).joined(source: .regions)
         return EffectDraw(
-            record, payload: edge.rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
-            refusal: excess ?? edge.refusal ?? shown.refusal)
+            record, payload: edge.rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread, refusal: excess ?? edge.refusal ?? shown.refusal)
     }
 }
 

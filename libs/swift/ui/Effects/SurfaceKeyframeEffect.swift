@@ -42,9 +42,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffec
         return isSolid ? steady.withoutTransparency : steady
     }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
-        length.isFinite ? shown(at: frame.context.time).windows(in: frame).map { windows in windows + [start..<start + length] } : nil
-    }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? shown(at: frame.context.time).windows(in: frame).map { windows in windows + [start..<start + length] } : nil }
 
     public func passes(in frame: EffectFrame) -> [EffectPass] { shown(at: frame.context.time).passes(in: frame) }
 

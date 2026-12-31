@@ -97,7 +97,11 @@ describe('Action.Outcome', () => {
         { name: 'an interval that failed whole', load: { $error: { ...UNREAD, message: 'load refused' } }, percentage: Result.fail('load refused') },
     ])('tells apart $name in the free memory of a diagnosis', ({ load, percentage }) => {
         const { diagnosis } = Result.getOrThrow(readOutcome(loaded(load)));
-        const reading = Result.fromNullishOr(diagnosis, () => AutomationError.of({ _tag: 'invalidReply' }, 'diagnosis')).pipe(Result.flatMap((held) => held.load), Result.flatMap(({ end }) => end.memoryFreePercentage), Result.mapError((failure) => failure.message));
+        const reading = Result.fromNullishOr(diagnosis, () => AutomationError.of({ _tag: 'invalidReply' }, 'diagnosis')).pipe(
+            Result.flatMap((held) => held.load),
+            Result.flatMap(({ end }) => end.memoryFreePercentage),
+            Result.mapError((failure) => failure.message),
+        );
         assert.deepStrictEqual(reading, percentage);
     });
 

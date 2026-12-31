@@ -91,14 +91,13 @@ struct PermittedFront: Sendable {
         var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<RunningApplication>)] = [:]
         var failures: [AutomationError] = []
 
-        func permits(_ application: NSRunningApplication) -> Bool {
-            holds.values.allSatisfy { hold in !hold.excludes(application) || hold.permitted.contains { $0.matches(application) } }
-        }
+        func permits(_ application: NSRunningApplication) -> Bool { holds.values.allSatisfy { hold in !hold.excludes(application) || hold.permitted.contains { $0.matches(application) } } }
 
         func sync() throws(AutomationError) {
             let candidates = applications.filter { $0.processIdentifier > 0 && $0.activationPolicy != .prohibited && !$0.isTerminated && permits($0) }
             let permitted = candidates.compactMap { application in
-                ProcessSerial.of(application.processIdentifier).flatMap { serial in NSRunningApplication(processIdentifier: application.processIdentifier)?.isEqual(application) == true ? serial : nil }
+                ProcessSerial.of(application.processIdentifier).flatMap { serial in NSRunningApplication(processIdentifier: application.processIdentifier)?.isEqual(application) == true ? serial : nil
+                }
             }
             try list.replace(with: list.holders.union(permitted))
         }
@@ -160,9 +159,8 @@ struct PermittedFront: Sendable {
 
     func permit(_ instance: RunningApplication, _: ForegroundConsent) throws(AutomationError) { try held?.permit(instance) }
 
-    private func acquire(
-        excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, requiring admission: @Sendable () throws(AutomationError) -> Void
-    ) async throws(AutomationError) -> UUID {
+    private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, requiring admission: @Sendable () throws(AutomationError) -> Void) async throws(AutomationError) -> UUID
+    {
         try await acquiring.withLock { () async throws(AutomationError) -> UUID in
             try admission()
             let hold = UUID()

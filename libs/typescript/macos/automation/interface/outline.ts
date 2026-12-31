@@ -359,7 +359,13 @@ class InterfaceOutline extends Data.Class<{
 
     markRowsRead(completed: readonly Collection[]) {
         const current = completed.filter((each) => Option.contains(this.collection(each.ref), each));
-        return new InterfaceOutline({ ...this, rowsRead: HashMap.setMany(this.rowsRead, current.map((each) => [each.ref, each] as const)) });
+        return new InterfaceOutline({
+            ...this,
+            rowsRead: HashMap.setMany(
+                this.rowsRead,
+                current.map((each) => [each.ref, each] as const),
+            ),
+        });
     }
 
     narrow({ sequence, elements }: InterfaceTree) {

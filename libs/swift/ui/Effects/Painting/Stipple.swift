@@ -62,11 +62,11 @@ internal import SwiftUI
             let key = ComputeEffectSession.Identity(input.pixelFormat, placed.dots, placed.jitter, placed.seed)
             let standing = Read(form: form.map { _ in input }, stamp: stamp.map { _ in input }, moved: input)
             let settling = drivers.contains(.clock) ? clock : nil
-            return try textures.passes(Self.self, for: key, of: input, into: output, by: settling, reading: read(in:_:), in: frame, into: &graph) { step, given, picture, stream throws(RenderingError) in
+            return try textures.passes(Self.self, for: key, of: input, into: output, by: settling, reading: read(in:_:), in: frame, into: &graph) {
+                step, given, picture, stream throws(RenderingError) in
                 let given = given ?? standing
                 let moved = motion.map { motion in (picture: given.moved ?? input, field: motion.reading(over: input) ?? shading_motion_field()) }
-                return placed.plan(
-                    of: input, along: given.form, stamp: given.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
+                return placed.plan(of: input, along: given.form, stamp: given.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
             }
         }
     }

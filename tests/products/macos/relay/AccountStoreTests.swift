@@ -108,8 +108,8 @@ private actor InMemoryClient: ProviderClient {
     let conditions: AsyncStream<RefreshSchedule.Conditions>.Continuation
 
     static func store(
-        _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false,
-        tracer: any Tracer = NoOpTracer(), clock: some Clock<Duration> = SuspendingClock(), shutDownWithin limit: Duration = .seconds(5),
+        _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false, tracer: any Tracer = NoOpTracer(),
+        clock: some Clock<Duration> = SuspendingClock(), shutDownWithin limit: Duration = .seconds(5),
         readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
     ) async throws {
         let accounts = try emails.map { email in try Account.named(email) }

@@ -18,7 +18,12 @@ type Attributes = typeof Attributes.Type;
 type Item = { readonly [Name in keyof typeof ATTRIBUTES]?: PropertyList } & Record.ReadonlyRecord<string, PropertyList>;
 
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
-    make: ({ functions, createValue, readPropertyList, checkStatus }: Pick<typeof Ffi.Service, 'createValue' | 'readPropertyList' | 'checkStatus'> & {
+    make: ({
+        functions,
+        createValue,
+        readPropertyList,
+        checkStatus,
+    }: Pick<typeof Ffi.Service, 'createValue' | 'readPropertyList' | 'checkStatus'> & {
         readonly functions: { readonly SecItemCopyMatching: (query: bigint, result: BigUint64Array) => number; readonly SecItemAdd: (attributes: bigint, result: BigUint64Array) => number; readonly SecItemUpdate: (query: bigint, changes: bigint) => number; readonly SecItemDelete: (query: bigint) => number };
     }) =>
         Effect.sync(() => {

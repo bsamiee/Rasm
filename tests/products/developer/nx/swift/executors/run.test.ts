@@ -21,12 +21,13 @@ const sharedFindings = [`${crashed}: ${crash.failureText}`, `${sibling}: ${twin.
 const interruption = { restart: true, failures: [crash, twin], attachments: { 'original.ips': 'original crash payload' } };
 const assertion = { failures: [assertionFailure], status: 65, attachments: { 'assertion.txt': 'receiver state at failure' } };
 const serial = ['-parallel-testing-enabled', 'NO'];
-const it = test.extend('xcodebuild', ({ workspace, recordXcode }) => (attempts: Parameters<typeof recordXcode>[0]) => {
-    const recording = recordXcode(attempts);
-    const run = (args: readonly string[] = [], options: { readonly timeLimit?: number; readonly __unparsed__?: readonly string[]; readonly results?: readonly string[] } = {}) =>
-        workspace.capture(() => runExecutor({ commands: [], checks: [['xcodebuild', 'test-without-building', ...args]], results: [results], ...options }, workspace.context({ ...KIT, target: 'test' })));
-    return { ...recording, run, bundles: () => readdirSync(recording.path(results)).toSorted() };
-});
+const it = test.extend('xcodebuild', ({ workspace, recordXcode }) =>
+    (attempts: Parameters<typeof recordXcode>[0]) => {
+        const recording = recordXcode(attempts);
+        const run = (args: readonly string[] = [], options: { readonly timeLimit?: number; readonly __unparsed__?: readonly string[]; readonly results?: readonly string[] } = {}) =>
+            workspace.capture(() => runExecutor({ commands: [], checks: [['xcodebuild', 'test-without-building', ...args]], results: [results], ...options }, workspace.context({ ...KIT, target: 'test' })));
+        return { ...recording, run, bundles: () => readdirSync(recording.path(results)).toSorted() };
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -90,13 +91,7 @@ it('reruns only failures sharing one crash text in serial, keeping caller flags 
     const retained = ['-retry-tests-on-failure', '-test-iterations', '5'];
     const args = [...plan, '-only-testing:KitTests', '-only-testing', 'NeighborTests', '-skip-testing:Other', '-parallel-testing-enabled', 'YES', ...retained];
 
-    await expect(run(args)).rejects.toMatchObject({
-        errors: [
-            { reason: { _tag: 'Exited', code: 65 } },
-            { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [...sharedFindings, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } },
-            { reason: { _tag: 'Exited', code: 65 } },
-        ],
-    });
+    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [...sharedFindings, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } }, { reason: { _tag: 'Exited', code: 65 } }] });
     expect(runs()).toStrictEqual([args, [...plan, ...retained, ...serial, `-only-testing:${crashed}`, `-only-testing:${sibling}`]]);
     expect(launches().filter(({ action }) => action === 'summary')).toHaveLength(1);
     expect(readFileSync(path(`${results}/1.xcresult/original.ips`), 'utf-8')).toBe('original crash payload');
@@ -108,10 +103,7 @@ it('runs nothing again when each failure names its own test, and lets a forwarde
     const selected = ['-only-testing:KitTests/First', '-only-testing:NeighborTests/First'];
 
     await expect(run(['-testPlan', 'Kit', '-only-testing:KitTests'], { __unparsed__: selected })).rejects.toMatchObject({
-        errors: [
-            { reason: { _tag: 'Exited', code: 65 } },
-            { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [`${crashed}: ${crash.failureText}`, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } },
-        ],
+        errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [`${crashed}: ${crash.failureText}`, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } }],
     });
     expect(runs()).toStrictEqual([['-testPlan', 'Kit', ...selected]]);
     expect(bundles()).toStrictEqual(['1.xcresult']);
@@ -132,12 +124,7 @@ it.for([
 it('keeps the initial crash bundle when recovery fails before producing a bundle', async ({ xcodebuild }) => {
     const { run, path, bundles } = xcodebuild([interruption, { missing: true, status: 70 }]);
 
-    await expect(run()).rejects.toMatchObject({
-        errors: [
-            { reason: { _tag: 'Refused', detail: 'a test process ended', findings: sharedFindings } },
-            { reason: { _tag: 'Exited', code: 70 } },
-        ],
-    });
+    await expect(run()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', detail: 'a test process ended', findings: sharedFindings } }, { reason: { _tag: 'Exited', code: 70 } }] });
     expect(readFileSync(path(`${results}/1.xcresult/original.ips`), 'utf-8')).toBe('original crash payload');
     expect(bundles()).toStrictEqual(['1.xcresult']);
 });

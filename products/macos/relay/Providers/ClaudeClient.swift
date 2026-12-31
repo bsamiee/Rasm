@@ -88,7 +88,9 @@ actor ClaudeClient: ProviderClient {
     private nonisolated func credentials(in store: LoginStore, under accounts: URL? = nil) -> ClaudeCredentialStore {
         switch store {
         case .active: active
-        case .saved(let id): ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": FilePath(locations.claudeDirectory(id, under: accounts).path(percentEncoded: false)).string], username: username)
+        case .saved(let id):
+            ClaudeCredentialStore(
+                home: locations.home, environment: ["CLAUDE_CONFIG_DIR": FilePath(locations.claudeDirectory(id, under: accounts).path(percentEncoded: false)).string], username: username)
         }
     }
 

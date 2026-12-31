@@ -188,13 +188,14 @@ extension InstanceState.Activity: Encodable {
 extension InstanceState.Activity {
     static func statusItemCounts(
         _ items: [pid_t: ServerConnection.StatusItems],
-        firstChild: @escaping @Sendable (Element) async throws(AccessibilityError) -> Element? = { item async throws(AccessibilityError) in try await item.children(range: 0..<1, priority: .low).first }
+        firstChild: @escaping @Sendable (Element) async throws(AccessibilityError) -> Element? = { item async throws(AccessibilityError) in try await item.children(range: 0..<1, priority: .low).first
+        }
     ) async -> (observed: [ProcessInstance: Int], failure: AutomationError?) {
         let hosts = await items.values.concurrentMap { host async -> (counts: [ProcessInstance: Int], failures: [AutomationError]) in
             let owners = await host.elements.concurrentMap { item async -> Result<ProcessInstance, AutomationError> in
                 let child = await Result { () async throws(AccessibilityError) in try await firstChild(item) }
-                return child.flatMapError { error in error.isAbsent && error.cause != .missing && error.cause != .null ? .success(nil) : .failure(error) }.mapError(AutomationError.init).flatMap { child in
-                    (child ?? item).applicationProcess.map(Result.success) ?? .failure(.unanswered)
+                return child.flatMapError { error in error.isAbsent && error.cause != .missing && error.cause != .null ? .success(nil) : .failure(error) }.mapError(AutomationError.init).flatMap {
+                    child in (child ?? item).applicationProcess.map(Result.success) ?? .failure(.unanswered)
                 }
             }
             let counts = Dictionary(owners.lazy.compactMap { $0.success }.map { ($0, 1) }, uniquingKeysWith: +)
@@ -266,9 +267,9 @@ extension InstanceState.Window {
         let windows = records.filter { record in record.level >= 0 && !record.bounds.isEmpty }
         let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] =
             windows.first.map { _ in connection.managedDisplays().flatMap { display in display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) } } } ?? []
-        let spaces = Dictionary(placements) { shared, next in
-            (next.record, shared.display == next.display ? next.display : nil)
-        }.mapValues { placed in SpaceSnapshot(placed.record, display: placed.display) }
+        let spaces = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
+            SpaceSnapshot(placed.record, display: placed.display)
+        }
         return windows.map { record in
             let placed = (record.spaceIDs ?? []).compactMap { id in spaces[id] }
             let shown = record.isOrderedIn && record.alpha > 0 && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])

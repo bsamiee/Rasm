@@ -77,9 +77,9 @@ final class EditorTextView: NSTextView {
         super.drawBackground(in: rect)
         let origin = textContainerOrigin
         let line = currentLineColor.flatMap { color in
-            textLayoutManager.flatMap { manager in
-                manager.textRange(selectedRange().location..<selectedRange().location).flatMap { caret in manager.textLayoutFragment(for: caret.location) }
-            }.map { fragment in (color: color, frame: fragment.layoutFragmentFrame) }
+            textLayoutManager.flatMap { manager in manager.textRange(selectedRange().location..<selectedRange().location).flatMap { caret in manager.textLayoutFragment(for: caret.location) } }.map {
+                fragment in (color: color, frame: fragment.layoutFragmentFrame)
+            }
         }
         line?.color.setFill()
         line.map { line in NSRect(x: rect.minX, y: line.frame.minY + origin.y, width: rect.width, height: line.frame.height).intersection(rect).fill() }
@@ -98,9 +98,7 @@ final class EditorTextView: NSTextView {
         }
 
         let inset = origin.x + (unsafe textContainer?.lineFragmentPadding ?? 0)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? .systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: promptColor, .paragraphStyle: defaultParagraphStyle ?? .default
-        ]
+        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: promptColor, .paragraphStyle: defaultParagraphStyle ?? .default]
         (isBlank ? prompt as NSString? : nil)?.draw(in: NSRect(x: inset, y: origin.y, width: max(0, bounds.width - 2 * inset), height: bounds.height), withAttributes: attributes)
     }
 
@@ -321,8 +319,7 @@ final class EditorTextView: NSTextView {
         switch (readers.first { reader in reader.type == type }, controller?.placement) {
         case (nil, _): readText(from: board, type: type)
         case (.some, nil): false
-        case (let reader?, let place?):
-            reader.read(board) { text in insert(text, at: place) } ?? reader.otherwise.map { type in readText(from: board, type: type) } ?? false
+        case (let reader?, let place?): reader.read(board) { text in insert(text, at: place) } ?? reader.otherwise.map { type in readText(from: board, type: type) } ?? false
         }
     }
 
@@ -462,7 +459,8 @@ final class EditorViewport: NSScrollView {
         let (visible, origin) = (contentView.bounds, textView.textContainerOrigin)
         let current = textView.textLayoutManager.flatMap { manager in
             manager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.minY - origin.y))).map { fragment in
-                EditorSession.ScrollPosition.fragment(offset: manager.offset(of: fragment.rangeInElement.location), distance: fragment.layoutFragmentFrame.minY + origin.y - visible.minY, x: visible.minX)
+                EditorSession.ScrollPosition.fragment(
+                    offset: manager.offset(of: fragment.rangeInElement.location), distance: fragment.layoutFragmentFrame.minY + origin.y - visible.minY, x: visible.minX)
             }
         }
         return destination.place ?? current
@@ -618,8 +616,7 @@ final class EditorViewport: NSScrollView {
             case .selection: nil
             case .point(let point): point
             case .rect(let rect):
-                CGPoint(
-                    x: rect.minX < visible.minX ? rect.minX : max(visible.minX, rect.maxX - visible.width), y: rect.minY < visible.minY ? rect.minY : max(visible.minY, rect.maxY - visible.height))
+                CGPoint(x: rect.minX < visible.minX ? rect.minX : max(visible.minX, rect.maxX - visible.width), y: rect.minY < visible.minY ? rect.minY : max(visible.minY, rect.maxY - visible.height))
             }
         switch proposed {
         case let proposed?: move(to: contentView.constrainBoundsRect(CGRect(origin: proposed, size: visible.size)).origin, motion: motion)

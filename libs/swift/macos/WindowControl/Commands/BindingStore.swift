@@ -25,11 +25,7 @@ internal import MemberwiseInit
     }
 }
 
-extension BindingLink<KeyChord> {
-    func resolved(on layouts: [KeyboardLayout]) throws(KeyboardError) -> BindingLink<SystemShortcut> {
-        try assigning(command, to: trigger.shortcut(on: layouts))
-    }
-}
+extension BindingLink<KeyChord> { func resolved(on layouts: [KeyboardLayout]) throws(KeyboardError) -> BindingLink<SystemShortcut> { try assigning(command, to: trigger.shortcut(on: layouts)) } }
 
 public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
     public let bindings: [BindingLink<Trigger>]

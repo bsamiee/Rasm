@@ -44,8 +44,7 @@ public final class NotificationDelivery: NSObject, Sendable {
 
         static let current = Self(
             requestAuthorization: { try await UNUserNotificationCenter.current().requestAuthorization(options: $0) },
-            authorizationStatus: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus },
-            add: { try await UNUserNotificationCenter.current().add($0) },
+            authorizationStatus: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }, add: { try await UNUserNotificationCenter.current().add($0) },
             pending: { await UNUserNotificationCenter.current().pendingNotificationRequests().map(\.identifier) },
             delivered: { await UNUserNotificationCenter.current().deliveredNotifications().map { ($0.request.identifier, $0.date) } },
             removePending: { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: $0) },
@@ -85,9 +84,7 @@ public final class NotificationDelivery: NSObject, Sendable {
     ) async throws(HostingError) -> Bool {
         let prefix = Self.prefix(for: scope)
         return try await schedules.withLock(for: prefix) { () async throws(HostingError) in
-            let requests = wanted.reversed().uniqued(on: { $0.name }).reversed().map { entry in
-                UNNotificationRequest(identifier: prefix + entry.name, content: entry.content, trigger: entry.trigger)
-            }
+            let requests = wanted.reversed().uniqued(on: { $0.name }).reversed().map { entry in UNNotificationRequest(identifier: prefix + entry.name, content: entry.content, trigger: entry.trigger) }
             let allowed = requests.isEmpty ? true : try await authorized()
             try HostingError.checkCancellation()
             return try await withTaskCancellationShield { () async throws(HostingError) in
@@ -166,9 +163,7 @@ public final class NotificationDelivery: NSObject, Sendable {
             case (let identifier, let answer?): .answered(identifier, text: answer)
             case (let identifier, nil): .chosen(identifier)
             }
-        let information = request.content.userInfo.compactMap { key, value -> (String, String)? in
-            (key as? String).flatMap { name in (value as? String).map { (name, $0) } }
-        }
+        let information = request.content.userInfo.compactMap { key, value -> (String, String)? in (key as? String).flatMap { name in (value as? String).map { (name, $0) } } }
         responses.yield(Response(identifier: request.identifier, category: request.content.categoryIdentifier, information: Dictionary(information) { _, last in last }, action: action))
         completion()
     }

@@ -45,7 +45,7 @@ public struct MainThreadWatchdog: Sendable {
         self.thread = thread
         stack =
             switch (thread, stackEnd) {
-            case (1 ..< .max, let end?) where configuration.maximumFrames > 0 && stackSize > 0 && end >= UInt(stackSize): end - UInt(stackSize) ..< end
+            case (1 ..< .max, let end?) where configuration.maximumFrames > 0 && stackSize > 0 && end >= UInt(stackSize): end - UInt(stackSize)..<end
             case _: nil
             }
     }
@@ -58,9 +58,8 @@ public struct MainThreadWatchdog: Sendable {
         CFRunLoopWakeUp(CFRunLoopGetMain())
         return work.stalls(
             over: configuration.threshold, on: Self.queue, buffering: configuration.bufferedStalls,
-            sampling: {
-                backtrace(collect: { thread, start, end, addresses in thread_suspended_backtrace(thread, start, end, &addresses) }, symbolicate: StackFrame.init(address:))
-            }, onTermination: { unsafe CFRunLoopObserverInvalidate(observer) })
+            sampling: { backtrace(collect: { thread, start, end, addresses in thread_suspended_backtrace(thread, start, end, &addresses) }, symbolicate: StackFrame.init(address:)) },
+            onTermination: { unsafe CFRunLoopObserverInvalidate(observer) })
     }
 
     func backtrace(collect: (thread_act_t, UInt, UInt, inout MutableSpan<UInt>?) -> Int, symbolicate: (UInt) -> StackFrame) -> [StackFrame] {

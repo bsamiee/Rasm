@@ -10,8 +10,8 @@ internal import Testing
 private func ticks(milliseconds: UInt64) -> UInt64 { milliseconds * NSEC_PER_MSEC }
 
 private func reading(
-    after interval: Duration = .zero, instance: ProcessInstance = ProcessInstance(pid: 99, started: 1_000), timebase: mach_timebase_info_data_t = .init(numer: 1, denom: 1),
-    faults: Int32 = 0, _ change: (inout rusage_info_current) -> Void = { _ in }
+    after interval: Duration = .zero, instance: ProcessInstance = ProcessInstance(pid: 99, started: 1_000), timebase: mach_timebase_info_data_t = .init(numer: 1, denom: 1), faults: Int32 = 0,
+    _ change: (inout rusage_info_current) -> Void = { _ in }
 ) -> ResourceUsage {
     var usage = rusage_info_current()
     change(&usage)

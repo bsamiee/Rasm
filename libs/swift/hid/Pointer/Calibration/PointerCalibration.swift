@@ -69,9 +69,7 @@ public struct PointerCalibration: Equatable, Sendable {
 
     // --- [MEASUREMENT]
 
-    public static func measure(
-        _ counts: SIMD2<Int64>, horizontal: Self, vertical: Self, elapsed: Duration?
-    ) throws(PointerError) -> (millimeters: SIMD2<Double>, centimetersPerSecond: Double?) {
+    public static func measure(_ counts: SIMD2<Int64>, horizontal: Self, vertical: Self, elapsed: Duration?) throws(PointerError) -> (millimeters: SIMD2<Double>, centimetersPerSecond: Double?) {
         let travel = SIMD2<Double>(counts) * millimetersPerInch / SIMD2(Double(horizontal.dpi), Double(vertical.dpi))
         let seconds = try elapsed?.forward.secondCount
         return (travel, seconds.flatMap { seconds in seconds > 0 ? hypot(travel.x, travel.y) / (10 * seconds) : nil })

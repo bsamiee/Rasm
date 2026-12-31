@@ -27,9 +27,7 @@ private final class Stage {
         return effects
     }
 
-    func show(
-        _ overlay: Overlay, replacing previous: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil, holdsAutomaticTimeout: Bool? = nil
-    ) -> Overlay.Presentation.ID {
+    func show(_ overlay: Overlay, replacing previous: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil, holdsAutomaticTimeout: Bool? = nil) -> Overlay.Presentation.ID {
         let request = OverlaySchedule.Request(overlay, replaces: previous, parent: parent, holdsAutomaticTimeout: holdsAutomaticTimeout)
         send(.submit(request))
         send(.presented(request.id))

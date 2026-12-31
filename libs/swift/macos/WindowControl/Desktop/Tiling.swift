@@ -100,8 +100,9 @@ struct StripSwipeState: Editable, Equatable, Sendable {
     var opening: Launch?
 
     func velocity(releasedAt travel: Double, time: Duration, within span: Duration) -> Double {
-        tracker.velocity(releasedAt: CGPoint(x: travel, y: 0), time: time).map { released in Double(released.dx) }
-            ?? opening.flatMap { opening in opening.at <= time && time <= opening.at + span ? opening.velocity : nil } ?? 0
+        tracker.velocity(releasedAt: CGPoint(x: travel, y: 0), time: time).map { released in Double(released.dx) } ?? opening.flatMap { opening in
+            opening.at <= time && time <= opening.at + span ? opening.velocity : nil
+        } ?? 0
     }
 }
 
@@ -222,18 +223,14 @@ extension DesktopState {
     // --- [TILE_DROPS]
 
     private func shownWorkspace(of window: WindowSnapshot) -> (key: LogicalWorkspaceKey, workspace: LogicalWorkspace, shown: WorkspaceProjection)? {
-        workspaceKey(for: window).flatMap { key in
-            layoutWorkspaces[key].flatMap { workspace in isWorkspaceVisible(key) ? projection(for: key).map { shown in (key, workspace, shown) } : nil }
-        }
+        workspaceKey(for: window).flatMap { key in layoutWorkspaces[key].flatMap { workspace in isWorkspaceVisible(key) ? projection(for: key).map { shown in (key, workspace, shown) } : nil } }
     }
 
     private func isDroppable(_ window: WindowSnapshot) -> Bool { !window.isFullscreen && window.nativeMembershipConfirmed && !isSetAside(window.id) }
 
     func tileDrop(_ target: DragDropTarget, dragging windowID: WindowSnapshot.ID) -> TileDropPlan? {
         let source = windows[windowID].flatMap { window in isDroppable(window) ? window : nil }
-        let guide = windows[target.id].flatMap { window in
-            window.id != windowID && isDroppable(window) && window.matches(target.window) && target.target.map(window.matches) != false ? window : nil
-        }
+        let guide = windows[target.id].flatMap { window in window.id != windowID && isDroppable(window) && window.matches(target.window) && target.target.map(window.matches) != false ? window : nil }
         return source.flatMap { source in shownWorkspace(of: source).map { held in (source, held) } }.flatMap { source, held in
             guide.flatMap { guide in
                 isProjectedVisible(source, in: held.key, using: held.shown) && held.shown.frames[guide.id] != nil
@@ -275,7 +272,8 @@ extension DesktopState {
 
     func accepts(_ plan: TileDropPlan) -> Bool {
         let shown = isWorkspaceVisible(plan.workspace) ? projection(for: plan.workspace) : nil
-        let isEligible = current(plan.source).map { source in isDroppable(source) && workspaceKey(for: source) == plan.workspace && isProjectedVisible(source, in: plan.workspace, using: shown) } == true
+        let isEligible =
+            current(plan.source).map { source in isDroppable(source) && workspaceKey(for: source) == plan.workspace && isProjectedVisible(source, in: plan.workspace, using: shown) } == true
         return isEligible && current(plan.guide).map(isDroppable) == true && shown?.display == plan.display && shown?.frames[plan.guide.id] == plan.targetFrame
             && layoutWorkspaces[plan.workspace]?.layout == plan.previous
     }
@@ -308,8 +306,7 @@ extension DesktopState {
             return dividers.isEmpty
                 ? nil
                 : held.shown.frames[window.id].map { frame in
-                    SplitResizePlan(
-                        workspace: held.key, window: window, participants: participants, original: held.workspace.tiling, dividers: dividers, origin: resize.origin, projectedAnchor: frame)
+                    SplitResizePlan(workspace: held.key, window: window, participants: participants, original: held.workspace.tiling, dividers: dividers, origin: resize.origin, projectedAnchor: frame)
                 }
         }
     }
@@ -512,11 +509,8 @@ extension DesktopState {
         of swipe: StripSwipeState, travelling travel: Double, over strip: StripWorkspace<WindowSnapshot.ID>, on geometry: StripWorkspace<WindowSnapshot.ID>.Geometry, from retained: StripViewport
     ) -> (shown: StripViewport, stored: StripViewport) {
         let shift = retained.offset - strip.viewport.offset
-        let offset = policy.stripDynamics.rubberBand.clampedOffset(
-            swipe.initialViewport.offset - shift + travel, within: 0...max(0, geometry.tracks.last?.start ?? 0), dimension: strip.viewportLength)
-        return (
-            StripViewport(activeColumnIndex: strip.viewport.activeColumnIndex, offset: offset), StripViewport(activeColumnIndex: retained.activeColumnIndex, offset: offset + shift)
-        )
+        let offset = policy.stripDynamics.rubberBand.clampedOffset(swipe.initialViewport.offset - shift + travel, within: 0...max(0, geometry.tracks.last?.start ?? 0), dimension: strip.viewportLength)
+        return (StripViewport(activeColumnIndex: strip.viewport.activeColumnIndex, offset: offset), StripViewport(activeColumnIndex: retained.activeColumnIndex, offset: offset + shift))
     }
 
     mutating func cancelStripSwipe() -> [DesktopEffect] {

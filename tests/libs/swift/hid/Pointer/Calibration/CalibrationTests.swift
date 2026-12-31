@@ -8,17 +8,15 @@ internal import Testing
 
 private let boot = SuspendingClock().systemEpoch
 private let intervals: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, speed: Double?)] = [
-    (.ioKit(1_000_000), .ioKit(1_240_000), 3.5921), (.coreHID(boot), .coreHID(boot + .milliseconds(10)), 3.5921), (.ioKit(0), .ioKit(1_240_000), nil),
-    (.coreHID(boot), .ioKit(1_240_000), nil), (.ioKit(1_000_000), .ioKit(1_000_000), nil)
+    (.ioKit(1_000_000), .ioKit(1_240_000), 3.5921), (.coreHID(boot), .coreHID(boot + .milliseconds(10)), 3.5921), (.ioKit(0), .ioKit(1_240_000), nil), (.coreHID(boot), .ioKit(1_240_000), nil),
+    (.ioKit(1_000_000), .ioKit(1_000_000), nil)
 ]
 private let parabola = CurveCalibration.Request(low: 2, ratio: 5 / 4, knee: 1.5, rise: .parabolic, rollOff: nil)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CalibrationTests {
-    @Test(arguments: intervals) func aReportTakesItsSpeedFromTheSourceClockAndItsTravelFromEachAxis(
-        start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, speed: Double?
-    ) throws {
+    @Test(arguments: intervals) func aReportTakesItsSpeedFromTheSourceClockAndItsTravelFromEachAxis(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, speed: Double?) throws {
         let (horizontal, vertical) = (try PointerCalibration(dpi: 800, reportRate: 100), try PointerCalibration(dpi: 1_200, reportRate: 100))
         let elapsed = start.duration(to: end, timebase: (125, 3))
         let measured = try PointerCalibration.measure(SIMD2(8, -12), horizontal: horizontal, vertical: vertical, elapsed: elapsed)

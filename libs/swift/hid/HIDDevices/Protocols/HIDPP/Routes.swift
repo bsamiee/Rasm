@@ -45,9 +45,7 @@ extension HIDPP {
             isBluetooth = HIDPP.usages.contains { $0.page == 0xFF43 && descriptor.supports($0) }
         }
 
-        func accepts(_ target: HIDConnection.Target) -> Bool {
-            target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true
-        }
+        func accepts(_ target: HIDConnection.Target) -> Bool { target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true }
 
         private func occupant(of target: HIDConnection.Target) -> HIDConnection.Target { target.position == nil ? directDevice ?? target : target }
 
@@ -82,19 +80,18 @@ extension HIDPP {
             return device
         }
 
-        private func vacancy(_ index: UInt8, on id: Tagged<HIDConnection, UUID>) -> Position {
-            Position(target: HIDConnection.Target(endpoint: id, address: index, position: index))
-        }
+        private func vacancy(_ index: UInt8, on id: Tagged<HIDConnection, UUID>) -> Position { Position(target: HIDConnection.Target(endpoint: id, address: index, position: index)) }
 
         // --- [EXPIRY]
 
         mutating func record(_ index: UInt8, pairing: Pairing?, occupancy: Slot.Occupancy, link: Slot.Link) -> Set<HIDConnection.Target> {
             let previous = positions[index]
-            let changed = switch (previous?.pairing, pairing) {
-            case (let old?, let new?): !old.matches(new)
-            case (nil, let new?): previous?.occupancy == .unpaired || previous?.productID.map { $0 != new.productID } == true
-            case (_, nil): occupancy == .unpaired && previous?.occupancy != .unpaired
-            }
+            let changed =
+                switch (previous?.pairing, pairing) {
+                case (let old?, let new?): !old.matches(new)
+                case (nil, let new?): previous?.occupancy == .unpaired || previous?.productID.map { $0 != new.productID } == true
+                case (_, nil): occupancy == .unpaired && previous?.occupancy != .unpaired
+                }
             let transitioned = link != .unknown && link != previous?.link && (link == .offline || previous?.link == .offline)
             let expired = changed || transitioned ? expire(index) : []
             positions[index] = positions[index].map { position in

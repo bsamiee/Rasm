@@ -59,9 +59,7 @@ internal import MemberwiseInit
 
     // --- [DISCOVERY]
 
-    package static func discovery() async -> HIDDiscovery {
-        await HIDDiscovery(matching: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])])
-    }
+    package static func discovery() async -> HIDDiscovery { await HIDDiscovery(matching: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])]) }
 
     public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable { await discovery().map { _ in () } }
 
@@ -105,8 +103,7 @@ internal import MemberwiseInit
             defer { extendLifetime(verified) }
             let actuator = try TrackpadError.require(MTActuator(deviceID: id), or: .deviceNotFound(id))
             try Haptic.play(
-                open: { actuator.open() }, actuate: { actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration) },
-                close: { actuator.close() })
+                open: { actuator.open() }, actuate: { actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration) }, close: { actuator.close() })
             return .actuated
         } catch {
             switch (error, haptic.fallback) {
@@ -131,11 +128,7 @@ extension MTDevice {
         }
     }
 
-    fileprivate var surfaceDimensions: [String: Any]? {
-        withExtendedLifetime(self) { device in device.registryEntry.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] }
-    }
+    fileprivate var surfaceDimensions: [String: Any]? { withExtendedLifetime(self) { device in device.registryEntry.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] } }
 }
 
-extension RegistryEntry {
-    fileprivate var senderID: UInt64? { conforms(to: "IOHIDEventService") ? id : parents { parent in parent.senderID }?.firstNonNil(\.self) }
-}
+extension RegistryEntry { fileprivate var senderID: UInt64? { conforms(to: "IOHIDEventService") ? id : parents { parent in parent.senderID }?.firstNonNil(\.self) } }

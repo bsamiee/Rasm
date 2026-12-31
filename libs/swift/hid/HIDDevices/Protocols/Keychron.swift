@@ -126,32 +126,34 @@ public struct Keychron: Sendable {
             case unknown(type: UInt8, payload: Data)
 
             fileprivate init(type: UInt8, data: Data) {
-                self = switch type {
-                case 0: .factory
-                case 1: .mouse(buttons: data[0], vertical: Int8(bitPattern: data[1]), horizontal: Int8(bitPattern: data[2]))
-                case 2: .keyboard(modifiers: data[0], key: data[1])
-                case 3: .consumer(data[0])
-                case 4: .macro
-                case 5: .dpi(data[0])
-                case 6: .lighting(data[0])
-                case 8: .shortcut(page: data[0], payload: Data(data.dropFirst()))
-                case 9: .disabled
-                default: .unknown(type: type, payload: data)
-                }
+                self =
+                    switch type {
+                    case 0: .factory
+                    case 1: .mouse(buttons: data[0], vertical: Int8(bitPattern: data[1]), horizontal: Int8(bitPattern: data[2]))
+                    case 2: .keyboard(modifiers: data[0], key: data[1])
+                    case 3: .consumer(data[0])
+                    case 4: .macro
+                    case 5: .dpi(data[0])
+                    case 6: .lighting(data[0])
+                    case 8: .shortcut(page: data[0], payload: Data(data.dropFirst()))
+                    case 9: .disabled
+                    default: .unknown(type: type, payload: data)
+                    }
             }
 
             fileprivate func encoded() throws(DeviceError) -> [UInt8] {
-                let bytes: [UInt8]? = switch self {
-                case .factory: [0]
-                case .mouse(let buttons, let vertical, let horizontal): [1, buttons, UInt8(bitPattern: vertical), UInt8(bitPattern: horizontal)]
-                case .keyboard(let modifiers, let key): [2, modifiers, key]
-                case .consumer(let usage): [3, usage]
-                case .dpi(let code) where (1...3).contains(code): [5, code]
-                case .lighting(let code): [6, code]
-                case .shortcut(let page, let value) where [7, 12].contains(page) && (1...5).contains(value.count): [8, page] + Array(value)
-                case .disabled: [9]
-                case .macro, .dpi, .shortcut, .unknown: nil
-                }
+                let bytes: [UInt8]? =
+                    switch self {
+                    case .factory: [0]
+                    case .mouse(let buttons, let vertical, let horizontal): [1, buttons, UInt8(bitPattern: vertical), UInt8(bitPattern: horizontal)]
+                    case .keyboard(let modifiers, let key): [2, modifiers, key]
+                    case .consumer(let usage): [3, usage]
+                    case .dpi(let code) where (1...3).contains(code): [5, code]
+                    case .lighting(let code): [6, code]
+                    case .shortcut(let page, let value) where [7, 12].contains(page) && (1...5).contains(value.count): [8, page] + Array(value)
+                    case .disabled: [9]
+                    case .macro, .dpi, .shortcut, .unknown: nil
+                    }
                 return try DeviceError.require(bytes, or: .unsupportedReport).padded(to: 10)
             }
         }
@@ -206,16 +208,17 @@ public struct Keychron: Sendable {
 
         init(_ descriptor: HIDConnection.Descriptor) {
             func length(_ id: UInt8, atLeast minimum: Int = 1) -> Int? { descriptor.wireLength(.input, id: HIDReportID(rawValue: id)).flatMap { $0 >= minimum ? $0 : nil } }
-            (layouts, isReceiver) = switch descriptor.productID ?? 0 {
-            case let product where mice.contains(product): ([.classic], false)
-            case 0xD030, 0xD031: ([.classic], true)
-            case 0xD050: ([.m3HighRate], false)
-            case 0xD048: ([.m5Battery], false)
-            case 0xD049: ([.m6Battery], false)
-            case 0xD028: ([.m3HighRate, .m5Battery, .m6Battery], true)
-            case 0xD038, 0xD043: ([.unidentified], true)
-            default: ([], false)
-            }
+            (layouts, isReceiver) =
+                switch descriptor.productID ?? 0 {
+                case let product where mice.contains(product): ([.classic], false)
+                case 0xD030, 0xD031: ([.classic], true)
+                case 0xD050: ([.m3HighRate], false)
+                case 0xD048: ([.m5Battery], false)
+                case 0xD049: ([.m6Battery], false)
+                case 0xD028: ([.m3HighRate, .m5Battery, .m6Battery], true)
+                case 0xD038, 0xD043: ([.unidentified], true)
+                default: ([], false)
+                }
             (notice, values, selection) = (isReceiver ? length(0x54, atLeast: 3) : nil, length(0xB4, atLeast: 2), length(0xB6))
         }
 
@@ -223,13 +226,14 @@ public struct Keychron: Sendable {
             func holds(_ type: HIDReportType, _ id: UInt8, _ length: Int) -> Bool { descriptor.wireLength(type, id: HIDReportID(rawValue: id)) == length }
             let isHighRate = descriptor.supports(highRate) && holds(.output, 0xB3, 64)
             let choice = requested ?? (layouts.count == 1 ? layouts.first : nil)
-            let isSupported = switch choice {
-            case .classic?: descriptor.supports(classic) && holds(.feature, 0x51, 21) && holds(.feature, 0x52, 65) && isReceiver == (notice != nil)
-            case .m3HighRate?: isHighRate && values ?? 0 >= 37
-            case .m5Battery?, .m6Battery?: isHighRate && values ?? 0 >= 21 && descriptor.usbInterfaceNumber == 4
-            case .unidentified?: descriptor.supports(highRate)
-            case nil: false
-            }
+            let isSupported =
+                switch choice {
+                case .classic?: descriptor.supports(classic) && holds(.feature, 0x51, 21) && holds(.feature, 0x52, 65) && isReceiver == (notice != nil)
+                case .m3HighRate?: isHighRate && values ?? 0 >= 37
+                case .m5Battery?, .m6Battery?: isHighRate && values ?? 0 >= 21 && descriptor.usbInterfaceNumber == 4
+                case .unidentified?: descriptor.supports(highRate)
+                case nil: false
+                }
             return isSupported ? choice.flatMap { layouts.contains($0) ? $0 : nil } : nil
         }
 
@@ -299,11 +303,12 @@ public struct Keychron: Sendable {
     // --- [EXCHANGES]
 
     private static func request(_ id: UInt8, _ payload: [UInt8]) -> HIDReport {
-        let length = switch id {
-        case 0x52: 65
-        case 0xB3: 64
-        default: 21
-        }
+        let length =
+            switch id {
+            case 0x52: 65
+            case 0xB3: 64
+            default: 21
+            }
         return HIDReport(id < 0x80 ? .feature : .output, id: id, length: length, payload: payload)
     }
 

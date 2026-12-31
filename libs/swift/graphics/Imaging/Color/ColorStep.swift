@@ -90,7 +90,8 @@ public struct ColorStep: Equatable, Sendable {
 
     package var refusal: RenderingError? {
         let isDrawn = unsafe imaging_color_operation_of(code).runs
-        let refused = isDrawn ? "A table of this step holds rows of unequal length, or more than a step takes" : "The step runs in a program over a texture, and one function draws all steps of an effect"
+        let refused =
+            isDrawn ? "A table of this step holds rows of unequal length, or more than a step takes" : "The step runs in a program over a texture, and one function draws all steps of an effect"
         return isDrawn && tables.allSatisfy(\.isWhole) ? nil : .refused(.init(.unfit, at: code.function, stating: refused))
     }
 

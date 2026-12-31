@@ -126,11 +126,9 @@ public import SwiftUI
         let shown = part.map { part in view.part(from: part.origin, size: size) } ?? view
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
         let record = record(behind: view.current.depth, over: frame.size(of: source), in: frame).held
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in
             let read = seen.merging([.motion: motion, .scene: input]) { _, own in own }
-            let exposure = record.plan(
-                turning: poses, reading: .pictures(read), from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
+            let exposure = record.plan(turning: poses, reading: .pictures(read), from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
             return [
                 .plan(try reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
                 .plan(exposure)

@@ -305,9 +305,7 @@ extension DesktopState {
         switch pendingWorkspacePlacement {
         case let plan? where plan.phases.contains(where: \.awaitsWindow):
             let expected = plan.expected
-            let inventory = projectedWindows { window in
-                !window.isFullscreen && stash[id: window.id] == nil && (expected.pids.contains(window.pid) || expected.bundleIDs.contains(window.bundleID))
-            }
+            let inventory = projectedWindows { window in !window.isFullscreen && stash[id: window.id] == nil && (expected.pids.contains(window.pid) || expected.bundleIDs.contains(window.bundleID)) }
             let candidates = plan.candidates(in: inventory)
             let matches = WorkspacePlacementPlan.resolvedMatches(in: candidates)
             let writes = written(matches.map { match in windows[match.windowID].flatMap { window in placeWorkspaceWindow(window, at: match.index) } })

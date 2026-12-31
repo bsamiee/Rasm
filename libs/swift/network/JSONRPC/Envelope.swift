@@ -74,9 +74,7 @@ struct Envelope {
             let isAllowed = id.map(dialect.rules.allows)
             let control = try isReply || (id ?? .null) != .null ? nil : method.flatMap { method throws(any Error) in try dialect.control(method, in: fields) }
             func states(_ key: Key) throws(any Error) -> Bool { try fields.decodeIfPresent(Bool.self, forKey: key) == true }
-            func envelope(_ frame: JSONRPCError.Frame, discards: Bool = false) -> Self {
-                Self(frame: frame, id: id, discards: discards, dialect: dialect, fields: fields, userInfo: decoder.userInfo)
-            }
+            func envelope(_ frame: JSONRPCError.Frame, discards: Bool = false) -> Self { Self(frame: frame, id: id, discards: discards, dialect: dialect, fields: fields, userInfo: decoder.userInfo) }
             return switch (control, method, hasResult, hasError) {
             case (let control?, _, _, _): control
             case (nil, let method?, false, false) where isAllowed != false:

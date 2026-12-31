@@ -63,9 +63,7 @@ internal import ShadingLayout
     private static let far: [imaging_defocus_role: MTLPixelFormat] = [.front: .rgba16Float, .front_radius: .rg16Float, .back: .rgba16Float, .back_radius: .rg16Float]
 
     private func reach(in frame: EffectFrame, halved halvings: Int, making made: Set<imaging_defocus_role> = []) throws(RenderingError) -> PictureWindows.Reach {
-        let stated: [imaging_defocus_role: Bool] = [
-            .scene: true, .share: frame.share.isSpatial, .depth: amount.meters != nil, .aperture: opening != nil, .behind: behind != nil, .grain: grain != nil
-        ]
+        let stated: [imaging_defocus_role: Bool] = [.scene: true, .share: frame.share.isSpatial, .depth: amount.meters != nil, .aperture: opening != nil, .behind: behind != nil, .grain: grain != nil]
         let held = halvings > 0 && made.isEmpty ? Array(Self.far.keys) : []
         let record = record(over: frame.bounds.size, in: frame).held
         return try record.plan(size: frame.pixels, reading: .expected(stated.filter { _, isRead in isRead }.keys + held), halved: halvings, making: made).reach
@@ -133,9 +131,7 @@ extension Defocus: SweptEffect {
         let small = window.halved(halvings)
         let drawn = try far.mapValues { whole throws(RenderingError) in try graph.effectTexture(like: whole, size: small.size, label: "Effects.Defocus.Far") }
         let read = measures.merging([.scene: light]) { _, light in light }
-        let gathering = record.plan(
-            size: window.size, reading: .pictures(read), halved: halvings, from: window.origin, in: shading_kernel_origin(frame.pixels),
-            writing: .pictures(drawn))
+        let gathering = record.plan(size: window.size, reading: .pictures(read), halved: halvings, from: window.origin, in: shading_kernel_origin(frame.pixels), writing: .pictures(drawn))
         let laid: [Pass] = far.compactMap { role, whole in drawn[role].map { part in Pass.copy(from: part, region: small.shown, to: whole, at: small.place) } }
         try graph.encode([.plan(gathering)] + laid)
     }

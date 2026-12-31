@@ -47,9 +47,7 @@ struct TextFolding: Equatable, Sendable {
 
     init(options: String.CompareOptions, locale: Locale) { (self.options, self.locale) = (options, locale.fixedForSearch) }
 
-    func folded(_ text: some StringProtocol) -> String {
-        text.isASCII ? canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") : normalized(String(text)) { _, _ in }
-    }
+    func folded(_ text: some StringProtocol) -> String { text.isASCII ? canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") : normalized(String(text)) { _, _ in } }
 
     func traced(_ source: String) -> TracedText {
         var origins: [Range<String.Index>] = []
@@ -132,9 +130,7 @@ extension Unicode.Scalar.Properties {
     }
 }
 
-extension StringProtocol {
-    fileprivate var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) }
-}
+extension StringProtocol { fileprivate var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) } }
 
 extension Character {
     var isWordPart: Bool { isLetter || isNumber }

@@ -134,8 +134,7 @@ extension WindowServerSession {
         _ = try path.remaining()
         let confirmed = try connection.window(at: point, reading: [])
         let isUnmoved =
-            initial.map { origin in
-                confirmed.map { current in origin.ownerConnection != 0 && origin.sameOwner(as: current) && current.acceptsPointerInput && origin.bounds == current.bounds } == true
+            initial.map { origin in confirmed.map { current in origin.ownerConnection != 0 && origin.sameOwner(as: current) && current.acceptsPointerInput && origin.bounds == current.bounds } == true
             } ?? (confirmed == nil)
         switch (isUnmoved ? result.hit : nil, result.dockURL) {
         case (nil, _): return nil
@@ -204,9 +203,7 @@ extension WindowServerSession {
             try events.watch(managed.union(candidates.ids))
             let current = try connection.windows(.ids(Array(candidates.ids)), reading: fields)
             let confirmed = IdentifiedArray(
-                uniqueElements: candidates.compactMap { candidate in
-                    current[id: candidate.id].flatMap { row in candidate.ownerConnection != 0 && candidate.sameOwner(as: row) ? row : nil }
-                })
+                uniqueElements: candidates.compactMap { candidate in current[id: candidate.id].flatMap { row in candidate.ownerConnection != 0 && candidate.sameOwner(as: row) ? row : nil } })
             return (confirmed, gone, (ids ?? Array(candidates.ids)).filter { id in confirmed[id: id] == nil })
         default: return (candidates, gone, (ids ?? []).filter { id in candidates[id: id] == nil })
         }
@@ -235,7 +232,9 @@ extension WindowServerSession {
 
     func windowObservations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
         let owners = Set(records.map(\.ownerPID))
-        let previous = state.windows.values.filter { window in records[id: window.id.rawValue].map { record in record.ownerConnectionID == nil || window.matches(record) } ?? owners.contains(window.pid) }
+        let previous = state.windows.values.filter { window in
+            records[id: window.id.rawValue].map { record in record.ownerConnectionID == nil || window.matches(record) } ?? owners.contains(window.pid)
+        }
         let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: previous.map { window in (window.id.rawValue, window.identity) }))
         failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
@@ -251,16 +250,16 @@ extension WindowServerSession {
     }
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
-        let listed = state.applications.first { listed in
-            listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true
-        }
+        let listed = state.applications.first { listed in listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true }
         let running = listed == nil ? NSRunningApplication(processIdentifier: record.ownerPID) : nil
         let application = WindowSnapshot.Owner(
-            name: listed?.name ?? running?.localizedName ?? record.metadata?.ownerName, bundleID: listed?.bundleID ?? running?.bundleIdentifier, isHidden: listed?.isHidden ?? running?.isHidden ?? false)
+            name: listed?.name ?? running?.localizedName ?? record.metadata?.ownerName, bundleID: listed?.bundleID ?? running?.bundleIdentifier,
+            isHidden: listed?.isHidden ?? running?.isHidden ?? false)
         let filter = state.settings.input.windows
         let name = filter.excludedProcessNames.isEmpty ? nil : application.name ?? ServerConnection.processDisplayName(of: record.ownerPID)
         let prior = state.previousWindow(for: record, known: identity)
-        let isManaged = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: name)
+        let isManaged =
+            record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: name)
             && (prior != nil || !record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: identity?.tabGroupID))
         return (isManaged ? state.display(for: record, preferring: prior?.displayID) : nil).map { display in
             WindowSnapshot(record, owned: application, known: identity, on: display, at: rank, in: state)
@@ -310,9 +309,9 @@ extension WindowSnapshot {
         self.init(
             id: ID(rawValue: record.id), instance: prior?.instance ?? UUID(), pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "",
             appName: application.name ?? prior?.appName ?? "", title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
-            spaceID: membership ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0, nativeMembershipConfirmed: membership != nil, role: identity.map { $0.role?.rawValue } ?? prior?.role,
-            subrole: identity.map { $0.subrole?.rawValue } ?? prior?.subrole, cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii,
-            isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
+            spaceID: membership ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0, nativeMembershipConfirmed: membership != nil,
+            role: identity.map { $0.role?.rawValue } ?? prior?.role, subrole: identity.map { $0.subrole?.rawValue } ?? prior?.subrole,
+            cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
             isHidden: application.isHidden || record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: tabGroupID) || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true),
             isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false, isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha,
             mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max, creationRank: prior?.creationRank ?? state.nextCreationRank,
@@ -334,7 +333,7 @@ extension WindowSnapshot {
 extension ServerConnection {
     func isHovering(_ window: WindowSnapshot, from front: pid_t?) async throws(WindowServerError) -> Bool {
         switch try pointed(at: window) {
-        case let (point, target)?:
+        case (let point, let target)?:
             let located = await accessibilityWindow(at: point, of: target.ownerPID)
             let focused = try await focusedRecord(of: front)
             let known: [WindowRecord] = [focused, target].compactMap(\.self)

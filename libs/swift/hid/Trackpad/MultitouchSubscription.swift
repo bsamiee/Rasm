@@ -26,9 +26,7 @@ extension MultitouchDevice {
             drain(owning: false)
         }
 
-        fileprivate func drain(owning: Bool) {
-            sequence(state: owning) { [self] owns in intake.withLock { $0?.receipts.next(&owns) } }.forEach { receipt in receipt() }
-        }
+        fileprivate func drain(owning: Bool) { sequence(state: owning) { [self] owns in intake.withLock { $0?.receipts.next(&owns) } }.forEach { receipt in receipt() } }
 
         fileprivate func close() {
             let withdrawn = intake.withLock { $0.take() }
@@ -114,21 +112,21 @@ extension MultitouchDevice {
             try TrackpadError.require(!device.isRunning, .alreadyStreaming)
             let registration = Self.subscribers.register((device, delivery))
             try TrackpadError.require(unsafe device.register(Self.callback, context: registration.context), .registrationFailed)
-            return Stream(delivery: delivery, senderID: senderID, start: { device.start(mode: 0) }, perform: { step in
-                defer { extendLifetime(registration) }
-                switch step {
-                case .stop:
-                    let status = device.stop()
-                    return status == KERN_SUCCESS || status == kIOReturnNotOpen && !device.isRunning
-                case .unregister: return unsafe device.unregister(Self.callback)
-                }
-            })
+            return Stream(
+                delivery: delivery, senderID: senderID, start: { device.start(mode: 0) },
+                perform: { step in
+                    defer { extendLifetime(registration) }
+                    switch step {
+                    case .stop:
+                        let status = device.stop()
+                        return status == KERN_SUCCESS || status == kIOReturnNotOpen && !device.isRunning
+                    case .unregister: return unsafe device.unregister(Self.callback)
+                    }
+                })
         }
     }
 
-    func subscribe(
-        makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void, opening: (Delivery) throws(TrackpadError) -> Stream
-    ) throws(TrackpadError) -> Subscription {
+    func subscribe(makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void, opening: (Delivery) throws(TrackpadError) -> Stream) throws(TrackpadError) -> Subscription {
         try claim()
         let delivery = Delivery(id: id, makeReceiver: makeReceiver)
         switch Result(catching: { () throws(TrackpadError) in try opening(delivery) }) {

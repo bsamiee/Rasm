@@ -301,8 +301,7 @@ let benchmarks: @Sendable () -> Void = {
     ([("accent", [.accent]), ("cycled", SolvedColorScheme.Role.allCases)] as [(String, [SolvedColorScheme.Role])]).forEach { regime, roles in
         BenchmarkCase("theme-roles", regime, 1_024, "roles", moves: [.instructions, .counted, .timed], input: { count in Roles(cycling: roles, count: count) }, run: .synchronous(\.read)) {
             fixture, read in
-            read.count == fixture.requested.count
-                && zip(fixture.requested, read).allSatisfy { role, entry in entry.color == fixture.palette[role] && entry.override == fixture.overrides[role] }
+            read.count == fixture.requested.count && zip(fixture.requested, read).allSatisfy { role, entry in entry.color == fixture.palette[role] && entry.override == fixture.overrides[role] }
         }.register()
     }
     [100_000, 10_000_000].forEach { bytes in

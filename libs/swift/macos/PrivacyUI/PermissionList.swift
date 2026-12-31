@@ -32,9 +32,7 @@ public struct PermissionList: View {
         (self.forResponsibleProcess, self.isCurrent) = (forResponsibleProcess, isCurrent)
     }
 
-    public var body: some View {
-        items.isEmpty ? nil : ForEach(CollectionOfOne(forResponsibleProcess), id: \.self) { _ in Rows(list: self) }
-    }
+    public var body: some View { items.isEmpty ? nil : ForEach(CollectionOfOne(forResponsibleProcess), id: \.self) { _ in Rows(list: self) } }
 }
 
 struct PermissionAccess: Equatable, Sendable {
@@ -132,9 +130,7 @@ struct PermissionAccess: Equatable, Sendable {
         }
     }
 
-    @concurrent private nonisolated static func read(
-        _ permissions: Set<Permission>, reporting report: @MainActor @Sendable ([Permission: Permission.Status], Set<Permission>) -> Void
-    ) async {
+    @concurrent private nonisolated static func read(_ permissions: Set<Permission>, reporting report: @MainActor @Sendable ([Permission: Permission.Status], Set<Permission>) -> Void) async {
         do throws(PrivacyError) {
             let (changes, unobserved) = try Permission.observe(permissions)
             await changes.forEach { readings in await report(readings, unobserved) }
@@ -228,9 +224,9 @@ extension PermissionList {
 
         private func button(_ action: PermissionAccess.Action, for subject: String, run: ActionRun, animates: Bool) -> some View {
             let titles = action.titles
-            return AsyncActionButton(run.isRunning && !animates ? titles.running : titles.idle, run: run, action: submission(of: action))
-                .transformEnvironment(\.actionPresentation) { presentation in presentation.indicator = animates ? presentation.indicator : nil }
-                .accessibilityLabel(Text(LocalizedStringResource("\(subject), \(String(localized: titles.idle))", bundle: .module))).accessibilityFocused($isActionFocused)
+            return AsyncActionButton(run.isRunning && !animates ? titles.running : titles.idle, run: run, action: submission(of: action)).transformEnvironment(\.actionPresentation) { presentation in
+                presentation.indicator = animates ? presentation.indicator : nil
+            }.accessibilityLabel(Text(LocalizedStringResource("\(subject), \(String(localized: titles.idle))", bundle: .module))).accessibilityFocused($isActionFocused)
         }
 
         private func submission(of action: PermissionAccess.Action) -> @MainActor () async throws(CancellationError) -> Void {

@@ -77,8 +77,7 @@ extension AudioDevice {
         let device = AudioHardwareDevice(id: objectID)
         try self.init(
             objectID: objectID, uid: device.uid, name: device.name, modelUID: device.modelUID, transportType: device.transportType, isAlive: device.isAlive, isHidden: device.isHidden,
-            controls: controls,
-            channelCounts: [.input: attempt { try unsafe channels(device.inputStreamConfiguration) }, .output: attempt { try unsafe channels(device.outputStreamConfiguration) }],
+            controls: controls, channelCounts: [.input: attempt { try unsafe channels(device.inputStreamConfiguration) }, .output: attempt { try unsafe channels(device.outputStreamConfiguration) }],
             eligibility: [
                 .input: attempt { try device.canBeDefaultInputDevice }, .output: attempt { try device.canBeDefaultOutputDevice }, .soundEffects: attempt { try device.canBeDefaultSoundEffectsDevice }
             ])

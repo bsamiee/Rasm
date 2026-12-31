@@ -103,9 +103,9 @@ extension OverlayController {
         overlay: Overlay = .hud
     ) -> Overlay.Presentation {
         let shown = Overlay(overlay) { ($0.timeout, $0.allowsInteractiveDismissal) = ($0.timeout ?? duration, false) }
-        return present(shown, announcing: { locale in AttributedString([title, subtitle].compacted().map { $0.resolved(in: locale) }.joined(separator: ". ")) }) {
-            HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone)
-        }
+        return present(
+            shown, announcing: { locale in AttributedString([title, subtitle].compacted().map { $0.resolved(in: locale) }.joined(separator: ". ")) },
+            content: { HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone) })
     }
 
     private func alert(_ title: LocalizedStringResource, message: LocalizedStringResource?, severity: NSAlert.Style) -> NSAlert {

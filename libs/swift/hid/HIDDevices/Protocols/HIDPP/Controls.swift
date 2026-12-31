@@ -45,9 +45,7 @@ extension HIDPP {
 
         static func pressed(in report: HIDReport) -> [UInt16] { [4, 6, 8, 10].map { offset in report.word(at: offset) }.filter { id in id != 0 } }
 
-        static func analytics(in report: HIDReport) -> [Analytics] {
-            stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) }
-        }
+        static func analytics(in report: HIDReport) -> [Analytics] { stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) } }
     }
 
     public struct Reporting: Switchable {
@@ -87,8 +85,8 @@ extension HIDPP {
 
             func fields(of control: Control) -> [FieldChange] {
                 FieldChange.requested([
-                    .control(control.id, .diverted): diverted, .control(control.id, .persistent): persistent, .control(control.id, .rawXY): rawXY,
-                    .control(control.id, .forcedXY): forcedXY, .control(control.id, .analytics): analytics, .control(control.id, .rawWheel): rawWheel
+                    .control(control.id, .diverted): diverted, .control(control.id, .persistent): persistent, .control(control.id, .rawXY): rawXY, .control(control.id, .forcedXY): forcedXY,
+                    .control(control.id, .analytics): analytics, .control(control.id, .rawWheel): rawWheel
                 ])
             }
         }
@@ -124,9 +122,7 @@ extension HIDPP {
             let pairs = Setting.allCases.compactMap { setting in
                 changes.first { $0.field == .control(control.id, setting) }.map { change in (layout: setting.layout, bits: UInt8(change.isOn ? 3 : 2)) }
             }
-            func byte(_ offset: Int, _ mask: UInt8 = 0) -> UInt8 {
-                pairs.filter { $0.layout.offset == offset }.reduce(0) { byte, pair in byte | (pair.bits | mask) << pair.layout.shift }
-            }
+            func byte(_ offset: Int, _ mask: UInt8 = 0) -> UInt8 { pairs.filter { $0.layout.offset == offset }.reduce(0) { byte, pair in byte | (pair.bits | mask) << pair.layout.shift } }
             let remapped = (remap.map { $0 == 0 ? control.id : $0 } ?? 0).bytesBE
             let arguments = control.id.bytesBE + [byte(2)] + remapped + [byte(5)]
             let mask: [UInt8] = [0, 0, byte(2, 3)] + Array(repeating: remap == nil ? 0 : 0xFF, count: 2) + [byte(5, 3)]
@@ -169,19 +165,21 @@ extension HIDPP.Device {
     ) async throws(DeviceError) -> HIDConnection.Edit<[Result<HIDPP.Reporting, DeviceError>], [HIDPP.Control]> {
         let known = try states.map { row throws(DeviceError) in try row.get() }
         try DeviceError.require(known.allSatisfy { $0.target == target }, .staleTarget)
-        return try await connection.edit(known.map(\.control), of: target, until: deadline, reading: { turn async throws(DeviceError) in
-            await turn.rows(count: UInt8(clamping: known.count)) { index async throws(DeviceError) in try await turn.reporting(known[Int(index)].control) }
-        }) { live, turn async throws(DeviceError) in
-            let feature = try await turn.require(0x1B04)
-            let hasReset = feature.revision == 6 ? try await turn.query(feature, 4)[0] & 1 != 0 : false
-            try DeviceError.require(hasReset, .unsupportedReport)
-            let controls = try await turn.controls().map { row throws(DeviceError) in try row.get() }
-            let current = try live.map { row throws(DeviceError) in try row.get() }
-            let isComplete = controls.count == known.count && Set(controls.map(\.id)) == Set(known.map(\.control.id))
-            try DeviceError.require(isComplete && zip(current, known).allSatisfy { live, prior in live.matches(prior) }, .conflict)
-            try DeviceError.require(try turn.claiming { claims in !claims.hasClaims(on: target) }, .busy)
-            return [feature.write(5, [0, 0, 0], fields: controls.map { .control($0.id, .diverted) })]
-        }
+        return try await connection.edit(
+            known.map(\.control), of: target, until: deadline,
+            reading: { turn async throws(DeviceError) in await turn.rows(count: UInt8(clamping: known.count)) { index async throws(DeviceError) in try await turn.reporting(known[Int(index)].control) }
+            },
+            planning: { live, turn async throws(DeviceError) in
+                let feature = try await turn.require(0x1B04)
+                let hasReset = feature.revision == 6 ? try await turn.query(feature, 4)[0] & 1 != 0 : false
+                try DeviceError.require(hasReset, .unsupportedReport)
+                let controls = try await turn.controls().map { row throws(DeviceError) in try row.get() }
+                let current = try live.map { row throws(DeviceError) in try row.get() }
+                let isComplete = controls.count == known.count && Set(controls.map(\.id)) == Set(known.map(\.control.id))
+                try DeviceError.require(isComplete && zip(current, known).allSatisfy { live, prior in live.matches(prior) }, .conflict)
+                try DeviceError.require(try turn.claiming { claims in !claims.hasClaims(on: target) }, .busy)
+                return [feature.write(5, [0, 0, 0], fields: controls.map { .control($0.id, .diverted) })]
+            })
     }
 }
 

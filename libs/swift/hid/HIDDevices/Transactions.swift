@@ -206,9 +206,7 @@ extension HIDConnection {
             let transport = try with(on: subject) { state throws(DeviceError) in try DeviceError.require(state.transport, or: .closed) }
             let result = Deferred<Value, DeviceError>()
             let arrivals = connection.state.withLock { Array($0.capture.arrivals.values) }
-            try await arrivals.async.forEach { arrival async throws(DeviceError) in
-                try await connection.queue.bounded(arrival, for: subject ?? target, restoring: restoring, until: deadline)
-            }
+            try await arrivals.async.forEach { arrival async throws(DeviceError) in try await connection.queue.bounded(arrival, for: subject ?? target, restoring: restoring, until: deadline) }
             log.withLock { log in
                 log.activeCall = Task {
                     let outcome = await Result { () async throws(DeviceError) in
@@ -228,9 +226,9 @@ extension HIDConnection {
                     result.resolve(with: outcome)
                 }
             }
-            do throws(DeviceError) {
-                return try await connection.queue.bounded(result, for: subject ?? target, restoring: restoring, until: deadline)
-            } catch .busy where log.withLock({ $0.handoff == .held }) { return try await call(to: subject, admitting: admit, body) }
+            do throws(DeviceError) { return try await connection.queue.bounded(result, for: subject ?? target, restoring: restoring, until: deadline) } catch .busy
+                where log.withLock({ $0.handoff == .held })
+            { return try await call(to: subject, admitting: admit, body) }
         }
 
         func report(_ type: HIDReportType, id: HIDReportID?) async throws(DeviceError) -> (report: HIDReport, reservation: Reservation?) {
@@ -298,16 +296,14 @@ extension HIDConnection {
             return try (sent.get(), answer?.get().report, answer?.get().event)
         }
 
-        private func answer(
-            to exchange: Exchange, expecting expected: [Expectation], after sent: Result<Submission, DeviceError>
-        ) async -> Result<(report: HIDReport, event: Event?), DeviceError>? {
+        private func answer(to exchange: Exchange, expecting expected: [Expectation], after sent: Result<Submission, DeviceError>) async -> Result<(report: HIDReport, event: Event?), DeviceError>? {
             let awaitsInput = expected.contains { $0.isSample || $0.isRequired && $0.delay == nil }
-            let input: Result<(report: HIDReport, event: Event?), DeviceError>? = switch (awaitsInput, sent) {
-            case (false, _): nil
-            case (true, .success):
-                await Result { () async throws(DeviceError) in try await connection.queue.bounded(exchange.answer, for: exchange.target, restoring: restoring, until: deadline) }
-            case (true, .failure): exchange.answer.result ?? .failure(.unanswered)
-            }
+            let input: Result<(report: HIDReport, event: Event?), DeviceError>? =
+                switch (awaitsInput, sent) {
+                case (false, _): nil
+                case (true, .success): await Result { () async throws(DeviceError) in try await connection.queue.bounded(exchange.answer, for: exchange.target, restoring: restoring, until: deadline) }
+                case (true, .failure): exchange.answer.result ?? .failure(.unanswered)
+                }
             return switch (sent, input, expected.compactMap(\.delay).first) {
             case (.success(let submission), nil, let delay?), (.success(let submission), .success?, let delay?):
                 await Result { () async throws(DeviceError) in try await control(submission.report, after: delay, for: exchange) }
@@ -360,9 +356,7 @@ extension HIDConnection {
         try await turn(to: target, until: deadline) { turn async throws(DeviceError) in try await turn.report(type, id: id).report }
     }
 
-    public func exchange(
-        _ report: HIDReport, to target: Target? = nil, matching replies: [HIDReport.Reply], until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> Event {
+    public func exchange(_ report: HIDReport, to target: Target? = nil, matching replies: [HIDReport.Reply], until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Event {
         try await turn(to: target ?? self.target, until: deadline) { turn async throws(DeviceError) in
             let (refusals, answers) = (replies.filter(\.isRefusal), replies.filter { !$0.isRefusal })
             try DeviceError.require(replies.allSatisfy(\.isFramed), .unsupportedReport)
@@ -390,10 +384,11 @@ extension HIDConnection {
 
     fileprivate func refusal(of step: Update) -> DeviceError? {
         let index = Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) })
-        let (ids, bytes): ([Element.ID], [Element.ID: Data]) = switch step {
-        case .read(let ids, _): (ids, [:])
-        case .write(let bytes): (Array(bytes.keys), bytes)
-        }
+        let (ids, bytes): ([Element.ID], [Element.ID: Data]) =
+            switch step {
+            case .read(let ids, _): (ids, [:])
+            case .write(let bytes): (Array(bytes.keys), bytes)
+            }
         let written = bytes.keys.compactMap { index[$0] }
         let (type, reportID) = (written.first?.type, written.first?.reportID)
         let isGrouped = type != .input && written.allSatisfy { $0.type == type && $0.reportID == reportID }
@@ -404,8 +399,7 @@ extension HIDConnection {
     // --- [EDITS]
 
     func edit<Value: Observation, Request: Sendable>(
-        _ request: Request, of target: Target, expecting prior: Value, until deadline: ContinuousClock.Instant,
-        planning plan: @Sendable (Value, Turn) async throws(DeviceError) -> [Step]
+        _ request: Request, of target: Target, expecting prior: Value, until deadline: ContinuousClock.Instant, planning plan: @Sendable (Value, Turn) async throws(DeviceError) -> [Step]
     ) async throws(DeviceError) -> Edit<Value, Request> {
         try DeviceError.require(prior.target == target, .staleTarget)
         return try await edit(request, of: target, until: deadline, reading: { turn async throws(DeviceError) in try await prior.reread(on: turn) }, planning: plan)
@@ -433,9 +427,7 @@ extension HIDConnection {
     }
 }
 
-extension HIDConnection.Outcome {
-    fileprivate var interruption: DeviceError? { if case .uncertain(let cause) = self { cause } else { nil } }
-}
+extension HIDConnection.Outcome { fileprivate var interruption: DeviceError? { if case .uncertain(let cause) = self { cause } else { nil } } }
 
 extension HIDConnection.Observation {
     func difference<Field: Equatable>(_ requested: Field?, expecting prior: Self, _ field: (Self) -> Field?) throws(DeviceError) -> Field? {

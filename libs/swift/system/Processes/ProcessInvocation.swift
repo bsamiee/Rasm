@@ -23,7 +23,8 @@ extension ProcessInstance {
         let argumentCount = area.count >= header ? Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self)) : -1
         let payload = area.dropFirst(header)
         switch (argumentCount, payload.firstIndex(of: 0)) {
-        case (1, let end?) where end > payload.startIndex && payload[end...].elementsEqual([0, 0] + payload[..<end] + [0]): return Invocation(arguments: [String(decoding: payload[..<end], as: UTF8.self)], environment: nil)
+        case (1, let end?) where end > payload.startIndex && payload[end...].elementsEqual([0, 0] + payload[..<end] + [0]):
+            return Invocation(arguments: [String(decoding: payload[..<end], as: UTF8.self)], environment: nil)
         case (let count, let end?) where count >= 0 && end > payload.startIndex && area.last == 0:
             let pathLength = end - payload.startIndex
             let start = payload.startIndex + (pathLength / alignment + 1) * alignment

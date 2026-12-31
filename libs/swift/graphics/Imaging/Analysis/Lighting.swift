@@ -42,8 +42,8 @@ extension imaging_lighting {
 
     public func plan(of scene: any MTLTexture, reading measures: [imaging_light_role: any MTLTexture] = [:], into readings: LightReadings, following stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
         Pass.Plan(
-            unsafe imaging_lighting_plan, self, size: scene.extent, sampling: measures.merging([.scene: scene]) { _, scene in scene },
-            writing: [.readings: readings.table, .facings: readings.facings], stream: stream)
+            unsafe imaging_lighting_plan, self, size: scene.extent, sampling: measures.merging([.scene: scene]) { _, scene in scene }, writing: [.readings: readings.table, .facings: readings.facings],
+            stream: stream)
     }
 
     public func light(

@@ -31,7 +31,7 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
         let steps = try (0..<count).map { ref in try JSONDecoder().decode(ActionStep.self, from: Data(#"{"_tag":"press","at":\#(ref)}"#.utf8)) }
         let (stepped, drained) = (Recorded<Int>(), Recorded<Void>())
         let result = await ApplicationSession.BatchEntry.perform(
-            steps, batch: batch, stepping: { index in stepped.append(index) }, attempting: { index, _ in await attempt(index) }, closed: { false },
+            steps, batch: batch, stepping: stepped.append, attempting: { index, _ in await attempt(index) }, closed: { false },
             draining: {
                 drained.append(())
                 return []
@@ -70,11 +70,13 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
         exits: Bool, outcome: Result<ActionStep.StepOutcome.Proof, AutomationError>
     ) async {
         let (ended, end) = AsyncStream<Void>.makeStream()
-        let entry = await ApplicationSession.BatchEntry.run(exits: ended, stops: AsyncStream<Void>.makeStream().stream, hasExited: { exits }) {
-            [end].filter { _ in exits }.forEach { end in end.yield() }
-            _ = exits ? await Result(catching: Task.waitForCancellation) : nil
-            return .init(outcome: .success(.init(proof: .delivered)))
-        }
+        let entry = await ApplicationSession.BatchEntry.run(
+            exits: ended, stops: AsyncStream<Void>.makeStream().stream, hasExited: { exits },
+            executing: {
+                (exits ? end : nil)?.yield()
+                _ = exits ? await Result(catching: Task.waitForCancellation) : nil
+                return .init(outcome: .success(.init(proof: .delivered)))
+            })
         expectNoDifference(entry.outcome.map(\.proof), outcome)
         expectNoDifference(entry.interrupted, exits)
     }

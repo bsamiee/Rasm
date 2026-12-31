@@ -154,8 +154,9 @@ public struct ZonePreviewSnapshot: Editable, Equatable, Sendable {
     var display: Desktop.Display? { displays.first { display in display.id == displayID } }
 
     var target: CGRect {
-        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).lazy.filter(zoneRects.indices.contains).map { index in zoneRects[index] }.filter(\.isFiniteNonEmpty)
-            .reduce(CGRect.null) { union, zone in union.union(zone) }
+        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).lazy.filter(zoneRects.indices.contains).map { index in zoneRects[index] }.filter(\.isFiniteNonEmpty).reduce(CGRect.null) {
+            union, zone in union.union(zone)
+        }
         return union.isNull ? canvasBounds : union
     }
 
@@ -274,9 +275,9 @@ struct ZonePreviewOverlayView: View {
 
     var body: some View {
         let (zone, timing): (CGRect, Motion.Timing) = entered == entrance.id ? (snapshot.target, .custom(configuration.curve.animation)) : (entrance.frame, .instant)
-        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, appearance: appearance).motionAnimation(timing, value: zone, fallback: .fade).id(entrance.id).onChange(
-            of: entrance.id, initial: true
-        ) { entered = entrance.id }.environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, accent ?? inheritedAccent).accessibilityHidden(true)
+        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, appearance: appearance).motionAnimation(timing, value: zone, fallback: .fade).id(entrance.id)
+            .onChange(of: entrance.id, initial: true) { entered = entrance.id }.environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, accent ?? inheritedAccent).accessibilityHidden(
+                true)
     }
 }
 

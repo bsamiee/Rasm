@@ -168,10 +168,12 @@ private let resets: [(service: String?, application: String, result: Result<[Str
         let permissions = [person.permission("a", .granted, service: "one"), person.permission("b", .denied, service: "one"), person.permission("c", service: "two"), person.permission("d")]
         let names = Recorded<Set<String>>()
         let (wakes, wake) = AsyncStream<Void>.makeStream()
-        let observed = try Permission.observe(Set(permissions), requiringAll: false, name: { service in service == "one" ? "notify.one" : nil }) { shared, read throws(HostError) in
-            names.append(shared)
-            return wakes.map { _ in read() }
-        }
+        let observed = try Permission.observe(
+            Set(permissions), requiringAll: false, name: { service in service == "one" ? "notify.one" : nil },
+            readings: { shared, read throws(HostError) in
+                names.append(shared)
+                return wakes.map { _ in read() }
+            })
         var changes = observed.changes.makeAsyncIterator()
         wake.yield()
         expectNoDifference(names.elements, [["notify.one"]])
@@ -190,11 +192,12 @@ private let resets: [(service: String?, application: String, result: Result<[Str
     {
         let registered = Recorded<Set<String>>()
         #expect(throws: failure) {
-            try Permission.observe([Person().permission("a", service: "one")], requiringAll: requiringAll, name: { _ in name }) {
-                names, _ throws(HostError) -> AsyncStream<[Permission: Permission.Status]> in
-                registered.append(names)
-                throw .absent(.notification("notify.one"))
-            }
+            try Permission.observe(
+                [Person().permission("a", service: "one")], requiringAll: requiringAll, name: { _ in name },
+                readings: { names, _ throws(HostError) -> AsyncStream<[Permission: Permission.Status]> in
+                    registered.append(names)
+                    throw .absent(.notification("notify.one"))
+                })
         }
         expectNoDifference(registered.elements.count, registrations)
     }

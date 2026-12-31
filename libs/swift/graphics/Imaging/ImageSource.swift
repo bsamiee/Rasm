@@ -161,8 +161,7 @@ public enum ImageSource: Hashable, Sendable {
                 type: type, pixelWidth: frame.properties[kCGImagePropertyPixelWidth] as? Int ?? 0, pixelHeight: frame.properties[kCGImagePropertyPixelHeight] as? Int ?? 0,
                 orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating, hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
                 isComplete: CGImageSourceGetStatusAtIndex(source, frame.index) == .statusComplete && (type != .jpeg || endsWhole),
-                colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String,
-                captured: taken.flatMap { text in place.flatMap { zone in try? Date(text, strategy: .exif(in: zone)) } },
+                colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String, captured: taken.flatMap { text in place.flatMap { zone in try? Date(text, strategy: .exif(in: zone)) } },
                 camera: (tiff[kCGImagePropertyTIFFModel] ?? tiff[kCGImagePropertyTIFFMake]) as? String, lens: exif[kCGImagePropertyExifLensModel] as? String, auxiliaryKinds: frame.auxiliaryKinds,
                 frameIndex: frame.index, frameCount: CGImageSourceGetCount(source))
         }
@@ -258,9 +257,7 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
-    private func thumbnail(
-        of stored: StoredPicture, longestSide: Int, range: DynamicRangeMode?, allowsEmbedded: Bool, within memory: PixelBudget
-    ) async throws(RenderingError) -> CGImage? {
+    private func thumbnail(of stored: StoredPicture, longestSide: Int, range: DynamicRangeMode?, allowsEmbedded: Bool, within memory: PixelBudget) async throws(RenderingError) -> CGImage? {
         let decoding = stored.decoding(range)
         let source = (stored.width, stored.height, stored.bytesPerPixel(in: decoding))
         func load(_ sizes: [(width: Int, height: Int, bytesPerPixel: Int)], fromImage: Bool) async throws(RenderingError) -> CGImage? {
@@ -300,9 +297,10 @@ public enum ImageSource: Hashable, Sendable {
             let (width, height) = try shown.size.fittedPixels(longestSide: side)
             return try memory.admit(width: width, height: height, bytesPerPixel: stored.layout.covering(range).bytesPerPixel)
         }
-        let factor = stored.combines(decoding) ? nil : selection.longestSide.flatMap { side in
-            [8, 4, 2].first { factor in CGFloat(side * factor) <= max(shown.width, shown.height) && CGFloat(2 * factor) < min(shown.width, shown.height) }
-        }
+        let factor =
+            stored.combines(decoding)
+            ? nil
+            : selection.longestSide.flatMap { side in [8, 4, 2].first { factor in CGFloat(side * factor) <= max(shown.width, shown.height) && CGFloat(2 * factor) < min(shown.width, shown.height) } }
         func attempt(charging share: Int) async throws(RenderingError) -> (held: (Decoded, Reservation)?, needed: Int) {
             let reservation = try await memory.reserve(share + (output ?? stored.companionBytes))
             let decoded = try await reading(stored.index) { [self] frame throws(RenderingError) in
@@ -342,7 +340,8 @@ public enum ImageSource: Hashable, Sendable {
         try RenderingError.require(area.hasFinitePixels, .region)
         let (width, height) = try area.size.scaledPixels(by: selection.longestSide.map { side in CGFloat(side) / max(area.width, area.height) } ?? 1)
         let layout = BitmapLayout(.byte, isGray: selection.colorSpace?.model == .monochrome, isOpaque: true).covering(range)
-        let space = selection.colorSpace.flatMap { space in layout.isFloating ? CGColorSpaceCreateExtendedLinearized(space) : CGColorSpaceCreateCopyWithStandardRange(space) }
+        let space =
+            selection.colorSpace.flatMap { space in layout.isFloating ? CGColorSpaceCreateExtendedLinearized(space) : CGColorSpaceCreateCopyWithStandardRange(space) }
             ?? (layout.isFloating || layout.isGray ? nil : CGColorSpace(name: CGColorSpace.sRGB)) ?? layout.colorSpace
         let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel))
         let drawn = try await OperationQueue.reading.run { () throws(RenderingError) in
@@ -489,9 +488,7 @@ private struct StoredPicture: Sendable {
     func bytesPerPixel(in decoding: DynamicRangeMode?) -> Int { max(layout.covering(decoding).bytesPerPixel, SIMD4<UInt8>.scalarCount * (1 + (bits - 1) / UInt8.bitWidth)) }
 
     func holdsThumbnails(for longestSide: Int) -> Bool {
-        thumbnails.allSatisfy { size in
-            size.min() > 0 && size.max() >= longestSide && abs(Int128(size.x) * Int128(height) - Int128(size.y) * Int128(width)) <= max(width, height)
-        }
+        thumbnails.allSatisfy { size in size.min() > 0 && size.max() >= longestSide && abs(Int128(size.x) * Int128(height) - Int128(size.y) * Int128(width)) <= max(width, height) }
     }
 
     func options(_ decoding: DynamicRangeMode?, holds content: field_picture_content) -> [CFString: Any] {

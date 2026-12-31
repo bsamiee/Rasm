@@ -75,9 +75,8 @@ public enum SpaceLayout: Equatable, Sendable {
 
     fileprivate func recovering(from description: Self) -> Self {
         let rows = description.spaces.map { row in spaces[id: row.id] ?? row }
-        return Self(
-            displayUUID: displayUUID, spaces: IdentifiedArray(rows + spaces.elements) { first, _ in first }, activation: activation == .unavailable ? description.activation : activation
-        ).typed { id in description.spaces[id: id]?.type }
+        return Self(displayUUID: displayUUID, spaces: IdentifiedArray(rows + spaces.elements) { first, _ in first }, activation: activation == .unavailable ? description.activation : activation).typed
+        { id in description.spaces[id: id]?.type }
     }
 
     fileprivate func typed(by read: (SpaceRecord.ID) -> SpaceRecord.TypeCode?) -> Self {
@@ -136,9 +135,7 @@ extension ServerConnection {
         return try await resolved.changed ? perform(resolved, in: layout, settlingWithin: timeout, clock: clock) : resolved
     }
 
-    private func perform(
-        _ change: NativeSpaceSwitch, in layout: SpaceLayout, settlingWithin timeout: Duration, clock: some Clock<Duration>
-    ) async throws(WindowServerError) -> NativeSpaceSwitch {
+    private func perform(_ change: NativeSpaceSwitch, in layout: SpaceLayout, settlingWithin timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) -> NativeSpaceSwitch {
         try requireOpen()
         let display = layout == .separate ? change.displayUUID : nil
         try WindowServerError.checkSubmission(transport.setCurrentSpace(sharedConnectionID, display, change.spaceID), awaitingObservation: true)

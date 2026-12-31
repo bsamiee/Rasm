@@ -26,9 +26,7 @@ private struct SharedEdges<Key: Hashable> {
         }.filter { _, member in member.near != nil || member.far != nil }
     }
 
-    func spans(
-        to proposed: CGRect, in bounds: CGRect, coincident: Set<Key>, pinningEnd pinsEnd: Bool?, sizing: (Key) -> (min: CGFloat, max: CGFloat)
-    ) -> [Key: (lower: CGFloat, upper: CGFloat)] {
+    func spans(to proposed: CGRect, in bounds: CGRect, coincident: Set<Key>, pinningEnd pinsEnd: Bool?, sizing: (Key) -> (min: CGFloat, max: CGFloat)) -> [Key: (lower: CGFloat, upper: CGFloat)] {
         let (proposal, limits) = (proposed.facing(direction), bounds.facing(direction))
         func reach(of line: CGRectEdge, at position: CGFloat) -> (lower: CGFloat, upper: CGFloat) {
             members.reduce((lower: limits.minX, upper: limits.maxX)) { range, entry in
@@ -79,7 +77,7 @@ extension Dictionary where Value == CGRect {
         let coincident = Set(lazy.filter { _, frame in isResizable && frame == original }.map(\.key))
         let others = filter { _, frame in isResizable && frame != original && frame.isFiniteNonEmpty }
         let (columns, rows) = (SharedEdges(of: original, along: .right, among: others, tolerance: tolerance), SharedEdges(of: original, along: .down, among: others, tolerance: tolerance))
-        let sizes = Dictionary<Key, (minimum: CGSize, maximum: CGSize?)>(
+        let sizes = [Key: (minimum: CGSize, maximum: CGSize?)](
             uniqueKeysWithValues: coincident.union(columns.members.keys).union(rows.members.keys).map { id in (id, (minimumSize(id), maximumSize(id))) })
         func spans(_ shared: SharedEdges<Key>) -> [Key: (lower: CGFloat, upper: CGFloat)] {
             let length = shared.direction.axis.length

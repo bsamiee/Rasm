@@ -47,13 +47,16 @@ const activate =
     };
 
 const descriptors = (open: ReturnType<Launchd['Service']['activate']>) =>
-    Effect.map(open, (result) => Option.map(result, (listeners) => listeners.map(({ fd, transfer }) => {
-        transfer();
-        return fd;
-    })));
+    Effect.map(open, (result) =>
+        Option.map(result, (listeners) =>
+            listeners.map(({ fd, transfer }) => {
+                transfer();
+                return fd;
+            }),
+        ),
+    );
 
-const activateSockets = (job: Option.Option.Value<Effect.Success<Launchd['Service']['current']>>) =>
-    Effect.map(Effect.all(Record.map(job.sockets, (socket) => descriptors(socket.activate))), Record.getSomes);
+const activateSockets = (job: Option.Option.Value<Effect.Success<Launchd['Service']['current']>>) => Effect.map(Effect.all(Record.map(job.sockets, (socket) => descriptors(socket.activate))), Record.getSomes);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

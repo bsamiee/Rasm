@@ -8,10 +8,7 @@ import { Xcconfig } from '#/xcconfig';
 const Extra = Schema.Record(Schema.String, Schema.Unknown);
 const TestTarget = Schema.declare(
     Schema.is(
-        Schema.StructWithRest(
-            Schema.Struct({ target: Schema.StructWithRest(Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), [Extra]), enabled: Schema.optionalKey(Schema.Boolean), selectedTests: Schema.optionalKey(Schema.Unknown), skippedTests: Schema.optionalKey(Schema.Unknown) }),
-            [Extra],
-        ),
+        Schema.StructWithRest(Schema.Struct({ target: Schema.StructWithRest(Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), [Extra]), enabled: Schema.optionalKey(Schema.Boolean), selectedTests: Schema.optionalKey(Schema.Unknown), skippedTests: Schema.optionalKey(Schema.Unknown) }), [Extra]),
     ),
 );
 const Coverage = Schema.optionalKey(Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) }));

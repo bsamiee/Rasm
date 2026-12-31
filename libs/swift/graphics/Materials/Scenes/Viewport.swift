@@ -211,9 +211,7 @@ public final class MaterialViewport: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PassGraph {
-    public mutating func retain(_ picture: MaterialViewport.Picture) { retain(object: picture.canvas) }
-}
+extension PassGraph { public mutating func retain(_ picture: MaterialViewport.Picture) { retain(object: picture.canvas) } }
 
 extension shading_camera_pose {
     fileprivate func pose(around target: SIMD3<Double>) -> CameraPose? {

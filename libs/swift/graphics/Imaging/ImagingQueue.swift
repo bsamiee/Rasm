@@ -43,9 +43,7 @@ final class ImageResources: MemoryPressureResponder {
         let isDeep: Bool
     }
 
-    private struct Presented {
-        weak var ring: FrameRing?
-    }
+    private struct Presented { weak var ring: FrameRing? }
 
     static let bitmaps = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
     private static let contexts = Mutex(BoundedCache<Context, ImageResources>())
@@ -103,9 +101,7 @@ final class ImageResources: MemoryPressureResponder {
         }
     }
 
-    func render(
-        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void
-    ) async throws(RenderingError) {
+    func render(_ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void) async throws(RenderingError) {
         try RenderingError.require(texture.device === queue.device, .sameDevice)
         try RenderingError.require(texture.textureType == .type2D, .textureType(.type2D))
         try RenderingError.require(!texture.isFramebufferOnly && texture.storageMode != .memoryless, .parameters)
@@ -178,9 +174,9 @@ public final class ImagingQueue: MemoryPressureResponder {
         try await render(output, to: destinationTexture, bounds: bounds) { destination throws(RenderingError) in try colorContract.configureDestination(destination, for: role, dithered: dithered) }
     }
 
-    package func render(
-        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void
-    ) async throws(RenderingError) { try await resources.render(image, to: texture, bounds: bounds, configure: configure) }
+    package func render(_ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void) async throws(RenderingError) {
+        try await resources.render(image, to: texture, bounds: bounds, configure: configure)
+    }
 
     public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) async throws(RenderingError) -> CIImage {
         let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
@@ -270,7 +266,8 @@ public final class ImagingQueue: MemoryPressureResponder {
             destination.store(in: space?.cgColorSpace, alpha: isSingle ? .none : .unpremultiplied)
         }
         let swizzle = isSingle ? MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one) : texture.swizzle
-        let view = isEncoded || isSingle
+        let view =
+            isEncoded || isSingle
             ? texture.makeTextureView(pixelFormat: isEncoded ? .rgba8Unorm_srgb : format, textureType: .type2D, levels: 0..<texture.mipmapLevelCount, slices: 0..<1, swizzle: swizzle) : texture
         let shown = try RenderingError.require(view, or: .unavailable(.texture(width: bounds.width, height: bounds.height)))
         try await reduce(MipPyramid(isEncoded ? shown : texture))
@@ -334,9 +331,7 @@ extension Renderer {
         return try revision.edited { _ throws(RenderingError) in try output.image().transformed(by: CGAffineTransform(translationX: revision.bounds.minX, y: revision.bounds.minY)) }
     }
 
-    public func imageContext(color: PixelContract = .sdr) throws(RenderingError) -> ImagingQueue {
-        try ImagingQueue(ring: offscreenRing(), colorContract: color, of: self)
-    }
+    public func imageContext(color: PixelContract = .sdr) throws(RenderingError) -> ImagingQueue { try ImagingQueue(ring: offscreenRing(), colorContract: color, of: self) }
 }
 
 extension CIImage {

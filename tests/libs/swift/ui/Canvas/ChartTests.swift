@@ -46,9 +46,7 @@ private struct LeftwardChart: View {
         let scale = NumericScale(in: 0...100, step: 1)
         let handle = ChartHandle(id: 0, point: $point, x: AdjustableAxis("Across", on: scale), y: AdjustableAxis("Up", on: scale), reset: nil)
         Chart { ForEach([0.0, 100], id: \.self) { place in PointMark(x: .value("Across", place), y: .value("Up", place)) } }.chartXScale(domain: .automatic(reversed: true)).chartOverlay { proxy in
-            GeometryReader { geometry in
-                Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) }
-            }
+            GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) } }
         }
     }
 }

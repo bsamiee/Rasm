@@ -31,7 +31,14 @@ const Inspection = Schema.Struct({
     details: Schema.Literals(['allAttributes', ...elementDetails]).pipe(Schema.Array, Schema.optionalKey),
 }).check(Schema.makeFilter(({ attributes, details }) => attributes === undefined || details?.includes('allAttributes') !== true || 'allAttributes requires omitting attributes'));
 const Observation = Schema.TaggedUnion({ value: { value: InterfaceElement.attributeValue(ElementReference) }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {}, null: {}, missing: {} });
-const Attribute = Schema.Struct({ name: Schema.String, observation: Observation, ...Struct.Record(['count', 'offset', 'nextOffset'], Schema.optionalKey(Schema.Natural)), ...Struct.Record(['error', 'countError'], Schema.optionalKey(AutomationError.Json)), referenceErrors: Schema.optionalKey(Schema.Record(Schema.String, AutomationError.Json)), truncated: Schema.optionalKey(Schema.Boolean) });
+const Attribute = Schema.Struct({
+    name: Schema.String,
+    observation: Observation,
+    ...Struct.Record(['count', 'offset', 'nextOffset'], Schema.optionalKey(Schema.Natural)),
+    ...Struct.Record(['error', 'countError'], Schema.optionalKey(AutomationError.Json)),
+    referenceErrors: Schema.optionalKey(Schema.Record(Schema.String, AutomationError.Json)),
+    truncated: Schema.optionalKey(Schema.Boolean),
+});
 const nodeFields = {
     reference: ElementReference,
     attributes: Schema.Array(Attribute),

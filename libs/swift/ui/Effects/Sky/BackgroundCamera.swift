@@ -21,7 +21,6 @@ internal import simd
         lens.width = try RenderingError.require(UInt32(exactly: max(0, width)).flatMap { width in width > 0 ? width : nil }, or: .unmet(.parameters))
         lens.height = try RenderingError.require(UInt32(exactly: max(0, height)).flatMap { height in height > 0 ? height : nil }, or: .unmet(.parameters))
         lens.size.x = lens.size.y * Float(width) / Float(height)
-        return shading_camera_pose(
-            view_to_world: packed_float4x4(rows: (SIMD4(right, 0), SIMD4(simd_cross(forward, right), 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))), lens: lens)
+        return shading_camera_pose(view_to_world: packed_float4x4(rows: (SIMD4(right, 0), SIMD4(simd_cross(forward, right), 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))), lens: lens)
     }
 }

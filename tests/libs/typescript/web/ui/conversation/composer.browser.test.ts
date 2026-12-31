@@ -198,24 +198,25 @@ it.live(
     Effect.fnUntraced(function* () {
         const { pointer, coordsIn, expectEvent } = yield* open(ComposerCases.voice);
         const pointAt = coordsIn(page.getByRole('button', { name: 'Speak' }));
-        const down = { ...pointAt(10, 10), keys: '[MouseLeft>]' };
-        const up = { keys: '[/MouseLeft]' };
-        yield* pointer(down, up);
+        const { coords } = pointAt(10, 10);
+        const tap = pointer({ coords, keys: '[MouseLeft]' });
+        const down = pointer({ coords, keys: '[MouseLeft>]' });
+        const up = pointer({ keys: '[/MouseLeft]' });
+        yield* tap;
         yield* Effect.sleep('400 millis');
         yield* expectEvent('started');
-        yield* pointer(down, up);
+        yield* tap;
         yield* expectEvent('ended false');
-        yield* pointer(down);
+        yield* down;
         yield* expectEvent('started');
         yield* Effect.sleep('500 millis');
-        yield* pointer(up);
+        yield* up;
         yield* expectEvent('ended false');
-        yield* pointer(down);
+        yield* down;
         yield* expectEvent('started');
         yield* pointer(pointAt(-90, 10));
-
         yield* expectEvent('ended true');
-        yield* pointer(up);
+        yield* up;
     }, Effect.scoped),
 );
 

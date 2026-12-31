@@ -74,9 +74,7 @@ const project = ({ text, title, paragraphs, lists, tables }: RecognizedDocument)
         ...tables.flatMap(({ bounds, cells }) => {
             const [retained, separate] = Array.partition(cells, ({ content, rows: [row, lastRow], columns: [column, lastColumn] }) => {
                 const blocks = project(content);
-                return content.bounds === undefined
-                    ? Result.fail(blocks)
-                    : Result.succeed({ row, column, rowSpan: lastRow - row + 1, columnSpan: lastColumn - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(Struct.get('lines')) });
+                return content.bounds === undefined ? Result.fail(blocks) : Result.succeed({ row, column, rowSpan: lastRow - row + 1, columnSpan: lastColumn - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(Struct.get('lines')) });
             });
             return [placed({ _tag: 'Table', cells: retained }, bounds), ...separate.flat()];
         }),

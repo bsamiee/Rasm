@@ -57,14 +57,11 @@ extension CIImage {
 
 // --- [RENDERING]
 
-extension CIRenderDestination {
-    func store(in space: CGColorSpace?, alpha: CIRenderDestinationAlphaMode) { (colorSpace, alphaMode, isFlipped) = (space, alpha, true) }
-}
+extension CIRenderDestination { func store(in space: CGColorSpace?, alpha: CIRenderDestinationAlphaMode) { (colorSpace, alphaMode, isFlipped) = (space, alpha, true) } }
 
 extension CIContext {
-    func rows(
-        upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> Int {
+    func rows(upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void) throws(RenderingError) -> Int
+    {
         let (region, width, height) = try image.extent.finitePixelExtent()
         let (rows, stride) = (min(most, height), width * (try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))))
         let bytes = UnsafeMutableRawPointer.allocate(byteCount: rows * stride, alignment: MemoryLayout<SIMD4<Float>>.alignment)

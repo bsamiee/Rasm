@@ -26,17 +26,18 @@ extern "C" {
     OPERATION(texel_value) \
     OPERATION(library_stages_read) \
     OPERATION(library_chains_read) \
-    OPERATION(library_channels_read) OPERATION(library_usage_read) OPERATION(library_destroy) OPERATION(design_read) OPERATION(design_edit) OPERATION(design_lift) OPERATION(design_graph_read) \
-        OPERATION(design_text_read) OPERATION(design_weave_read) OPERATION(design_changes_read) OPERATION(design_compile) OPERATION(design_destroy) OPERATION(program_graph_read) \
-            OPERATION(program_sample) OPERATION(program_destroy) OPERATION(search_create) OPERATION(search_find) OPERATION(matches_rank) OPERATION(matches_read) OPERATION(matches_destroy) \
-                OPERATION(search_destroy) OPERATION(appearance_measure) OPERATION(appearance_compare) OPERATION(program_spacings_read) OPERATION(spacing_fit_read) OPERATION(spacings_across_read) \
-                    OPERATION(spacings_down_read) OPERATION(spacing_value_read) OPERATION(daylight_read) OPERATION(lamp_response) OPERATION(layers_fold) OPERATION(program_domain_read) \
-                        OPERATION(program_radii_read) OPERATION(bake_create) OPERATION(bake_cost_read) OPERATION(bake_edit) OPERATION(bake_measure) OPERATION(bake_write) OPERATION(bake_compare) \
-                            OPERATION(bake_destroy) OPERATION(atlas_create) OPERATION(atlas_domain_read) OPERATION(atlas_destroy) OPERATION(sampler_create) OPERATION(sampler_edit) \
-                                OPERATION(sampler_write) OPERATION(sampler_stages_read) OPERATION(sampler_destroy) OPERATION(design_units_read) OPERATION(design_starts_read) \
-                                    OPERATION(scene_supported) OPERATION(lighting_create) OPERATION(lighting_edit) OPERATION(lighting_sources_read) OPERATION(lighting_environment_read) \
-                                        OPERATION(lighting_destroy) OPERATION(scene_create) OPERATION(scene_edit) OPERATION(scene_bounds_read) OPERATION(scene_shot_read) OPERATION(scene_render) \
-                                            OPERATION(scene_samples_read) OPERATION(scene_destroy)
+    OPERATION(library_channels_read) \
+    OPERATION(library_usage_read) \
+    OPERATION(library_destroy) OPERATION(design_read) OPERATION(design_edit) OPERATION(design_lift) OPERATION(design_graph_read) OPERATION(design_text_read) OPERATION(design_weave_read) \
+        OPERATION(design_changes_read) OPERATION(design_compile) OPERATION(design_destroy) OPERATION(program_graph_read) OPERATION(program_sample) OPERATION(program_destroy) OPERATION(search_create) \
+            OPERATION(search_find) OPERATION(matches_rank) OPERATION(matches_read) OPERATION(matches_destroy) OPERATION(search_destroy) OPERATION(appearance_measure) OPERATION(appearance_compare) \
+                OPERATION(program_spacings_read) OPERATION(spacing_fit_read) OPERATION(spacings_across_read) OPERATION(spacings_down_read) OPERATION(spacing_value_read) OPERATION(daylight_read) \
+                    OPERATION(lamp_response) OPERATION(layers_fold) OPERATION(program_domain_read) OPERATION(program_radii_read) OPERATION(bake_create) OPERATION(bake_cost_read) OPERATION(bake_edit) \
+                        OPERATION(bake_measure) OPERATION(bake_write) OPERATION(bake_compare) OPERATION(bake_destroy) OPERATION(atlas_create) OPERATION(atlas_domain_read) OPERATION(atlas_destroy) \
+                            OPERATION(sampler_create) OPERATION(sampler_edit) OPERATION(sampler_write) OPERATION(sampler_stages_read) OPERATION(sampler_destroy) OPERATION(design_units_read) \
+                                OPERATION(design_starts_read) OPERATION(scene_supported) OPERATION(lighting_create) OPERATION(lighting_edit) OPERATION(lighting_sources_read) \
+                                    OPERATION(lighting_environment_read) OPERATION(lighting_destroy) OPERATION(scene_create) OPERATION(scene_edit) OPERATION(scene_bounds_read) \
+                                        OPERATION(scene_shot_read) OPERATION(scene_render) OPERATION(scene_samples_read) OPERATION(scene_destroy)
 
 #define MATERIAL_MEMBER(name) __typeof__(&material_##name) _Nonnull const name;
 

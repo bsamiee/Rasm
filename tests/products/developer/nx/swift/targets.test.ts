@@ -27,7 +27,12 @@ const it = test
                     ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], plans: ['Fixture', 'Performance'], projects: ['apps/Viewer/Viewer.xcodeproj'] }),
                     ...Record.fromIterableWith(['Fixture', 'Performance'], (plan) => [
                         `${plan}.xctestplan`,
-                        Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: plan === 'Performance' }, testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }], version: 1 }),
+                        Formatter.formatJson({
+                            configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }],
+                            defaultOptions: { codeCoverage: plan === 'Performance' },
+                            testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }],
+                            version: 1,
+                        }),
                     ]),
                 })
                 .graph(swiftPlugin, { outputPath: 'dist', swiftlint: '.swiftlint.yml' }),
@@ -123,7 +128,12 @@ describe('targets of a package a workspace scheme builds', () => {
         const options = await Promise.all([undefined, 'asan', 'tsan', 'performance'].map((configuration) => workspace.targetOptions(runExecutor.options, { ...task, configuration })));
         const build = await workspace.targetOptions(runExecutor.options, { ...task, target: 'build' });
 
-        expect(options.map(({ timeLimit, compilerLog }) => [timeLimit, compilerLog])).toStrictEqual([[600, expect.stringMatching(/\/Logs\/Debug\.log$/v)], [null, null], [null, null], [600, null]]);
+        expect(options.map(({ timeLimit, compilerLog }) => [timeLimit, compilerLog])).toStrictEqual([
+            [600, expect.stringMatching(/\/Logs\/Debug\.log$/v)],
+            [null, null],
+            [null, null],
+            [600, null],
+        ]);
         expect(options.flatMap(({ commands }) => commands.map((argv) => basename(argv[argv.indexOf('-derivedDataPath') + 1] ?? '')))).toStrictEqual(['DerivedData', 'DerivedData-asan', 'DerivedData-tsan', 'DerivedData-coverage']);
         expect(options.flatMap(({ commands }) => commands.map((argv) => argv.includes('DISABLE_STALE_FILE_REMOVAL=YES')))).toStrictEqual([true, true, true, true]);
         expect([...build.commands.flat(), ...options.flatMap(({ checks }) => checks?.flat() ?? [])]).not.toContain('DISABLE_STALE_FILE_REMOVAL=YES');

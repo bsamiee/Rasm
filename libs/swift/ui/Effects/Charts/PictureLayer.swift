@@ -44,9 +44,7 @@ public struct PictureRing: Sendable {
 
     private init(texture: any MTLTexture, head: Int = 0, count: Int = 0, revision: UInt64 = 0) { (self.texture, self.head, self.count, self.revision) = (texture, head, count, revision) }
 
-    public init(columns: Int, rows: Int, on device: any MTLDevice) throws(RenderingError) {
-        self.init(texture: try device.texture(.plane(.r32Float, over: SIMD2(columns, rows)), label: "Chart.Ring"))
-    }
+    public init(columns: Int, rows: Int, on device: any MTLDevice) throws(RenderingError) { self.init(texture: try device.texture(.plane(.r32Float, over: SIMD2(columns, rows)), label: "Chart.Ring")) }
 
     public var columns: Range<Int> { count == texture.width ? head..<(head + count) : 0..<count }
 
@@ -106,9 +104,10 @@ extension PictureLayer {
             channel == .luminance ? (SIMD3(texel.x, texel.y, texel.z) * Gamut.sRGB.luminanceWeights).sum() : texel[Int(channel.rawValue) & 3]
         }
         let isInked = try await pointer.isInked { page, graph throws(RenderingError) in try passes(on: page, graph: &graph) }
-        return try await isInked ? picture.texel(by: pointer, shaped: shape).map { cell, lattice, held in
-            let value = read(channel, of: held)
-            return lattice.hit(in: cell, rows: 1, value: value.isFinite ? Double(value) : nil, on: pointer.frame)
-        } : nil
+        return try await isInked
+            ? picture.texel(by: pointer, shaped: shape).map { cell, lattice, held in
+                let value = read(channel, of: held)
+                return lattice.hit(in: cell, rows: 1, value: value.isFinite ? Double(value) : nil, on: pointer.frame)
+            } : nil
     }
 }

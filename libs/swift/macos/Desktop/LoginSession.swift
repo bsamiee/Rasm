@@ -93,9 +93,9 @@ public struct LoginSession: Codable, Equatable, Sendable {
         return merge(console, screens, merge(hardware, locks))
     }
 
-    public static func changes(
-        read: @escaping @Sendable () async throws(DesktopError) -> Self = current
-    ) throws(DesktopError) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable { changes(on: try systemEvents(), read: read) }
+    public static func changes(read: @escaping @Sendable () async throws(DesktopError) -> Self = current) throws(DesktopError) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable {
+        changes(on: try systemEvents(), read: read)
+    }
 
     public static func changes(
         on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () async throws(DesktopError) -> Self = current

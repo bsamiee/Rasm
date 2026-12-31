@@ -376,9 +376,7 @@ final class EventTapRouter: Sendable {
         }
     }
 
-    func update(_ edit: @Sendable (inout TapContext) -> Void) {
-        mutate(updatingGestures: true) { current in ((), current.machine.adopt(current.machine.context.with(edit))) }
-    }
+    func update(_ edit: @Sendable (inout TapContext) -> Void) { mutate(updatingGestures: true) { current in ((), current.machine.adopt(current.machine.context.with(edit))) } }
 
     func followPointer(_ follows: Bool) {
         mutate { current in
@@ -395,9 +393,14 @@ final class EventTapRouter: Sendable {
         let accepts = acceptsHeldKeys()
         return mutate { current in
             current.timer = delivery.data == nil ? nil : current.timer
-            let step = current.tap == nil ? nil : delivery.sample(in: current.machine, at: entered).map { sample in
-                current.machine.step(sample, at: client.uptime(), acceptsHeldKeys: accepts, claim: { [coordinator = current.coordinator] sender in coordinator?.claim(of: sender) }) { delivery.data }
-            }
+            let step =
+                current.tap == nil
+                ? nil
+                : delivery.sample(in: current.machine, at: entered).map { sample in
+                    current.machine.step(sample, at: client.uptime(), acceptsHeldKeys: accepts, claim: { [coordinator = current.coordinator] sender in coordinator?.claim(of: sender) }) {
+                        delivery.data
+                    }
+                }
             let cut = step == nil ? [] : current.machine.recordHold(client.uptime() - entered, at: entered)
             return (step?.routing ?? .passThrough, (step?.events ?? []) + cut)
         }

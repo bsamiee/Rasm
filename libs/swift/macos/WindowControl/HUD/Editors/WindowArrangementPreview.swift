@@ -89,9 +89,8 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     public var body: some View {
         HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: theme.spacing.md) {
             windows.isEmpty
-                ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(
-                    maxWidth: .infinity, maxHeight: .infinity
-                ).environment(\.layoutDirection, layoutDirection) : nil
+                ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(maxWidth: .infinity, maxHeight: .infinity).environment(
+                    \.layoutDirection, layoutDirection) : nil
             ForEach(windows) { item in windowTile(for: item).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
         }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
     }

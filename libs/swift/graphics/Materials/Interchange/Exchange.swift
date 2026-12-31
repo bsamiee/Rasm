@@ -154,9 +154,7 @@ struct ShapeVertices: Sendable {
         triangles = stride(from: 0, to: corners.count, by: 3).flatMap { first in
             let sides = (1...2).map { corner in corners[first + corner].coordinate - corners[first].coordinate }
             let isMirrored = isOriented && sides[0].x * sides[1].y < sides[1].x * sides[0].y
-            return corners[first..<(first + 3)].map { corner in
-                held.append(Corner(position: corner.position, normal: corner.normal, coordinate: corner.coordinate, isMirrored: isMirrored)).index
-            }
+            return corners[first..<(first + 3)].map { corner in held.append(Corner(position: corner.position, normal: corner.normal, coordinate: corner.coordinate, isMirrored: isMirrored)).index }
         }
         (positions, normals, coordinates, mirrored) = (held.map(\.position), held.map(\.normal), held.map(\.coordinate), held.map(\.isMirrored))
     }
@@ -303,8 +301,7 @@ extension MaterialLibrary {
         let arena = RecordArena()
         defer { extendLifetime((self, mesh, arena)) }
         let body = try unsafe mesh.record(in: arena)
-        let raster = try mesh_raster(
-            slot: slot, corner: tile, width: UInt32(whole: texels.x, at: "width"), height: UInt32(whole: texels.y, at: "height"), reach: UInt32(whole: padding, at: "padding"))
+        let raster = try mesh_raster(slot: slot, corner: tile, width: UInt32(whole: texels.x, at: "width"), height: UInt32(whole: texels.y, at: "height"), reach: UInt32(whole: padding, at: "padding"))
         let atlas = try unsafe runtime.made { atlas, error in unsafe runtime.atlas_create(handle, arena.value(body), arena.value(raster), atlas, error) }
         defer { unsafe runtime.atlas_destroy(atlas) }
         let laid = unsafe runtime.atlas_domain_read(atlas)

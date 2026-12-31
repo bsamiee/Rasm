@@ -44,9 +44,7 @@ extension ClassifyingError {
 extension Error {
     package func raise() throws(Self) { throw self }
 
-    package static func require(_ condition: Bool, _ failure: @autoclosure () -> Self) throws(Self) {
-        try (condition ? nil : failure())?.raise()
-    }
+    package static func require(_ condition: Bool, _ failure: @autoclosure () -> Self) throws(Self) { try (condition ? nil : failure())?.raise() }
 
     package static func require<Value: ~Copyable>(_ value: consuming Value?, or failure: @autoclosure () -> Self) throws(Self) -> Value {
         switch consume value {
@@ -66,6 +64,4 @@ extension Error {
     }
 }
 
-extension Sequence {
-    package func forEach<Failure: Error>(_ body: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try body(element) } }
-}
+extension Sequence { package func forEach<Failure: Error>(_ body: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try body(element) } } }

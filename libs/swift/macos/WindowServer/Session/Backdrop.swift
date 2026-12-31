@@ -13,8 +13,7 @@ public import SwiftUI
         let values: [String: NSNumber]
 
         func describes(_ filter: CAFilter) -> Bool {
-            filter.type == type && values.allSatisfy { key, value in layerFilterNumber(filter, for: key) == value }
-                && (type != ca_filter_variable_blur() || layerFilterHasMask(filter))
+            filter.type == type && values.allSatisfy { key, value in layerFilterNumber(filter, for: key) == value } && (type != ca_filter_variable_blur() || layerFilterHasMask(filter))
         }
 
         func filter(reusing current: CAFilter?, refitting: Bool, mask: () -> CGImage?) -> CAFilter? {
@@ -66,9 +65,8 @@ public import SwiftUI
             }
             return CGDataProvider(data: bytes as CFData).flatMap { provider in
                 unsafe CGImage(
-                    width: count, height: count, bitsPerComponent: UInt8.bitWidth, bitsPerPixel: UInt8.bitWidth * components, bytesPerRow: stride,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true,
-                    intent: .defaultIntent)
+                    width: count, height: count, bitsPerComponent: UInt8.bitWidth, bitsPerPixel: UInt8.bitWidth * components, bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
             }
         }
     }
@@ -126,9 +124,7 @@ public final class BackdropView: NSVisualEffectView {
             }
         }
 
-        func restore() {
-            CATransaction.withoutActions { (layer.filters, layer.scale) = (ownsFilters ? original.filters : layer.filters, ownsScale ? original.scale : layer.scale) }
-        }
+        func restore() { CATransaction.withoutActions { (layer.filters, layer.scale) = (ownsFilters ? original.filters : layer.filters, ownsScale ? original.scale : layer.scale) } }
     }
 
     public var backdrop: Backdrop { didSet { refit(when: backdrop != oldValue) } }
@@ -201,9 +197,7 @@ public final class BackdropView: NSVisualEffectView {
         blendingMode = backdrop.blending
         let base = custom && OverlaySurface.capabilities.contains(.backdrop) ? layer : nil
         let target = base?.backdrop(excluding: Set(subviews.compactMap { $0.layer.map(ObjectIdentifier.init) }))
-        let next = target.flatMap { target in
-            Installation(layer: target, replacing: installation, backdrop: backdrop, size: bounds.size, mirrored: mirrored, refitting: refitting)
-        }
+        let next = target.flatMap { target in Installation(layer: target, replacing: installation, backdrop: backdrop, size: bounds.size, mirrored: mirrored, refitting: refitting) }
         (installation?.layer === next?.layer ? nil : installation)?.restore()
         installation = next
         let fades = next == nil && custom && backdrop.fades
@@ -227,9 +221,7 @@ extension CABackdropLayer {
         let current = (filters ?? []).compactMap { $0 as? CAFilter }
         let (shown, normalizing) = current.partitioned { [type = ca_filter_sdr_normalize()] in $0.type == type }
         let stages = valid ? backdrop.stages : []
-        let next = stages.compactMap { stage in
-            stage.filter(reusing: shown.first { $0.type == stage.type }, refitting: isRefitted) { backdrop.mask(in: size, isMirrored: isMirrored) }
-        }
+        let next = stages.compactMap { stage in stage.filter(reusing: shown.first { $0.type == stage.type }, refitting: isRefitted) { backdrop.mask(in: size, isMirrored: isMirrored) } }
         let chain = valid && next.count == stages.count ? normalizing + next : nil
         (filters, self.scale) = (chain ?? filters, chain == nil ? self.scale : scale)
         return chain

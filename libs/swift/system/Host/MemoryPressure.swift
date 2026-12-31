@@ -28,23 +28,23 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
     }
 
     public static func levels() -> some AsyncSequence<Self, Never> & Sendable {
-        levels(observing: { report in
-            let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: queue)
-            source.setRegistrationHandler { report([]) }
-            source.setEventHandler { report(source.data) }
-            source.activate()
-            return Registration { source.cancel() }
-        }) { try? current }
+        levels(
+            observing: { report in
+                let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: queue)
+                source.setRegistrationHandler { report([]) }
+                source.setEventHandler { report(source.data) }
+                source.activate()
+                return Registration { source.cancel() }
+            }, { try? current })
     }
 
     static func levels(
         observing observe: @escaping @Sendable (_ report: @escaping @Sendable (DispatchSource.MemoryPressureEvent) -> Void) -> Registration, _ read: @escaping @Sendable () -> Self?
     ) -> some AsyncSequence<Self, Never> & Sendable {
         PerIterator {
-            AsyncStream<[Self]>(
-                bufferingPolicy: .unbounded,
-                observing: { reports in [observe { event in reports.yield(allCases.filter { level in event.contains(level.event) }) }] }
-            ).flatMap { levels in (levels + (levels.count == 1 ? [] : [read()].compactMap(\.self))).async }
+            AsyncStream<[Self]>(bufferingPolicy: .unbounded, observing: { reports in [observe { event in reports.yield(allCases.filter { level in event.contains(level.event) }) }] }).flatMap {
+                levels in (levels + (levels.count == 1 ? [] : [read()].compactMap(\.self))).async
+            }
         }
     }
 }

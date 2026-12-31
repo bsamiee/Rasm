@@ -27,8 +27,7 @@ private struct Permit: ~Copyable, Sendable {
                 log.append("alpha 1 ends")
             }
         }
-        let queued = [2, 3].map { turn in Task.immediate { try await lock.withLock(for: "alpha") { () async throws(CancellationError) in log.append("alpha \(turn)") } }
-        }
+        let queued = [2, 3].map { turn in Task.immediate { try await lock.withLock(for: "alpha") { () async throws(CancellationError) in log.append("alpha \(turn)") } } }
         try await lock.withLock(for: "beta") { () async throws(CancellationError) in log.append("beta") }
         held.resolve()
         try await holder.value
@@ -44,9 +43,7 @@ private struct Permit: ~Copyable, Sendable {
         let executor = ManualExecutor()
         defer { executor.release() }
         let holder = Task.immediate { try await lock.withLock { _ = await held.outcome() } }
-        let waiting = (0..<4).map { turn in
-            Task(executorPreference: executor) { await Result { try await lock.withLock { entries.append(turn) } } }
-        }
+        let waiting = (0..<4).map { turn in Task(executorPreference: executor) { await Result { try await lock.withLock { entries.append(turn) } } } }
         executor.runUntilIdle()
         waiting[0].cancel()
         executor.runUntilIdle()

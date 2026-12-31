@@ -289,8 +289,7 @@ struct DesktopState: Equatable, Sendable {
     private mutating func perform(_ event: DesktopEvent) -> [DesktopEffect] {
         switch event {
         case .execute(_, _, _, _, let preview?): cancelStripSwipe() + place(preview)
-        case .execute(let command, let target, let window, let shiftHeld, nil):
-            cancelStripSwipe() + execute(command, on: window.map(current) ?? resolveWindow(for: target), shiftHeld: shiftHeld)
+        case .execute(let command, let target, let window, let shiftHeld, nil): cancelStripSwipe() + execute(command, on: window.map(current) ?? resolveWindow(for: target), shiftHeld: shiftHeld)
         case .input(let input): reduce(input)
         case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
         case .windowObserved(let snapshot): observe([snapshot])

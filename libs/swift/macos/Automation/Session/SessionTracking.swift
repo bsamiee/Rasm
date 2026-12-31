@@ -35,9 +35,7 @@ extension RunningApplication {
         }
     }
 
-    func bringForward(
-        showing window: CGWindowID?, replacing holder: ProcessInstance? = nil, requiring admission: @Sendable () throws(AutomationError) -> Void
-    ) async throws(AutomationError) {
+    func bringForward(showing window: CGWindowID?, replacing holder: ProcessInstance? = nil, requiring admission: @Sendable () throws(AutomationError) -> Void) async throws(AutomationError) {
         let reply = try takingFront(from: holder, requiring: admission) {
             Result { () throws(WindowServerError) in try WindowServerError.require(ProcessSerial.of(process.pid), or: .absent).bringForward(showing: window) }
         }
@@ -67,7 +65,8 @@ extension RunningApplication {
 
 extension SessionPolicy {
     func next<Matched: Sendable, C: Clock<Duration>>(
-        _ match: @escaping @Sendable (ApplicationSession.Message) async -> Matched?, in stream: some AsyncSequence<ApplicationSession.Message, Never> & Sendable, clock: C, until deadline: C.Instant? = nil
+        _ match: @escaping @Sendable (ApplicationSession.Message) async -> Matched?, in stream: some AsyncSequence<ApplicationSession.Message, Never> & Sendable, clock: C,
+        until deadline: C.Instant? = nil
     ) async throws(AutomationError) -> Matched?? {
         let exited = AutomationError.system(.noSuchProcess)
         let matched = try await Task.withDeadline(at: deadline ?? clock.now.advanced(by: timing.messaging), clock: clock) { () async throws(AutomationError) -> Matched? in
@@ -438,9 +437,7 @@ extension ApplicationSession {
         let generation = sequence
         let changedReads = await readBatch(changed.map { element in (element, Self.contentRequest) }, startingAt: asked)
         try requireOpen()
-        return if changed.isEmpty || hasCurrentContent(changed, since: asked, at: generation) {
-            try await reconcile(marked, reading: Array(zip(changed, changedReads)), asked: asked)
-        } else { marked }
+        return if changed.isEmpty || hasCurrentContent(changed, since: asked, at: generation) { try await reconcile(marked, reading: Array(zip(changed, changedReads)), asked: asked) } else { marked }
     }
 
     private func reconcile(
@@ -764,9 +761,7 @@ extension ApplicationSession {
         return (reply, written.mapError(AutomationError.file), hold.released)
     }
 
-    static func requireConsent(
-        status: (Bool) async throws(AutomationError) -> Permission.Status, consenting: (Bool?) async -> Void
-    ) async throws(AutomationError) {
+    static func requireConsent(status: (Bool) async throws(AutomationError) -> Permission.Status, consenting: (Bool?) async -> Void) async throws(AutomationError) {
         func prompt() async throws(AutomationError) -> Permission.Status {
             await consenting(nil)
             let answer = try await status(true)

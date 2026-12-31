@@ -35,9 +35,7 @@ public struct SpeedDistribution: Equatable, Sendable {
         }
     }
 
-    public static func stepRates(
-        of reports: some Sequence<(count: Double, timestamp: Duration)>, merging window: Duration = .milliseconds(2), burst: Duration = .milliseconds(400)
-    ) -> [Double] {
+    public static func stepRates(of reports: some Sequence<(count: Double, timestamp: Duration)>, merging window: Duration = .milliseconds(2), burst: Duration = .milliseconds(400)) -> [Double] {
         let groups = reports.filter { report in report.count != 0 }.reduce(into: [(count: Double, timestamp: Duration)]()) { groups, report in
             let open = groups.last.flatMap { group in group.count.sign == report.count.sign && report.timestamp - group.timestamp < window ? group : nil }
             groups.removeLast(open == nil ? 0 : 1)

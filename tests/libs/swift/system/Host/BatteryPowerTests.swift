@@ -7,8 +7,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BatteryPowerTests {
-    @Test(arguments: [(4_000, 50.0), (-1_500, -18.75), (Int(UInt32(bitPattern: -1_500)), -18.75)])
-    func tellsPowerABatteryTakesInFromPowerItGives(milliamperes: Int, watts: Double) {
+    @Test(arguments: [(4_000, 50.0), (-1_500, -18.75), (Int(UInt32(bitPattern: -1_500)), -18.75)]) func tellsPowerABatteryTakesInFromPowerItGives(milliamperes: Int, watts: Double) {
         let power = BatteryPower(["Voltage": 12_500, "Amperage": milliamperes, "PowerTelemetryData": ["SystemPowerIn": 61_500]])
         expectNoDifference(power.batteryIntake?.value, watts)
         expectNoDifference(power.systemInput?.value, 61.5)

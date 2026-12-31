@@ -84,11 +84,11 @@ internal import ShadingLayout
         let (layer, _, refusals) = unsafe lowered(in: frame, storing: target.pixelFormat, by: arena)
         try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
         nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(
-            layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding,
-            reads: UInt32(frame.reads()), across: edges.across, down: edges.down)
+            layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding, reads: UInt32(frame.reads()),
+            across: edges.across, down: edges.down)
         return Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]),
-            writing: [effect_layer_role.picture: .texture(target)], library: EffectLibrary.planLibrary
+            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)],
+            library: EffectLibrary.planLibrary
         ) { request, storage, bytes, refusal in
             unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
@@ -103,7 +103,9 @@ internal import ShadingLayout
         let (edge, rows, tile) = (outline.edge(in: frame), styles.lowered(in: context), drawn.material.cells.success ?? Data())
         var stated = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
         unsafe (stated.regions, stated.styles, stated.lines, stated.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
-        var refusals = unsafe stated.refusals + rows.refusals + [edge.refusal].compactMap { error in error.map { error in .init(.invalid, at: error.refusal?.place, stating: error.refusal?.description ?? "\(error)") } }
+        var refusals =
+            unsafe stated.refusals + rows.refusals
+            + [edge.refusal].compactMap { error in error.map { error in .init(.invalid, at: error.refusal?.place, stating: error.refusal?.description ?? "\(error)") } }
         @unsafe func list<Record: BitwiseCopyable>(_ stated: [Record]) -> UnsafeMutablePointer<Record>? {
             var held = stated
             refusals += RecordLayout(of: Record.self).hold(&held)

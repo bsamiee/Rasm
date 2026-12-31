@@ -21,9 +21,7 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
 
     var aggregated: [(any Sendable)?]? { isAggregate ? payload : nil }
 
-    func sentence(stating values: [String]) -> String {
-        isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", "))
-    }
+    func sentence(stating values: [String]) -> String { isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", ")) }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.isAggregate == rhs.isAggregate && lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
 }
@@ -104,8 +102,7 @@ private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     case (let value?, let other?) where type(of: value) != type(of: other): false
     case (let value as any Equatable, _): matches(value)
     case (let error as any Error, let other as any Error): error.encodedMessage == other.encodedMessage
-    case (let fields as [AnyHashable: Any], let others as [AnyHashable: Any]):
-        fields.count == others.count && fields.allSatisfy { key, value in others[key].map { isEqual(value, $0) } == true }
+    case (let fields as [AnyHashable: Any], let others as [AnyHashable: Any]): fields.count == others.count && fields.allSatisfy { key, value in others[key].map { isEqual(value, $0) } == true }
     case (let value?, let other?):
         switch (Parts(value), Parts(other)) {
         case (let left?, let right?): left.matches(right)

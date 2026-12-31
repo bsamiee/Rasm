@@ -99,8 +99,8 @@ struct FocusTests {
 
     @Test(
         arguments: [
-            (.right, .horizontal, .clamp, 3), (.down, .vertical, .clamp, 3), (.up, .horizontal, .clamp, nil), (.left, .vertical, .clamp, nil), (.home, .horizontal, .clamp, 1), (.end, .vertical, .clamp, 4),
-            (.pageDown(0), .vertical, .clamp, 3), (.pageUp(3), .vertical, .clamp, 1), (.pageUp(3), .vertical, .wrap, 3)
+            (.right, .horizontal, .clamp, 3), (.down, .vertical, .clamp, 3), (.up, .horizontal, .clamp, nil), (.left, .vertical, .clamp, nil), (.home, .horizontal, .clamp, 1),
+            (.end, .vertical, .clamp, 4), (.pageDown(0), .vertical, .clamp, 3), (.pageUp(3), .vertical, .clamp, 1), (.pageUp(3), .vertical, .wrap, 3)
         ] as [(RovingDelta, Axis, RovingBoundary, Int?)]) func aListTakesTheArrowsOfItsOwnAxisAlone(delta: RovingDelta, axis: Axis, boundary: RovingBoundary, expected: Int?)
     { expectNoDifference(RovingFocus.step(in: [1, 2, 3, 4], current: 2, delta: delta, along: axis, boundary: boundary), expected) }
 

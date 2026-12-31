@@ -40,9 +40,7 @@ public import Encoding
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Duration {
-    var forward: Self { get throws(PointerError) { try PointerError.require(self >= .zero ? self : nil, or: .reversedInterval(self)) } }
-}
+extension Duration { var forward: Self { get throws(PointerError) { try PointerError.require(self >= .zero ? self : nil, or: .reversedInterval(self)) } } }
 
 extension Double { var finite: Self { get throws(PointerError) { try PointerError.require(isFinite ? self : nil, or: .unsupportedDomain) } } }
 

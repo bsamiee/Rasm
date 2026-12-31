@@ -563,8 +563,9 @@ it('deletes a library file no work places, and refuses to delete a file the publ
 });
 
 it('refuses to publish a draft whose file is gone, moves focus to the list of its places with the reason of each, and opens the entry of the line pressed', async ({ owner, problems, deleteAsset }) => {
+    const asset = `/api/assets/${spare.id}`;
     problems.expect(/^PUT .*\/api\/published 409$/v);
-    problems.expect(new RegExp(`^GET .*/api/assets/${spare.id} 404$`, 'v'));
+    problems.expect(new RegExp(`^GET .*${asset} 404$`, 'v'));
     await openFiles(owner);
     await editing(owner).getByRole('option', { name: spare.name }).click();
     await editing(owner).getByRole('button', { name: 'Add to entry' }).click();
@@ -578,8 +579,9 @@ it('refuses to publish a draft whose file is gone, moves focus to the list of it
     const refusal = editing(owner).getByRole('alert');
     await expect(refusal).toBeFocused();
     await expect(refusal.getByRole('button')).toHaveText([/File missing from library or of another type/v]);
-    await Promise.all([owner.waitForResponse((response) => response.url().endsWith(spare.id) && response.status() === 404), refusal.getByRole('button').click()]);
+    await refusal.getByRole('button').click();
     await expect(editing(owner).getByRole('heading', { name: 'Timber Joints' })).toBeVisible();
+    expect(await owner.goto(asset).then((response) => response?.status())).toBe(404);
 });
 
 it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request }) => {

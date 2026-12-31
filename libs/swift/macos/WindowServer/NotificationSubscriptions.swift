@@ -48,9 +48,7 @@ final class NotificationSubscriptions: Sendable {
     }
 
     private struct State: Sendable {
-        var subscribers: [UUID: Subscriber]? = [:] {
-            didSet { missionControl = (observesMissionControl ? missionControl.isActive : nil, missionControl.revision + 1) }
-        }
+        var subscribers: [UUID: Subscriber]? = [:] { didSet { missionControl = (observesMissionControl ? missionControl.isActive : nil, missionControl.revision + 1) } }
         var submitted: Set<CGWindowID>? = []
         private(set) var missionControl: (isActive: Bool?, revision: Int) = (nil, 0)
 
@@ -156,9 +154,7 @@ final class NotificationSubscriptions: Sendable {
 
     func cancel(_ id: UUID) { thread.runLoop.run { [self] in finish(state.withLock { $0.subscribers?.removeValue(forKey: id) }) } }
 
-    private func finish(_ subscriber: Subscriber?) {
-        subscriber?.finish(throwing: WindowServerError.failure { () throws(WindowServerError) in try submitWatch() })
-    }
+    private func finish(_ subscriber: Subscriber?) { subscriber?.finish(throwing: WindowServerError.failure { () throws(WindowServerError) in try submitWatch() }) }
 
     func close() {
         let ended = state.withLock { $0.subscribers.take() }

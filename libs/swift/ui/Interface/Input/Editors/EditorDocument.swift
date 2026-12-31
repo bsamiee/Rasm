@@ -130,9 +130,7 @@ struct EditorChange {
         return EditorChange(edit: edit, text: next, lines: lineIndex.applying(edit, to: next as NSString))
     }
 
-    func commit(
-        _ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false
-    ) {
+    func commit(_ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false) {
         switch version {
         case expected where change.edit.isEmpty: session.position = position
         case expected: apply(change, selecting: position, in: session, actionName: actionName, isTyping: isTyping)

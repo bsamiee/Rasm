@@ -46,7 +46,7 @@ extension [SpanConstraint] {
             case (_, nil): constraint
             }
         }
-        return spans.filled(to: usable, fixing: Array<Double?>(repeating: nil, count: count))
+        return spans.filled(to: usable, fixing: [Double?](repeating: nil, count: count))
     }
 
     private func filled(to usable: Double, fixing fixed: [Double?]) -> [Double] {
@@ -65,8 +65,7 @@ extension [Double] {
         let share = total / reduce(0) { sum, weight in sum + weight / largest }
         return map { weight in
             let ratio = weight.significand / largest.significand
-            return weight > 0 && share > 0
-                ? Double(sign: .plus, exponent: weight.exponent - largest.exponent + ratio.exponent + share.exponent, significand: ratio.significand * share.significand) : 0
+            return weight > 0 && share > 0 ? Double(sign: .plus, exponent: weight.exponent - largest.exponent + ratio.exponent + share.exponent, significand: ratio.significand * share.significand) : 0
         }
     }
 }

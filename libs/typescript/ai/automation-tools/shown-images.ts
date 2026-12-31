@@ -33,7 +33,28 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
 
     static readonly add = (png: Uint8Array) => ToolCall.use(({ addContent }) => addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })));
 
-    static readonly show = Effect.fnUntraced(function* <E>(instance: Instance['instance'], { source, documentUrl, frames, watch, opening, requested, before, after }: { readonly source: Capture['source']; readonly documentUrl?: string | undefined; readonly frames: readonly Result.Result<typeof Capture.Image.Type, E>[]; readonly watch: Option.Option<string>; readonly opening?: number | undefined; readonly requested: bigint; readonly before: Instance['state']; readonly after: Instance['state'] | undefined }) {
+    static readonly show = Effect.fnUntraced(function* <E>(
+        instance: Instance['instance'],
+        {
+            source,
+            documentUrl,
+            frames,
+            watch,
+            opening,
+            requested,
+            before,
+            after,
+        }: {
+            readonly source: Capture['source'];
+            readonly documentUrl?: string | undefined;
+            readonly frames: readonly Result.Result<typeof Capture.Image.Type, E>[];
+            readonly watch: Option.Option<string>;
+            readonly opening?: number | undefined;
+            readonly requested: bigint;
+            readonly before: Instance['state'];
+            readonly after: Instance['state'] | undefined;
+        },
+    ) {
         const [client, handle, random] = yield* Effect.all([AutomationClient, Handle, SecureRandom.SecureRandom]);
         const isWholeWindow = source._tag === 'windows';
         const last = frames.findLastIndex(Result.isSuccess);
@@ -98,11 +119,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
                     Result.liftPredicate(images, Predicate.isTupleOf(1), (several) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${CONJUNCTION.format(several.map(({ windows }) => `${Array.headNonEmpty(windows)}`))}` })).pipe(Result.map(Array.headNonEmpty)),
                 ),
             ),
-            Result.flatMap(
-                Result.transposeMapOption(
-                    Result.liftPredicate(isUsable, ({ windows }) => AutomationToolsError.of({ _tag: 'StaleImage', windows }, instance)),
-                ),
-            ),
+            Result.flatMap(Result.transposeMapOption(Result.liftPredicate(isUsable, ({ windows }) => AutomationToolsError.of({ _tag: 'StaleImage', windows }, instance)))),
         );
         return ([x, y]: readonly [x: number, y: number], isInside: typeof Number.isLessThan = Number.isLessThan) =>
             current.pipe(

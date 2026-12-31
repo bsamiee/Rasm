@@ -1,5 +1,5 @@
-public import CoreGraphics
 internal import Containers
+public import CoreGraphics
 internal import Encoding
 internal import Imaging
 public import ImagingLayout
@@ -100,7 +100,9 @@ extension Warp {
         fileprivate var edges: Edges { self == .equirectangular ? Edges(across: .periodic, down: .clamp) : .mirrored }
 
         fileprivate func layout(extent: SIMD2<Float>) -> shading_camera_lens? {
-            func placed(_ lens: CameraLens, spanning angle: Angle? = nil, over side: KeyPath<shading_camera_lens, UInt32> = \.width, size: SIMD2<Float>? = nil, raised: Float = 0) -> shading_camera_lens {
+            func placed(
+                _ lens: CameraLens, spanning angle: Angle? = nil, over side: KeyPath<shading_camera_lens, UInt32> = \.width, size: SIMD2<Float>? = nil, raised: Float = 0
+            ) -> shading_camera_lens {
                 var projection = lens.projection
                 (projection.width, projection.height, projection.size) = (UInt32(extent.x.rounded(.up)), UInt32(extent.y.rounded(.up)), size ?? projection.size)
                 var spanned = angle.map { angle in shading_camera_spanning(projection, Float(angle.radians), Float(projection[keyPath: side])) } ?? projection

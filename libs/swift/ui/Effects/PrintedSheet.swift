@@ -136,9 +136,7 @@ internal import ShadingLayout
         try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
 
-    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] {
-        steps.indices.contains(index) && steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:]
-    }
+    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] { steps.indices.contains(index) && steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
 
     private func pictures(
         of step: Step, as encoding: shading_color_pixel, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
@@ -155,8 +153,8 @@ internal import ShadingLayout
     }
 
     private func passes(
-        of step: Step, at index: Int, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture],
-        in run: Run, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+        of step: Step, at index: Int, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture], in run: Run,
+        over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         func printed(_ print: ImagePrint, of picture: (any MTLTexture)? = nil, reading inputs: [imaging_print_role: any MTLTexture]) throws(RenderingError) -> [Pass] {
             let key = ComputeEffectSession.Identity(ComputeEffectSession.RecordKey(print.held.process))
@@ -199,8 +197,6 @@ internal import ShadingLayout
         let gamut = frame.context.working(for: source).gamut
         let steps: [ImageColorStep] = [.init(imaging_affine(from: gamut, to: .sRGB)), .halftone(screens, corner: corner), .init(imaging_affine(from: .sRGB, to: gamut))]
         let program = try ImageColorProgram(steps)
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(try program.plan(of: input, into: output))]
-        }
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(try program.plan(of: input, into: output))] }
     }
 }

@@ -78,9 +78,7 @@ struct RadialSession: Editable, Equatable, Sendable {
 
     private var isNested: Bool { placements.contains { placement in placement?.children.isEmpty == false } }
 
-    var levels: [[RadialSector]] {
-        path.reductions(into: roots) { level, id in level = level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty }
-    }
+    var levels: [[RadialSector]] { path.reductions(into: roots) { level, id in level = level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty } }
 
     var reach: Double { levels.joined().map(\.band.upperBound).max() ?? metrics.commitRadius }
 
@@ -98,9 +96,7 @@ struct RadialSession: Editable, Equatable, Sendable {
         }
     }
 
-    func pointing(at location: CGPoint) -> Self {
-        reaching(RadialState(origin: state.origin, slotCount: state.slotCount, pointer: state.origin).moving(to: location, metrics: metrics).state)
-    }
+    func pointing(at location: CGPoint) -> Self { reaching(RadialState(origin: state.origin, slotCount: state.slotCount, pointer: state.origin).moving(to: location, metrics: metrics).state) }
 
     func steering(_ kind: TrackpadGestureEvent.Kind, maxRings: Int) -> Self {
         switch kind {
@@ -158,15 +154,12 @@ struct RadialSession: Editable, Equatable, Sendable {
     private func isAvailable(_ command: WindowCommand) -> Bool { target != nil || !command.requiresTargetWindow(shiftHeld: modifiers.contains(.shift)) }
 
     func choice(in policy: DesktopPolicy) -> CommandSelection? {
-        command(in: policy).flatMap { command in
-            isAvailable(command) ? CommandSelection(command, shiftHeld: modifiers.contains(.shift), ring: state.ringIndex, from: cycles) : nil
-        }
+        command(in: policy).flatMap { command in isAvailable(command) ? CommandSelection(command, shiftHeld: modifiers.contains(.shift), ring: state.ringIndex, from: cycles) : nil }
     }
 
     func advancing(in policy: DesktopPolicy) -> Self {
         let resumed = choice(in: policy).flatMap { choice in choice.advances ? choice : nil }
-        let advanced = resumed.flatMap { choice in
-            command(in: policy).flatMap { command in CommandSelection(command, shiftHeld: modifiers.contains(.shift), cycling: .advance, from: choice.progress) }
+        let advanced = resumed.flatMap { choice in command(in: policy).flatMap { command in CommandSelection(command, shiftHeld: modifiers.contains(.shift), cycling: .advance, from: choice.progress) }
         }
         return with { session in
             session.cycles = state.ringIndex == 0 ? advanced?.progress ?? cycles : cycles
@@ -223,8 +216,7 @@ extension DesktopState {
     mutating func steerRadial(_ input: RadialInput) -> [DesktopEffect] {
         switch (input.action, interactionMode[case: \.radial]) {
         case (.open(let target, _), _): openRadial(input, on: target.flatMap(current))
-        case (let action, let session?) where session.invocation == input.invocation:
-            steer(session.with { session in session.modifiers = input.modifiers }, by: action, at: input.location)
+        case (let action, let session?) where session.invocation == input.invocation: steer(session.with { session in session.modifiers = input.modifiers }, by: action, at: input.location)
         default: []
         }
     }

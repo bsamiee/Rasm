@@ -461,9 +461,9 @@ struct ViewingConditionsTests {
         (ViewingConditions.Lightness.lightness(0), ViewingConditions.Chroma.chroma(1), ViewingConditions.Hue.angle(0), ViewingConditions.Model.cam16),
         (.lightness(50), .saturation(-1), .angle(0), .cam16), (.lightness(50), .chroma(1), .angle(.nan), .cam16), (.lightness(50), .chroma(1_000), .angle(270), .cam16),
         (.lightness(100), .colorfulness(1_000_000), .angle(0), .hellwig2022)
-    ]) func anAppearanceNoLightHasIsNoColor(
-        lightness: ViewingConditions.Lightness, chroma: ViewingConditions.Chroma, hue: ViewingConditions.Hue, model: ViewingConditions.Model
-    ) { expectNoDifference(Self.daylight.color(lightness, chroma, hue, model: model), nil) }
+    ]) func anAppearanceNoLightHasIsNoColor(lightness: ViewingConditions.Lightness, chroma: ViewingConditions.Chroma, hue: ViewingConditions.Hue, model: ViewingConditions.Model) {
+        expectNoDifference(Self.daylight.color(lightness, chroma, hue, model: model), nil)
+    }
 
     @Test func aNeutralRunsFromBlackPastWhite() throws {
         expectNoDifference([Self.daylight.color(.lightness(0), .chroma(0), .angle(0)), Self.daylight.color(.brightness(0), .saturation(0), .quadrature(0))], [.black, .black])

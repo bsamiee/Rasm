@@ -143,8 +143,7 @@ public import System
     public var lifetime: Interval { Interval(start: nil, end: self) }
 
     public static func == (left: Self, right: Self) -> Bool {
-        (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at)
-            && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)
+        (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at) && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)
             && withUnsafeBytes(of: (left.usage, left.task)) { left in withUnsafeBytes(of: (right.usage, right.task)) { right in unsafe left.elementsEqual(right) } }
     }
 

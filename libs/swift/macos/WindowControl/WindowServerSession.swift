@@ -123,8 +123,7 @@ struct WindowServerSession: Sendable {
             return try current(selected)
         }
         switch effect {
-        case .focusWindow(let selected, let isHandoff, let raises):
-            try await focus(window(selected), raises: raises, isHandoff: isHandoff, under: policy, whileCurrent: isCurrent)
+        case .focusWindow(let selected, let isHandoff, let raises): try await focus(window(selected), raises: raises, isHandoff: isHandoff, under: policy, whileCurrent: isCurrent)
         case .activateApplication(let application):
             try application.requireLive()
             try await connection.activateApplication(application.process, verifying: policy.focusVerification, clock: clock)

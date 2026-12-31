@@ -18,7 +18,7 @@ public struct ParameterControl: View {
 
     public var body: some View {
         let title = LocalizedStringResource(String.LocalizationValue(title))
-        let shown = $value.map({ stored in parameter.shown(stored) }) { number, _ in parameter.stored(number) }
+        let shown = $value.map(parameter.shown) { number, _ in parameter.stored(number) }
         let (track, limits) = (NumericScale(in: parameter.shown(parameter.usual), step: step), parameter.shown(parameter.limits))
         let unit = Text(verbatim: parameter.symbol)
         Group {
@@ -41,8 +41,7 @@ extension ParameterControl {
     ) {
         switch Record.parameter(member) {
         case let parameter?:
-            let value = Binding(
-                get: { Double(record.wrappedValue[keyPath: member]) }, set: { number, transaction in record.transaction(transaction).wrappedValue[keyPath: member] = Float(number) })
+            let value = Binding(get: { Double(record.wrappedValue[keyPath: member]) }, set: { number, transaction in record.transaction(transaction).wrappedValue[keyPath: member] = Float(number) })
             self.init(parameter, titled: title, value: value, onEditingChanged: onEditingChanged)
         case nil: return nil
         }

@@ -105,9 +105,7 @@ extension HIDPP {
 
         public func fit(_ changes: [Change]) -> [Issue] { patch(changes).issues }
 
-        static func checksum(_ bytes: Data) -> UInt16 {
-            bytes.reduce(UInt16.max) { crc, byte in (0..<8).reduce(crc ^ UInt16(byte) << 8) { crc, _ in crc << 1 ^ (crc & 0x8000 == 0 ? 0 : 0x1021) } }
-        }
+        static func checksum(_ bytes: Data) -> UInt16 { bytes.reduce(UInt16.max) { crc, byte in (0..<8).reduce(crc ^ UInt16(byte) << 8) { crc, _ in crc << 1 ^ (crc & 0x8000 == 0 ? 0 : 0x1021) } } }
 
         private func place(_ change: Change) -> (offset: Int, bytes: [UInt8], isValid: Bool, isSupported: Bool) {
             switch change {
@@ -115,8 +113,7 @@ extension HIDPP {
             case .defaultDPIIndex(let index): (1, [index], index < 5, true)
             case .shiftedDPIIndex(let index): (2, [index], index < 5, onboard.mechanicalLayout >> 2 & 3 == 2)
             case .resolution(let index, let dpi): (3 + Int(index) * 2, dpi.bytesLE, index < 5 && dpi != 0, true)
-            case .name(let name):
-                (160, name.utf16.flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
+            case .name(let name): (160, name.utf16.flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
             case .button(let index, let shifted, let assignment):
                 ((shifted ? 96 : 32) + Int(index) * 4, assignment.bytes, true, index < min(16, onboard.buttonCount) && (!shifted || onboard.mechanicalLayout & 3 == 2))
             }
@@ -156,9 +153,7 @@ extension HIDPP.Device {
         }
     }
 
-    public func selectProfile(
-        _ index: UInt8, expecting state: HIDPP.Onboard, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Onboard, UInt8> {
+    public func selectProfile(_ index: UInt8, expecting state: HIDPP.Onboard, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Onboard, UInt8> {
         let entry = try state.selection(index)
         try DeviceError.require(entry.enabled, .unsupportedReport)
         return try await connection.edit(index, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
@@ -174,9 +169,7 @@ extension HIDPP.Device {
         try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.dpiIndex() }
     }
 
-    public func selectDPIIndex(
-        _ index: UInt8, expecting state: HIDPP.DPIIndex, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.DPIIndex, UInt8> {
+    public func selectDPIIndex(_ index: UInt8, expecting state: HIDPP.DPIIndex, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.DPIIndex, UInt8> {
         try DeviceError.require(index < 5, .unsupportedReport)
         return try await connection.edit(index, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
             try DeviceError.require(live.revision == state.revision, .conflict)
@@ -222,9 +215,7 @@ extension HIDConnection.Edit where Value == HIDPP.Profile, Request == [HIDPP.Pro
 }
 
 extension HIDConnection.Turn {
-    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex {
-        HIDPP.DPIIndex(reading: try await query(require(0x8100), 0x0B), revision: try directory(target) { $0.profileRevision })
-    }
+    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex { HIDPP.DPIIndex(reading: try await query(require(0x8100), 0x0B), revision: try directory(target) { $0.profileRevision }) }
 
     fileprivate func onboard() async throws(DeviceError) -> HIDPP.Onboard {
         let info = try await query(require(0x8100), 0, isLong: true)
@@ -234,8 +225,7 @@ extension HIDConnection.Turn {
         let isFactory = (try? user.get().isEmpty) == true && info[4] > 0
         let factory = await outcome(when: isFactory) { () async throws(DeviceError) in try await entries(in: 0x0100, count: info[4], of: info) }
         return HIDPP.Onboard(
-            reading: info, modeByte: mode, rawSelection: selection, entries: factory ?? user, isFactory: isFactory && factory?.failure == nil,
-            revision: try directory(target) { $0.profileRevision })
+            reading: info, modeByte: mode, rawSelection: selection, entries: factory ?? user, isFactory: isFactory && factory?.failure == nil, revision: try directory(target) { $0.profileRevision })
     }
 
     fileprivate func profile(_ index: UInt8) async throws(DeviceError) -> HIDPP.Profile {

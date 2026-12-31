@@ -294,7 +294,9 @@ it.each([{ cause: { _tag: 'application' } }, { cause: { _tag: 'container', ref: 
     const draw = control(4, 'draw', { text: 'Draw' });
     const outward = container(1, 'main', { title: 'Canvas', children: [draw, container(2, 'layers', { title: 'Layers', children: [eye] })] });
     const inward = container(2, 'layers', { title: 'Layers', children: [eye, container(1, 'main', { title: 'Canvas', children: [draw] })] });
-    const turned = index([]).merge({ sequence: 5, elements: [outward] }, { _tag: 'application' }).merge({ sequence: 6, elements: [inward] }, cause);
+    const turned = index([])
+        .merge({ sequence: 5, elements: [outward] }, { _tag: 'application' })
+        .merge({ sequence: 6, elements: [inward] }, cause);
     assert.deepStrictEqual(
         turned.tree.elements.map(({ ref }) => ref),
         [2],
@@ -310,7 +312,9 @@ it.effect(
     Effect.fnUntraced(function* () {
         const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] });
         const layers = container(3, 'layers', { title: 'Layers', children: [control(4, 'eye', { text: 'Visibility' })] });
-        const closed = index([]).merge({ sequence: 5, elements: [main] }, { _tag: 'application' }).close({ sequence: 9, ref: 1, facts: ['closed'] });
+        const closed = index([])
+            .merge({ sequence: 5, elements: [main] }, { _tag: 'application' })
+            .close({ sequence: 9, ref: 1, facts: ['closed'] });
         const paged = closed.merge({ sequence: 7, elements: [main, layers] }, { _tag: 'application' }).close({ sequence: 6, ref: 1, facts: ['closed earlier'] });
         assert.deepStrictEqual(
             paged.nodes.map(({ element }) => element.ref),

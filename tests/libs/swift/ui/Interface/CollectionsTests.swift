@@ -285,9 +285,7 @@ struct LogOutputTests {
         output.append(contentsOf: (0..<900).map(line))
         output.query = "cafe"
         output.select(from: 255, to: 255)
-        let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in
-            (output.stepSelection(by: offset, extending: extending), output.selectedLines.map(\.id))
-        }
+        let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in (output.stepSelection(by: offset, extending: extending), output.selectedLines.map(\.id)) }
         expectNoDifference(shown.map(\.0), [258, 261, 264, 261, 258])
         expectNoDifference(shown.map(\.1), [[258], [258, 261], [258, 261, 264], [258, 261], [258]])
         output.selectAll()

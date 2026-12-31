@@ -143,8 +143,8 @@ private let expansions = [
         ],
         findings: [
             Finding(
-                id: "IfConfigDiagnostic", message: "unknown endianness for build configuration '_endian' (must be 'big' or 'little')", line: 3, column: 5, domain: "SwiftIfConfig",
-                severity: .warning, highlight: "#if")
+                id: "IfConfigDiagnostic", message: "unknown endianness for build configuration '_endian' (must be 'big' or 'little')", line: 3, column: 5, domain: "SwiftIfConfig", severity: .warning,
+                highlight: "#if")
         ], system: "Linux"),
     Expansion(
         testDescription: "tags differing in case are distinct", attribute: "@TaggedEncodable ", declaration: "enum Event { case open, Open }",
@@ -180,8 +180,7 @@ private let expansions = [
             """
         ]),
     Expansion(
-        testDescription: "a fileprivate nested type is reached by its full name", owner: "extension Outer { ", attribute: "@DomainError ",
-        declaration: "fileprivate enum Failure { case ended } }",
+        testDescription: "a fileprivate nested type is reached by its full name", owner: "extension Outer { ", attribute: "@DomainError ", declaration: "fileprivate enum Failure { case ended } }",
         extensions: [
             """
             nonisolated extension Outer.Failure: Encoding::DomainError {

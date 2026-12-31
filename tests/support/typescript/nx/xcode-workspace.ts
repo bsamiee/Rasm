@@ -78,21 +78,13 @@ const test = Workspace.it
                 ].join(''),
             }),
     )
-    .extend('recordXcode', ({ workspace }) => (
-        attempts: readonly {
-            readonly failures?: readonly object[];
-            readonly restart?: boolean;
-            readonly missing?: boolean;
-            readonly status?: number;
-            readonly attachments?: Readonly<Record<string, string>>;
-        }[],
-        variables: readonly string[] = [],
-    ) => {
+    .extend('recordXcode', ({ workspace }) => (attempts: readonly { readonly failures?: readonly object[]; readonly restart?: boolean; readonly missing?: boolean; readonly status?: number; readonly attachments?: Readonly<Record<string, string>> }[], variables: readonly string[] = []) => {
         const path = (name: string) => join(workspace.root, name);
-        workspace.write({
-            'script.json': Formatter.formatJson({ attempts, variables }),
-            'launches.json': '[]',
-            'runner.mjs': `
+        workspace
+            .write({
+                'script.json': Formatter.formatJson({ attempts, variables }),
+                'launches.json': '[]',
+                'runner.mjs': `
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -126,9 +118,13 @@ const actions = {
 };
 actions[action]();
 `,
-        }).commands(Struct.Record(['xcodebuild', 'xcrun'], `exec '${process.execPath}' '${path('runner.mjs')}' "$@"`));
+            })
+            .commands(Struct.Record(['xcodebuild', 'xcrun'], `exec '${process.execPath}' '${path('runner.mjs')}' "$@"`));
         const launches = () => decodeLaunches(readFileSync(path('launches.json'), 'utf-8'));
-        const runs = () => launches().filter(({ action }) => action === 'test-without-building').map(({ args }) => args.slice(1, args.indexOf('-resultBundlePath')));
+        const runs = () =>
+            launches()
+                .filter(({ action }) => action === 'test-without-building')
+                .map(({ args }) => args.slice(1, args.indexOf('-resultBundlePath')));
         return { launches, runs, path };
     })
     .extend('xcode', { scope: 'file' }, ({ plist, swiftpm, application, scheme }) => ({

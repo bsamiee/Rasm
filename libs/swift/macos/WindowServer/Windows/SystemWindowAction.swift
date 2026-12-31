@@ -93,9 +93,7 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AXUIElement {
-    fileprivate func requireReceiver(_ pid: pid_t) throws(AccessibilityError) { try AccessibilityError.require((actualProcess ?? process) == pid, .incomplete(.unavailable)) }
-}
+extension AXUIElement { fileprivate func requireReceiver(_ pid: pid_t) throws(AccessibilityError) { try AccessibilityError.require((actualProcess ?? process) == pid, .incomplete(.unavailable)) } }
 
 extension ServerConnection {
     public func perform(

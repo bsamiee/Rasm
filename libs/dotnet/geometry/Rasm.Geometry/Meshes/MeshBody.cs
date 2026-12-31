@@ -124,7 +124,9 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
                from places in Fault.Unless(IsFinite(Coordinates.Values.Span), GeometryReason.OutOfRange, nameof(Coordinates))
                from faces in Fault.Unless(IsFinite(normals), GeometryReason.Degenerate, nameof(Normals))
                select this with {
-                   Frame = Matrix4x4.Identity, Positions = positions, Triangles = triangles,
+                   Frame = Matrix4x4.Identity,
+                   Positions = positions,
+                   Triangles = triangles,
                    Normals = normals.Length is 0 ? default : new(normals, Winding(Normals.Indices)),
                    Coordinates = Coordinates.Values.IsEmpty ? default : Coordinates with { Indices = Winding(Coordinates.Indices) },
                };
@@ -136,8 +138,7 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
                 .Select(corner => corners.IsEmpty ? (uint)corner : corners.Span[corner]).ToArray();
     }
 
-    private static bool IsFinite<T>(ReadOnlySpan<T> values) where T : unmanaged
-        => !MemoryMarshal.Cast<T, float>(values).ContainsAnyExceptInRange(float.MinValue, float.MaxValue);
+    private static bool IsFinite<T>(ReadOnlySpan<T> values) where T : unmanaged => !MemoryMarshal.Cast<T, float>(values).ContainsAnyExceptInRange(float.MinValue, float.MaxValue);
 
     private static Vector3 Direction(Vector3 vector) => Vector3.Normalize(vector / float.Abs(float.MaxMagnitude(vector.X, float.MaxMagnitude(vector.Y, vector.Z))));
 

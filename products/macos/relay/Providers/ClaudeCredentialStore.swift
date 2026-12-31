@@ -163,8 +163,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     func deleteItem(overflowing: Bool = true) async throws(AccountError) {
         let suffixes = overflowing ? Self.itemSuffixes : Array(Self.itemSuffixes.prefix(1))
-        try await withTaskCancellationShield { () async throws(AccountError) in
-            try await suffixes.concurrentForEach { suffix async throws(AccountError) in try await item(service + suffix).delete() }
+        try await withTaskCancellationShield { () async throws(AccountError) in try await suffixes.concurrentForEach { suffix async throws(AccountError) in try await item(service + suffix).delete() }
         }
         _ = try AccountError.catching { try credentialFile.remove() }
     }

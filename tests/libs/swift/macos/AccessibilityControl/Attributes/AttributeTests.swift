@@ -68,8 +68,7 @@ struct AttributeTests {
     @Test func aReferenceThatCannotBeBoundIsNamedByItsPlace() {
         let fields: [String: AttributeValue<Int>] = ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .element(id: 7), "e": .element(id: 8)]
         let bound = AttributeObservation<Int>.value(.record(fields: fields)).binding { reference -> Result<String, AccessibilityError>? in reference == 7 ? .failure(.notOpen) : .success("bound") }
-        expectNoDifference(
-            bound.observation, .value(.record(fields: ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .unresolved, "e": .element(id: "bound")])))
+        expectNoDifference(bound.observation, .value(.record(fields: ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .unresolved, "e": .element(id: "bound")])))
         expectNoDifference(bound.failures, [3: .notOpen])
     }
 

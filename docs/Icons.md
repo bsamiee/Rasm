@@ -48,6 +48,7 @@ Each host form, its build owner, and files it writes:
 |  [05]   | Blender       | `rasm.addons.icons`                                  | Previews tinted per place                              |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
 |  [07]   | Web           | `@rasm/web-hosting/vite/site-icons.node`             | ICO, adaptive SVG, touch and manifest PNGs, links      |
+|  [08]   | Claude Code   | `@rasm/nx-claude-code`                               | `.claude-plugin/icon.png` from static plugin marks     |
 
 ## [03]-[APPLE]
 

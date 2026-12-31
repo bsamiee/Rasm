@@ -330,7 +330,7 @@ const SwiftPackage = {
                             UNBOUNDED,
                         );
                         const links = (yield* Effect.forEach(files.filter(resources), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
-                        const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
+                        const excludedPaths = (usages.every(([used]) => used === BENCHMARK_PLUGIN) ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
                         const implementations = module === 'SystemLibraryTarget' ? files.filter((entry) => CLANG_EXTENSIONS.has(extname(entry))) : [];
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
                         const suite = hasBenchmarks && target.type === 'executable';

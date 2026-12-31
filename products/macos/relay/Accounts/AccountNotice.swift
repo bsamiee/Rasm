@@ -38,8 +38,8 @@ extension AccountNotice {
             let resets = blocked.compactMap { window in window.resetsAt.map { (window: window, time: $0.timeIntervalSinceReferenceDate) } }
             return resets.filter { $0.time.rounded(.up) > now.timeIntervalSinceReferenceDate }.map { window, time in
                 Self(
-                    name: "\(model.id).\(window.kind.identifier).\(time.bitPattern)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.",
-                    account: model.id, provider: model.provider, deliversAt: Date(timeIntervalSinceReferenceDate: time.rounded(.up)), offersSwitch: !model.isActive)
+                    name: "\(model.id).\(window.kind.identifier).\(time.bitPattern)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.", account: model.id,
+                    provider: model.provider, deliversAt: Date(timeIntervalSinceReferenceDate: time.rounded(.up)), offersSwitch: !model.isActive)
             }
         }
     }

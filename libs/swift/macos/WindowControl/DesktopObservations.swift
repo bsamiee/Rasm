@@ -264,8 +264,7 @@ extension WindowController {
             switch (original, record) {
             case (nil, _): false
             case (let original?, let record?) where original.matches(record): try WindowControlError.catching { try !WindowServerSession.isLiving(original.process) }
-            case (let original?, let record?) where original.pid == record.ownerPID && (record.ownerConnectionID == nil || original.ownerConnection == nil):
-                throw .windowServer(.unanswered)
+            case (let original?, let record?) where original.pid == record.ownerPID && (record.ownerConnectionID == nil || original.ownerConnection == nil): throw .windowServer(.unanswered)
             case (_?, _): true
             }
         await retire(isLost ? [id] : [], in: session)
@@ -320,9 +319,7 @@ extension WindowController {
 
     func observeTopology(in session: WindowServerSession) async throws(WindowControlError) { try await reconcile(DesktopEvent(DisplayTopology.current(on: session.connection)), in: session) }
 
-    private func reconcile(
-        _ displays: [Display], dock: ProcessInstance?, observation: Display.Observation?, _ event: DesktopEvent, in session: WindowServerSession
-    ) async throws(WindowControlError) {
+    private func reconcile(_ displays: [Display], dock: ProcessInstance?, observation: Display.Observation?, _ event: DesktopEvent, in session: WindowServerSession) async throws(WindowControlError) {
         let watch = observer.windows?.id
         func requireCurrent() throws(WindowControlError) {
             let isObserved = watch == nil || observation?.isCurrent == true && displays.allSatisfy(\.configuration.isCurrentAttachment)
@@ -354,7 +351,8 @@ extension WindowController {
             state.forgetParking(
                 released.compactMap { entry in
                     let original = opening[.init(rawValue: entry.id)]
-                    let isOwned = original.flatMap { window in window.process.flatMap { process in window.ownerConnection.map { connection in entry.matches(process, connection: connection) } } } == true
+                    let isOwned =
+                        original.flatMap { window in window.process.flatMap { process in window.ownerConnection.map { connection in entry.matches(process, connection: connection) } } } == true
                     return isOwned ? original.flatMap(state.current)?.id : nil
                 })
             switch cleanup {
@@ -371,8 +369,7 @@ extension WindowController {
         observer.follow(observer.focus(of: change.success.flatMap(\.self)))
         await apply(observations: [.frontmostChanged(change)])
         switch (change, watch) {
-        case (.success(let application?), let watch?) where observer.focus == nil && current(watch: watch):
-            observer.follow(followFocus(of: application, watch: watch, in: session))
+        case (.success(let application?), let watch?) where observer.focus == nil && current(watch: watch): observer.follow(followFocus(of: application, watch: watch, in: session))
         case (.success, _): ()
         case (.failure(let error), _): retry(after: .application(error), watch: watch)
         }
@@ -380,12 +377,14 @@ extension WindowController {
 
     private func followFocus(of application: RunningApplication, watch: UUID, in session: WindowServerSession) -> DesktopObserver.Focus {
         let id = UUID()
-        return DesktopObserver.Focus(of: application, id: id, Task { [weak self] in
-            do throws(WindowServerError) {
-                try await session.connection.focusedWindowChanges(of: application.process.pid).forEach { change in await self?.observeFocus(change, observation: id, watch: watch, in: session) }
-            } catch { await self?.observeFocus(.failure(error), observation: id, watch: watch, in: session) }
-            await self?.finishFocus(id, watch: watch)
-        })
+        return DesktopObserver.Focus(
+            of: application, id: id,
+            Task { [weak self] in
+                do throws(WindowServerError) {
+                    try await session.connection.focusedWindowChanges(of: application.process.pid).forEach { change in await self?.observeFocus(change, observation: id, watch: watch, in: session) }
+                } catch { await self?.observeFocus(.failure(error), observation: id, watch: watch, in: session) }
+                await self?.finishFocus(id, watch: watch)
+            })
     }
 
     private func finishFocus(_ id: UUID, watch: UUID) {

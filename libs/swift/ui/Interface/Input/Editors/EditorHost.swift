@@ -183,9 +183,7 @@ private let editorLogger = Logger(label: String(reflecting: EditorTextController
 
     // --- [VIEWPORT]
 
-    private func saveScroll(of mounted: Mounted) {
-        mounted.host.session.scrollPosition = mounted.version.isSameLineage(as: mounted.host.document.version) ? scrollView.scrollPosition : nil
-    }
+    private func saveScroll(of mounted: Mounted) { mounted.host.session.scrollPosition = mounted.version.isSameLineage(as: mounted.host.document.version) ? scrollView.scrollPosition : nil }
 
     func viewportDidChange() {
         gutterView.measureMarks()
@@ -237,8 +235,7 @@ private let editorLogger = Logger(label: String(reflecting: EditorTextController
         case .problems: AnyCollection(contents.problems.ordered.map { problem in EditorLandmark(range: problem.range, label: problem.message) })
         case .breakpoints: AnyCollection(gutterView.breakpoints.filter(numbers.contains).sorted().map { line in landmark(line - 1) })
         case .changes:
-            AnyCollection(
-                gutterView.diffMarkers.filter { line, _ in numbers.contains(line) }.sorted { left, right in left.key < right.key }.map { line, marker in landmark(line - 1, marker.label) })
+            AnyCollection(gutterView.diffMarkers.filter { line, _ in numbers.contains(line) }.sorted { left, right in left.key < right.key }.map { line, marker in landmark(line - 1, marker.label) })
         case .marks: AnyCollection(numbers.lazy.flatMap { [gutterView] line in gutterView.marks(on: line - 1).compactMap(\.label).map { label in landmark(line - 1, label) } })
         case .folds: AnyCollection(contents.folds.map(\.lowerBound).sorted().map { start in landmark(lines.lineIndex(atUTF16Offset: start) - 1) })
         case .headings:
@@ -253,9 +250,7 @@ private let editorLogger = Logger(label: String(reflecting: EditorTextController
         let offered: [(title: LocalizedStringResource, command: CodeEditingCommand, isOffered: Bool)] = [
             (.toggleFold, .toggleFold, true), (.unfoldAll, .unfoldAll, !contents.folds.isEmpty), (.nextProblem, .nextProblem, hasProblems), (.previousProblem, .previousProblem, hasProblems)
         ]
-        let commands = offered.filter(\.isOffered).map { title, command, _ in
-            NSAccessibilityCustomAction(name: title.resolved(in: locale)) { [weak self] in self?.perform(command) ?? false }
-        }
+        let commands = offered.filter(\.isOffered).map { title, command, _ in NSAccessibilityCustomAction(name: title.resolved(in: locale)) { [weak self] in self?.perform(command) ?? false } }
         let marks = gutterView.actions(on: contents.lines.lineIndex(atUTF16Offset: textView.selectedRange().location)).map { title, act in
             NSAccessibilityCustomAction(name: title.resolved(in: locale)) {
                 act()
@@ -350,8 +345,7 @@ private let editorLogger = Logger(label: String(reflecting: EditorTextController
             let change = edit.isEmpty ? document.change(edit) : EditorChange(edit: edit, text: textView.string, lines: contents.lines)
             let position = EditorSession.Position(folds: contents.folds).selecting(textView.selections, in: change.text)
             (stage, native) = (.updating, NativeEdit())
-            document.commit(
-                change, at: current.version, selecting: position, in: current.host.session, actionName: textView.actionName.map { name in String(localized: name) }, isTyping: isTyping)
+            document.commit(change, at: current.version, selecting: position, in: current.host.session, actionName: textView.actionName.map { name in String(localized: name) }, isTyping: isTyping)
             mounted?.version = edit.isEmpty ? current.version : document.version
             stage = nil
             return current.host
@@ -431,9 +425,7 @@ private let editorLogger = Logger(label: String(reflecting: EditorTextController
     }
 
     func link(at offset: Int) -> (@MainActor () -> Void)? {
-        editor.flatMap { editor in
-            rendering.highlighting.target(at: offset, in: editor.document.version, of: editor.mode.provider).map { target -> @MainActor () -> Void in { editor.open(target) } }
-        }
+        editor.flatMap { editor in rendering.highlighting.target(at: offset, in: editor.document.version, of: editor.mode.provider).map { target -> @MainActor () -> Void in { editor.open(target) } } }
     }
 
     func textView(_: NSTextView, clickedOnLink _: Any, at index: Int) -> Bool {
@@ -534,8 +526,7 @@ struct EditorHost: NSViewRepresentable {
     var look: Look {
         var active = configuration
         active.isEditable = configuration.isEditable && isEnabled
-        return Look(
-            appearance: appearance, mode: mode, configuration: active, layoutDirection: layoutDirection, metrics: editorMetrics, typography: theme.typography, fontContext: fontContext)
+        return Look(appearance: appearance, mode: mode, configuration: active, layoutDirection: layoutDirection, metrics: editorMetrics, typography: theme.typography, fontContext: fontContext)
     }
 
     func open(_ link: MarkdownEditingConfiguration.Link) {
@@ -586,9 +577,7 @@ struct EditorView: View {
             case .hidden: EmptyView()
             }
             EditorHost(title: title, session: session, presentation: session.presentation, mode: mode, configuration: configuration, prompt: prompt)
-        }.onChange(of: session.selectedRanges) { _, ranges in
-            onSelectionChange?(ranges, ranges.map { range in session.document.lineIndex.position(atUTF16Offset: range.location) })
-        }
+        }.onChange(of: session.selectedRanges) { _, ranges in onSelectionChange?(ranges, ranges.map { range in session.document.lineIndex.position(atUTF16Offset: range.location) }) }
     }
 }
 
@@ -617,11 +606,8 @@ extension EditorTextView.PasteboardReader {
         let images = [(NSPasteboard.PasteboardType.png, "png"), (.tiff, "tiff")].map { type, suffix in
             Self(type: type, isLast: true) { board, insert in board.data(forType: type)?.offer(as: suffix) { file in text([file]).map(insert) == true } }
         }
-        return [
-            Self(type: .fileURL, otherwise: .string) { board, insert in
-                text(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(insert)
-            }
-        ] + images
+        return [Self(type: .fileURL, otherwise: .string) { board, insert in text(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(insert) }]
+            + images
     }
 }
 

@@ -15,9 +15,7 @@ private let long = Int(vector_ribbon_group_pieces) * Int(vector_ribbon_group_lim
 
 private let drawing = {
     let paths = lines.indices.map { line in vector_ribbon_path(first_joint: UInt32(2 * line), joint_count: 2, closed: 0) }
-    let joints = lines.flatMap { line -> [vector_joint] in
-        [line.from, line.to].map { x in vector_joint(position: packed_float3(x: x, y: line.height, z: 0), width: 1, values: .one) }
-    }
+    let joints = lines.flatMap { line -> [vector_joint] in [line.from, line.to].map { x in vector_joint(position: packed_float3(x: x, y: line.height, z: 0), width: 1, values: .one) } }
     let distances = lines.flatMap { line -> [Float] in [0, line.to - line.from] }
     return VectorRibbons(
         strokes: [VectorRibbons.Stroke(width: 4, style: VectorStrokeStyle(start: .butt, end: .butt))], paints: [SIMD4(1, 0, 0, 1)],
@@ -41,13 +39,9 @@ private let ribbons = lines.indices.map { line -> vector_ribbon in
         let slice =
             switch longest {
             case 0: VectorRibbons.Slice(ribbons: .array(ribbons), grid: .threadgroups(MTLSize(width: ribbons.count, height: 1, depth: 1)))
-            default:
-                VectorRibbons.Slice(
-                    ribbons: .array(ribbons), grid: .indirect(arguments: counted, offset: MemoryLayout<UInt32>.stride), pieces: (longest: longest, total: longest + 1))
+            default: VectorRibbons.Slice(ribbons: .array(ribbons), grid: .indirect(arguments: counted, offset: MemoryLayout<UInt32>.stride), pieces: (longest: longest, total: longest + 1))
             }
-        let pass = Pass.recorded("Ribbons", filling: target) { graph throws(RenderingError) in
-            try graph.encode(drawing.pass([slice], into: target, load: .clear, label: "Ribbons", graph: &graph))
-        }
+        let pass = Pass.recorded("Ribbons", filling: target) { graph throws(RenderingError) in try graph.encode(drawing.pass([slice], into: target, load: .clear, label: "Ribbons", graph: &graph)) }
         _ = try await Renderer.shared(for: device).run([pass])
         let expected = Raster<SIMD4<Float16>>(width: 32, height: 16) { x, y in
             let center = SIMD2(Float(x) + 0.5, Float(y) + 0.5)

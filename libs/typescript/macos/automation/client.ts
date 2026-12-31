@@ -61,8 +61,16 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
 
     const watches = MutableRef.make(HashMap.empty<Instance['instance'], Watch>());
     const watchOf = (instance: Instance['instance']) => Option.filter(HashMap.get(MutableRef.get(watches), instance), ({ connection }) => connection === SubscriptionRef.getUnsafe(connectionCount));
-    const watchId = (instance: Instance['instance'], mode?: Mode) => watchOf(instance).pipe(Option.filter(({ confirmed }) => Option.exists(confirmed, (held) => mode === undefined || held.mode === mode)), Option.map(Struct.get('watch')));
-    const listed = (instance: Instance['instance']) => SubscriptionRef.getUnsafe(instances).pipe(Option.flatMap(({ latest }) => Result.getSuccess(latest)), Option.flatMap((rows) => rows.get(instance)));
+    const watchId = (instance: Instance['instance'], mode?: Mode) =>
+        watchOf(instance).pipe(
+            Option.filter(({ confirmed }) => Option.exists(confirmed, (held) => mode === undefined || held.mode === mode)),
+            Option.map(Struct.get('watch')),
+        );
+    const listed = (instance: Instance['instance']) =>
+        SubscriptionRef.getUnsafe(instances).pipe(
+            Option.flatMap(({ latest }) => Result.getSuccess(latest)),
+            Option.flatMap((rows) => rows.get(instance)),
+        );
     const inTurn = <A, E>(instance: Instance['instance'], request: (connection: number) => Effect.Effect<A, E>) =>
         Effect.suspend(() => {
             const connection = SubscriptionRef.getUnsafe(connectionCount);
@@ -76,7 +84,14 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
         inTurn(instance, (connection) => {
             const held = Option.getOrElse(watchOf(instance), (): Watch => ({ connection, watch: SecureRandom.uuidV4Unsafe(), confirmed: Option.none(), pending: Chunk.empty() }));
             const reusable = Option.filter(listed(instance), (row): row is typeof Instance.Watched.Type => isWatched(row) && Instance.isRunning(row) && Option.contains(held.confirmed, { referenceScope: row.referenceScope, mode }));
-            const settle = (entry: (current: Watch) => Option.Option<Watch>) => MutableRef.update(watches, (active) => HashMap.modifyAt(active, instance, Option.flatMap((current: Watch) => (current.watch === held.watch ? entry(current) : Option.some(current)))));
+            const settle = (entry: (current: Watch) => Option.Option<Watch>) =>
+                MutableRef.update(watches, (active) =>
+                    HashMap.modifyAt(
+                        active,
+                        instance,
+                        Option.flatMap((current: Watch) => (current.watch === held.watch ? entry(current) : Option.some(current))),
+                    ),
+                );
             const confirm = (watched: typeof Instance.Watched.Type) =>
                 Effect.suspend(() => {
                     const { referenceScope } = watched;
@@ -115,12 +130,25 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             const isForeign = !isExit && Option.exists(held, ({ confirmed }) => Option.exists(confirmed, (each) => each.referenceScope !== referenceScope));
             const next = (entry: Watch): Option.Option<Watch> => (isExit ? Option.none() : Option.some({ ...entry, pending: Chunk.append(entry.pending, { referenceScope, event }) }));
             MutableRef.update(watches, (active) => (isExit || isPending ? HashMap.modifyAt(active, event.instance, Option.flatMap(next)) : active));
-            return isPending || isForeign || PubSub.publishUnsafe(events, { watch: Option.map(Option.filter(held, ({ confirmed }) => Option.isSome(confirmed)), Struct.get('watch')), event });
+            return (
+                isPending ||
+                isForeign ||
+                PubSub.publishUnsafe(events, {
+                    watch: Option.map(
+                        Option.filter(held, ({ confirmed }) => Option.isSome(confirmed)),
+                        Struct.get('watch'),
+                    ),
+                    event,
+                })
+            );
         });
     const retireDeparted = (rows: Instances) =>
         Effect.sync(() => {
             const before = Option.flatMap(SubscriptionRef.getUnsafe(instances), ({ retained }) => Result.getSuccess(retained));
-            MutableRef.update(watches, HashMap.filter((_, instance) => Option.match(rows.get(instance), { onSome: Instance.isRunning, onNone: () => !Option.exists(before, (prior) => prior.isRunning(instance)) })));
+            MutableRef.update(
+                watches,
+                HashMap.filter((_, instance) => Option.match(rows.get(instance), { onSome: Instance.isRunning, onNone: () => !Option.exists(before, (prior) => prior.isRunning(instance)) })),
+            );
         });
     const handleRead =
         <A>(subject: string, onSuccess: (value: A) => Effect.Effect<unknown>) =>
@@ -158,7 +186,17 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             client.subscribe().pipe(
                 Stream.tap(handlePush),
                 Stream.onEnd(Effect.fail(disconnected)),
-                Stream.ensuring(Effect.andThen(reset, Effect.sync(() => MutableRef.update(watches, HashMap.filter((entry) => entry.connection !== connection))))),
+                Stream.ensuring(
+                    Effect.andThen(
+                        reset,
+                        Effect.sync(() =>
+                            MutableRef.update(
+                                watches,
+                                HashMap.filter((entry) => entry.connection !== connection),
+                            ),
+                        ),
+                    ),
+                ),
                 Stream.catchIf(
                     (error) => error._tag === 'RpcClientError' && reconnecting(error.reason),
                     (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', Cause.fail(error))),
@@ -173,7 +211,11 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
     const ended = Effect.andThen(Fiber.join(eventFiber), Effect.fail(disconnected));
     const untilEnded = Stream.interruptWhen(Effect.ignore(ended));
     const inventory = <A>(ref: SubscriptionRef.SubscriptionRef<Inventory<A>>) => {
-        const reads = SubscriptionRef.changes(ref).pipe(Stream.filterMap(Result.fromOption(Function.constVoid)), Stream.map(Struct.get('retained')), Stream.changesWith((left, right) => left === right));
+        const reads = SubscriptionRef.changes(ref).pipe(
+            Stream.filterMap(Result.fromOption(Function.constVoid)),
+            Stream.map(Struct.get('retained')),
+            Stream.changesWith((left, right) => left === right),
+        );
         const first = reads.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption(() => disconnected)), Effect.flatMap(Effect.fromResult), Effect.raceFirst(ended));
         return { get: Effect.flatMap(SubscriptionRef.get(ref), Option.match({ onNone: () => first, onSome: ({ retained }) => Effect.fromResult(retained) })), changes: reads.pipe(Stream.filterMap(Function.identity), untilEnded) };
     };

@@ -50,8 +50,7 @@ extension Display {
         var measured = self
         measured.stageManagerExtent = stageManagerEdge.flatMap { edge in
             let limit = bounds.facing(edge)
-            let extents = windows.lazy.filter { window in window.isFiniteNonEmpty && bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }.compactMap {
-                window -> Double? in
+            let extents = windows.lazy.filter { window in window.isFiniteNonEmpty && bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }.compactMap { window -> Double? in
                 let strip = window.facing(edge)
                 return limit.maxX - strip.maxX < strip.width && limit.maxX - strip.minX <= limit.width / 4 ? limit.maxX - strip.minX : nil
             }

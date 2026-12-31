@@ -157,8 +157,9 @@ struct GestureSender: Hashable, Sendable {
         var admits: Bool { enabled && acceptsStart }
 
         func window(at location: CGPoint) -> WindowSnapshot? {
-            windows.values.lazy.filter { window in window.frame.contains(location) }.min { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }
-                .flatMap { first in first.hasIdentity && first.isVisible && first.nativeMembershipConfirmed && !first.isFullscreen ? first : nil }
+            windows.values.lazy.filter { window in window.frame.contains(location) }.min { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }.flatMap { first in
+                first.hasIdentity && first.isVisible && first.nativeMembershipConfirmed && !first.isFullscreen ? first : nil
+            }
         }
 
         func origin(at location: CGPoint, modifiers: Set<Modifier>, region: GestureActivationRegion) -> Origin? {
@@ -178,8 +179,7 @@ struct GestureSender: Hashable, Sendable {
             case _ where !admits: nil
             case (let invocation?, .swipe), (let invocation?, .pinch): .radial(invocation: invocation)
             case (_?, .rotation): nil
-            case (nil, _):
-                kind.binding.flatMap { binding in bindings[binding].map { action in Decision.binding(binding, action, origin) } }.flatMap { decision in accepts(decision) ? decision : nil }
+            case (nil, _): kind.binding.flatMap { binding in bindings[binding].map { action in Decision.binding(binding, action, origin) } }.flatMap { decision in accepts(decision) ? decision : nil }
             }
         }
 
@@ -262,9 +262,7 @@ struct DragGrip: Hashable, Sendable {
 
     func matches(_ record: WindowRecord) -> Bool { window.sameOwner(as: record) && retains { target in target.matches(record) } }
 
-    private func retains(_ matches: (WindowSnapshot) -> Bool) -> Bool {
-        target.map { target in creationRank == target.creationRank && matches(target) } ?? (beganAt == nil && creationRank == nil)
-    }
+    private func retains(_ matches: (WindowSnapshot) -> Bool) -> Bool { target.map { target in creationRank == target.creationRank && matches(target) } ?? (beganAt == nil && creationRank == nil) }
 
     func travel(to cursor: CGPoint) -> CGVector { CGVector(dx: cursor.x - origin.x, dy: cursor.y - origin.y) }
 }
@@ -361,9 +359,7 @@ struct DragConfirmation: Sendable {
         }
     }
 
-    func targeted(at focus: WindowSnapshot?) -> InputEvent? {
-        press?.link.requiresWindow == true ? focus.flatMap { window in window.hasIdentity ? .targeted(window, self) : nil } : self
-    }
+    func targeted(at focus: WindowSnapshot?) -> InputEvent? { press?.link.requiresWindow == true ? focus.flatMap { window in window.hasIdentity ? .targeted(window, self) : nil } : self }
 
     func keyPress(in bindings: BindingStore<SystemShortcut>, windows: [WindowSnapshot.ID: WindowSnapshot]) -> (link: BindingLink<SystemShortcut>, target: WindowSnapshot?)? {
         let (event, target): (InputEvent, WindowSnapshot?) =
@@ -386,9 +382,8 @@ extension GesturePhase { var isTerminal: Bool { self == .ended || self == .cance
 extension SystemWindowCommand {
     static func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, Self> {
         OrderedDictionary(
-            allCases.compactMap { command in
-                command.switcherShortcut.flatMap { binding in (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) } }
-            }, uniquingKeysWith: { first, _ in first })
+            allCases.compactMap { command in command.switcherShortcut.flatMap { binding in (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) } } },
+            uniquingKeysWith: { first, _ in first })
     }
 
     var switcherShortcut: (key: Character, modifiers: Set<Modifier>)? {

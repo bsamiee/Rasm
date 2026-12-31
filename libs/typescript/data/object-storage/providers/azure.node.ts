@@ -30,8 +30,10 @@ const classify = ObjectStorageError.classify(
     },
     (cause) => (isRestError(cause) ? { status: cause.statusCode, code: cause.code ?? cause.response?.headers.get('x-ms-error-code'), headers: cause.response?.headers } : { code: Predicate.isError(cause) ? cause.name : undefined }),
 );
-const storedFields = [...Struct.keys(ObjectInfo.Attributes.fields), 'etag', 'lastModified'] as const;
-const toObjectInfo = (key: string, properties: Pick<BlobGetPropertiesResponse, (typeof storedFields)[number] | 'contentLength'>, size = properties.contentLength ?? 0) => ({ ...Struct.pick(properties, storedFields), key, size });
+const toObjectInfo = (key: string, blob: Pick<BlobGetPropertiesResponse, keyof typeof ObjectInfo.Attributes.fields | 'contentLength' | 'etag' | 'lastModified'>, size = blob.contentLength ?? 0) => {
+    const { etag, lastModified, metadata } = blob;
+    return { ...Record.map(uploadNames, (_, name) => blob[name]), key, size, etag, lastModified, metadata };
+};
 const toUploadOptions = ({ metadata, ...attributes }: typeof ObjectInfo.Attributes.Type) => ({ ...UndefinedOr.map(metadata, (properties) => ({ metadata: { ...properties } })), blobHTTPHeaders: Struct.renameKeys(attributes, uploadNames) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

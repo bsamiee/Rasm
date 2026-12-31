@@ -87,9 +87,7 @@ public final class WindowSnapHandle: NSView {
             let selected = isHeld ? displays.display(at: sample.location, leaving: destination, moving: sample.velocity) : nil
             let previous = selected?.id == destination ? snap : nil
             destination = selected?.id ?? destination
-            snap = selected.flatMap { display in
-                EdgeSnap(at: sample.location, on: display, among: displays, velocity: sample.velocity, previous: previous, policy: policy)
-            }
+            snap = selected.flatMap { display in EdgeSnap(at: sample.location, on: display, among: displays, velocity: sample.velocity, previous: previous, policy: policy) }
             let placed = selected.flatMap { display in isCurrent(display.configuration) ? snap.flatMap { snap in display.placement(of: snap.frame) } : nil }
             return snap.flatMap { snap in placed.map { placed in (snap, placed.appKit) } }
         }

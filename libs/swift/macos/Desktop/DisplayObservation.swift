@@ -51,8 +51,7 @@ final class DisplayObservation: Sendable {
     private static let handlers = CallbackRegistry<@Sendable (Display.ID, CGDisplayChangeSummaryFlags) -> Void>()
     private static let reconfigured: CGDisplayReconfigurationCallBack = { display, flags, context in unsafe handlers[context]?(Display.ID(rawValue: display), flags) }
 
-    static let system = DisplayObservation(windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock")) {
-        handler throws(DesktopError) in
+    static let system = DisplayObservation(windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock")) { handler throws(DesktopError) in
         let registration = handlers.register(handler)
         try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, registration.context).checked(.reconfigurationCallback) {}
         return {
@@ -83,9 +82,7 @@ final class DisplayObservation: Sendable {
         try hardwareEvents.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
             let installation = Installation()
             hardware.withLock { state in state.installation = installation }
-            let unregister = try register { [self] display, flags in
-                hardware.withLock { state in hardwareEvents.enqueue(state.record(flags, of: display, from: installation.id)) }?()
-            }
+            let unregister = try register { [self] display, flags in hardware.withLock { state in hardwareEvents.enqueue(state.record(flags, of: display, from: installation.id)) }?() }
             hardware.withLock { state in hardwareEvents.enqueue(state.installation?.pending.take() ?? []) }?()
             return { [self] in
                 hardware.withLock { state in state.installation = nil }
@@ -106,21 +103,17 @@ final class DisplayObservation: Sendable {
 
     @MainActor var preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling) {
         defaults.withLock { domains in
-            (
-                domains.windowManager?.stageManagerEdge(besideDock: domains.dock),
-                .init(windowManager: domains.windowManager, dock: domains.dock, separateSpaces: NSScreen.screensHaveSeparateSpaces)
-            )
+            (domains.windowManager?.stageManagerEdge(besideDock: domains.dock), .init(windowManager: domains.windowManager, dock: domains.dock, separateSpaces: NSScreen.screensHaveSeparateSpaces))
         }
     }
 
     func settingChanges() -> AsyncStream<Void> {
         settingEvents.stream(bufferingPolicy: .bufferingNewest(1)) {
-            func observing<Value>(_ domain: UserDefaults?, _ key: KeyPath<UserDefaults, Value>) -> NSKeyValueObservation? {
-                domain?.observe(key) { [settingEvents] _, _ in settingEvents.yield(()) }
-            }
+            func observing<Value>(_ domain: UserDefaults?, _ key: KeyPath<UserDefaults, Value>) -> NSKeyValueObservation? { domain?.observe(key) { [settingEvents] _, _ in settingEvents.yield(()) } }
             let observations = defaults.withLock { domains in
-                [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip, \.tilesAtEdges, \.tilesAtTop, \.tilesWithOptionKey].map { key in observing(domains.windowManager, key) }
-                    + [observing(domains.dock, \.opensMissionControlAtTop), observing(domains.dock, \.dockOrientation)]
+                [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip, \.tilesAtEdges, \.tilesAtTop, \.tilesWithOptionKey].map { key in observing(domains.windowManager, key) } + [
+                    observing(domains.dock, \.opensMissionControlAtTop), observing(domains.dock, \.dockOrientation)
+                ]
             }
             return { observations.forEach { observation in observation?.invalidate() } }
         }

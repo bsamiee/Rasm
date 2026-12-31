@@ -119,41 +119,37 @@ public final class WallpaperPaletteService: Sendable {
     private let readings = SharedTasks<Request, ImagePalette?, WindowServerError>()
     private let state = Mutex(State())
 
-    package init(
-        clock: some Clock<Duration> = ContinuousClock(),
-        read: @escaping @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)
-    ) {
+    package init(clock: some Clock<Duration> = ContinuousClock(), read: @escaping @Sendable (Display?) async throws(WindowServerError) -> (windowID: CGWindowID?, palette: ImagePalette?)) {
         let start = clock.now
         (elapsed, self.read) = ({ start.duration(to: clock.now) }, read)
     }
 
     public convenience init(capture: CaptureService, swatchCount: Int = 5) {
-        self.init(
-            read: { display throws(WindowServerError) in
-                let configuration = display?.configuration
-                let renderer = try capture.imagingQueue.map { queue throws(WindowServerError) in try WindowServerError.catching { try Renderer.shared(for: queue.device) } }
-                let pictured: Result<ImagePalette?, RenderingError> =
-                    switch await Self.picture(on: configuration) {
-                    case let file? where Self.isStill(file): await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, using: renderer) }
-                    case .some, nil: .success(nil)
-                    }
-                switch pictured {
-                case .success(let palette?): return (nil, palette)
-                case .failure(.cancelled): throw .cancelled
-                case .success(nil), .failure: try WindowServerError.checkCancellation()
+        self.init(read: { display throws(WindowServerError) in
+            let configuration = display?.configuration
+            let renderer = try capture.imagingQueue.map { queue throws(WindowServerError) in try WindowServerError.catching { try Renderer.shared(for: queue.device) } }
+            let pictured: Result<ImagePalette?, RenderingError> =
+                switch await Self.picture(on: configuration) {
+                case let file? where Self.isStill(file): await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, using: renderer) }
+                case .some, nil: .success(nil)
                 }
-                try WindowServerError.require(Self.isCurrent(configuration), .absent)
-                try await capture.turns.requireAccess()
-                try WindowServerError.checkCancellation()
-                try WindowServerError.require(Self.isCurrent(configuration), .absent)
-                let shot = try await capture.captureWallpaper(over: configuration?.bounds ?? Display.ID.main.bounds)
-                let palette: ImagePalette? =
-                    switch shot {
-                    case let shot?: try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, using: renderer) }
-                    case nil: nil
-                    }
-                return (shot?.windowID, palette)
-            })
+            switch pictured {
+            case .success(let palette?): return (nil, palette)
+            case .failure(.cancelled): throw .cancelled
+            case .success(nil), .failure: try WindowServerError.checkCancellation()
+            }
+            try WindowServerError.require(Self.isCurrent(configuration), .absent)
+            try await capture.turns.requireAccess()
+            try WindowServerError.checkCancellation()
+            try WindowServerError.require(Self.isCurrent(configuration), .absent)
+            let shot = try await capture.captureWallpaper(over: configuration?.bounds ?? Display.ID.main.bounds)
+            let palette: ImagePalette? =
+                switch shot {
+                case let shot?: try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, using: renderer) }
+                case nil: nil
+                }
+            return (shot?.windowID, palette)
+        })
     }
 
     @MainActor private static func picture(on configuration: Display.Configuration?) -> URL? {

@@ -9,9 +9,7 @@ extension NSRegularExpression {
 
     public func matches<Timing: Clock<Duration>>(
         in text: String, options: MatchingOptions = [], range: NSRange, until deadline: Timing.Instant, clock: Timing
-    ) -> (found: [NSTextCheckingResult], isComplete: Bool) {
-        matches(in: text, options: options, ranges: CollectionOfOne(range), until: deadline, clock: clock)
-    }
+    ) -> (found: [NSTextCheckingResult], isComplete: Bool) { matches(in: text, options: options, ranges: CollectionOfOne(range), until: deadline, clock: clock) }
 
     public func matches<Timing: Clock<Duration>>(
         in text: String, options: MatchingOptions = [], ranges: some Sequence<NSRange>, until deadline: Timing.Instant, clock: Timing
@@ -50,9 +48,7 @@ extension NSRegularExpression {
         return ranges.allSatisfy { range in canContinue && document.contains(range) && isComplete(over: range) }
     }
 
-    static func status(
-        _ previous: Bool?, match: NSTextCheckingResult?, flags: MatchingFlags, in bounds: NSRange, canContinue: () -> Bool, accept: (NSTextCheckingResult) -> Bool
-    ) -> Bool? {
+    static func status(_ previous: Bool?, match: NSTextCheckingResult?, flags: MatchingFlags, in bounds: NSRange, canContinue: () -> Bool, accept: (NSTextCheckingResult) -> Bool) -> Bool? {
         switch match {
         case _ where previous != nil: previous
         case _ where flags.contains(.internalError): false

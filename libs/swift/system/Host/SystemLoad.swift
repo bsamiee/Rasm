@@ -28,11 +28,11 @@ public struct SystemLoad: Encodable, Sendable {
 
         static func constraints(in levels: [String: Any]) -> [Constraint: Result<Self, HostError>] {
             let keys: [Constraint: String] = [
-                .user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey, .combined: kIOSystemLoadAdvisoryCombinedLevelKey
+                .user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey,
+                .combined: kIOSystemLoadAdvisoryCombinedLevelKey
             ]
             return keys.compactMapValues { key in
-                levels[key].map { level in
-                    Result { () throws(HostError) in try HostError.require((level as? UInt64).flatMap(Self.init(rawValue:)), or: .unrecognized(.systemLoad, "\(key) \(level)")) }
+                levels[key].map { level in Result { () throws(HostError) in try HostError.require((level as? UInt64).flatMap(Self.init(rawValue:)), or: .unrecognized(.systemLoad, "\(key) \(level)")) }
                 }
             }
         }

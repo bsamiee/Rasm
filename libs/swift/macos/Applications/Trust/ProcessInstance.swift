@@ -78,9 +78,7 @@ extension ProcessInstance {
     }
 
     private func matching(_ validate: @Sendable (SecCode) -> ValidationResult) async throws(ApplicationError) -> Bool {
-        do throws(ApplicationError) {
-            return try await withCode { code, _ throws(ApplicationError) in try validate(code).isMatched }
-        } catch .system(.noSuchProcess) { return false }
+        do throws(ApplicationError) { return try await withCode { code, _ throws(ApplicationError) in try validate(code).isMatched } } catch .system(.noSuchProcess) { return false }
     }
 
     private static func onDisk(_ code: SecCode) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecCodeCopyStaticCode(code, [], $0) } }

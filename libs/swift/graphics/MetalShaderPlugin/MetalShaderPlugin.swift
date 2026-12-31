@@ -39,9 +39,7 @@ extension Target {
     }
 }
 
-extension [any Target] {
-    fileprivate var uniqued: Self { indices.filter { index in firstIndex { module in module.id == self[index].id } == index }.map { index in self[index] } }
-}
+extension [any Target] { fileprivate var uniqued: Self { indices.filter { index in firstIndex { module in module.id == self[index].id } == index }.map { index in self[index] } } }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -101,8 +99,8 @@ extension [any Target] {
                 inputFiles: headers + [script], outputFiles: [constant]),
             .buildCommand(
                 displayName: "Compile \(target.name) Metal library", executable: compiler,
-                arguments: [library.filePath, client.filePath, target.name, script.filePath, "--"] + digest + ["--"] + flags + ["--"] + units,
-                inputFiles: headers + local + [policy, script, compiler], outputFiles: [library])
+                arguments: [library.filePath, client.filePath, target.name, script.filePath, "--"] + digest + ["--"] + flags + ["--"] + units, inputFiles: headers + local + [policy, script, compiler],
+                outputFiles: [library])
         ]
         return units.isEmpty ? [] : commands
     }

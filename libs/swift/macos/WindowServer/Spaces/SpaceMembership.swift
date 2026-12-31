@@ -124,9 +124,8 @@ extension ServerConnection {
     // --- [MEMBERSHIP_PHASES]
 
     private func changeSpaceMembership(
-        of windows: [WindowRecord], by change: skylight_space_membership, including destination: SpaceRecord.ID? = nil, leaving sources: Set<SpaceRecord.ID>? = [],
-        settlingWithin timeout: Duration, clock: some Clock<Duration>,
-        expecting target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>
+        of windows: [WindowRecord], by change: skylight_space_membership, including destination: SpaceRecord.ID? = nil, leaving sources: Set<SpaceRecord.ID>? = [], settlingWithin timeout: Duration,
+        clock: some Clock<Duration>, expecting target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
         try WindowServerError.checkCancellation()
         let request = UUID()
@@ -159,8 +158,7 @@ extension ServerConnection {
         let spaces = try withQueryConnection { query throws(WindowServerError) in try transport.spacesForChange(opening.union(destinations), on: query) }
         let deadline = clock.now.advanced(by: max(timeout, .zero))
         func apply(
-            _ change: skylight_space_membership, to members: [PendingSpaceMembership.Window],
-            expecting goal: (PendingSpaceMembership.Window) throws(WindowServerError) -> Set<SpaceRecord.ID>
+            _ change: skylight_space_membership, to members: [PendingSpaceMembership.Window], expecting goal: (PendingSpaceMembership.Window) throws(WindowServerError) -> Set<SpaceRecord.ID>
         ) async throws(WindowServerError) -> [PendingSpaceMembership.Window] {
             let choices = try members.map { member throws(WindowServerError) in try (member: member, goal: goal(member)) }
             let moving = choices.filter { $0.member.current != $0.goal }
@@ -189,15 +187,12 @@ extension ServerConnection {
         let observed = try await apply(change, to: members) { member throws(WindowServerError) in try target(member, spaces) }
         let removals = (sources ?? opening).intersection(opening).subtracting(destinations)
         do throws(WindowServerError) {
-            let settled = try await removals.isEmpty
-                ? observed : apply(.removing, to: observed) { member throws(WindowServerError) in try member.removing(removals, retaining: destination) }
+            let settled = try await removals.isEmpty ? observed : apply(.removing, to: observed) { member throws(WindowServerError) in try member.removing(removals, retaining: destination) }
             return Dictionary(uniqueKeysWithValues: settled.map { ($0.record.id, $0.observed) })
         } catch { throw members.map(\.current) == observed.map(\.current) ? error : error.afterSubmission }
     }
 
-    private func verified(
-        _ members: [PendingSpaceMembership.Window]
-    ) throws(WindowServerError) -> (windows: [PendingSpaceMembership.Window], failure: WindowServerError?) {
+    private func verified(_ members: [PendingSpaceMembership.Window]) throws(WindowServerError) -> (windows: [PendingSpaceMembership.Window], failure: WindowServerError?) {
         let current = try windows(.ids(members.map(\.record.id)), reading: [])
         let owners = current.ownerProcesses(using: transport)
         let held = members.compactMap { member in

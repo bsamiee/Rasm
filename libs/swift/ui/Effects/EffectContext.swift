@@ -51,9 +51,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
             self.init(sRGB: color.linearRGBA(.sRGB), displayP3: color.linearRGBA(.displayP3), rec2020: color.linearRGBA(.rec2020), headroom: color.headroom.map(Float.init))
         }
 
-        init(_ color: Color.ResolvedHDR) {
-            self.init(sRGB: SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity), headroom: color.headroom)
-        }
+        init(_ color: Color.ResolvedHDR) { self.init(sRGB: SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity), headroom: color.headroom) }
 
         var color: Color {
             let resolved = Color.Resolved(colorSpace: .sRGBLinear, red: sRGB.x, green: sRGB.y, blue: sRGB.z, opacity: sRGB.w)
@@ -69,8 +67,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
             case let part:
                 let peak = headroom.map { left in max(left, other.headroom ?? left) } ?? other.headroom
                 let weight = SIMD4(repeating: part)
-                return Self(
-                    sRGB: simd_mix(sRGB, other.sRGB, weight), displayP3: simd_mix(displayP3, other.displayP3, weight), rec2020: simd_mix(rec2020, other.rec2020, weight), headroom: peak)
+                return Self(sRGB: simd_mix(sRGB, other.sRGB, weight), displayP3: simd_mix(displayP3, other.displayP3, weight), rec2020: simd_mix(rec2020, other.rec2020, weight), headroom: peak)
             }
         }
 
@@ -205,9 +202,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
     var still: Self { with { still in (still.time, still.frameTiming) = (0, nil) } }
 
     func read(by drivers: EffectDriver) -> Self {
-        with { read in
-            (read.time, read.interaction, read.frameTiming) = (drivers.contains(.clock) ? time : 0, drivers.isDisjoint(with: [.hover, .drag]) ? .idle : interaction, nil)
-        }
+        with { read in (read.time, read.interaction, read.frameTiming) = (drivers.contains(.clock) ? time : 0, drivers.isDisjoint(with: [.hover, .drag]) ? .idle : interaction, nil) }
     }
 
     public func isContentEqual(to other: Self) -> Bool { content == other.content }
@@ -227,9 +222,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
 
-    func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
-        simd_fract(moment * paced(perSecond) + offset)
-    }
+    func cycle(_ perSecond: Double, offset: Double = 0) -> Double { simd_fract(moment * paced(perSecond) + offset) }
 
     func round(of rate: Double) -> UInt32? { repeated.flatMap { seconds in UInt32(exactly: max(1, (seconds * max(0, rate)).rounded())) } }
 
@@ -260,9 +253,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
     }
 
     func restricted(to colors: [EffectColor]) -> Self {
-        with { context in
-            context.resolvedColors = resolvedColors.map { samples in Self.samples(in: [colors, lighting?.colors ?? []].joined()) { samples[$0] } }
-        }
+        with { context in context.resolvedColors = resolvedColors.map { samples in Self.samples(in: [colors, lighting?.colors ?? []].joined()) { samples[$0] } } }
     }
 
     func resolved(_ color: Color) -> ResolvedColor {

@@ -38,8 +38,7 @@ internal import SwiftUI
         let brush = placed(in: frame, share: share.value).held
         let regions = try graph.texture(laying: regions?.holding(.data), sampling: .nearest, over: textures, in: frame)
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
-        try textures.filter(in: frame, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(try brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
+        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(try brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
         }
     }
 }

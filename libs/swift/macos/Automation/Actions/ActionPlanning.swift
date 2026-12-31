@@ -261,9 +261,9 @@ extension ActionStep {
                 } catch where error[case: \.accessibility]?.code == .actionUnsupported { return try await namedAction(action, after: error) } catch where error == .unansweredMayHaveRun {
                     return planned(.uncertain(.change))
                 }
-                do throws(AccessibilityError) {
-                    return planned(.proven(try await expectation.changed(by: action, on: element) ? .value : .accepted))
-                } catch { return planned(.proven(.accepted), observationFailure: AutomationError(error)) }
+                do throws(AccessibilityError) { return planned(.proven(try await expectation.changed(by: action, on: element) ? .value : .accepted)) } catch {
+                    return planned(.proven(.accepted), observationFailure: AutomationError(error))
+                }
             }
         }
 
@@ -353,9 +353,7 @@ extension ActionStep {
         }
 
         private func isWritable() async throws(AutomationError) -> Bool {
-            try await AutomationError.catching {
-                try await attribute == .value && read.metadata.settable != nil ? read.metadata.isWritable(.value) : element.attribute(attribute).writable()
-            }
+            try await AutomationError.catching { try await attribute == .value && read.metadata.settable != nil ? read.metadata.isWritable(.value) : element.attribute(attribute).writable() }
         }
 
         func expecting(_ value: AttributeScalar, before: AttributeScalar?) -> ReadBack {
@@ -412,9 +410,7 @@ extension ActionStep {
 
         // --- [MENUS]
 
-        private func choose(
-            _ item: String, listing listed: (menus: [Element], remaining: Int), opening action: NSAccessibility.Action?
-        ) async throws(AutomationError) -> PlannedStep {
+        private func choose(_ item: String, listing listed: (menus: [Element], remaining: Int), opening action: NSAccessibility.Action?) async throws(AutomationError) -> PlannedStep {
             let visible = try await listed.menus.items(remaining: listed.remaining)
             let opener = visible.entries.isEmpty && !presented ? action : nil
             try AutomationError.require(opener == nil || visible.remaining > 0, AutomationError(AccessibilityError.incomplete(.nodes)))
@@ -519,8 +515,8 @@ extension ActionStep.Execution {
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
         let planner = ActionStep.Planner(
-            execution: self, read: read, content: read.disclosedContent, attribute: read.role == .row ? .selected : .value, presented: presented, sample: sample,
-            located: named ?? drawn?.number, foreignWindow: drawn.map { $0.owner != owner } == true, menuBudget: menuBudget)
+            execution: self, read: read, content: read.disclosedContent, attribute: read.role == .row ? .selected : .value, presented: presented, sample: sample, located: named ?? drawn?.number,
+            foreignWindow: drawn.map { $0.owner != owner } == true, menuBudget: menuBudget)
         return switch (step.action, restrictions.writing, restrictions.activation) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?), (.input, _, let reason?):
@@ -535,9 +531,7 @@ extension ActionStep.Execution {
     }
 }
 
-extension ApplicationSession {
-    func actionElement(_ target: ElementReference) async throws(AutomationError) -> Element { try await resolveTarget(target, opening: false).bound(to: accessibility) }
-}
+extension ApplicationSession { func actionElement(_ target: ElementReference) async throws(AutomationError) -> Element { try await resolveTarget(target, opening: false).bound(to: accessibility) } }
 
 extension Input<ActionStep.Sample> { init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) } }
 
@@ -658,7 +652,7 @@ extension [Element] {
 
     func cancelled(after error: AutomationError) async -> AutomationError {
         await withTaskCancellationShield {
-            let failures: [AutomationError?] = await Array<AutomationError?>(
+            let failures: [AutomationError?] = await [AutomationError?](
                 self.async.map { menu async -> AutomationError? in
                     do throws(AccessibilityError) { try await menu.cancel() } catch { return AutomationError(error) }
                     return nil

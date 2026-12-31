@@ -16,9 +16,7 @@ private let readings: [(timestamp: CGEventTimestamp, now: Duration, timebase: (n
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EventUptimeTests {
-    @Test(arguments: readings) func aTimestampReadsAsTheUnitNearestNow(
-        timestamp: CGEventTimestamp, now: Duration, timebase: (numerator: UInt32, denominator: UInt32)?, uptime: Duration
-    ) {
+    @Test(arguments: readings) func aTimestampReadsAsTheUnitNearestNow(timestamp: CGEventTimestamp, now: Duration, timebase: (numerator: UInt32, denominator: UInt32)?, uptime: Duration) {
         let timebase = timebase.map { numerator, denominator in mach_timebase_info_data_t(numer: numerator, denom: denominator) }
         #expect(Duration(eventTime: timestamp, readAt: now, timebase: timebase) == uptime)
     }

@@ -29,8 +29,6 @@ extension DistributedNotificationCenter {
     ) -> AsyncStream<Element> {
         AsyncStream(
             bufferingPolicy: bufferingPolicy,
-            observing: { continuation in
-                names.map { name in observe(name) { notification in [decode(notification)].compactMap(\.self).forEach { element in continuation.yield(element) } } }
-            })
+            observing: { continuation in names.map { name in observe(name) { notification in [decode(notification)].compactMap(\.self).forEach { element in continuation.yield(element) } } } })
     }
 }

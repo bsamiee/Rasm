@@ -51,9 +51,10 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
 
 struct MultitouchClient: Sendable {
     var attachedDevices: @Sendable () throws(TrackpadError) -> [MultitouchDevice] = { () throws(TrackpadError) in throw .unavailable }
-    var startDevice: @Sendable (MultitouchDevice, @escaping @Sendable () -> @Sendable (MultitouchDevice.Frame?) -> Void) throws(WindowControlError) -> (
-        senderID: UInt64?, close: @Sendable () -> Void
-    ) = { _, _ throws(WindowControlError) in throw .trackpad(.unavailable) }
+    var startDevice:
+        @Sendable (MultitouchDevice, @escaping @Sendable () -> @Sendable (MultitouchDevice.Frame?) -> Void) throws(WindowControlError) -> (senderID: UInt64?, close: @Sendable () -> Void) = {
+            _, _ throws(WindowControlError) in throw .trackpad(.unavailable)
+        }
     var actuateHaptic: @Sendable (MultitouchDevice.Haptic, MultitouchDevice, @escaping @Sendable () -> Bool) -> Void = { _, _, _ in }
     var confirms: @Sendable (TrackpadGestureEvent.Origin) async -> Bool = { _ in false }
     var uptime: @Sendable () -> Duration = EventTapClient.live.uptime
@@ -107,8 +108,9 @@ final class MultitouchRecognizer: Sendable {
 
         func decision(for event: TouchRecognizer.Event, at current: Reading) -> TrackpadGestureEvent.Decision? {
             let isAdmitted = isConfirmed && reading.inputRevision == current.inputRevision && current.projection.admits
-            return (isAdmitted ? TrackpadGestureEvent.Kind(event) : nil).flatMap { kind in reading.projection.claims(kind, at: origin) }
-                .flatMap { decision in current.projection.accepts(decision) ? decision : nil }
+            return (isAdmitted ? TrackpadGestureEvent.Kind(event) : nil).flatMap { kind in reading.projection.claims(kind, at: origin) }.flatMap { decision in
+                current.projection.accepts(decision) ? decision : nil
+            }
         }
     }
 
@@ -124,18 +126,19 @@ final class MultitouchRecognizer: Sendable {
         mutating func receive(_ frame: MultitouchDevice.Frame?, reading: Reading) -> TrackpadGestureEvent? {
             var landing = landing
             var decision: TrackpadGestureEvent.Decision?
-            let event = frame.map { frame in
-                recognizer.process(
-                    frame,
-                    allowsStart: { contacts in
-                        landing = Landing(contacts, at: reading)
-                        return landing != nil
-                    },
-                    admitting: { event in
-                        decision = landing?.decision(for: event, at: reading)
-                        return decision != nil
-                    })
-            } ?? recognizer.cancel(.gap)
+            let event =
+                frame.map { frame in
+                    recognizer.process(
+                        frame,
+                        allowsStart: { contacts in
+                            landing = Landing(contacts, at: reading)
+                            return landing != nil
+                        },
+                        admitting: { event in
+                            decision = landing?.decision(for: event, at: reading)
+                            return decision != nil
+                        })
+                } ?? recognizer.cancel(.gap)
             let opened = landing.flatMap { landing in
                 decision.map { decision in
                     TrackpadGestureEvent.Session(
@@ -297,9 +300,8 @@ final class MultitouchRecognizer: Sendable {
         }
         let listing = Result { () throws(TrackpadError) in try client.attachedDevices() }
         let listed = isCurrent() ? listing.success : nil
-        let eligible = (listed ?? []).filter { device in !policy.builtInTrackpadOnly || device.isBuiltIn }.sorted { lhs, rhs in
-            (lhs.registryID ?? .max, lhs.id) < (rhs.registryID ?? .max, rhs.id)
-        }.uniqued(on: \.id).sorted(using: KeyPathComparator(\.id))
+        let eligible = (listed ?? []).filter { device in !policy.builtInTrackpadOnly || device.isBuiltIn }.sorted { lhs, rhs in (lhs.registryID ?? .max, lhs.id) < (rhs.registryID ?? .max, rhs.id) }
+            .uniqued(on: \.id).sorted(using: KeyPathComparator(\.id))
         retire(because: .deviceRemoved) { device in policy.builtInTrackpadOnly && !device.isBuiltIn || listed != nil && !eligible.contains(device) }
         let (now, held) = (client.uptime(), registry.withLock(\.streams))
         settle(held.values.map { stream in stream.session.change(at: now) { recognizer in recognizer.configure(policy.recognition) ?? (changesRules ? recognizer.cancel(.policyChanged) : nil) } })
@@ -431,8 +433,7 @@ final class MultitouchRecognizer: Sendable {
             return (registry.policy, projection, sender, registry.inputRevision)
         }
         let pointer = client.pointer()
-        let reading = Reading(
-            location: pointer?.location, modifiers: pointer?.modifiers ?? [], receivedAt: now, policy: policy, projection: projection, sender: sender, inputRevision: inputRevision)
+        let reading = Reading(location: pointer?.location, modifiers: pointer?.modifiers ?? [], receivedAt: now, policy: policy, projection: projection, sender: sender, inputRevision: inputRevision)
         return { [weak self] frame in
             let outcome = session.change { contact in contact.receive(frame, reading: reading) }
             self?.settle([outcome])

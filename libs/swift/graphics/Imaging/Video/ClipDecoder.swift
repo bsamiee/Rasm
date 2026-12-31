@@ -107,9 +107,7 @@ public actor ClipDecoder {
     private static func frames(of track: AVAssetTrack, in asset: AVURLAsset, within range: CMTimeRange) async throws(any Error) -> [(stamp: CMTime, isWhole: Bool)] {
         let references = try AVAssetReaderSampleReferenceOutput(track: track).samples(of: asset)
         var frames: [(stamp: CMTime, isWhole: Bool)] = []
-        while let buffer = try await references.next() {
-            frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) })
-        }
+        while let buffer = try await references.next() { frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) }) }
         let shown = frames.filter { frame in frame.stamp.isNumeric && range.containsTime(frame.stamp) }.sorted { left, right in left.stamp < right.stamp }
         return shown.chunked { left, right in left.stamp == right.stamp }.map { same in (same[same.startIndex].stamp, same.contains(where: \.isWhole)) }
     }
@@ -242,7 +240,7 @@ public actor ClipDecoder {
         let asked = layers.sorted { one, other in one.value.rawValue < other.value.rawValue }.map(\.key)
         settings[AVVideoDecompressionPropertiesKey] = encoding.stereo.map { _ in [kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs as String: asked] }
         let range = CMTimeRange(start: stamps[index], duration: .positiveInfinity)
-        let samples = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a clip") }) { try AVAssetReaderTrackOutput(track: track, outputSettings: settings).samples(of: asset, in: range) }
+        let samples = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a clip") }, { try AVAssetReaderTrackOutput(track: track, outputSettings: settings).samples(of: asset, in: range) })
         return ClipRun(samples, of: url, from: index, among: stamps, layers: layers)
     }
 }
@@ -294,9 +292,7 @@ private final class ClipRun: Sendable {
     var isLive: Bool { state.withLock(\.isLive) }
 
     func serves(_ index: Int, from start: Int) -> Bool {
-        state.withLock { state in
-            state.isLive && (state.held.contains { sample in sample.index == index } || state.reached < index && start <= state.reached + Self.opening)
-        }
+        state.withLock { state in state.isLive && (state.held.contains { sample in sample.index == index } || state.reached < index && start <= state.reached + Self.opening) }
     }
 
     func sample(_ index: Int, keeping room: Int) async throws(RenderingError) -> ClipSample? {
@@ -358,9 +354,7 @@ actor ClipSamples {
 
     isolated deinit { reader.cancelReading() }
 
-    func next() async throws(RenderingError) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
-        try await RenderingError.bridging(as: RenderingError.interrupted) { try await provider.next() }
-    }
+    func next() async throws(RenderingError) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? { try await RenderingError.bridging(as: RenderingError.interrupted) { try await provider.next() } }
 
     func cancel() { reader.cancelReading() }
 }

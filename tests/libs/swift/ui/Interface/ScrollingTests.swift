@@ -91,9 +91,8 @@ struct ScrollingTests {
         #expect(held.isDirect)
     }
 
-    @Test(arguments: [wheel(.began, at: 1, delta: 0), WheelSample(delta: -5, isPrecise: true, isOnAxis: false, phase: .began, timestamp: .seconds(1))]) func aScrollAcrossTheAxisOrWithoutMotionIsLeftToOthers(
-        sample: WheelSample
-    ) {
+    @Test(arguments: [wheel(.began, at: 1, delta: 0), WheelSample(delta: -5, isPrecise: true, isOnAxis: false, phase: .began, timestamp: .seconds(1))])
+    func aScrollAcrossTheAxisOrWithoutMotionIsLeftToOthers(sample: WheelSample) {
         let step = WheelSequence<Int>.idle.receiving(sample, position: 0, advance: { $0 + 1 }, finalize: { $0 * 10 })
         #expect(step == nil)
     }

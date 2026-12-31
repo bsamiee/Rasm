@@ -212,13 +212,11 @@ extension ActionStep {
             let under: WindowLanding? =
                 switch pointed {
                 case nil: nil
-                case let pointed?:
-                    try await execution.landing(holding: pointed, among: prepared.landing.map { landing in [landing.number] } ?? [])
+                case let pointed?: try await execution.landing(holding: pointed, among: prepared.landing.map { landing in [landing.number] } ?? [])
                 }
             let pressed: PressSurface? =
                 switch (pointer?.pacing.edge == .up ? nil : under, pointed) {
-                case (let under?, let pointed?):
-                    try await PressSurface.inspect(windows: Set([under.number, under.host].compactMap(\.self)), under: under.element, at: pointed.point, in: session)
+                case (let under?, let pointed?): try await PressSurface.inspect(windows: Set([under.number, under.host].compactMap(\.self)), under: under.element, at: pointed.point, in: session)
                 case (nil, _), (_, nil): nil
                 }
             switch pressed {
@@ -282,8 +280,7 @@ extension ActionStep {
                     case let source?: await Result { () async throws(AutomationError) in (source, try await session.still(source), try await session.still(source)) }
                     case nil: nil
                     }
-                let before: Result<TextState?, AutomationError>? =
-                    typing && readBack.change != nil ? await textState() : nil
+                let before: Result<TextState?, AutomationError>? = typing && readBack.change != nil ? await textState() : nil
                 try await requireFocus()
                 try await AutomationError.catching {
                     switch (focus?.element, focus?.selection) {
@@ -330,12 +327,13 @@ extension ActionStep {
                         }
                     }
                     return await (result, receipt)
-                }, onPosted: { release, window, process in
+                },
+                onPosted: { release, window, process in
                     let contacts = release.map { release in
                         partials.map { partial in
                             HeldContact(
-                                contact: partial.contact, stroke: partial.stroke, modifiers: partial.modifiers, target: execution.step.aimed, host: target.window ?? receiver.id, clickState: partial.clickState,
-                                route: route, window: window, receiver: process, release: release)
+                                contact: partial.contact, stroke: partial.stroke, modifiers: partial.modifiers, target: execution.step.aimed, host: target.window ?? receiver.id,
+                                clickState: partial.clickState, route: route, window: window, receiver: process, release: release)
                         }
                     }
                     environment.held.withLock { held in contacts?.forEach { contact in held[contact.contact] = contact } }

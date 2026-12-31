@@ -90,7 +90,9 @@ struct DragEnvironmentSnapshot: Equatable, Sendable {
         }
     }
 
-    fileprivate func retains(_ target: WindowSnapshot?) -> Bool { target.map { target in desktop.projection.windows[target.id].map(target.matches) == true && windows.contains(where: target.matches) } == true }
+    fileprivate func retains(_ target: WindowSnapshot?) -> Bool {
+        target.map { target in desktop.projection.windows[target.id].map(target.matches) == true && windows.contains(where: target.matches) } == true
+    }
 
     fileprivate func selection(at cursor: CGPoint, on display: Display) -> ZonePreview.Selection? {
         desktop.projection.surfaces[display.id].flatMap { surface in
@@ -130,7 +132,6 @@ struct DragMonitor: Sendable {
         var latest: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool)
         var isStarted = false
         var estimator: VelocityEstimator
-        var measuredAt: Duration
         var display: Display?
         var snap: EdgeSnap.Candidate?
         var anchor: ZonePreview.Selection?
@@ -151,8 +152,7 @@ struct DragMonitor: Sendable {
         private mutating func hover(
             _ sample: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool), phase: GesturePhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot
         ) -> DragHoverEvent {
-            let isMeasurable = (sample.timestamp - measuredAt) * 5 >= policy.speedWindow * 2
-            (estimator, measuredAt) = isMeasurable ? (estimator.recording(sample.cursor, at: sample.timestamp), sample.timestamp) : (estimator, measuredAt)
+            estimator = estimator.recording(sample.cursor, at: sample.timestamp, minimumSpan: policy.speedWindow / 5 * 2)
             latest = sample
             let spanning = policy.enableMultiZoneSpanning || sample.spans || !sample.flags.isDisjoint(with: policy.spanModifiers)
             let event = DragHoverEvent(grip: grip, cursor: sample.cursor, phase: phase, velocity: estimator.velocity, multiZoneSpanningRequested: spanning)
@@ -186,10 +186,12 @@ struct DragMonitor: Sendable {
             let selections: [ZonePreview.Selection] =
                 switch (isRequested, anchor, anchor?.indices.first, end.indices.first) {
                 case (true, let start?, _, _) where start.surface != end.surface: [start, end]
-                case (true, _, let first?, let last?): [ZonePreview.Selection(display: end.display, surface: end.surface, zones: end.zones, indices: end.zones.combinedZoneRange(from: first, to: last))]
+                case (true, _, let first?, let last?):
+                    [ZonePreview.Selection(display: end.display, surface: end.surface, zones: end.zones, indices: end.zones.combinedZoneRange(from: first, to: last))]
                 default: [end]
                 }
-            return ZoneLayout.Resolved.combinedZonesRect(across: selections.map { selection in (selection.zones, selection.indices) }).map { frame in ZonePreview(selections: selections, frame: frame) }
+            return ZoneLayout.Resolved.combinedZonesRect(across: selections.map { selection in (selection.zones, selection.indices) }).map { frame in ZonePreview(selections: selections, frame: frame)
+            }
         }
     }
 
@@ -216,9 +218,7 @@ struct DragMonitor: Sendable {
         case .tap(let tap) where tap.buttonChange == .button(.left, .down):
             let cancelled = finish(at: tap, over: desktop)
             drag = policy.grip(for: tap, over: desktop, copying: copying).map { grip, press in
-                Drag(
-                    grip: grip, press: press, latest: (tap.location, tap.timestamp, tap.flags, false),
-                    estimator: VelocityEstimator(.window(policy.speedWindow)).recording(tap.location, at: tap.timestamp), measuredAt: tap.timestamp)
+                Drag(grip: grip, press: press, latest: (tap.location, tap.timestamp, tap.flags, false), estimator: VelocityEstimator(.window(policy.speedWindow)))
             }
             return (cancelled.events, pendingClick, cancelled.returned)
         case .tap(let tap) where tap.buttonChange == .cancelled: return finish(at: tap, over: desktop)
@@ -243,14 +243,14 @@ struct DragMonitor: Sendable {
         }
     }
 
-    private mutating func finish(at tap: TapEventSample?, over desktop: DragEnvironmentSnapshot, ending terminal: [DragHoverEvent]? = nil) -> (events: [DragHoverEvent], swallow: Bool, returned: Data?) {
+    private mutating func finish(at tap: TapEventSample?, over desktop: DragEnvironmentSnapshot, ending terminal: [DragHoverEvent]? = nil) -> (events: [DragHoverEvent], swallow: Bool, returned: Data?)
+    {
         spanButtonHeld = false
         let active = drag.take()
-        let cancelled = active.flatMap { drag in
-            drag.isStarted ? [DragHoverEvent(grip: drag.grip, cursor: drag.latest.cursor, phase: .cancelled, velocity: drag.estimator.velocity)] : nil
-        }
+        let cancelled = active.flatMap { drag in drag.isStarted ? [DragHoverEvent(grip: drag.grip, cursor: drag.latest.cursor, phase: .cancelled, velocity: drag.estimator.velocity)] : nil }
         return (
-            terminal ?? cancelled ?? [], tap?.buttonChange == .button(.left, .up) && active?.grip.isModifierDrag == true, active.flatMap { drag in desktop.retains(drag.grip.target) ? drag.press : nil }
+            terminal ?? cancelled ?? [], tap?.buttonChange == .button(.left, .up) && active?.grip.isModifierDrag == true,
+            active.flatMap { drag in desktop.retains(drag.grip.target) ? drag.press : nil }
         )
     }
 }

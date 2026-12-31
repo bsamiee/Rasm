@@ -39,7 +39,9 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         case modal(at: Locator?)
     }
 
-    private enum CodingKeys: CodingKey { case build, container, kind, title, modal, layer, size, `default`, cancel, close, opened, at, truncated, opener, documents, conditions, controls, layout, values }
+    private enum CodingKeys: CodingKey {
+        case build, container, kind, title, modal, layer, size, `default`, cancel, close, opened, at, truncated, opener, documents, conditions, controls, layout, values
+    }
 
     public let build: String?
     public let container: Locator

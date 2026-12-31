@@ -36,13 +36,11 @@ const test = it
         const folder = `native builds/Release/${producer}`;
         const alternate = `native builds/Extra/${producer}`;
         const outputs = [folder, alternate].map((directory) => `{workspaceRoot}/${directory}`);
-        const plans = {
-            Mixed: ['PlainMetalTests', 'MaterialsMetalTests', 'EffectsMetalTests', 'VisionTests'],
-            Device: ['MaterialsMetalTests', 'EffectsMetalTests'],
-        };
-        const graph = await workspace.write({
-            ...swiftpm({
-                'Package.swift': `let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [
+        const plans = { Mixed: ['PlainMetalTests', 'MaterialsMetalTests', 'EffectsMetalTests', 'VisionTests'], Device: ['MaterialsMetalTests', 'EffectsMetalTests'] };
+        const graph = await workspace
+            .write({
+                ...swiftpm({
+                    'Package.swift': `let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [
     .systemLibrary(name: "MaterialsLayout", path: "native"),
     .target(name: "Materials", dependencies: ["MaterialsLayout"]),
     .testTarget(name: "PlainMetalTests", dependencies: ["Materials"]),
@@ -51,18 +49,19 @@ const test = it
     .testTarget(name: "VisionTests", linkerSettings: [.linkedFramework("Vision")])
 ])
 `,
-            }),
-            'nx.json': Formatter.formatJson({ pluginsConfig: { '@rasm/nx': { hostChannels: { metal: ['gpu', 'display'], vision: ['gpu'] } } } }),
-            'native/project.json': Formatter.formatJson({ name: producer, targets: { build: { executor: 'nx:noop', outputs } } }),
-            'native/CMakeLists.txt': 'add_library(rasm-materials SHARED materials.mm)\n',
-            'native/materials.mm': 'int version() { return 1; }\n',
-            'native/module.modulemap': 'module MaterialsLayout [system] { header "materials.h" export * }\n',
-            'native/materials.h': 'int version(void);\n',
-            'Sources/Materials/Materials.swift': 'import MaterialsLayout\n',
-            ...Record.fromIterableWith(plans.Mixed, (name) => [`Tests/${name}/Cases.swift`, 'import Testing\n@Suite struct Preview { @Test func draw() {}\n@Test func inspect() {} }\n']),
-            ...scheme('Shading.xcworkspace', 'Shading', { builds: ['Materials'], plans: Record.keys(plans) }),
-            ...Record.mapEntries(plans, (members, plan) => [`${plan}.xctestplan`, Formatter.formatJson({ testTargets: members.map((name) => ({ target: { containerPath: 'container:', identifier: name, name } })) })]),
-        }).graph(swiftPlugin, { outputPath: '.artifacts/swift/{projectName}', suiteArtifacts: { MaterialsMetalTests: { project: producer, ...artifact } } });
+                }),
+                'nx.json': Formatter.formatJson({ pluginsConfig: { '@rasm/nx': { hostChannels: { metal: ['gpu', 'display'], vision: ['gpu'] } } } }),
+                'native/project.json': Formatter.formatJson({ name: producer, targets: { build: { executor: 'nx:noop', outputs } } }),
+                'native/CMakeLists.txt': 'add_library(rasm-materials SHARED materials.mm)\n',
+                'native/materials.mm': 'int version() { return 1; }\n',
+                'native/module.modulemap': 'module MaterialsLayout [system] { header "materials.h" export * }\n',
+                'native/materials.h': 'int version(void);\n',
+                'Sources/Materials/Materials.swift': 'import MaterialsLayout\n',
+                ...Record.fromIterableWith(plans.Mixed, (name) => [`Tests/${name}/Cases.swift`, 'import Testing\n@Suite struct Preview { @Test func draw() {}\n@Test func inspect() {} }\n']),
+                ...scheme('Shading.xcworkspace', 'Shading', { builds: ['Materials'], plans: Record.keys(plans) }),
+                ...Record.mapEntries(plans, (members, plan) => [`${plan}.xctestplan`, Formatter.formatJson({ testTargets: members.map((name) => ({ target: { containerPath: 'container:', identifier: name, name } })) })]),
+            })
+            .graph(swiftPlugin, { outputPath: '.artifacts/swift/{projectName}', suiteArtifacts: { MaterialsMetalTests: { project: producer, ...artifact } } });
         return {
             graph,
             build: { graph, project: 'Shading-Package', target: 'build-for-testing' },
@@ -71,14 +70,15 @@ const test = it
             artifact,
             folder,
             alternate,
-            publish: () => workspace.write({
-                [`${folder}/${artifact.output}`]: 'selected library',
-                [`${folder}/rasm-materials.metallib`]: 'library companion',
-                [`${folder}/rasm-materials.json`]: 'configuration companion',
-                [`${folder}/rasm-materials-processor`]: 'processor',
-                [`${folder}/${artifact.output}.dSYM/Contents/Resources/DWARF/${artifact.output}`]: 'symbols',
-                [`native builds/Newer/${producer}/${artifact.output}`]: 'unrelated preset',
-            }),
+            publish: () =>
+                workspace.write({
+                    [`${folder}/${artifact.output}`]: 'selected library',
+                    [`${folder}/rasm-materials.metallib`]: 'library companion',
+                    [`${folder}/rasm-materials.json`]: 'configuration companion',
+                    [`${folder}/rasm-materials-processor`]: 'processor',
+                    [`${folder}/${artifact.output}.dSYM/Contents/Resources/DWARF/${artifact.output}`]: 'symbols',
+                    [`native builds/Newer/${producer}/${artifact.output}`]: 'unrelated preset',
+                }),
         };
     });
 
@@ -211,9 +211,6 @@ test.for(['missing', 'ambiguous'])('does not start Xcode when the declared libra
     const missing = state === 'missing';
     publish().write(missing ? { [selected]: null } : { [extra]: 'another library' });
 
-    await expect(workspace.execute(runExecutor, suite('MaterialsMetalTests'))).rejects.toMatchObject({
-        subject: artifact.variable,
-        reason: missing ? { _tag: 'Missing', expected: artifact.output } : { _tag: 'Ambiguous', candidates: [extra, selected] },
-    });
+    await expect(workspace.execute(runExecutor, suite('MaterialsMetalTests'))).rejects.toMatchObject({ subject: artifact.variable, reason: missing ? { _tag: 'Missing', expected: artifact.output } : { _tag: 'Ambiguous', candidates: [extra, selected] } });
     expect(launches()).toStrictEqual([]);
 });

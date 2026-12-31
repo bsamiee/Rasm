@@ -49,9 +49,7 @@ extension ApplicationSession.ArrangementState {
         }
     }
 
-    func decision(
-        for request: WindowLayoutAction, on number: CGWindowID, departing departure: CGRect, among displays: [Display]
-    ) throws(AutomationError) -> Decision {
+    func decision(for request: WindowLayoutAction, on number: CGWindowID, departing departure: CGRect, among displays: [Display]) throws(AutomationError) -> Decision {
         let display = try AutomationError.require(displays.display(holding: departure), or: .outsideDisplays)
         let bounds = histories[number]?.initialBounds ?? display.usableBounds
         var history = histories[number] ?? WindowHistory(from: departure, in: bounds)
@@ -69,8 +67,7 @@ extension ApplicationSession.ArrangementState {
         case .cycle(let id, let placements, let transition):
             let choice = cycles[number, default: CycleProgress()].stepping(id, through: placements, transition: transition == .retainCurrent ? .resumeCurrent : transition)
             let placement = try AutomationError.require(choice.step, or: .absent)
-            return Decision(
-                frame: placement.frame, placement: placement, bounds: bounds, effect: .cycle(id: id, occurrence: choice.progress.cursors[id]?.index, transition: transition))
+            return Decision(frame: placement.frame, placement: placement, bounds: bounds, effect: .cycle(id: id, occurrence: choice.progress.cursors[id]?.index, transition: transition))
         case .stash(let placement, let requested, let edge, let peek):
             let target = try requested.current(among: displays)
             let entry = StashedWindow(id: number, edge: edge, restoredFrame: placement.frame, displayID: target.id, peekWidth: peek)
@@ -246,8 +243,7 @@ extension ApplicationSession {
     private func windowFrame(of element: Element, among records: IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> (number: CGWindowID, frame: CGRect) {
         let asked = accessibility.currentInstant()
         let (fields, number) = try await AutomationError.catching {
-            try await element.access(startingAt: asked) { raw throws(AccessibilityError) in
-                (try raw.attributes([.role, .enabled, .position, .size]).answered(), try raw.drawingWindow(using: records))
+            try await element.access(startingAt: asked) { raw throws(AccessibilityError) in (try raw.attributes([.role, .enabled, .position, .size]).answered(), try raw.drawingWindow(using: records))
             }
         }
         try AutomationError.require(fields.values.role == .window, .absent)
@@ -256,7 +252,9 @@ extension ApplicationSession {
         return (try AutomationError.require(number, or: .notOpen(nearest: nil)), try AutomationError.require(fields.values.frame, or: .absent))
     }
 
-    private func usableBounds(around departure: CGRect, or frame: CGRect, on displays: [Display]) -> CGRect { (displays.display(holding: departure) ?? displays.home(of: frame))?.usableBounds ?? departure }
+    private func usableBounds(around departure: CGRect, or frame: CGRect, on displays: [Display]) -> CGRect {
+        (displays.display(holding: departure) ?? displays.home(of: frame))?.usableBounds ?? departure
+    }
 
     private func reconcileFrame(_ frame: CGRect?, of window: CGWindowID?) {
         let index = frame.flatMap { _ in reconciliation.rows.firstIndex { $0.number == window } }
@@ -266,9 +264,7 @@ extension ApplicationSession {
         }
     }
 
-    private func window(
-        _ target: ElementReference, matching expected: (id: ElementID, binding: Element)? = nil, allowCancelled: Bool = false
-    ) throws(AutomationError) -> Element {
+    private func window(_ target: ElementReference, matching expected: (id: ElementID, binding: Element)? = nil, allowCancelled: Bool = false) throws(AutomationError) -> Element {
         try AutomationError.require(!closed, .system(.noSuchProcess))
         try AutomationError.require(allowCancelled || !Task.isCancelled, .cancelled)
         try AutomationError.require(target.control.map { ref in open[ref] != nil } != false, stale(target.control))

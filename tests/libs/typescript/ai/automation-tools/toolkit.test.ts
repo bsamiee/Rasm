@@ -145,7 +145,11 @@ it.effect.each([
         const { call, list } = yield* targeted({
             client: {
                 watch: () => Effect.map(Ref.get(session), Struct.get('watched')),
-                pasteboard: ({ content }) => Effect.andThen(Ref.update(contents, Array.append(content)), Effect.map(Ref.get(session), (current) => ({ ...pasteboard, locator: current.locator }))),
+                pasteboard: ({ content }) =>
+                    Effect.andThen(
+                        Ref.update(contents, Array.append(content)),
+                        Effect.map(Ref.get(session), (current) => ({ ...pasteboard, locator: current.locator })),
+                    ),
                 intern: ({ locators }) => Effect.map(Ref.get(session), ({ ref }) => locators.map(() => ref)),
                 act: ({ steps }) => Ref.update(requests, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', pasteboardPreparation: 41 }))), state: instance.state, released: [] })),
             },

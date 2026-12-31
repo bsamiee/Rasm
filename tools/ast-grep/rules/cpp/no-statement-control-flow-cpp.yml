@@ -70,6 +70,7 @@ utils:
         not:
             any:
                 - inside: { stopBy: end, kind: field_declaration }
+                - { kind: template_instantiation > function_declarator > identifier, regex: '^for$' }
                 - precedes: { regex: '^:' }
                 - all:
                       - follows: &quote { stopBy: { not: { any: [{ kind: identifier }, { regex: '^,$' }] } }, regex: '^"$' }

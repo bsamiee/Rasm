@@ -33,15 +33,15 @@ public struct HIDReport: Equatable, Sendable {
         }
 
         func matches(_ report: HIDReport) -> Bool {
-            report.id == id && report.wireBytes.count == length
-                && zip(report.wireBytes.dropFirst(offset), zip(bytes, mask)).allSatisfy { input, expected in (input ^ expected.0) & expected.1 == 0 }
+            report.id == id && report.wireBytes.count == length && zip(report.wireBytes.dropFirst(offset), zip(bytes, mask)).allSatisfy { input, expected in (input ^ expected.0) & expected.1 == 0 }
         }
 
         func intersects(_ other: Self) -> Bool {
-            id == other.id && length == other.length && (0..<length).allSatisfy { position in
-                let (mine, theirs) = (significant(at: position), other.significant(at: position))
-                return (mine.byte ^ theirs.byte) & mine.mask & theirs.mask == 0
-            }
+            id == other.id && length == other.length
+                && (0..<length).allSatisfy { position in
+                    let (mine, theirs) = (significant(at: position), other.significant(at: position))
+                    return (mine.byte ^ theirs.byte) & mine.mask & theirs.mask == 0
+                }
         }
 
         private func significant(at position: Int) -> (byte: UInt8, mask: UInt8) {
@@ -82,9 +82,7 @@ public struct HIDReport: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Collection<UInt8> {
-    func padded(to count: Int) -> [UInt8] { Array(self) + Array(repeating: 0, count: Swift.max(0, count - self.count)) }
-}
+extension Collection<UInt8> { func padded(to count: Int) -> [UInt8] { Array(self) + Array(repeating: 0, count: Swift.max(0, count - self.count)) } }
 
 extension UInt16 {
     var bytesBE: [UInt8] { [UInt8(truncatingIfNeeded: self >> 8), UInt8(truncatingIfNeeded: self)] }

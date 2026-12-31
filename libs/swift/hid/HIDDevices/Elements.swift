@@ -99,9 +99,7 @@ extension HIDConnection {
             ids = Dictionary(zip(sources, elements.map(\.id)), uniquingKeysWith: { first, _ in first })
         }
 
-        func resolve(_ ids: some Sequence<Element.ID>) throws(DeviceError) -> [HIDElement] {
-            try ids.map { id throws(DeviceError) in try DeviceError.require(native[id], or: .staleTarget) }
-        }
+        func resolve(_ ids: some Sequence<Element.ID>) throws(DeviceError) -> [HIDElement] { try ids.map { id throws(DeviceError) in try DeviceError.require(native[id], or: .staleTarget) } }
 
         func value(_ source: HIDElement.Value) -> Value? {
             ids[source.element].map { id in
@@ -140,23 +138,23 @@ extension HIDConnection.Descriptor {
             return page.flatMap { page in usage == .max ? HIDUsage(page: page, usage: nil) : UInt16(exactly: usage).map { HIDUsage(page: page, usage: $0) } }
         }
         return (IOHIDDeviceCopyMatchingElements(device, nil, 0) as? [IOHIDElement] ?? []).compactMap { element in
-            let type: HIDReportType? = switch IOHIDElementGetType(element) {
-            case kIOHIDElementTypeInput_Misc, kIOHIDElementTypeInput_Button, kIOHIDElementTypeInput_Axis, kIOHIDElementTypeInput_ScanCodes: .input
-            case kIOHIDElementTypeOutput: .output
-            case kIOHIDElementTypeFeature: .feature
-            default: nil
-            }
+            let type: HIDReportType? =
+                switch IOHIDElementGetType(element) {
+                case kIOHIDElementTypeInput_Misc, kIOHIDElementTypeInput_Button, kIOHIDElementTypeInput_Axis, kIOHIDElementTypeInput_ScanCodes: .input
+                case kIOHIDElementTypeOutput: .output
+                case kIOHIDElementTypeFeature: .feature
+                default: nil
+                }
             let parents = IOHIDElementGetParent(element).map { Array(sequence(first: $0) { IOHIDElementGetParent($0) }) } ?? []
             let ancestry = Collection.path(parents.reversed().map { (Int(IOHIDElementGetCookie($0)), usage(of: $0), UInt8(truncatingIfNeeded: IOHIDElementGetCollectionType($0).rawValue)) })
             let size = IOHIDElementGetReportSize(element) &* (IOHIDElementIsArray(element) ? IOHIDElementGetReportCount(element) : 1)
             return type.flatMap { type in
                 usage(of: element).map { usage in
                     HIDConnection.Element(
-                        type: type, usage: usage, reportID: HIDReportID(rawValue: UInt8(truncatingIfNeeded: IOHIDElementGetReportID(element))), reportSize: size,
-                        unit: IOHIDElementGetUnit(element), unitExponent: Int8(bitPattern: UInt8(truncatingIfNeeded: IOHIDElementGetUnitExponent(element) << 4)) >> 4,
-                        logicalMinimum: Int64(IOHIDElementGetLogicalMin(element)), logicalMaximum: Int64(IOHIDElementGetLogicalMax(element)),
-                        physicalMinimum: Int64(IOHIDElementGetPhysicalMin(element)), physicalMaximum: Int64(IOHIDElementGetPhysicalMax(element)),
-                        isRelative: IOHIDElementIsRelative(element), ancestry: ancestry, cookie: IOHIDElementGetCookie(element)
+                        type: type, usage: usage, reportID: HIDReportID(rawValue: UInt8(truncatingIfNeeded: IOHIDElementGetReportID(element))), reportSize: size, unit: IOHIDElementGetUnit(element),
+                        unitExponent: Int8(bitPattern: UInt8(truncatingIfNeeded: IOHIDElementGetUnitExponent(element) << 4)) >> 4, logicalMinimum: Int64(IOHIDElementGetLogicalMin(element)),
+                        logicalMaximum: Int64(IOHIDElementGetLogicalMax(element)), physicalMinimum: Int64(IOHIDElementGetPhysicalMin(element)),
+                        physicalMaximum: Int64(IOHIDElementGetPhysicalMax(element)), isRelative: IOHIDElementIsRelative(element), ancestry: ancestry, cookie: IOHIDElementGetCookie(element)
                     ).located(in: self)
                 }
             }
@@ -184,8 +182,7 @@ extension HIDDeviceClient {
         let reader = Deferred<Task<Void, Never>, Never>()
         let (description, index, operations) = generation()
         return HIDConnection.Client(
-            descriptor: description, elements: index.elements, transport: operations,
-            seize: { admit async throws(DeviceError) in try await self.seize(admit) },
+            descriptor: description, elements: index.elements, transport: operations, seize: { admit async throws(DeviceError) in try await self.seize(admit) },
             monitor: { selection, admit async throws(DeviceError) in reader.resolve(try await self.monitor(connection, selection: selection, index: index, admit: admit)) },
             close: { () async throws(DeviceError) in
                 let task = reader.result?.get()
@@ -198,15 +195,13 @@ extension HIDDeviceClient {
     private func generation() -> (HIDConnection.Descriptor, HIDConnection.Index, HIDConnection.Transport) {
         let description = HIDConnection.Descriptor(
             bytes: descriptor, vendorID: vendorID, productID: productID, usages: deviceUsages, standardType: self[kIOHIDStandardTypeKey]?.unsafeObject as? Int,
-            keyboardLayoutValue: self[kIOHIDKeyboardLayoutValueKey]?.unsafeObject as? Int, primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber,
-            locationID: locationID, isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product, manufacturer: manufacturer, modelNumber: modelNumber,
-            serialNumber: serialNumber, uniqueID: uniqueID)
+            keyboardLayoutValue: self[kIOHIDKeyboardLayoutValueKey]?.unsafeObject as? Int, primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber, locationID: locationID,
+            isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product, manufacturer: manufacturer, modelNumber: modelNumber, serialNumber: serialNumber, uniqueID: uniqueID)
         let index = HIDConnection.Index(self, description)
         let operations = HIDConnection.Transport(
             send: { report, admit async throws(DeviceError) in
                 try await DeviceError.catching { try await self.dispatchSetReportRequest(type: report.type, id: report.id, data: report.wireBytes, timeout: admit()) }
-            },
-            report: { type, id, admit async throws(DeviceError) in try await DeviceError.catching { try await self.dispatchGetReportRequest(type: type, id: id, timeout: admit()) } },
+            }, report: { type, id, admit async throws(DeviceError) in try await DeviceError.catching { try await self.dispatchGetReportRequest(type: type, id: id, timeout: admit()) } },
             update: { step, admit async throws(DeviceError) in try await self.update(step, index: index, admit: admit) })
         return (description, index, operations)
     }

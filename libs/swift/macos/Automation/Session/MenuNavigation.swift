@@ -244,8 +244,7 @@ extension ApplicationSession {
 
     nonisolated func presenting<Value>(
         _ refs: some Collection<Int> & Sendable, foreground: ForegroundConsent?, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, validating: Bool = false,
-        retained: (Value) -> Bool = { _ in false }, clock: some Clock<Duration> & Sendable = SuspendingClock(),
-        _ body: ([Container], ActivationState?) async throws(AutomationError) -> Value
+        retained: (Value) -> Bool = { _ in false }, clock: some Clock<Duration> & Sendable = SuspendingClock(), _ body: ([Container], ActivationState?) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
         let front = try RunningApplication.front
@@ -423,8 +422,7 @@ extension ApplicationSession {
             default: readback
             }
         }
-        let hold = try await bypassHold
-            ? (value: Result(catching: pressAndWait), released: nil) : foregroundGrant.holding(excluding: instance.matches, pressAndWait)
+        let hold = try await bypassHold ? (value: Result(catching: pressAndWait), released: nil) : foregroundGrant.holding(excluding: instance.matches, pressAndWait)
         let reached = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> [Container] in
                 switch try hold.value.get() {

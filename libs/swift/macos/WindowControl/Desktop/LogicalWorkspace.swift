@@ -141,8 +141,7 @@ extension DesktopState {
         case .delete(let id): workspaceLayouts.removeValue(forKey: id).map { _ in [DesktopEffect.deleteWorkspaceLayout(id: id)] } ?? []
         case .undoLayout: rewindWorkspaceLayout(.undo)
         case .redoLayout: rewindWorkspaceLayout(.redo)
-        case .switchTo(let slot, let surface):
-            (surface ?? activeDisplay.map(surfaceKey(for:))).map { destination in activateWorkspace(LogicalWorkspaceKey(surface: destination, slot: slot)) } ?? []
+        case .switchTo(let slot, let surface): (surface ?? activeDisplay.map(surfaceKey(for:))).map { destination in activateWorkspace(LogicalWorkspaceKey(surface: destination, slot: slot)) } ?? []
         case .toggleScratchpad(let name): toggleScratchpad(named: name)
         case .setLayoutMode(let target, let mode): workspaceKey(for: target).map { key in setLayoutMode(mode, for: key) } ?? []
         case .moveWindow(let workspace): window.map { window in moveWorkspaceWindow(window, to: workspace) } ?? []
@@ -214,7 +213,9 @@ extension DesktopState {
     func workspaceMembers(_ key: LogicalWorkspaceKey) -> [WindowSnapshot] { windows.values.filter { window in workspaceKey(for: window) == key }.sorted(by: Self.precedes) }
 
     func workspaceMembershipSource(for window: WindowSnapshot) -> LogicalWorkspaceKey? {
-        let sharesNativeTab = window.tabGroupID.map { group in windows.values.contains { other in other.id != window.id && (other.pid, other.process, other.tabGroupID) == (window.pid, window.process, group) } } ?? false
+        let sharesNativeTab =
+            window.tabGroupID.map { group in windows.values.contains { other in other.id != window.id && (other.pid, other.process, other.tabGroupID) == (window.pid, window.process, group) } }
+            ?? false
         return window.isVisible && !window.isFullscreen && !window.isSticky && stash[id: window.id] == nil && !isScratchpad(window.id) && !sharesNativeTab ? workspaceKey(for: window) : nil
     }
 
@@ -299,7 +300,8 @@ extension DesktopState {
             let bounds = display.paddedBounds(using: policy.padding)
             let members = (members ?? workspaceMembers(key)).filter { window in window.isVisible && !window.isFullscreen && stash[id: window.id] == nil }
             let nativeGroups = Dictionary(
-                grouping: members.compactMap { window in window.tabGroupID.map { group in (window, group) } }, by: { entry in NativeTabGroup(pid: entry.0.pid, process: entry.0.process, group: entry.1) })
+                grouping: members.compactMap { window in window.tabGroupID.map { group in (window, group) } },
+                by: { entry in NativeTabGroup(pid: entry.0.pid, process: entry.0.process, group: entry.1) })
             let nativeTabs = Set(
                 nativeGroups.values.flatMap { entries -> [WindowSnapshot.ID] in
                     let ids = entries.map(\.0.id)
@@ -401,9 +403,7 @@ extension DesktopState {
                 activeWorkspaceSlots[source.surface] = destination.slot
                 let arrivals = workspaceMembers(destination)
                 seed(arrivals, in: destination)
-                layoutWorkspaces[destination] = layoutWorkspaces[destination].map { workspace in
-                    preferred.map { id in rememberingLayoutFocus(id, in: workspace, on: destination) } ?? workspace
-                }
+                layoutWorkspaces[destination] = layoutWorkspaces[destination].map { workspace in preferred.map { id in rememberingLayoutFocus(id, in: workspace, on: destination) } ?? workspace }
                 let shown = projection(for: destination, members: arrivals)
                 let visible = arrivals.filter { window in isProjectedVisible(window, in: destination, using: shown) }
                 let focusID = preferred ?? visible.first { $0.id == layoutWorkspaces[destination]?.focused }?.id ?? visible.first?.id

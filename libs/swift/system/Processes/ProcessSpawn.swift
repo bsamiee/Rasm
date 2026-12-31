@@ -40,9 +40,7 @@ extension ProcessInstance {
         var pid: pid_t = 0
         try unsafe withCStringArray(arguments, executable: executable) { argv throws(Errno) in
             let path = try unsafe Errno.require(argv.pointee, or: .noMemory)
-            let start = { (variables: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) in
-                try checkPOSIX(unsafe posix_spawn(&pid, path, &actions, &attributes, argv, variables))
-            }
+            let start = { (variables: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) in try checkPOSIX(unsafe posix_spawn(&pid, path, &actions, &attributes, argv, variables)) }
             switch environment {
             case let custom?: try unsafe withCStringArray(custom.map { key, value in "\(key)=\(value)" }, start)
             case nil: try unsafe start(environ)

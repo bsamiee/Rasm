@@ -127,10 +127,8 @@ internal import simd
         let pen = VectorStrokeStyle(start: .butt, end: .butt, space: inBox ? .user : .pixels)
         let rows = VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths))
         let slice = VectorRibbons.Slice(ribbons: .buffer(ribbons), grid: .threadgroups(histories), measured: { _ in (max(Int(head.y) - 1, 0), 0, nil) })
-        let drawing = VectorRibbons(
-            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: rows, view: view, colored: true, blend: blend)
-        let ink = try drawing.pass(
-            [slice], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
+        let drawing = VectorRibbons(strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: rows, view: view, colored: true, blend: blend)
+        let ink = try drawing.pass([slice], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
         return [joined, ink]
     }
 

@@ -112,8 +112,8 @@ public struct CurveCalibration: Sendable {
         let high: [(input: Double, share: Double)]? = reference.map(samples(at:)) ?? knee.map { knee in [(knee, 1)] }
         let rises = Rise.allCases.filter { rise in parameters.terms[rise.rawValue] != 0 }
         return Reading(
-            low: low, ratio: try high.map { samples throws(PointerError) in try response(curve, samples).finite / low },
-            knee: knee.map(speed(for:)), rise: rises.count == 1 ? rises.first : nil, rollOff: rollOff.map(speed(for:)), limitingGain: curve.tangentSlope.map { slope in scale * slope })
+            low: low, ratio: try high.map { samples throws(PointerError) in try response(curve, samples).finite / low }, knee: knee.map(speed(for:)), rise: rises.count == 1 ? rises.first : nil,
+            rollOff: rollOff.map(speed(for:)), limitingGain: curve.tangentSlope.map { slope in scale * slope })
     }
 
     private func standard(_ speed: Double) -> Double {
@@ -167,8 +167,8 @@ public struct CurveCalibration: Sendable {
         (attainable.low, attainable.ratio, attainable.knee, attainable.rollOff) = (solution.lows, solution.ratios, knees, rollOffs)
         requested.ratio = ordinate.map { value in value / solution.low } ?? requested.ratio
         return Projection(
-            requested: requested, accepted: Request(low: solution.low, ratio: solution.ratio, knee: knee, rise: requested.rise, rollOff: rollOff), limits: attainable,
-            parameters: solution.parameters, balanced: solution.balanced)
+            requested: requested, accepted: Request(low: solution.low, ratio: solution.ratio, knee: knee, rise: requested.rise, rollOff: rollOff), limits: attainable, parameters: solution.parameters,
+            balanced: solution.balanced)
     }
 
     public func projecting(_ edit: Edit, from curve: ParametricCurve, reference: Double) throws(PointerError) -> (parameters: ParametricCurve, reading: Reading) {

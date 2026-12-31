@@ -97,9 +97,7 @@ extension AsyncSequence where Self: Sendable, Element == Void, Failure == Never 
     }
 }
 
-extension AsyncSequence where Self: Sendable {
-    package func singleReader() -> SingleReader<Self> { SingleReader(self) }
-}
+extension AsyncSequence where Self: Sendable { package func singleReader() -> SingleReader<Self> { SingleReader(self) } }
 
 extension AsyncSequence where Self: Sendable, Element: Sendable {
     public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) }

@@ -14,11 +14,12 @@ private final class PressureSource: Sendable {
     private let reports = Recorded<@Sendable (DispatchSource.MemoryPressureEvent) -> Void>()
 
     var levels: some AsyncSequence<MemoryPressure, Never> & Sendable {
-        MemoryPressure.levels(observing: { [self] report in
-            reports.append(report)
-            report([])
-            return Registration { [self] in _ = ended.add(1, ordering: .relaxed) }
-        }) { [self] in level.withLock(\.self) }
+        MemoryPressure.levels(
+            observing: { [self] report in
+                reports.append(report)
+                report([])
+                return Registration { [self] in _ = ended.add(1, ordering: .relaxed) }
+            }, { [self] in level.withLock(\.self) })
     }
 
     func report(_ event: DispatchSource.MemoryPressureEvent) { reports.elements.forEach { report in report(event) } }

@@ -79,9 +79,7 @@ private func field(_ corners: [SIMD2<Float>], _ color: SIMD4<Float>, on device: 
     @Test func anAtlasHoldsTheDistanceToEachOutlineInATileOfItsOwn() async throws {
         let device = try GPU.current.device
         let shapes: [[SIMD2<Float>]] = [[SIMD2(0, 0), SIMD2(8, 0), SIMD2(8, 8), SIMD2(0, 8)], [SIMD2(0, 0), SIMD2(8, 0), SIMD2(0, 8)]]
-        let outlines = shapes.map { corners in
-            GlyphOutline(contours: [zip(corners, corners.dropFirst() + corners.prefix(1)).map { start, end in .line(start, end) }])
-        }
+        let outlines = shapes.map { corners in GlyphOutline(contours: [zip(corners, corners.dropFirst() + corners.prefix(1)).map { start, end in .line(start, end) }]) }
         let (atlas, pass) = try GlyphAtlas.build([outlines[0], outlines[1], outlines[0]], tile: SIMD2(16, 16), columns: 2, distanceRange: 2, on: device)
         let copy = try device.output(.rgba16, 32, 32)
         _ = try await Renderer.shared(for: device).run([pass, .copy(from: atlas.texture, to: copy)])

@@ -45,7 +45,7 @@ public struct Design: Equatable, Sendable {
     }
 
     public init(contentsOf url: URL) throws(RenderingError) {
-        let text = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a design") }) { try [url].withSecurityScope { try String(contentsOf: url, encoding: .utf8) } }
+        let text = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a design") }, { try [url].withSecurityScope { try String(contentsOf: url, encoding: .utf8) } })
         try self.init(text, relativeTo: url.deletingLastPathComponent())
     }
 
@@ -54,7 +54,7 @@ public struct Design: Equatable, Sendable {
     public var text: String {
         get throws(RenderingError) {
             let encoder = JSONEncoder(outputFormatting: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            return try RenderingError.bridging(as: { .refused(.init(.unfit, stating: $0.localizedDescription)) }) { String(decoding: try encoder.encode(content), as: UTF8.self) }
+            return try RenderingError.bridging(as: { .refused(.init(.unfit, stating: $0.localizedDescription)) }, { String(decoding: try encoder.encode(content), as: UTF8.self) })
         }
     }
 

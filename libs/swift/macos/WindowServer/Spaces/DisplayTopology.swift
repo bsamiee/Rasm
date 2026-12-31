@@ -50,7 +50,7 @@ public struct DisplayTopology: Equatable, Sendable {
     @concurrent private static func observed(on connection: ServerConnection, reusing accepted: @Sendable () -> [Display]) async -> Self? {
         let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, focus: NSScreen.main?.displayID, layout: connection.spaceLayout) } }
         switch sampled {
-        case let (screens, focus, layout)?:
+        case (let screens, let focus, let layout)?:
             var topology = Self(screens.displays, focus: focus, layout: layout, reusing: accepted(), on: connection)
             topology.observation = screens.observation
             return topology
@@ -61,9 +61,7 @@ public struct DisplayTopology: Equatable, Sendable {
     private init(_ screens: [Display], focus: Display.ID?, layout: SpaceLayout, reusing accepted: [Display] = [], on connection: ServerConnection) {
         let strips = screens.contains { $0.stageManagerEdge != nil } ? connection.stageManagerWindows : []
         displays = screens.map { screen in
-            let prior = accepted.first { display in
-                display.configuration == screen.configuration && display.stageManagerEdge == screen.stageManagerEdge && display.configuration.isCurrentAttachment
-            }
+            let prior = accepted.first { display in display.configuration == screen.configuration && display.stageManagerEdge == screen.stageManagerEdge && display.configuration.isCurrentAttachment }
             return screen.measuring(stageManagerWindows: strips, last: prior?.stageManagerExtent)
         }
         let focused = displays.first { display in display.id == focus }?.id
@@ -99,11 +97,11 @@ public struct DisplayTopology: Equatable, Sendable {
         let focus = NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
         let surfaces = merge(connection.transport.spaceChanges(), Dock.changes().map { _ in () }, Display.settingChanges())
         let accepted = Mutex<[Display]>([])
-        return changes(on: merge(system, merge(screens, focus), surfaces), including: activations, isCurrent: { $0.isCurrentAttachment }) {
+        return changes(on: merge(system, merge(screens, focus), surfaces), including: activations, isCurrent: \.isCurrentAttachment) {
             let topology = await observed(on: connection) { accepted.withLock(\.self) }
             return topology.flatMap { topology in
                 accepted.withLock { held in
-                    let isAccepted = !Task.isCancelled && topology.isCurrent { $0.isCurrentAttachment }
+                    let isAccepted = !Task.isCancelled && topology.isCurrent(\.isCurrentAttachment)
                     held = isAccepted ? topology.displays : held
                     return isAccepted ? topology : nil
                 }

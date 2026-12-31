@@ -115,9 +115,7 @@ final class SocketListener: Sendable {
     private func closeUnserved() async {
         let unserved = clients.withLock { held in held.take() } ?? [:]
         await withDiscardingTaskGroup { group in
-            unserved.values.forEach { client in
-                group.addTask { [onDrop] in do { try await client.executeThenClose { _, _ in } } catch { onDrop(JSONRPCError(error)) } }
-            }
+            unserved.values.forEach { client in group.addTask { [onDrop] in do { try await client.executeThenClose { _, _ in } } catch { onDrop(JSONRPCError(error)) } } }
         }
     }
 }

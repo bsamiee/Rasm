@@ -219,8 +219,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func neighbor(of member: WindowID? = nil, toward direction: Direction) -> WindowID? {
         (member ?? activeMember).flatMap(location).flatMap { location in
-            direction.axis == axis
-                ? columns.element(at: location.column + direction.sign)?.activeMember : columns[location.column].heights.keys.element(at: location.member + direction.sign)
+            direction.axis == axis ? columns.element(at: location.column + direction.sign)?.activeMember : columns[location.column].heights.keys.element(at: location.member + direction.sign)
         }
     }
 
@@ -243,8 +242,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func insertingColumn(_ column: StripColumn<WindowID>, at index: Int? = nil) -> Self {
-        columns[id: column.id] == nil
-            ? rearranging(activating: column.id) { columns in columns.insert(column, at: min(max(index ?? viewport.activeColumnIndex + 1, 0), columns.count)) } : self
+        columns[id: column.id] == nil ? rearranging(activating: column.id) { columns in columns.insert(column, at: min(max(index ?? viewport.activeColumnIndex + 1, 0), columns.count)) } : self
     }
 
     public func movingActiveColumn(by offset: Int) -> Self {

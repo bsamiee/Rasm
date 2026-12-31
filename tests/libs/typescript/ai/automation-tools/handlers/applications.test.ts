@@ -151,7 +151,9 @@ it.effect('refuses the target to an open whose first read outlasts a later open,
             client: {
                 watch: ({ instance: id }) => Effect.succeed(id === newer.instance ? newer : instance),
                 interface: ({ instance: id }) =>
-                    id === newer.instance ? Effect.succeed({ sequence: 1, elements: [container(1, 'newer', { title: 'Newer', children: [] })] }) : Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)), { sequence: 90, elements: [container(1, 'older', { title: 'Older', children: [] })] }),
+                    id === newer.instance
+                        ? Effect.succeed({ sequence: 1, elements: [container(1, 'newer', { title: 'Newer', children: [] })] })
+                        : Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)), { sequence: 90, elements: [container(1, 'older', { title: 'Older', children: [] })] }),
             },
         });
         yield* run(Effect.void);

@@ -23,10 +23,7 @@ interface Peer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const internalError = ({ message }: Error) => McpSchema.InternalError.make({ message });
-const selection = Effect.map(Effect.all([Target, ApplicationCatalog]), ([{ currentOption }, { byBundle }]) => ({
-    currentOption: Effect.mapError(currentOption, internalError),
-    byBundle: Effect.mapError(byBundle, internalError),
-}));
+const selection = Effect.map(Effect.all([Target, ApplicationCatalog]), ([{ currentOption }, { byBundle }]) => ({ currentOption: Effect.mapError(currentOption, internalError), byBundle: Effect.mapError(byBundle, internalError) }));
 const Applications = {
     toolSpecs: Effect.gen(function* () {
         const [{ tools }, services] = yield* Effect.all([AdobeInstallation, Effect.context<AdobeInstallation | FileSystem.FileSystem | Path.Path>()]);
@@ -59,13 +56,16 @@ const Applications = {
             const selected = Option.flatMap(target, ({ application, instance }) => Array.findFirst(offers, ({ peer }) => (peer.instance === undefined || peer.instance === instance) && UxpPeer.runsIn(application)(peer)));
             return yield* Option.match(selected, {
                 onSome: Effect.succeed,
-                onNone: () => Effect.flatMap(byBundle, (catalog) => {
-                    const names = Array.dedupe(offers.map(({ peer: { application, instance } }) => {
-                        const name = Predicate.isString(application) ? application : catalog[application.href]?.name ?? application.href;
-                        return instance === undefined ? name : `${name} (${instance})`;
-                    }));
-                    return Effect.fail(McpSchema.InvalidParams.make({ message: `Select a process serving this call in ${disjunction.format(names)}` }));
-                }),
+                onNone: () =>
+                    Effect.flatMap(byBundle, (catalog) => {
+                        const names = Array.dedupe(
+                            offers.map(({ peer: { application, instance } }) => {
+                                const name = Predicate.isString(application) ? application : (catalog[application.href]?.name ?? application.href);
+                                return instance === undefined ? name : `${name} (${instance})`;
+                            }),
+                        );
+                        return Effect.fail(McpSchema.InvalidParams.make({ message: `Select a process serving this call in ${disjunction.format(names)}` }));
+                    }),
             });
         });
     }),

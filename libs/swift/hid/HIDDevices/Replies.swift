@@ -115,9 +115,7 @@ extension HIDDiscovery.Registry.State {
         replies += expected.map { next in .init(exchange: exchange, expectation: next, isRepeated: earlier.contains { $0.expectation.repeats(next) }) }
     }
 
-    mutating func settle(
-        _ report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin, among candidates: [HIDConnection.Reservation]
-    ) -> HIDConnection.Reservation? {
+    mutating func settle(_ report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin, among candidates: [HIDConnection.Reservation]) -> HIDConnection.Reservation? {
         let matches = candidates.filter { $0.expectation.path == path && $0.exchange.origin.overlaps(origin) && $0.expectation.accepts(report) }
         let match = matches.count == 1 ? matches.first : nil
         let settled = replies.first { $0.id == match?.id && $0.exchange.origin.identifies(origin) && $0.expectation.isSingle && !$0.isRepeated }

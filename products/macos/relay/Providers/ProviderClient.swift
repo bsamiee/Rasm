@@ -85,8 +85,8 @@ nonisolated struct ProviderTool: Sendable {
 
     private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
         Configuration(
-            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory.flatMap { directory in FilePath(directory) }, platformOptions: .session(shutDownWithin: grace)
-        )
+            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory.flatMap { directory in FilePath(directory) },
+            platformOptions: .session(shutDownWithin: grace))
     }
 
     func resolvedExecutable() async throws(AccountError) -> FilePath {
@@ -214,9 +214,7 @@ extension ProviderClient {
         return login.identity
     }
 
-    func relaunchApplications<Value: Sendable>(
-        around work: @escaping @Sendable () async throws(AccountError) -> Value
-    ) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
+    func relaunchApplications<Value: Sendable>(around work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
         switch provider.desktopBundleIdentifier {
         case nil: return (try await pausingServices(work), [])
         case let identifier?:

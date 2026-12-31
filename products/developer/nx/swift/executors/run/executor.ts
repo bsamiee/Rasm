@@ -20,12 +20,7 @@ const Invocation = Schema.String.pipe(Schema.NonEmptyArray);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInvocations = Effect.fnUntraced(function* (log: string, printed?: string) {
-    const readLines = (file: string) =>
-        Effect.map(NxWorkspace.readOptional(file), (text) =>
-            Option.getOrElse(text, () => '')
-                .split('\n')
-                .filter(String.isNonEmpty),
-        );
+    const readLines = (file: string) => Effect.map(NxWorkspace.readOptional(file), (text) => Option.toArray(text).flatMap(String.split('\n')).filter(String.isNonEmpty));
     const fresh = printed === undefined ? [] : (yield* readLines(printed)).toReversed();
     const lines = [...fresh, ...(yield* readLines(log))];
     const newest = Array.groupBy(
@@ -64,12 +59,12 @@ const runExecutor = executor(
         const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'env' | 'stdout' | 'timeout'> = {}) => {
             const words: Array.NonEmptyReadonlyArray<string> = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] : argv;
-            const command = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
+            const [tool, ...args] = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
             const extra = argv[0] === program ? __unparsed__ : [];
             const execution = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options } as const;
-            return command.includes('test-without-building')
-                ? runTests(command, { ...execution, directory, extra })
-                : runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...extra, ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
+            return args.includes('test-without-building')
+                ? runTests([tool, ...args], { ...execution, directory, extra })
+                : runDeveloperTool([tool, ...(tool === 'clang-tidy' ? [...__unparsed__, ...args] : [...args, ...extra]), ...(args.includes('--') ? clangFlags.slice(1) : clangFlags), ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
         };
         const invocations = UndefinedOr.map(compilerLog ?? undefined, (log) => resolve(root, log));
         const timeout = UndefinedOr.map(timeLimit ?? undefined, Duration.seconds);
@@ -133,13 +128,15 @@ const runExecutor = executor(
             );
         });
         const runChecks = Effect.gen(function* () {
-            const analyzedLog = yield* invocations === undefined
-                ? Effect.as(
-                      Effect.forEach(commands, (argv) => invoke(argv), { discard: true }),
-                      undefined,
-                  )
-                : refreshLog(invocations);
-            const env = artifact === undefined ? {} : { [`TEST_RUNNER_${artifact.variable}`]: dirname(resolve(root, yield* NxError.single((yield* files).filter((file) => basename(file) === artifact.output), artifact.output, artifact.variable))) };
+            const prerequisites = Effect.forEach(commands, (argv) => invoke(argv), { discard: true });
+            const analyzedLog = yield* invocations === undefined ? Effect.as(prerequisites, undefined) : refreshLog(invocations);
+            const env = yield* artifact === undefined
+                ? Effect.succeed({})
+                : Effect.gen(function* () {
+                      const candidates = (yield* files).filter((file) => basename(file) === artifact.output);
+                      const path = yield* NxError.single(candidates, artifact.output, artifact.variable);
+                      return { [`TEST_RUNNER_${artifact.variable}`]: dirname(resolve(root, path)) };
+                  });
             yield* Effect.validate(
                 checks,
                 (argv, index) =>

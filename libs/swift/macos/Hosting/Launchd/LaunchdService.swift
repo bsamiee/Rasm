@@ -101,17 +101,13 @@ public struct LaunchdService: Sendable {
 
     public var status: SMAppService.Status { kind.service.status }
 
-    var startsCurrentProcess: Bool {
-        kind == .mainApp || declaration.map { declared in declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable } ?? false
-    }
+    var startsCurrentProcess: Bool { kind == .mainApp || declaration.map { declared in declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable } ?? false }
 
     var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.plist.exitTimeout : nil }
 
     @MainActor public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(
         refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
-    ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable {
-        merge(NotificationCenter.default.signals(of: NSApplication.self, for: .didBecomeActive), events).readings { status }
-    }
+    ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable { merge(NotificationCenter.default.signals(of: NSApplication.self, for: .didBecomeActive), events).readings { status } }
 
     @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
@@ -148,9 +144,7 @@ public struct LaunchdService: Sendable {
         return try install(fingerprint, using: operations)
     }
 
-    func unregister(using operations: Operations) async throws(HostingError) {
-        try await changing { () async throws(HostingError) in try await remove(using: operations) }
-    }
+    func unregister(using operations: Operations) async throws(HostingError) { try await changing { () async throws(HostingError) in try await remove(using: operations) } }
 
     private func install(_ fingerprint: Data?, using operations: Operations) throws(HostingError) -> Registration {
         try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)

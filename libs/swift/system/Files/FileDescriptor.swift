@@ -152,7 +152,9 @@ package final class ChunkReader: Sendable {
 
     private func read(_ length: Int) throws(Errno) -> Data? {
         var chunk = Data(count: length)
-        chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) } }
+        chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in
+            try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) }
+        }
         return chunk.isEmpty ? nil : chunk
     }
 
@@ -428,8 +430,8 @@ extension OwnedFileDescriptor {
 
     public static func tryOpenLocked(at path: FilePath, kind: FileDescriptor.LockKind = .exclusive, permissions: FilePermissions = .ownerReadWrite) throws(Errno) -> OwnedFileDescriptor? {
         let options: FileDescriptor.OpenOptions = [.create, .closeOnExec, .nonBlocking, kind == .shared ? .sharedLock : .exclusiveLock]
-        do throws(Errno) {
-            return OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: options, permissions: permissions))
-        } catch .wouldBlock { return nil }
+        do throws(Errno) { return OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: options, permissions: permissions)) } catch .wouldBlock {
+            return nil
+        }
     }
 }

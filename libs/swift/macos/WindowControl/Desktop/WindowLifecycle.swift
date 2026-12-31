@@ -38,8 +38,9 @@ extension DesktopState {
             let ruled = applyRules(to: window, since: previous?.ruleTarget)
             let currentHome = managed[window.id]?.home
             let isUnchanged = previous.map { prior in
-                (prior.isHidden, prior.isMinimized, prior.isFullscreen, prior.isSticky, prior.tabGroupID, prior.nativeMembershipConfirmed)
-                    == (window.isHidden, window.isMinimized, window.isFullscreen, window.isSticky, window.tabGroupID, window.nativeMembershipConfirmed) && prior.ruleTarget == window.ruleTarget
+                (prior.isHidden, prior.isMinimized, prior.isFullscreen, prior.isSticky, prior.tabGroupID, prior.nativeMembershipConfirmed) == (
+                    window.isHidden, window.isMinimized, window.isFullscreen, window.isSticky, window.tabGroupID, window.nativeMembershipConfirmed
+                ) && prior.ruleTarget == window.ruleTarget
             }
             let needsLayout = home != currentHome || isUnchanged != true
             let resizing: [DesktopEffect] =
@@ -219,8 +220,7 @@ extension DesktopState {
         layoutWorkspaces = layoutWorkspaces.mapKeyedValues { held, workspace in
             held != key
                 ? workspace
-                : workspace.mapLayouts { layout in
-                    LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { member in member != windowID })
+                : workspace.mapLayouts { layout in LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { member in member != windowID })
                 }.with { next in
                     next.focused = workspace.focused == windowID ? nil : workspace.focused
                     next.stripMotion = next.strip == workspace.strip ? workspace.stripMotion : nil
@@ -266,9 +266,7 @@ extension DesktopState {
                 switch layoutWorkspaces[key] {
                 case let current? where current.focused == id:
                     let remembered = (previous.layoutWorkspaces[key]?.focused ?? previous.focusedWindowID).flatMap { id in windows[id] }
-                    let member = remembered.flatMap { candidate in
-                        previous.windows[candidate.id].map(candidate.isSameOccupant) == true && workspaceKey(for: candidate) == key ? candidate.id : nil
-                    }
+                    let member = remembered.flatMap { candidate in previous.windows[candidate.id].map(candidate.isSameOccupant) == true && workspaceKey(for: candidate) == key ? candidate.id : nil }
                     layoutWorkspaces[key] = member.map { selected in rememberingLayoutFocus(selected, in: current, on: key) } ?? current
                     layoutWorkspaces[key]?.focused = member
                     return key

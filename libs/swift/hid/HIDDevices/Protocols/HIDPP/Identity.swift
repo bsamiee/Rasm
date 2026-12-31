@@ -118,9 +118,7 @@ extension HIDPP.Device {
 
     // --- [NAMES]
 
-    public func names(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Names {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.names() }
-    }
+    public func names(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Names { try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.names() } }
 
     public func setFriendlyName(_ name: String, expecting names: HIDPP.Names, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Names, String?> {
         try DeviceError.require(!name.isEmpty && !name.utf8.contains(0), .unsupportedReport)
@@ -183,9 +181,7 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func names() async throws(DeviceError) -> HIDPP.Names {
-        func info(_ id: UInt16, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> {
-            await Result { () async throws(DeviceError) in try await query(require(id), function) }
-        }
+        func info(_ id: UInt16, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> { await Result { () async throws(DeviceError) in try await query(require(id), function) } }
         func name(_ info: Result<HIDPP.Reading, DeviceError>, _ function: UInt8, lengthAt offset: Int = 0, echo: Int = 0) async -> Result<String, DeviceError> {
             await Result { () async throws(DeviceError) in
                 let info = try info.get()
