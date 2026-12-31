@@ -19,7 +19,10 @@ extension Stat {
 
     public var identity: Identity { Identity(device: deviceID, inode: inode) }
     public var modified: Duration { Duration(st_mtim) }
-    public var modificationDate: Date { Date(timeIntervalSince1970: modified / .seconds(1)) }
+    public var modificationDate: Date {
+        let (seconds, attoseconds) = modified.components
+        return Date(timeIntervalSince1970: TimeInterval(seconds)) + TimeInterval(attoseconds) / 1e18
+    }
 
     package var revision: Revision { Revision(identity: identity, size: size, modified: modified) }
 
