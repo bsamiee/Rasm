@@ -1,6 +1,5 @@
 internal import Concurrency
 private import Encoding
-internal import Foundation
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +30,7 @@ extension HIDConnection {
 
     protocol Peripheral: Sendable {
         associatedtype Session: HIDConnection.Session
-        init(target: Target, session: Session, connection: HIDConnection)
+        init(target: Target, connection: HIDConnection)
     }
 
     static func session(for descriptor: Descriptor) -> (any Session)? {
@@ -41,7 +40,10 @@ extension HIDConnection {
 
     func recognized<Session: HIDConnection.Session>(_: Session.Type) throws(DeviceError) -> Session { try DeviceError.require(state.withLock(\.session) as? Session, or: .unsupportedRoute) }
 
-    func peripheral<Device: Peripheral>(_: Device.Type) throws(DeviceError) -> Device { Device(target: target, session: try recognized(Device.Session.self), connection: self) }
+    func peripheral<Device: Peripheral>(_: Device.Type) throws(DeviceError) -> Device {
+        try DeviceError.require(state.withLock(\.session) is Device.Session, .unsupportedRoute)
+        return Device(target: target, connection: self)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

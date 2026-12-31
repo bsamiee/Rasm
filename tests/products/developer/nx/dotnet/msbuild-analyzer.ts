@@ -4,13 +4,10 @@ import { msbuildReport } from '@rasm/testing-nx/msbuild-report';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Struct } from 'effect';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const MSBUILD_ANALYZER = join(fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/package.json')), '../msbuild/dist/MsbuildAnalyzer.dll');
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it
+    .extend('msbuildAnalyzer', { scope: 'file' }, () => fileURLToPath(new URL('msbuild/dist/MsbuildAnalyzer.dll', import.meta.resolve('@rasm/nx-dotnet/package.json'))))
     .extend(
         'projectFile',
         () =>
@@ -22,16 +19,7 @@ const test = Workspace.it
         const folder = join(workspace.root, files);
         const report = posix.join(files, 'report.json');
         const print = (file: string) => `IFS= read -r line < "${file}"; printf '%s\\n' "$line"`;
-        const command = (body = print(join(workspace.root, report))) =>
-            workspace.commands(
-                {
-                    dotnet: `case "$*" in
-  --version) ${print(join(folder, 'version'))}; exit ;;
-esac
-${body}`,
-                },
-                { folder },
-            );
+        const command = (body = print(join(workspace.root, report))) => workspace.commands({ dotnet: `case "$*" in --version) ${print(join(folder, 'version'))}; exit ;; esac\n${body}` }, { folder });
         workspace.write({ [posix.join(files, 'version')]: '10.0.100' });
         command();
         return { folder, report, command };
@@ -40,4 +28,4 @@ ${body}`,
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MSBUILD_ANALYZER, test };
+export { test };

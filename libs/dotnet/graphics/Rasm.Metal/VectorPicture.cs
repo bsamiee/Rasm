@@ -199,7 +199,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             });
 
     private static Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>> Named(Trace trace, ReadOnlySpan<vector_hit> found, int rows, int most)
-        => toSeq(found.ToArray().Chunk(rows)).Map((vector_hit[] row) => toSeq(row.TakeWhile(static hit => hit.copy != NativeMethods.vector_none)
+        => toSeq(found.ToArray().Chunk(rows)).Map(row => toSeq(row.TakeWhile(static hit => hit.copy != NativeMethods.vector_none)
             .GroupBy(hit => trace.Owners[(int)hit.node]).Select(static inks => (Place: inks.Key, Hit: inks.MinBy(static hit => hit.distance))).Take(most)
             .Select(hit => (Shape: trace.Shapes[hit.Place - 1], hit.Place, Distance: hit.Hit.distance, Direction: hit.Hit.direction))).Strict()).Strict();
 

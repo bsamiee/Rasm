@@ -168,13 +168,6 @@ auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operati
     }
 }
 
-auto number_for(NSObject* const holder, NSString* const key) noexcept -> NSNumber* _Nullable {
-    return contain(nil, [&] {
-        NSNumber* const value = [holder valueForKey:key];
-        return [value isKindOfClass:NSNumber.class] ? value : nil;
-    });
-}
-
 }
 
 // --- [EVENTS]
@@ -198,13 +191,17 @@ extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t 
 // --- [CURSORS]
 
 extern "C" NSNumber* _Nullable core_cursor_type(NSCursor* const cursor) noexcept {
-    const SEL getter = @selector(_coreCursorType);
-    return [cursor respondsToSelector:getter] ? number_for(cursor, NSStringFromSelector(getter)) : nil;
+    return contain(nil, [&] { return [cursor respondsToSelector:@selector(_coreCursorType)] ? @([cursor _coreCursorType]) : nil; });
 }
 
 // --- [BACKDROPS]
 
-extern "C" NSNumber* _Nullable ca_filter_number(CAFilter* const filter, NSString* const key) noexcept { return number_for(filter, key); }
+extern "C" NSNumber* _Nullable ca_filter_number(CAFilter* const filter, NSString* const key) noexcept {
+    return contain(nil, [&] {
+        NSNumber* const value = [filter valueForKey:key];
+        return [value isKindOfClass:NSNumber.class] ? value : nil;
+    });
+}
 
 extern "C" bool ca_filter_has_mask(CAFilter* const filter) noexcept {
     return contain(false, [&] {
@@ -221,7 +218,7 @@ extern "C" CAFilter* _Nullable ca_filter_make(NSString* const type, NSDictionary
         inputs[ca_filter_input_mask_image()] = (__bridge id)mask;
         [filter setValuesForKeysWithDictionary:inputs];
         const auto mismatched = ^BOOL(NSString* key, NSNumber* number, BOOL*) {
-            return ![number_for(filter, key) isEqualToNumber:number];
+            return ![ca_filter_number(filter, key) isEqualToNumber:number];
         };
         const bool configured = filter != nil && [numbers keysOfEntriesPassingTest:mismatched].count == 0 && (!masked || ca_filter_has_mask(filter));
         return configured && [filter.type isEqualToString:type] ? filter : nil;
@@ -235,8 +232,8 @@ namespace {
 #pragma clang unsafe_buffer_usage begin
 
 template <std::unsigned_integral Number>
-auto counted(const Number* const _Nullable items [[clang::lifetimebound]], const std::size_t count) noexcept -> std::optional<std::span<const Number>> {
-    return items != nullptr || count == 0 ? std::optional{std::span{items, count}} : std::nullopt;
+auto counted(const Number* const _Nullable items [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<const Number> {
+    return {items, items != nullptr ? count : 0UZ};
 }
 
 #pragma clang unsafe_buffer_usage end
@@ -274,7 +271,7 @@ auto snapshot(NSObject* const _Nullable reply) {
 #define SLS_OPERATION(name, initializer) (SLS_SUPPORTS(name, initializer) ? [SLSBridged##name##Operation alloc] : nil)
 
 struct Spaces {
-    std::int32_t connection;
+    std::int32_t connection{};
     skylight_space_backend backend = skylight_space_backend_preferred;
     std::span<const CGWindowID> targets{};
 
@@ -475,10 +472,10 @@ extern "C" CGError skylight_membership_change(const std::int32_t connection,
     const auto places = counted(space_ids, space_count);
     const auto submit = [&] {
         constexpr std::uint32_t every_scope = 0x7;
-        const Spaces writer{.connection = connection, .targets = *targets};
-        NSArray<NSNumber*>* const windows = boxed(*targets);
-        NSArray<NSNumber*>* const spaces = boxed(*places);
-        const auto space = places->front();
+        const Spaces writer{.connection = connection, .targets = targets};
+        NSArray<NSNumber*>* const windows = boxed(targets);
+        NSArray<NSNumber*>* const spaces = boxed(places);
+        const auto space = places.front();
         const auto place = [&](const std::uint32_t removed) {
             const auto operation = [&] { return [SLS_OPERATION(SpaceAddWindowsAndRemoveFromSpaces, initWithSpaceID:windows:options:) initWithSpaceID:space windows:windows options:removed]; };
             return writer.submit(&SLSSpaceAddWindowsAndRemoveFromSpaces, operation, space, windows, removed);
@@ -497,7 +494,7 @@ extern "C" CGError skylight_membership_change(const std::int32_t connection,
         }
         __builtin_verbose_trap("windows", "unknown Space membership");
     };
-    const bool valid = targets && places && (membership == skylight_space_membership_removing ? !places->empty() : places->size() == 1);
+    const bool valid = targets.size() == window_count && (membership == skylight_space_membership_removing ? !places.empty() : places.size() == 1);
     return valid ? contain(kCGErrorCannotComplete, submit) : kCGErrorIllegalArgument;
 }
 
@@ -512,13 +509,13 @@ extern "C" CGError skylight_display_space_set(const std::int32_t connection, con
 extern "C" CGError skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const _Nullable CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
     const auto ids = counted(space_ids, count);
     const auto submit = [&] {
-        NSArray<NSNumber*>* const spaces = boxed(*ids);
+        NSArray<NSNumber*>* const spaces = boxed(ids);
         const auto operation = [&]->NSObject* _Nullable {
             return visible ? [SLS_OPERATION(ShowSpaces, initWithSpaces:) initWithSpaces:spaces] : [SLS_OPERATION(HideSpaces, initWithSpaces:) initWithSpaces:spaces];
         };
         return Spaces{.connection = connection}.submit(visible ? &SLSShowSpaces : &SLSHideSpaces, operation, spaces);
     };
-    return ids ? contain(kCGErrorCannotComplete, submit) : kCGErrorIllegalArgument;
+    return ids.size() == count ? contain(kCGErrorCannotComplete, submit) : kCGErrorIllegalArgument;
 }
 
 #undef SLS_OPERATION

@@ -1,9 +1,9 @@
 import type { Format } from '@rasm/intl/format';
-import type { ChartAxisLabelOptions, ChartAxisPresentationOptions, ChartAxisSide, ChartAxisTickOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue } from '@tanstack/charts/types';
+import type { ChartAxisLabelOptions, ChartAxisPresentationOptions, ChartAxisSide, ChartAxisTickOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue, ConfiguredScaleLike } from '@tanstack/charts/types';
 import { extent, pairs, range, tickStep } from 'd3-array';
 import { Array, DateTime, Function, Iterable, Match, Number, Option, Order, Predicate, pipe } from 'effect';
 import { fitText } from '#/scene/fit-text';
-import { mapScale, type Scale } from '#/scene/map-scale';
+import { mapScale } from '#/scene/map-scale';
 import { remember } from '#/scene/remember';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -111,7 +111,7 @@ const calendar = ({ format, zone: { timeZone, calendar: system, firstDay } }: Ax
 
 const digitsOf = (step: number) => Number.clamp(Math.ceil(-Math.log10(step)), { minimum: 0, maximum: 20 });
 
-const amounts = (domain: readonly ChartValue[], native: Scale['ticks'], unit: number | undefined, count: number) => {
+const amounts = (domain: readonly ChartValue[], native: ConfiguredScaleLike<ChartValue>['ticks'], unit: number | undefined, count: number) => {
     const [first = 0, last = first] = extent(domain, globalThis.Number);
     const multiple = unit === undefined ? 0 : unit * Math.max(1, tickStep(0, (last - first) / unit, count));
     const index = (value: number) => Number.round(value / multiple, 9);
@@ -137,10 +137,10 @@ const spell = (values: readonly ChartValue[], format: Format) => {
 
 // --- [LABELS]
 
-const arrange = ({ values, text }: { readonly values: readonly ChartValue[]; readonly text: (value: ChartValue) => string }, scale: Scale, { side, crossLength, overhang, leading, fontSize, labelLines, cuts = false, measure }: Axis, { thin = {}, rotate = 0, fontSize: size = fontSize, fontWeight }: Labels) => {
+const arrange = (values: readonly ChartValue[], text: (value: ChartValue) => string, scale: ConfiguredScaleLike<ChartValue>, [start = 0, end = start]: readonly number[], { side, crossLength, overhang, leading, fontSize, labelLines, cuts = false, measure }: Axis, labels: Labels) => {
+    const { thin = {}, rotate = 0, fontSize: size = fontSize, fontWeight } = labels;
     const style = { fontSize: Predicate.isNumber(size) ? size : fontSize, ...(Predicate.isNumber(fontWeight) && { fontWeight }) };
     const { minGap = style.fontSize / 2, priority, keep = [] } = Predicate.isBoolean(thin) ? {} : thin;
-    const [start = 0, end = start] = scale.range().toSorted(Number.Order);
     const turn = (rotate * Math.PI) / 180;
     const level = side === 'top' || side === 'bottom';
     const rise = Math.abs(level ? Math.sin(turn) : Math.cos(turn));
@@ -231,20 +231,20 @@ const present = (source: ChartPositionScaleOptions['scale'], axis: Axis, { value
             });
         };
         const silent = inferred && axis.empty && (discrete || seed());
-        const lay = (count: number) => {
-            const set = read(count);
-            const text = silent ? Function.constant('') : (format ?? set.text);
-            return { values: set.values, ...(labels === false ? { every: 1, labels: new Map(set.values.map((value) => [value.valueOf(), text(value)])) } : arrange({ values: set.values, text }, scale, axis, labels)) };
-        };
-        const layouts = remember(({ count }: { readonly domain: readonly ChartValue[]; readonly range: readonly number[]; readonly count: number }) =>
-            pipe(
-                Iterable.makeBy((index) => count - index, { length: discrete ? 0 : count - 1 }),
-                Iterable.map(lay),
+        const layouts = remember(({ count, span }: { readonly domain: readonly ChartValue[]; readonly span: readonly number[]; readonly count: number }) => {
+            const limits = labels === false ? span : span.toSorted(Number.Order);
+            const lay = (size: number) => {
+                const { values, text } = read(size);
+                const label = silent ? Function.constant('') : (format ?? text);
+                return { values, ...(labels === false ? { every: 1, labels: new Map(values.map((value) => [value.valueOf(), label(value)])) } : arrange(values, label, scale, limits, axis, labels)) };
+            };
+            return pipe(
+                Iterable.makeBy((index) => lay(count - index), { length: discrete ? 0 : count - 1 }),
                 Iterable.findFirst(({ every }) => every === 1),
                 Option.getOrElse(() => lay(1)),
-            ),
-        );
-        const layout = (count: number) => layouts({ domain: domain(), range: scale.range(), count });
+            );
+        });
+        const layout = (count: number) => layouts({ domain: domain(), span: scale.range(), count });
         const settle = (domainValues?: Iterable<ChartValue>) => {
             const whole = discrete ? (axis.order ?? domainValues ?? []) : widen([...(domainValues ?? []), ...(tickValues ?? [])], limited);
             return domainValues === undefined ? domain() : Object.assign(scale, { domain }).domain(discrete || isNiced ? whole : loosen([...whole], axis.room));

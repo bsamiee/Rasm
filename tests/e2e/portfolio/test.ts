@@ -68,6 +68,7 @@ const serve = Effect.gen(function* () {
     const work = { blank: clear, published: `${clear};${fill}` } as const;
     return {
         ...app,
+        identities,
         restore: (kept: keyof typeof work) => rows.exec(`BEGIN IMMEDIATE;${work[kept]};COMMIT`),
         refill: async (id: string) => {
             await Promise.all(uploaded.filter(({ asset }) => asset.id === id).flatMap(({ asset, bytes, objects }) => objects.map(({ key }) => bucket.put(key, bytes, { httpMetadata: { contentType: asset.mime } }))));
@@ -90,8 +91,7 @@ const it = appTest(serve).extend<{ readonly owner: Page; readonly deleteAsset: (
         await using deleted = new AsyncDisposableStack();
         await use(async (id) => {
             const response = await request.delete(`/api/assets/${id}`, { headers: identities.write });
-            const deletion = response.ok() ? deleted.adopt(response, () => app.refill(id)) : response;
-            return deletion.status();
+            return (response.ok() ? deleted.adopt(response, () => app.refill(id)) : response).status();
         });
     },
     owner: async ({ app: { origin }, browser }, use) => {
@@ -102,4 +102,4 @@ const it = appTest(serve).extend<{ readonly owner: Page; readonly deleteAsset: (
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { identities, it };
+export { it };

@@ -17,12 +17,11 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const FRAMEWORK_HOSTS = { Metal: 'metal', MetalFX: 'metal', Vision: 'vision' } as const;
-const OBJC_FLAGS = ['-fobjc-arc', '-fmodules'] as const;
 const CLANG_LANGUAGES = {
     c: { extensions: ['.c'], language: 'c', flags: [] },
-    'objective-c': { extensions: ['.m'], language: 'c', flags: OBJC_FLAGS },
+    'objective-c': { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
     'c++': { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
-    'objective-c++': { extensions: ['.mm'], language: 'cxx', flags: OBJC_FLAGS },
+    'objective-c++': { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc'] },
 } as const;
 const CLANG_EXTENSIONS: ReadonlySet<string> = new Set(Record.values(CLANG_LANGUAGES).flatMap(({ extensions }) => extensions));
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;

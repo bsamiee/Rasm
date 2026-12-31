@@ -93,6 +93,17 @@ index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab33
              const matches = (0, find_matching_projects_1.findMatchingProjects)(scopePatterns, projectGraph.nodes);
              // Detect ambiguity, but only within the active release group's
              // projects. A scope that resolves ambiguously against projects
+diff --git a/dist/src/command-line/release/version/version-actions.js b/dist/src/command-line/release/version/version-actions.js
+--- a/dist/src/command-line/release/version/version-actions.js
++++ b/dist/src/command-line/release/version/version-actions.js
+@@ -62,6 +62,7 @@ async function resolveVersionActionsForProject(tree, releaseGroup, projectGraphNod
+         }
+         afterAllProjectsVersioned =
+             loaded.afterAllProjectsVersioned ??
++                VersionActionsClass.afterAllProjectsVersioned ??
+                 // no-op fallback for ecosystems/use-cases where it is not applicable
+                 (() => Promise.resolve({
+                     changedFiles: [],
 diff --git a/dist/src/command-line/yargs-utils/shared-options.js b/dist/src/command-line/yargs-utils/shared-options.js
 index 4221a3a696c76683e58336b2c176f3ecf2d83b4d..bd7ac70f6809ce2a68f1599e5d971a49e48b2a1d 100644
 --- a/dist/src/command-line/yargs-utils/shared-options.js

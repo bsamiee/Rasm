@@ -20,10 +20,11 @@ const premiereProContract = new HostContract({
         const sequence = await project.createSequence('Contract');
         return { project: project.guid.toString(), sequence: sequence.guid.toString() };
     },
-    close: async ({ Project }, { project }) =>
-        Project.getOpenProjects()
-            .find(({ guid }) => guid.toString() === project)
-            ?.close(),
+    close: async ({ Project, Guid }, { project, sequence }) => {
+        const opened = Project.getProject(Guid.fromString(project));
+        await opened.closeSequence(resolve(`/project/sequence[@guid="${sequence}"]`));
+        return opened.close();
+    },
     cases: [
         { name: 'resolves a sequence of the active project by its guid as text', run: (_, { sequence }) => resolve(`/project/sequence[@guid="${sequence}"]`).guid.toString(), expected: ({ sequence }) => sequence },
         {

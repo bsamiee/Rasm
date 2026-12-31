@@ -1,5 +1,5 @@
+internal import CoreFoundation
 internal import Encoding
-internal import Foundation
 internal import IOKit.pwr_mgt
 
 // --- [TYPES] ---------------------------------------------------------------------------

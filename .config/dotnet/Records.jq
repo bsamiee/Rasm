@@ -270,7 +270,7 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
-(def scope: if IN($scopes[]) then . else null end;
+(def scope: strings | (select(IN($scopes[])) // null);
     def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
     reduce ($records[] | select((.presets // []) != [] or (.name | in($renamed))) | .name | select(($spaces[.] | scope) == ($space | scope))) as $name ({}; authored($name))) as $authored
 | [$records[] | select($space != $namespace and $authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed

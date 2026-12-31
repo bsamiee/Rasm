@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -54,10 +55,8 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     private static TextureFile Laid(string suffix, params ReadOnlySpan<TextureLane> lanes) => new(suffix, toSeq(lanes.ToArray())) { Depth = OutputDepth.UInt16 };
 
-    private async Task<Seq<TextureMatch>> MatchedAsync(TextureSet set, MaterialMaps maps) {
-        Seq<string> files = await set.Write(maps, await fixtures.PathAsync("oak")).RunAsync(TestContext.Current.CancellationToken);
-        return await TextureSet.Match(files).RunAsync(TestContext.Current.CancellationToken);
-    }
+    private async Task<Seq<TextureMatch>> MatchedAsync(TextureSet set, MaterialMaps maps)
+        => await TextureSet.Match(await set.Write(maps, await fixtures.PathAsync("oak")).RunAsync(TestContext.Current.CancellationToken)).RunAsync(TestContext.Current.CancellationToken);
 
     private static async Task<material_texel[]> ReadBothWaysAsync(Seq<TextureMatch> matches) {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -65,12 +64,13 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         return [.. orders.SelectMany(static maps => new[] { Sampled(maps, 0), Sampled(maps, 1) })];
     }
 
-    private async Task<TextureMatch> TaggedAsync(string name, string layout) {
+    private async Task<(TextureMatch Match, shading_surface_properties Surface)> TaggedAsync(string name, string layout) {
         string path = await fixtures.PathAsync($"{name}.png");
         await using (FileStream stream = File.Create(path))
             await new PictureFile.Raster(Row(new Vector4(0.5f, 0.5f, 0.5f, 0.25f)), ImageFormat.Png, OutputDepth.UInt8) { Alpha = true }
                 .Write(FileMetadata.Empty with { Fields = Map(("material:texture", layout)) }, stream).RunAsync(TestContext.Current.CancellationToken);
-        return Assert.Single(await TextureSet.Match([path]).RunAsync(TestContext.Current.CancellationToken));
+        TextureMatch match = Assert.Single(await TextureSet.Match([path]).RunAsync(TestContext.Current.CancellationToken));
+        return (match, Sampled(Assert.Single(await new TextureSet().Read([match]).RunAsync(TestContext.Current.CancellationToken)).Maps, 0).surface);
     }
 
     private static float Turn(int at) => float.Tau * at / s_size.Width;
@@ -191,13 +191,14 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         MaterialMaps maps = Pair([MaterialProperty.Base, MaterialProperty.Coat], static x => material_texel.Unformed
             .With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f + 0.1f * x, 1f]).With(MaterialProperty.Coat, [0.3f + 0.4f * x, 1f, 1f, 0.5f]));
         foreach (OutputDepth depth in new[] { OutputDepth.UInt8, OutputDepth.UInt16 }) {
-            Seq<TextureMatch> matches = await MatchedAsync(new TextureSet("few", [
+            TextureSet layout = new("few", [
                 Laid("one", new TextureLane(MaterialProperty.Coat)) with { Color = true, Depth = depth },
                 Laid("two", new TextureLane(MaterialProperty.Base), new TextureLane(MaterialProperty.Base, 1)) with { Color = true, Depth = depth },
                 Laid("blue", new TextureLane(MaterialProperty.Base, 2)),
-            ]), maps);
-            Vector4[] shown = await Task.WhenAll(new[] { "one", "two" }.Select(async suffix =>
-                (await Assert.Single(matches, match => match.Format.Exists(file => string.Equals(file.Suffix, suffix, StringComparison.Ordinal))).Opened
+            ]);
+            Seq<TextureMatch> matches = await MatchedAsync(layout, maps);
+            Vector4[] shown = await Task.WhenAll(layout.Textures.Filter(static file => file.Color).Map(async color =>
+                (await Assert.Single(matches, match => match.Format.Exists(file => string.Equals(file.Suffix, color.Suffix, StringComparison.Ordinal))).Opened
                     .RunAsync(TestContext.Current.CancellationToken)).Values[0]));
 
             Assert.Equal([1, 1, 2], matches.Map(static match => match.Lanes.Count).Order());
@@ -256,20 +257,18 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ALayoutStatesItsLanesAndABrokenOneLeavesThemToTheName() {
-        TextureMatch broken = await TaggedAsync("Wall_BaseColor", "{ broken");
-        TextureMatch declared = await TaggedAsync("Wall_BaseColor", JsonSerializer.Serialize(Laid("gloss", new TextureLane(MaterialProperty.SpecularRoughness)), FormatListing.Json));
+        (TextureMatch broken, shading_surface_properties inferred) = await TaggedAsync("Wall_BaseColor", "{ broken");
+        (TextureMatch declared, shading_surface_properties stated) = await TaggedAsync("Wall_BaseColor",
+            JsonSerializer.Serialize(Laid("gloss", new TextureLane(MaterialProperty.SpecularRoughness)), FormatListing.Json));
         MaterialMaps metal = Pair([MaterialProperty.Base, MaterialProperty.BaseMetalness], static x => material_texel.Unformed
             .With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f, 0.6f, 1f]).With(MaterialProperty.BaseMetalness, [0.25f + 0.5f * x]));
 
         Assert.Equal((false, true), (broken.IsStated, declared.IsStated));
         Assert.Equal(Some("{ broken"), broken.Metadata.Fields.Find("material:texture"));
-        Expect.Close([0.25f, 1f, 0.5f], [(await ReadAsync(broken)).opacity, (await ReadAsync(declared)).opacity, (await ReadAsync(declared)).roughness], 5e-3f);
+        Expect.Close([0.25f, 1f, 0.5f], [inferred.opacity, stated.opacity, stated.roughness], 5e-3f);
         Assert.All(await ReadBothWaysAsync(await MatchedAsync(new TextureSet("packed", [
             Laid("packed", [.. Enumerable.Range(0, 3).Select(static lane => new TextureLane(MaterialProperty.Base, lane)), new TextureLane(MaterialProperty.BaseMetalness)]) with { Color = true },
         ]), metal)), static (texel, at) => Expect.Close([0.25f + 0.5f * (at % 2), 1f], [texel.surface.conductor[3], texel.surface.opacity], 1e-3f));
-
-        static async Task<shading_surface_properties> ReadAsync(TextureMatch match)
-            => Sampled(Assert.Single(await new TextureSet().Read([match]).RunAsync(TestContext.Current.CancellationToken)).Maps, 0).surface;
     }
 
     [Theory]
@@ -309,9 +308,9 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         XElement graph = Assert.IsType<XElement>(format.Document(placed, "pair").ThrowIfFail().Graph.Root);
         MaterialMaps read = (await ReturnedAsync(format, placed, "pair.mtlx")).Maps;
 
-        Assert.Equal(["color3", "float"], graph.Elements(tiled ? "tiledimage" : "image").Select(static image => (string?)image.Attribute("type")));
+        Assert.Equal(["color3", "float"], graph.Elements(tiled ? "tiledimage" : "image").Select(static image => (string?)image.Attribute("type")), StringComparer.Ordinal);
         Assert.Equal(["0", "1"], graph.Elements("extract").Elements("input").Where(static input => (string?)input.Attribute("name") is "index")
-            .Select(static input => (string?)input.Attribute("value")));
+            .Select(static input => (string?)input.Attribute("value")), StringComparer.Ordinal);
         _ = Assert.Single(graph.Elements("combine3"));
         Assert.All([0, 1], x => Expect.Close(new(0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f - 0.3f * x, 1f), Sampled(read, x).Values(MaterialProperty.Base), 1e-3f));
     }
@@ -370,8 +369,8 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
               <open_pbr_surface name="surface" type="surfaceshader" />
               <output name="wear" type="float" nodename="other" />
               <output name="occlusion" type="float" nodename="half" />
-              {string.Concat(Enumerable.Range(0, materials).Select(at =>
-                  $"""<surfacematerial name="M{at}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface" />{stated}</surfacematerial>"""))}
+              {string.Concat(Enumerable.Range(0, materials).Select(at => string.Create(CultureInfo.InvariantCulture,
+                  $"""<surfacematerial name="M{at}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface" />{stated}</surfacematerial>""")))}
             </materialx>
             """);
 

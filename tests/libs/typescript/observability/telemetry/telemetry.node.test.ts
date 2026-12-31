@@ -7,7 +7,7 @@ import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, ConfigProvider, Effect, Fiber, FileSystem, Function, Latch, Layer, Logger, Metric, Queue, Record, References, Schema, Stream, Struct, Tracer, TxDeferred } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess } from 'effect/process';
-import { collector, withEnvironment, withOwnMetrics } from '#/collector';
+import { collector } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,8 +24,8 @@ const bodies = (path: string) =>
 it.effect(
     'continues the trace and baggage of the environment',
     Effect.fnUntraced(function* () {
-        const environment = { TRACEPARENT: '00-0123456789abcdef0123456789abcdef-abcdef0123456789-00', BAGGAGE: 'tenant=acme%20corp;ttl=30' };
-        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment(environment))));
+        const env = { TRACEPARENT: '00-0123456789abcdef0123456789abcdef-abcdef0123456789-00', BAGGAGE: 'tenant=acme%20corp;ttl=30' };
+        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [] }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))))));
         assert.deepStrictEqual(Struct.pick(parent, ['traceId', 'spanId', 'sampled']), { traceId: '0123456789abcdef0123456789abcdef', spanId: 'abcdef0123456789', sampled: false });
         assert.deepStrictEqual(baggage.get('tenant'), { value: 'acme corp', properties: 'ttl=30' });
     }),
@@ -34,24 +34,24 @@ it.effect(
 it.effect(
     'sends a log, its span and the figures of its process, all naming one instance',
     Effect.fnUntraced(function* () {
-        const { endpoint, received } = yield* collector;
-        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
+        const { endpoint, received, withEnvironment } = yield* collector;
+        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))), Effect.provideService(Metric.MetricRegistry, new Map()));
         const { logs, spans, metrics, resources } = yield* received;
         assert.deepStrictEqual({ logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: Array.dedupe(metrics.map(Struct.get('name'))).toSorted() }, { logs: ['stored'], spans: ['store'], figures: ['process.cpu.time', 'process.memory.usage'] });
         const instances = resources.map((attributes) => attributes.get('service.instance.id')?.['stringValue']);
         assert.lengthOf(instances, 3);
         assert.deepStrictEqual(Array.dedupe(instances), [instances[0]]);
         assert.isDefined(instances[0]);
-    }, withOwnMetrics),
+    }),
 );
 
 it.effect(
     'sends logs through given exporters in place of the environment’s',
     Effect.fnUntraced(function* () {
-        const { endpoint, requests } = yield* collector;
+        const { requests, withEnvironment } = yield* collector;
         const messages = yield* Queue.unbounded<unknown>();
         const exporters = Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(messages, message))], { mergeWithExisting: true });
-        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(withEnvironment(endpoint))));
+        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(withEnvironment())));
         assert.deepStrictEqual(yield* Queue.clear(messages), [['stored']]);
         assert.deepStrictEqual(yield* Queue.clear(requests), []);
     }),
@@ -67,9 +67,9 @@ it.effect.each([
 ])(
     'collects $expected without an export where a program $program',
     Effect.fnUntraced(function* ({ metrics, expected }) {
-        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], metrics }).pipe(withEnvironment({}))));
+        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [], metrics }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))))), Effect.provideService(Metric.MetricRegistry, new Map()));
         assert.deepStrictEqual(Array.dedupe(snapshot.map(Struct.get('id'))).toSorted(), expected);
-    }, withOwnMetrics),
+    }),
 );
 
 it.effect.each([

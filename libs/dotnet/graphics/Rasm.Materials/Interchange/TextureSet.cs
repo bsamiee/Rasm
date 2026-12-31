@@ -7,7 +7,6 @@ using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

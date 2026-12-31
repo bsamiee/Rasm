@@ -11,7 +11,7 @@ import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, DateTime, Equal, Function, Hash, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
 import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
-import { CollectionQuery, type RowSchema } from '#/collections/query';
+import { CollectionQuery } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
 import { Localized } from '#/localized';
 import { Part } from '#/part';
@@ -95,7 +95,7 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
     readonly layout?: { readonly labelList?: (id: string, locale: Intl.Locale) => string; readonly draw: (h: Localized<Msg>, collection: Collection<Item, Msg, NoInfer<R>>) => View.Input<Msg, NoInfer<R>> };
     readonly anchor?: 'end';
     readonly search?: string;
-    readonly filters?: (h: Localized<Msg>, options: { readonly schema: RowSchema; readonly fields: RecordFields; readonly query: CollectionQuery }) => View.Input<Msg, R>;
+    readonly filters?: (h: Localized<Msg>, options: { readonly schema: Parameters<typeof RecordFields>[0]; readonly fields: RecordFields; readonly query: CollectionQuery }) => View.Input<Msg, R>;
     readonly more?: Query.More<E>;
     readonly onEnd?: Msg;
     readonly actions?: (h: Localized<Msg>, selection: CollectionSelection<Item>) => View.Input<Msg, R>;
@@ -292,7 +292,7 @@ const searchable = ({ control }: RecordFields[string]) => 'options' in control |
 const orderAbsentLast = <A>(order: Order.Order<A>, descending: boolean): Order.Order<Option.Option<A>> => Order.flip(Option.makeOrder(descending ? order : Order.flip(order)));
 
 const Collection = {
-    of: <const F extends RowSchema['fields'], Item = Schema.Struct.Type<F>>(
+    of: <const F extends Parameters<typeof RecordFields>[0]['fields'], Item = Schema.Struct.Type<F>>(
         schema: { readonly fields: F },
         {
             key,
@@ -319,7 +319,7 @@ const Collection = {
         const isTree = children !== undefined;
         const record = CollectionQuery.records(schema);
         const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = fieldOptions;
-        const fields: RecordFields = RecordFields<RowSchema['fields']>(schema, fieldOptions);
+        const fields: RecordFields = RecordFields<Parameters<typeof RecordFields>[0]['fields']>(schema, fieldOptions);
         const encoders = Record.map(fields, ({ text }) => Schema.encodeUnknownOption(text));
         const optionsByField = Record.map(fields, ({ control }) => ('options' in control ? new Map(control.options.map((option, rank) => [option.value, { title: option.title, rank }] as const)) : undefined));
         const readValues = (item: Item): Entry<Item>['values'] => {

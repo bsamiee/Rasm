@@ -6,7 +6,7 @@ import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import python from '@rasm/nx-python';
-import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
+import PythonVersionActions from '@rasm/nx-python/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
 import { expect, vi } from 'vitest';
@@ -156,7 +156,7 @@ test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it
     vi.stubEnv('UV_FROZEN', '1');
     vi.stubEnv('UV_LOCKED', '1');
 
-    await expect(afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false })).resolves.toStrictEqual({ changedFiles: ['uv.lock'], deletedFiles: [] });
+    await expect(PythonVersionActions.afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false })).resolves.toStrictEqual({ changedFiles: ['uv.lock'], deletedFiles: [] });
 
     execFileSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'], { env: { UV_FROZEN: undefined, UV_LOCKED: undefined } }));
 });

@@ -6,7 +6,7 @@ import { DatabaseError } from '#/errors';
 import { Column } from '#/schema/column';
 import type { ObjectIdentity } from '#/schema/object-identity';
 import type { TableDefinition } from '#/schema/table-definition';
-import type { Plan, SqlDialect } from '#/sql-dialect';
+import type { SqlDialect } from '#/sql-dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ interface ObservedTable {
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
 type DdlCompiler = SqlDialect['Service']['ddl'];
+type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
 type TableIndex = ReturnType<NonNullable<DdlCompiler['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<TableDefinition['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof compileTables>>[number];
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
@@ -200,7 +201,7 @@ const diff = <L extends ObservedTable>(observed: readonly L[], tables: readonly 
             readonly populated: readonly string[];
             readonly undeclared: Pick<Plan['undeclared'], 'indexes' | 'references'> & Partial<Pick<Plan['undeclared'], 'policies'>>;
             readonly drifted: (entry: MatchedTable<L>, field: MatchedTable<L>['fields'][number]) => boolean;
-        }) => {
+        }): Effect.Effect<Plan, DatabaseError> => {
         const replacedSet = new Set(replaced);
         const populatedSet = new Set(occupied);
         const removedSet = new Set(removed);
@@ -421,7 +422,7 @@ const Reconciliation = {
         ]),
     compile: (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: ReturnType<Database['define']>) => {
         const identifier = ddl.identifier ?? Array.join('_');
-        return Effect.map(compileTables(sql, ddl, database, identifier), (tables) => ({ tables, diff: <L extends ObservedTable>(observed: readonly L[]) => diff(observed, tables, database.retired, sql, ddl, identifier) }));
+        return Effect.map(compileTables(sql, ddl, database, identifier), (tables) => ({ tables, diff: <L extends ObservedTable>(observed: readonly L[]): Reconciliation<L> => diff(observed, tables, database.retired, sql, ddl, identifier) }));
     },
 };
 

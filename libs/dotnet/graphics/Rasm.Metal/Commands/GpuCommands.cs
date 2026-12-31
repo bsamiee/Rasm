@@ -26,31 +26,37 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
         };
 }
 
-internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
+internal static partial class WorkEnd {
     private static readonly byte[] s_watched = GC.AllocateUninitializedArray<byte>(Environment.SystemPageSize, pinned: true);
 
-    private Action<Option<IMTLCommandBuffer>>? _ended = ended;
-
-    internal NSData Watch() => new(Marshal.UnsafeAddrOfPinnedArrayElement(s_watched, 0), (nuint)s_watched.Length, (_, _) => Reached(None));
+    private static NSData Watch(Action released)
+        => new(Marshal.UnsafeAddrOfPinnedArrayElement(s_watched, 0), (nuint)s_watched.Length, (_, _) => released());
 
     internal static Unit Follow(IMTLCommandBuffer commands, Action<Option<IMTLCommandBuffer>> ended) {
-        WorkEnd end = new(ended);
-        commands.AddCompletedHandler(done => end.Reached(Some(done)));
-        using NSData watch = end.Watch();
-        objc_setAssociatedObject((nint)commands.Handle, (nint)watch.Handle, (nint)watch.Handle, 1);
+        Action<Option<IMTLCommandBuffer>>? pending = ended;
+        commands.AddCompletedHandler(done => Reached(Some(done)));
+        using NSData token = Watch(() => Reached(None));
+        objc_setAssociatedObject((nint)commands.Handle, (nint)token.Handle, (nint)token.Handle, 1);
         return unit;
+
+        void Reached(Option<IMTLCommandBuffer> result) {
+            using NSAutoreleasePool pool = new();
+            ignore(Optional(Interlocked.Exchange(ref pending, value: null)).Iter(action => ignore(Try.lift(() => action(result)).Run())));
+        }
     }
 
-    internal static async Task<Fin<Unit>> EndAsync(Action<Action<Fin<Unit>>> follow) {
-        TaskCompletionSource<Fin<Unit>> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using NSData watch = new WorkEnd(_ => ended.TrySetResult(Errors.Closed)).Watch();
-        follow(outcome => ignore(ended.TrySetResult(outcome)));
-        return await ended.Task.ConfigureAwait(false);
-    }
+    internal static Task<Fin<Unit>> EndAsync(Action<Action<Fin<Unit>>> follow) {
+        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ignore(Try.lift(() => follow(Handler(() => completion.TrySetResult(Errors.Closed)))).Run().IfFail(error => ignore(completion.TrySetResult(error))));
+        return completion.Task;
 
-    private void Reached(Option<IMTLCommandBuffer> commands) {
-        using NSAutoreleasePool pool = new();
-        ignore(Optional(Interlocked.Exchange(ref _ended, value: null)).Iter(action => ignore(Try.lift(() => action(commands)).Run())));
+        Action<Fin<Unit>> Handler(Action released) {
+            NSData token = Watch(released);
+            return outcome => {
+                using (token)
+                    _ = completion.TrySetResult(outcome);
+            };
+        }
     }
 
     [LibraryImport(Constants.ObjectiveCLibrary)]

@@ -4,14 +4,14 @@ import { ProcessTable } from '@rasm/process/table';
 import { HeadlessSession } from '@rasm/testing-claude-mods/headless-session';
 import { Context, type Duration, Effect, Layer, Option, Schedule, type Schema } from 'effect';
 import { inject } from 'vitest';
-import { evaluate } from '#/sample-plugin/evaluate';
+import { Evaluate } from '#/sample-plugin/evaluate';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class PluginSession extends Context.Service<PluginSession>()('@rasm/test-claude-mods/plugin-session/PluginSession', {
     make: Effect.fnUntraced(function* ({ plugin, ...options }: Omit<Parameters<typeof HeadlessSession.make>[0], 'plugins'> & { readonly plugin: 'sample-plugin' | 'shell-plugin' }) {
         const session = yield* HeadlessSession.make({ ...options, plugins: [join(inject('plugins'), plugin)] });
-        return { ...session, evaluate: evaluate((call) => session.prompt(`/evaluate ${call}`)) };
+        return { ...session, evaluate: Evaluate.via((call) => session.prompt(`/evaluate ${call}`)) };
     }),
 }) {
     static readonly layer = (options: Parameters<typeof PluginSession.make>[0]) => Layer.merge(Layer.effect(this, this.make(options)), ProcessTable.layer).pipe(Layer.provideMerge(layer));

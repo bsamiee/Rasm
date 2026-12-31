@@ -30,4 +30,4 @@ const mapScale = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { mapScale, type Scale };
+export { mapScale };

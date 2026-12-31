@@ -1,4 +1,3 @@
-internal import Concurrency
 private import Encoding
 internal import Foundation
 private import MemberwiseInit

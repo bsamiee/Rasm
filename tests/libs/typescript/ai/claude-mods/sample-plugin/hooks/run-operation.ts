@@ -1,10 +1,10 @@
 import type { Mod } from '@rasm/claude-mods/mod';
 import { Effect, Formatter, Predicate, Record, Schema, type Scope } from 'effect';
-import { Call } from '#/sample-plugin/evaluate';
+import { Evaluate } from '#/sample-plugin/evaluate';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCall = Schema.decodeEffect(Call);
+const decodeCall = Schema.decodeEffect(Evaluate);
 const describeFailure = (error: object) => (Predicate.hasProperty(error, 'reason') && Predicate.isReadonlyObject(error.reason) ? Record.remove({ ...error.reason }, 'cause') : error);
 
 const runOperation = <A = never>(services: Record.ReadonlyRecord<string, Effect.Effect<object, object, Mod<A>['Services'] | Scope.Scope>>) => {

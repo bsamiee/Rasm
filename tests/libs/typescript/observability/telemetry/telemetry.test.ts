@@ -3,9 +3,14 @@ import { assert, it } from '@effect/vitest';
 import { Telemetry } from '@rasm/telemetry/telemetry';
 import { Array, ConfigProvider, Effect, Layer, Logger, type LogLevel, Metric, Order, Queue, Struct } from 'effect';
 import { OtlpExporter } from 'effect/observability';
-import { collector, withEnvironment, withOwnMetrics } from '#/collector';
+import { collector } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const withOwnMetrics = Effect.provide(
+    Layer.sync(Metric.MetricRegistry, () => new Map()),
+    { local: true },
+);
 
 const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
 
@@ -23,7 +28,7 @@ it.effect.each([
 ])(
     'sends 100 records of $signals in one request each as $type when $when',
     Effect.fnUntraced(function* ({ env, signals, type }) {
-        const { endpoint, requests } = yield* collector;
+        const { endpoint, requests, withEnvironment } = yield* collector;
         yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ ...endpoint, ...env }))));
         const sentRequests = (yield* Queue.clear(requests)).map(({ path, headers }) => ({ path, type: headers['content-type'] }));
         assert.deepStrictEqual(
@@ -39,7 +44,7 @@ it.effect.each([
 ] as const)(
     'exports as the program states where its deployment states $deployment',
     Effect.fnUntraced(function* ({ env, encoding, tenant, spans }) {
-        const { address, requests } = yield* collector;
+        const { address, requests, withEnvironment } = yield* collector;
         yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer({ ...sender, baseUrl: address, headers: { 'X-Tenant': 'north, west' }, compression: 'gzip', tracerSampler: { ratio: 0 } }).pipe(withEnvironment(env))));
         const sentRequests = yield* Queue.clear(requests);
         assert.sameMembers(sentRequests.map(Struct.get('path')), ['/v1/logs', '/v1/metrics', ...spans]);
@@ -51,7 +56,7 @@ it.effect.each([
 it.effect(
     'sends counts that add up over the instances of one service',
     Effect.fnUntraced(function* () {
-        const { endpoint, received } = yield* collector;
+        const { endpoint, received, withEnvironment } = yield* collector;
         const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }), withOwnMetrics);
         yield* Effect.all([instance, instance], { concurrency: 'unbounded' });
         const { metrics } = yield* received;
@@ -63,7 +68,7 @@ it.effect(
 it.effect(
     'counts the logs and spans a full queue refuses, and tells the program of each',
     Effect.fnUntraced(function* () {
-        const { endpoint } = yield* collector;
+        const { endpoint, withEnvironment } = yield* collector;
         const dropCounts = yield* Queue.unbounded<number>();
         const onDrop = (count: number) => {
             Queue.offerUnsafe(dropCounts, count);

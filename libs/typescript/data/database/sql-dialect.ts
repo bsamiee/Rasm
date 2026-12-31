@@ -98,7 +98,7 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
             readonly append?: (statement: Statement.Statement<SqlConnection.Row>, proposed: readonly SqlConnection.Row[], columns: readonly Column[]) => Rows;
         };
         readonly plan: (sql: SqlClient.SqlClient, database: ReturnType<Database['define']>, applicationRole: Option.Option<string>) => Effect.Effect<Plan, SqlError.SqlError | DatabaseError>;
-        readonly execute?: (statements: readonly Statement.Statement<object>[]) => Effect.Effect<unknown, SqlError.SqlError>;
+        readonly execute?: (statements: Plan['statements']) => Effect.Effect<unknown, SqlError.SqlError>;
         readonly withLock?: <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>;
         readonly currentRole?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError>;
         readonly maintain?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
@@ -122,4 +122,4 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Plan, SqlDialect };
+export { SqlDialect };

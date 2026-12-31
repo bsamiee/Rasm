@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Concurrency
 private import Encoding
 public import Foundation
 

@@ -33,7 +33,7 @@ touch "${work}"/{files,folders,documents,callers,hooks}
 finished() {
     LC_ALL=C sort -u "${work}"/{files,folders,documents,callers,hooks} - <<<"${ printf '%s\n' "${folder}"/*;}" |
         sed 's/[$]/$$/g; s/[ #]/\\&/g' | awk -v target="${output}:" 'BEGIN {printf "%s", target} NF {printf " %s", $0} END {print ""}' >"${LISTING_DEPFILE:-/dev/null}"
-    cmp -s -- "$1" "${output}" || cat -- "$1" >"${output}"
+    { [[ -f ${output} ]] && cmp -s -- "$1" "${output}"; } || cat -- "$1" >"${output}"
     exit
 }
 
@@ -65,7 +65,10 @@ beside listing.jq | { grep -vF -- "${folder}/" || [[ $? == 1 ]]; } | mapfile -t 
 hooks=("${hooks[@]%/*}")
 printf '%s\n' "${hooks[@]/%//*.jq}" >"${work}/hooks"
 filter=("${filter[@]:0:2}" "${hooks[@]/#/-L}" "${filter[@]:2}")
-{ within '*.json' && beside '*.json'; } | LC_ALL=C sort -u | tee "${work}/documents" | mapfile -t documents
+{
+    within '*.json'
+    beside '*.json'
+} | LC_ALL=C sort -u | tee "${work}/documents" | mapfile -t documents
 jq -bnc --stream-errors "-L${folder}" 'include "declarations"; documents' "${documents[@]}" >"${work}/stated.json"
 find "${own[@]}" -type f -name '*.metal' -print | LC_ALL=C sort -u >"${work}/callers"
 tr '\n' '\0' <"${work}/callers" | xargs -0 cat /dev/null | tr -s '[:space:]' ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || [[ $? == 1 ]]; } >"${work}/calls"
@@ -81,7 +84,10 @@ measured() {
 
 case ${output} in
     *.swift)
-        { beside module.modulemap && jq -br "-L${folder}" --rawfile roots "${work}/roots" 'include "declarations"; .files[] | select(relative != .)' "${declarations}"; } | LC_ALL=C sort -u | mapfile -t sources
+        {
+            beside module.modulemap
+            jq -br "-L${folder}" --rawfile roots "${work}/roots" 'include "declarations"; .files[] | select(relative != .)' "${declarations}"
+        } | LC_ALL=C sort -u | mapfile -t sources
         jq -bcnR 'reduce inputs as $line ({}; .[input_filename | gsub("\\\\"; "/")] += [$line])' "${sources[@]}" >"${work}/sources"
         filter+=(--slurpfile sources "${work}/sources" --arg imports "${LISTING_IMPORTS-}" --arg protocols "${LISTING_PROTOCOLS-}" --arg package "${LISTING_PACKAGE_RECORDS-}" --arg extra "${LISTING_PACKAGE_ROOTS-}")
         ;;
@@ -91,7 +97,10 @@ esac
 case ${output} in
     *.h) finished "${work}/stated" ;;
     *.swift) measured -DLISTING_LAYOUT -fsyntax-only -Xclang -ast-dump=json -Xclang -ast-dump-filter=listing_measurements - >"${work}/values" ;;
-    *) measured - -o "${work}/measurements" "${math[@]}" && "${work}/measurements" >"${work}/values" ;;
+    *)
+        measured - -o "${work}/measurements" "${math[@]}"
+        "${work}/measurements" >"${work}/values"
+        ;;
 esac
 "${filter[@]}" --arg output "measured.${output##*.}" "${work}/stated" "${work}/values" >"${work}/filled"
 finished "${work}/filled"

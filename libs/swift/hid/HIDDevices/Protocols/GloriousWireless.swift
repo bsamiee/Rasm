@@ -29,7 +29,6 @@ public struct GloriousWireless: HIDConnection.Peripheral {
     public static var collections: [HIDDiscovery.ReportCollection] { products.map { .init(vendorID: 0x258A, productID: $0) } }
 
     public let target: HIDConnection.Target
-    let session: Session
     let connection: HIDConnection
 
     public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {

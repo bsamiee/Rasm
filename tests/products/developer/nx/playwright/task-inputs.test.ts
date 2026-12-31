@@ -2,7 +2,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
-import { install } from '#/playwright-workspace';
+import { test } from '#/playwright-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const CI = { CI: 'true' };
 const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI) => workspace.hashed({ graph, project: 'e2e', target: 'test' }, variables);
 
 const suite = (workspace: Workspace) =>
-    install(workspace, 'libs/*')
+    workspace
         .write({
             'tools/pw/base.js': 'module.exports = {};\n',
             'tools/pw/setup.js': 'module.exports = async () => {};\n',
@@ -24,16 +24,17 @@ const suite = (workspace: Workspace) =>
         })
         .install({ root: 'libs/shared' });
 
-const test = Workspace.it
+const it = test
+    .extend('members', { scope: 'file' }, ['libs/*'])
     .extend('installed', ({ workspace }) => suite(workspace))
-    .extend('baseline', { scope: 'file' }, async ({ fileWorkspace }) => {
-        const graph = await suite(fileWorkspace).graph(plugin);
-        return { workspace: fileWorkspace, graph, before: await hashed(fileWorkspace, graph) };
+    .extend('baseline', { scope: 'file' }, async ({ fileInstalled }) => {
+        const graph = await suite(fileInstalled).graph(plugin);
+        return { workspace: fileInstalled, graph, before: await hashed(fileInstalled, graph) };
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test.for([
+it.for([
     { file: 'a test file in a testDir outside the project', path: 'suites/e2e/home.spec.js', text: "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n", changes: true },
     { file: 'a global setup script outside the project', path: 'tools/pw/setup.js', text: 'module.exports = async () => {\n    await Promise.resolve();\n};\n', changes: true },
     { file: 'a workspace module the config requires from outside the project', path: 'tools/pw/base.js', text: 'module.exports = { changed: true };\n', changes: true },
@@ -46,7 +47,7 @@ test.for([
     expect(before !== after).toBe(changes);
 });
 
-test.for([
+it.for([
     { change: 'a release of @playwright/test', variables: CI, versions: { '@playwright/test': '0.0.1' }, changes: true },
     { change: 'a release of a package nothing loads', variables: CI, versions: { unread: '2.0.0' }, changes: false },
     { change: 'CI, which --forbid-only pins', variables: {}, versions: {}, changes: false },
@@ -56,7 +57,7 @@ test.for([
     expect(before !== after).toBe(changes);
 });
 
-test.for([
+it.for([
     { variable: 'PW_BASE_URL', read: 'the config reads', changes: true },
     { variable: 'PW_UNREAD', read: 'the config never reads', changes: false },
 ])('hashes test apart after a change to $variable, which $read: $changes', async ({ variable, changes }, { installed }) => {
@@ -69,7 +70,7 @@ test.for([
     expect(before !== after).toBe(changes);
 });
 
-test.for([
+it.for([
     { variable: 'HTTPS_PROXY', server: "{ command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true }", changes: true },
     { variable: 'NODE_EXTRA_CA_CERTS', server: "{ command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true }", changes: true },
     { variable: 'HTTPS_PROXY', server: 'undefined', changes: false },
@@ -81,7 +82,7 @@ test.for([
     expect(before !== after).toBe(changes);
 });
 
-test('hashes test apart after a release of an external package a globalSetup script requires', async ({ installed }) => {
+it('hashes test apart after a release of an external package a globalSetup script requires', async ({ installed }) => {
     const graph = await installed.write({ 'node_modules/setup-dep/package.json': '{ "name": "setup-dep", "version": "1.0.0", "main": "index.js" }', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
 
     const [before, after] = await Promise.all([hashed(installed, graph), hashed(installed, Workspace.released(graph, { 'setup-dep': '2.0.0' }))]);
@@ -89,7 +90,7 @@ test('hashes test apart after a release of an external package a globalSetup scr
     expect(after).not.toBe(before);
 });
 
-test('leaves out of each target the files of the other, escaping bracketed paths', async ({ installed }) => {
+it('leaves out of each target the files of the other, escaping bracketed paths', async ({ installed }) => {
     const graph = await installed
         .write({
             'apps/[web]/package.json': '{ "name": "web" }',

@@ -4,7 +4,6 @@ internal import Concurrency
 internal import CoreGraphics
 public import Desktop
 internal import Encoding
-internal import Foundation
 internal import MacOSSPI
 internal import Synchronization
 public import Tagged

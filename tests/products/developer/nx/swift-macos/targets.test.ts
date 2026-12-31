@@ -130,13 +130,13 @@ describe('targets of native and shader modules', () => {
             success,
             located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))),
         }).toStrictEqual({
-            launchers: ['clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
+            launchers: ['clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
             flags: [
                 ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
                 ['Sources/Native/include/native.h', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-x', 'c-header'],
                 ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-fmodule-name=Native'],
                 ['Sources/Native/include/native.h', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-fmodule-name=Native', '-x', 'objective-c-header'],
-                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0', '-fmodule-name=Native'],
+                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0'],
                 ['Sources/StandardCpp/include/standard.h', '--', '-ISources/StandardCpp/include', '-std=c2x', '-mmacosx-version-min=27.0', '-x', 'c-header'],
                 ['Sources/StandardCpp/standard.cpp', '--', '-ISources/StandardCpp/include', '-std=c++2b', '-mmacosx-version-min=27.0'],
                 ['Sources/Projection/include/standalone.h', '--', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0', '-x', 'c-header'],

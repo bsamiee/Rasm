@@ -1,6 +1,6 @@
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
-import { ConfigProvider, Context, Effect, Layer, Metric, Queue, Schema, Struct } from 'effect';
+import { ConfigProvider, Context, Effect, Layer, Queue, Schema, Struct } from 'effect';
 import { type Headers, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,13 +37,6 @@ const read = (requests: readonly { readonly body: string }[]) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
-
-const withOwnMetrics = Effect.provideServiceEffect(
-    Metric.MetricRegistry,
-    Effect.sync(() => new Map()),
-);
-
 const collector = Effect.gen(function* () {
     const server = Context.get(yield* Layer.build(layerTest), HttpServer.HttpServer);
     const requests = yield* Queue.unbounded<{ readonly path: string; readonly headers: Headers.Headers; readonly body: string }>();
@@ -55,9 +48,10 @@ const collector = Effect.gen(function* () {
         }),
     ).pipe(Effect.provideService(HttpServer.HttpServer, server));
     const address = HttpServer.formatAddress(server.address);
-    return { address, requests, received: Effect.flatMap(Queue.clear(requests), read), endpoint: { OTEL_EXPORTER_OTLP_ENDPOINT: address } };
+    const endpoint = { OTEL_EXPORTER_OTLP_ENDPOINT: address };
+    return { address, endpoint, withEnvironment: (env: Readonly<Record<string, string>> = endpoint) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))]), requests, received: Effect.flatMap(Queue.clear(requests), read) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { collector, withEnvironment, withOwnMetrics };
+export { collector };

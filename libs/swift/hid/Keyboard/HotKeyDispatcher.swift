@@ -2,7 +2,6 @@ internal import AppKit
 internal import Carbon.HIToolbox
 internal import Concurrency
 internal import CoreFoundation
-internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit

@@ -5,7 +5,7 @@ import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { parseMetadata, writeMetadata } from '@uswriting/exiftool';
 import { Number, Result, Schema } from 'effect';
 import { publication } from '#/publication';
-import { identities, it } from '#/test';
+import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -112,7 +112,7 @@ const contrasts = async (owner: Page, targets: readonly string[]) => {
 // --- [ACCESS]
 
 it('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, app }) => {
-    await using context = await browser.newContext({ extraHTTPHeaders: identities.signedIn, baseURL: app.origin });
+    await using context = await browser.newContext({ extraHTTPHeaders: app.identities.signedIn, baseURL: app.origin });
     const signedIn = await context.newPage();
     await Promise.all([page, signedIn, owner].map((visitor) => visitor.goto('/')));
     await Promise.all(
@@ -130,7 +130,7 @@ it('offers each identity its own action and opens the editor when the owner foll
     await expect(editing(owner)).toBeVisible();
 });
 
-it('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request }) => {
+it('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ app: { identities }, request }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
     const written = (site: string) => request.put('/api/draft', { headers: { ...identities.owner, 'if-match': '"1"', 'sec-fetch-site': site }, data: {} }).then((response) => response.status());
 
@@ -556,7 +556,7 @@ it('stores the film of a phone as MP4 under its name, and names the one this bro
     expect(Object.values(decodeFiles(draft).assets).filter(({ mime }) => mime.startsWith('video/'))).toStrictEqual([{ name: 'stair.mp4', mime: 'video/mp4' }]);
 });
 
-it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ deleteAsset, request }) => {
+it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { identities }, deleteAsset, request }) => {
     const read = (id: string) => request.get(`/api/assets/${id}`, { headers: identities.owner }).then((response) => response.status());
 
     expect({ placed: await deleteAsset(section.id), spare: await deleteAsset(spare.id), kept: await read(section.id), gone: await read(spare.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
@@ -584,7 +584,7 @@ it('refuses to publish a draft whose file is gone, moves focus to the list of it
     expect(await owner.goto(asset).then((response) => response?.status())).toBe(404);
 });
 
-it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request }) => {
+it('lists an upload that never finished for recovery, and removes it once discarded', async ({ app: { identities }, request }) => {
     const abandoned = { id: 'd4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80', name: 'abandoned.png' } as const;
     const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: identities.owner }).then((response) => response.json());
     const discarded = () => request.post(`/api/assets/${abandoned.id}/discard`, { headers: identities.write }).then((response) => response.status());
@@ -657,7 +657,7 @@ it.describe('first draft', () => {
         await expect(chapters(page)).toHaveText(['Harbour Library']);
     });
 
-    it('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, problems }) => {
+    it('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ app: { identities }, owner, request, problems }) => {
         problems.expect(/^PUT .*\/api\/draft 412$/v);
         await create(owner, 'Harbour Library');
         expect(await request.put('/api/draft', { headers: { ...identities.write, 'if-match': '"0"' }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
@@ -676,7 +676,7 @@ it.describe('first draft', () => {
         expect(stored).not.toHaveProperty('portfolio.name');
     });
 
-    it('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request }) => {
+    it('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ app: { identities }, owner, request }) => {
         const reopen = async (tab: Page) => {
             const next = await tab.context().newPage();
             await tab.close();

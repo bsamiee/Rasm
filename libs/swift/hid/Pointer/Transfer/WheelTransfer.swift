@@ -1,5 +1,3 @@
-internal import Encoding
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelTransfer: Equatable, Sendable {

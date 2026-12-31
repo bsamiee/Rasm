@@ -143,9 +143,6 @@ const PythonVersionActions = versionActions({
     }),
 });
 
-const afterAllProjectsVersioned = updateLocks(UvWorkspace.lockFile, ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { afterAllProjectsVersioned };
-export default PythonVersionActions;
+export default Object.assign(PythonVersionActions, { afterAllProjectsVersioned: updateLocks(UvWorkspace.lockFile, ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']) });

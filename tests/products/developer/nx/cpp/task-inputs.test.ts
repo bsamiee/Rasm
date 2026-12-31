@@ -2,7 +2,7 @@ import { arch } from 'node:os';
 import cpp from '@rasm/nx-cpp';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { cmake, test } from '#/cmake-workspace';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ describe('build', () => {
             read: { 'headers/one.hpp': 'int one() noexcept;\n' },
             unread: { 'headers/README.md': '# headers\n' },
         },
-    ])('hashes $case', async ({ folder, files, read, unread }, { workspace }) => {
+    ])('hashes $case', async ({ folder, files, read, unread }, { workspace, cmake }) => {
         workspace.write({ ...cmake(files, { folder }), '.gitignore': '.cache/\nbuild/\n', 'nx.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] } }) });
         const edits = Record.toEntries<string, string>(read).map(([file, text]) => ({ [file]: text }));
         const [before, ignored, ...edited] = await workspace.hashes(cpp, { project: 'core', target: 'build' }, unread, ...edits);
@@ -51,7 +51,7 @@ describe('build', () => {
         expect(new Set([before, ...edited]).size).toBe(edits.length + 1);
     });
 
-    test('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ workspace }) => {
+    test('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ workspace, cmake }) => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         vi.stubEnv('VCPKG_OVERLAY_PORTS', undefined);
@@ -92,7 +92,7 @@ describe('check', () => {
         { case: 'the file --config-file names through ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'the file a relative --config-file names from the build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'each .clang-tidy above and inside its folder', launcher: 'clang-tidy', read: ['.clang-tidy', 'libs/.clang-tidy', 'libs/core/.clang-tidy', 'libs/core/detail/.clang-tidy'], unread: ['libs/other/.clang-tidy', 'tools/tidy.yaml'] },
-    ])('hashes $case', async ({ launcher, read, unread }, { workspace }) => {
+    ])('hashes $case', async ({ launcher, read, unread }, { workspace, cmake }) => {
         workspace.write(cmake(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } }));
         const [before, ignored, ...edited] = await workspace.hashes(
             cpp,

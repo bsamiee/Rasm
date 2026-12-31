@@ -4,7 +4,7 @@ import { assert, effect } from '@effect/vitest';
 import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import rust from '@rasm/nx-rust';
-import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
+import RustVersionActions from '@rasm/nx-rust/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Effect, Formatter, Record, Schema } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
@@ -181,7 +181,7 @@ describe('lock', () => {
         cargo('generate-lockfile');
         workspace.write({ [app.path]: crate(app.name, '1.1.0').text });
 
-        const result = await afterAllProjectsVersioned(workspace.root, { dryRun: false, verbose: false, rootVersionActionsOptions: {} });
+        const result = await RustVersionActions.afterAllProjectsVersioned(workspace.root, { dryRun: false, verbose: false, rootVersionActionsOptions: {} });
 
         expect(result).toStrictEqual({ changedFiles: ['Cargo.lock'], deletedFiles: [] });
         expect(readFileSync(join(workspace.root, 'Cargo.lock'), 'utf-8')).toContain('name = "app"\nversion = "1.1.0"');

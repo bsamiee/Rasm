@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

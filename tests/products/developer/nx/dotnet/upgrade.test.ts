@@ -1,10 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Number, Record, String, Struct } from 'effect';
 import { describe, expect } from 'vitest';
-import { MSBUILD_ANALYZER } from '#/msbuild-analyzer';
+import { test } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,7 +28,7 @@ const catalog = (version: 'currentVersion' | 'expectedVersion', line: string) =>
 };
 const initialCatalog = catalog('currentVersion', '[1.0.0, 2.0)');
 
-const it = Workspace.it.extend('upgrade', { scope: 'file' }, async ({ fileWorkspace }) => {
+const it = test.extend('upgrade', { scope: 'file' }, async ({ fileWorkspace, msbuildAnalyzer }) => {
     const locked = Record.map(PINS, ({ currentVersion }) => ({ type: 'Direct', requested: currentVersion, resolved: '1.0.0', contentHash: '' }));
     fileWorkspace.write({
         'Workspace.slnx': '<Solution><Project Path="App/App.csproj" /></Solution>',
@@ -52,7 +51,7 @@ const it = Workspace.it.extend('upgrade', { scope: 'file' }, async ({ fileWorksp
         ),
     );
     const read = (file: string) => readFileSync(join(fileWorkspace.root, file), 'utf-8');
-    const run = (...options: readonly string[]) => ({ printed: execFileSync(...fileWorkspace.spawned('dotnet', [MSBUILD_ANALYZER, 'upgrade', 'Workspace.slnx', '--workloads', ROLLBACK, ...options], { encoding: 'utf-8' })), catalog: read(CATALOG), rollback: read(ROLLBACK) });
+    const run = (...options: readonly string[]) => ({ printed: execFileSync(...fileWorkspace.spawned('dotnet', [msbuildAnalyzer, 'upgrade', 'Workspace.slnx', '--workloads', ROLLBACK, ...options], { encoding: 'utf-8' })), catalog: read(CATALOG), rollback: read(ROLLBACK) });
     return { preview: run('--dry-run'), applied: run() };
 });
 

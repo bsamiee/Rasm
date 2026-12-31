@@ -6,7 +6,6 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
-internal import Processes
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------

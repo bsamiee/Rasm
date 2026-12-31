@@ -5,7 +5,7 @@ import { Array, DateTime, Equal, Function, Match, Option, Predicate, Record, Sch
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Popover } from 'effect/ui/kit';
-import { CollectionQuery, type RowSchema } from '#/collections/query';
+import { CollectionQuery } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
 import { InputChoice } from '#/input/choice';
 import { SchemaInput } from '#/input/schema-input';
@@ -201,7 +201,7 @@ const conditionField = (definition: RecordFields[string], codec: Schema.Codec<un
     return { definition, available, listOptions, createDraft, createRule, describeRule };
 };
 
-const describe = Function.memoize((schema: RowSchema) =>
+const describe = Function.memoize((schema: Parameters<typeof RecordFields>[0]) =>
     Function.memoize((fields: RecordFields) => {
         const entries = Record.values(fields);
         const byName = new Map(entries.flatMap((field) => Array.fromNullishOr(schema.fields[field.name]).map((codec) => [field.name, conditionField(field, Schema.toCodecJson(codec))] as const)));
@@ -212,7 +212,7 @@ const describe = Function.memoize((schema: RowSchema) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Props = Schema.Struct({ schema: parentValue((value): value is RowSchema => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is RecordFields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
+const Props = Schema.Struct({ schema: parentValue((value): value is Parameters<typeof RecordFields>[0] => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is RecordFields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
 
 const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: QueryKey.Message, reads: Localized.reads }).make({
     init: () => ({ draft: null, isOpen: false }),

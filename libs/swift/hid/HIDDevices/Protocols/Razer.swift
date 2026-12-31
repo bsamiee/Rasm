@@ -56,7 +56,6 @@ public struct Razer: HIDConnection.Peripheral {
     public static var collections: [HIDDiscovery.ReportCollection] { [.init(vendorID: 0x1532, productID: 0x0084)] }
 
     public let target: HIDConnection.Target
-    let session: Session
     let connection: HIDConnection
 
     public func dpi(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Axes {

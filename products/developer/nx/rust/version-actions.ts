@@ -145,9 +145,6 @@ const RustVersionActions = versionActions({
     }),
 });
 
-const afterAllProjectsVersioned = updateLocks('Cargo.lock', ['cargo', 'update', '--workspace']);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { afterAllProjectsVersioned };
-export default RustVersionActions;
+export default Object.assign(RustVersionActions, { afterAllProjectsVersioned: updateLocks('Cargo.lock', ['cargo', 'update', '--workspace']) });

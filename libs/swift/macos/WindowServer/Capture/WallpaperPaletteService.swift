@@ -5,7 +5,6 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 internal import Foundation
-internal import IdentifiedCollections
 internal import ImageIO
 public import Imaging
 internal import Rendering

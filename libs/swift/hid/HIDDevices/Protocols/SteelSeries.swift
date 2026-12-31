@@ -3,7 +3,7 @@ private import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SteelSeries: HIDConnection.Peripheral {
+public struct SteelSeries: Sendable {
     public enum PollingRate: UInt8, CaseIterable, Sendable {
         case hz125 = 3
         case hz250 = 2
@@ -91,4 +91,4 @@ public struct SteelSeries: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection { public func steelSeries() throws(DeviceError) -> SteelSeries { try peripheral(SteelSeries.self) } }
+extension HIDConnection { public func steelSeries() throws(DeviceError) -> SteelSeries { try SteelSeries(target: target, session: recognized(SteelSeries.Session.self), connection: self) } }

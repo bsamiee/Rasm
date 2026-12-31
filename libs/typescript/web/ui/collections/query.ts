@@ -1,3 +1,4 @@
+import type { RecordFields } from '@rasm/records/fields';
 import { RecordQuery } from '@rasm/records/query';
 import { Array, Equal, Function, HashSet, Option, Record, Schema, Struct } from 'effect';
 
@@ -16,10 +17,6 @@ const Group = Schema.Struct({ field: Schema.String, by: Schema.optionalKey(Schem
 const Column = Schema.Struct({ id: Schema.String, isVisible: Schema.Boolean, width: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))), pin: Schema.NullOr(Schema.Literals(['start', 'end'])) });
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
-
-interface RowSchema {
-    readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,7 +45,7 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     columns: Schema.Array(Column),
     page: Schema.NullOr(Schema.Struct({ number: PositiveInt, size: PositiveInt })),
 }) {
-    static readonly records = Function.memoize((rows: RowSchema) => {
+    static readonly records = Function.memoize((rows: Parameters<typeof RecordFields>[0]) => {
         const record = RecordQuery(rows);
         const codec = Schema.toCodecJson(record);
         return { matches: record.matches, order: record.order, read: Schema.decodeUnknownOption(codec), decode: Schema.decodeUnknownSync(codec) };
@@ -122,7 +119,7 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
         return this.with({ columns: column === undefined ? columns : others.toSpliced(target === -1 ? others.length : target, 0, { ...column, ...changes }) });
     }
 
-    reconcile(rows: RowSchema): CollectionQuery {
+    reconcile(rows: Parameters<typeof RecordFields>[0]): CollectionQuery {
         const { read } = CollectionQuery.records(rows);
         const isField = (name: string) => Record.has(rows.fields, name);
         return this.with({
@@ -137,4 +134,4 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CollectionQuery, type RowSchema };
+export { CollectionQuery };

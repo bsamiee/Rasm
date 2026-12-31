@@ -156,8 +156,8 @@ extension Hierarchy {
     }
 
     private static func xml(_ name: String, attributes: [String: String] = [:], count: Int? = nil, offset: Int = 0, text: String? = nil, children: [XMLElement] = []) -> XMLElement {
-        let facts = ["count": count, "offset": offset == 0 ? nil : offset].compactMapValues { $0.map(String.init) }
-        return XMLElement(name, attributes: attributes.merging(facts) { _, fact in fact }, text: text, children: children)
+        let facts: [String: Int?] = ["count": count, "offset": offset == 0 ? nil : offset]
+        return XMLElement(name, attributes: attributes.merging(facts.compactMapValues { $0.map(String.init) }) { _, fact in fact }, text: text, children: children)
     }
 }
 

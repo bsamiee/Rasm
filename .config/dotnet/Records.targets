@@ -14,10 +14,11 @@
     <ItemGroup Label="Generated Sources" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''">
         <_RecordSpace Include="@(RecordHeader->'%(Namespace)'->Distinct())" Exclude="@(RecordSpace)" Form="$(RecordForm)" Namespace="$(RecordNamespace)" Usings="$(RecordUsings)" />
         <_RecordSpace Include="@(RecordSpace)" />
+        <RecordListing Include="$(_RecordOutputDir)records.json" Condition="'@(RecordListing)' == ''" Producer="ListRecords" />
         <_RecordSource Include="@(_RecordSpace->'$(_RecordOutputDir)%(Identity).g.cs')" />
         <Compile Include="@(_RecordSource)" />
         <NxOutput Include="@(_RecordSource)" />
-        <FileWrites Include="@(_RecordSource);$(_RecordOutputDir)records.json;$(_RecordOutputDir)headers;$(_RecordOutputDir)types" />
+        <FileWrites Include="@(_RecordSource);@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types" />
     </ItemGroup>
 
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
@@ -42,9 +43,9 @@
         <Touch Files="$(_RecordOutputDir)records.json" />
     </Target>
 
-    <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
-        Inputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_ParametersRoot)listing/declarations.jq;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
-        <Exec Command="jq --raw-output -L&quot;$(_ParametersRoot)listing&quot; --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg scopes &quot;@(RecordSpace)&quot; --arg form &quot;%(_RecordSpace.Form)&quot; --arg namespace &quot;%(_RecordSpace.Namespace)&quot; --arg usings &quot;%(_RecordSpace.Usings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
+    <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="@(RecordListing->'%(Producer)')" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
+        Inputs="@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_ParametersRoot)listing/declarations.jq;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
+        <Exec Command="jq --raw-output -L&quot;$(_ParametersRoot)listing&quot; --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg scopes &quot;@(RecordSpace)&quot; --arg form &quot;%(_RecordSpace.Form)&quot; --arg namespace &quot;%(_RecordSpace.Namespace)&quot; --arg usings &quot;%(_RecordSpace.Usings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; &quot;@(RecordListing->'%(FullPath)')&quot; &gt; source" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
         <Move SourceFiles="$(_RecordOutputDir)source" DestinationFiles="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs" />
     </Target>
 </Project>

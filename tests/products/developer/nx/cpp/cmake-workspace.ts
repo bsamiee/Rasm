@@ -22,8 +22,11 @@ const configure = (workspace: Workspace) => (files: Parameters<typeof cmake>[0],
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('graphed', ({ workspace }) => configure(workspace)).extend('fileGraphed', { scope: 'file' }, ({ fileWorkspace }) => configure(fileWorkspace));
+const test = Workspace.it
+    .extend('cmake', () => cmake)
+    .extend('graphed', ({ workspace }) => configure(workspace))
+    .extend('fileGraphed', { scope: 'file' }, ({ fileWorkspace }) => configure(fileWorkspace));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cmake, test };
+export { test };

@@ -29,7 +29,7 @@ const LANGUAGES = ['C', 'CXX', 'OBJC', 'OBJCXX'] as const;
 const IDENTITY = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'VCPKG_ABI_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET', 'LINUX_MULTIARCH_ROOT', 'LDFLAGS', 'CMAKE_GENERATOR', 'CMAKE_GENERATOR_PLATFORM', 'CMAKE_GENERATOR_TOOLSET', 'CMAKE_TOOLCHAIN_FILE'].concat(
     LANGUAGES.flatMap((language) => [language === 'C' ? 'CC' : language, `${language}FLAGS`]),
 );
-const INITIAL = [...LANGUAGES.map((language) => `CMAKE_${language}_COMPILER_LAUNCHER`), 'TOOLCHAIN_LTO_CACHE_DIR', ...Record.values(OVERLAYS)];
+const INITIAL = ['PATH', ...LANGUAGES.map((language) => `CMAKE_${language}_COMPILER_LAUNCHER`), 'TOOLCHAIN_LTO_CACHE_DIR', ...Record.values(OVERLAYS)];
 const STEP = /(?=^\[\d+\/\d+\] )/mv;
 const STATUS = /^\[\d+\/\d+\] .*\r?\n/gmv;
 

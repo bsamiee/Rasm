@@ -22,7 +22,7 @@ Set `CMAKE_<LANG>_CLANG_TIDY` to a semicolon-separated command in a Ninja or Mak
 - Enable query-based checks with `--experimental-custom-checks`. Each `CustomChecks` entry names a check, a `clang-query` matcher, and diagnostics
 - Select each query with `custom-<name>` in `Checks`. Match each diagnostic's `BindName` to a binding in the query
 - `--verify-config` skips `CustomChecks` queries; verify them with `clang-tidy --experimental-custom-checks --checks='-*,custom-*' /dev/null -- -xc++`
-- Standalone C/ObjC++ targets pass `-isysroot`, `-resource-dir`, `-fobjc-arc -fmodules`, and `-std=`; CMake-hosted folders use CMake lint presets
+- SwiftPM passes `-isysroot`, `-resource-dir`, `-std=` and Objective-C ARC to clang-tidy. Objective-C++ takes module flags from the manifest since LLVM’s implicit modules fail on AppKit. CMake folders use lint presets
 - In a fix preset, set `CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR=<dir>` and append `--warnings-as-errors=-*` to collect diagnostic fixes
 - Apply them with `clang-apply-replacements --format --style=file --style-config=<root> <dir>`
 

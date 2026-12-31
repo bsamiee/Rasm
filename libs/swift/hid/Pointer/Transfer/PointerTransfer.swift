@@ -1,5 +1,5 @@
+internal import Darwin
 internal import Encoding
-internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

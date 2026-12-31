@@ -38,7 +38,6 @@ public struct Sinowealth: HIDConnection.Peripheral {
     public static var collections: [HIDDiscovery.ReportCollection] { [0x0036, 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) } }
 
     public let target: HIDConnection.Target
-    let session: Session
     let connection: HIDConnection
 
     public func activeProfile(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Profile {
